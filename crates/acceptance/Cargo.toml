@@ -25,6 +25,9 @@ pacer-task-ops = { path = "../task-ops" }
 pacer-session-host = { path = "../session-host" }
 tokio = { workspace = true, features = ["rt", "time", "net"] }
 pacer-admission = { path = "../admission" }
+pacer-notify = { path = "../notify" }
+pacer-events = { path = "../events" }
+pacer-read-model = { path = "../read-model" }
 # Builds a tasks.db as a TypeScript release leaves it (F1).
 pacer-store = { path = "../store" }
 # S1.7: worktree and verification scenarios run on the sandbox repository and its bare origin.

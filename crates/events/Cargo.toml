@@ -11,6 +11,7 @@ publish = false
 test-seams = []
 
 [dependencies]
+pacer-js-json = { path = "../js-json" }
 pacer-foundation = { path = "../foundation" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-store = { path = "../store" }

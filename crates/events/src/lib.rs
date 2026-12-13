@@ -13,6 +13,7 @@ pub mod inputs;
 pub mod journal;
 pub mod ledger;
 pub mod notifier;
+pub mod notifier_os;
 pub mod pause;
 pub mod phase;
 pub mod pump;
@@ -21,6 +22,7 @@ pub mod task_data;
 
 pub use inputs::{EntityRow, PassView, PumpInputs, StrategyFile};
 pub use notifier::{Notifier, NullNotifier, RecordingNotifier};
+pub use notifier_os::OsNotifier;
 pub use pump::{Pump, PumpError, TickOpts};
 
 /// Clips like `clip` in `envelope.ts`: UTF-16 length, `...` suffix.

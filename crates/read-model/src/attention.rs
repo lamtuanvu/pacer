@@ -1,3 +1,4 @@
+mod workflow;
 use crate::{capacity, js::*, read, tasks};
 use pacer_foundation::Ctx;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
@@ -16,6 +17,37 @@ fn action(label: &str, op: &str, params: Value) -> Value {
 }
 fn open(label: &str, params: Value) -> Value {
     action(label, "ui.open", params)
+}
+// Task identity rules: the same table constructs emitted ids and scopes pruning.
+const TASK_IDENTITIES: &[(&str, &str)] = &[
+    ("question", "question"),
+    ("failed", "failed"),
+    ("limit", "limit"),
+    ("message", "message"),
+    ("stalled", "stalled"),
+    ("stuck", "stuck"),
+    ("review", "review"),
+    ("prompt_wait", "stuck"),
+];
+#[derive(Clone, Copy)]
+#[repr(usize)]
+enum TaskRule {
+    Question,
+    Failed,
+    Limit,
+    Message,
+    Stalled,
+    Stuck,
+    Review,
+    PromptWait,
+}
+impl TaskRule {
+    fn kind(self) -> &'static str {
+        TASK_IDENTITIES[self as usize].1
+    }
+    fn id(self, owner: &str) -> String {
+        format!("{}:{owner}", TASK_IDENTITIES[self as usize].0)
+    }
 }
 /// Stalled caller_decision older than this becomes an important (grouped) notification.
 const CALLER_GONE_AFTER_S: f64 = 30.0 * 60.0;
@@ -122,37 +154,28 @@ fn item_for(
         &extra,
     )
 }
-fn unblocks_rank(v: &Value) -> i32 {
-    match text(&v["unblocks"]) {
-        "run" => 0,
-        "branch" => 1,
-        "nothing" => 2,
-        // Ordinary items omit unblocks — same sentinel as TS (`nothing`).
-        _ => 2,
-    }
-}
-fn priority_rank(v: &Value) -> i32 {
-    match text(&v["run"]["priority"]) {
-        "urgent" => 0,
-        "normal" => 1,
-        "background" => 2,
-        _ => 1,
-    }
+#[allow(clippy::too_many_arguments)]
+fn task_item_for(
+    rule: TaskRule,
+    key: &str,
+    title: &str,
+    detail: &str,
+    actions: Vec<Value>,
+    now: f64,
+    extra: Value,
+    task: Option<&Value>,
+) -> Value {
+    let mut row = item_for(rule.kind(), key, title, detail, actions, now, extra, task);
+    row["id"] = json!(rule.id(key));
+    row
 }
 pub fn sort(items: &mut [Value]) {
-    let rank = |v: &Value| match text(&v["severity"]) {
-        "blocked" => 0,
-        "problem" => 1,
-        _ => 2,
-    };
-    // Total order: missing unblocks/run use the same sentinels as TS (nothing / normal).
+    let empty = Map::new();
     items.sort_by(|a, b| {
-        rank(a)
-            .cmp(&rank(b))
-            .then(unblocks_rank(a).cmp(&unblocks_rank(b)))
-            .then(priority_rank(a).cmp(&priority_rank(b)))
-            .then(num(&a["since"]).total_cmp(&num(&b["since"])))
-            .then(text(&a["id"]).cmp(text(&b["id"])))
+        pacer_lifecycle::attention::compare_fields(
+            a.as_object().unwrap_or(&empty),
+            b.as_object().unwrap_or(&empty),
+        )
     });
 }
 /// Letter for a lone run id via resolve_run_letters (matches TS `runAttentionLetter`).
@@ -161,48 +184,6 @@ pub fn run_attention_letter(run_id: &str) -> String {
         .get(run_id)
         .cloned()
         .unwrap_or_else(|| "A".into())
-}
-fn has_table(db: &Connection, name: &str) -> bool {
-    db.query_row(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-        [name],
-        |_| Ok(true),
-    )
-    .optional()
-    .ok()
-    .flatten()
-    .unwrap_or(false)
-}
-
-/// Asker task ids with an open person-answerer blocking (step/branch) question —
-/// suppress ordinary `question:<taskId>` (I6 / R2-I3 / I-4). `blocks:nothing` and
-/// `answerer:orchestrator` do not suppress.
-fn open_question_asker_ids(ctx: &Ctx) -> std::collections::HashSet<String> {
-    let path = ctx.pacer_home.join("state/tasks.db");
-    let db = match Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
-        Ok(db) => db,
-        Err(_) => return std::collections::HashSet::new(),
-    };
-    if !has_table(&db, "workflow_questions") {
-        return std::collections::HashSet::new();
-    }
-    let mut out = std::collections::HashSet::new();
-    let Ok(mut stmt) = db.prepare(
-        "SELECT asker_task_id FROM workflow_questions
-         WHERE status = 'open' AND answerer = 'person' AND blocks IN ('step', 'branch')
-           AND asker_task_id IS NOT NULL",
-    ) else {
-        return out;
-    };
-    let Ok(rows) = stmt.query_map([], |row| row.get::<_, Option<String>>(0)) else {
-        return out;
-    };
-    for id in rows.flatten().flatten() {
-        if !id.is_empty() {
-            out.insert(id);
-        }
-    }
-    out
 }
 /// Open person-answerer run questions for live runs. Missing tables → no items.
 fn asker_cue(kind: &str) -> &'static str {
@@ -526,349 +507,15 @@ fn run_question_detail(
     parts.join(" ")
 }
 
-/// Mirror of TS `isPublishHoldStep`: the publishing backstop opened this attempt.
-fn is_publish_hold_step(db: &Connection, run_id: &str, step_id: &str, attempt: i64) -> bool {
-    db.query_row(
-        "SELECT 1 FROM workflow_steps WHERE run_id = ?1 AND step_id = ?2 AND attempt = ?3
-           AND \"trigger\" LIKE 'publish-hold:%'",
-        rusqlite::params![run_id, step_id, attempt],
-        |_| Ok(()),
-    )
-    .is_ok()
+/// Person questions use the same read-only workflow snapshot as the other rules.
+pub fn run_question_items(ctx: &Ctx) -> Result<Vec<Value>, crate::Error> {
+    Ok(workflow::items(ctx)?
+        .1
+        .into_iter()
+        .filter(|i| i.get("question").is_some())
+        .collect())
 }
 
-/// Walk `parent_run_id` to the root and return its id/rev for Stop run (TS `rootRunId`).
-fn root_run_stop_target(
-    db: &Connection,
-    run_cols: &HashSet<String>,
-    run_id: &str,
-    run_rev: i64,
-) -> (String, i64) {
-    if !run_cols.contains("parent_run_id") {
-        return (run_id.to_string(), run_rev);
-    }
-    let mut id = run_id.to_string();
-    let mut rev = run_rev;
-    for _ in 0..64 {
-        let row: Result<(Option<String>, i64), rusqlite::Error> = db.query_row(
-            "SELECT parent_run_id, rev FROM workflow_runs WHERE id = ?1",
-            rusqlite::params![id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        );
-        let Ok((parent, this_rev)) = row else {
-            break;
-        };
-        rev = this_rev;
-        match parent.filter(|s| !s.is_empty()) {
-            Some(parent_id) => id = parent_id,
-            None => break,
-        }
-    }
-    (id, rev)
-}
-
-pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
-    let path = ctx.pacer_home.join("state/tasks.db");
-    let db = match Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
-        Ok(db) => db,
-        Err(_) => return Vec::new(),
-    };
-    if !has_table(&db, "workflow_questions") || !has_table(&db, "workflow_runs") {
-        return Vec::new();
-    }
-    let run_cols: HashSet<String> = db
-        .prepare("PRAGMA table_info(workflow_runs)")
-        .ok()
-        .and_then(|mut s| {
-            s.query_map([], |row| row.get::<_, String>(1))
-                .ok()
-                .map(|rows| rows.flatten().collect())
-        })
-        .unwrap_or_default();
-    let priority_expr = if run_cols.contains("priority") {
-        "r.priority"
-    } else {
-        "NULL"
-    };
-    let letter_expr = if run_cols.contains("letter") {
-        "r.letter"
-    } else {
-        "NULL"
-    };
-    let origin_expr = if run_cols.contains("origin") {
-        "r.origin"
-    } else {
-        "NULL"
-    };
-    let sql = format!(
-        "SELECT q.id, q.run_id, q.step_id, q.attempt, q.branch, q.asker_task_id, q.asker_kind,
-                q.text, q.answer_type, q.options, q.recommended, q.blocks, q.artifact,
-                q.suggested, q.rev, q.created_at, r.title, r.workflow, r.status,
-                {priority_expr}, {letter_expr}, {origin_expr}, r.rev
-         FROM workflow_questions q
-         JOIN workflow_runs r ON r.id = q.run_id
-         WHERE q.status = 'open' AND q.answerer = 'person'
-           AND r.status IN ('running', 'waiting')
-         ORDER BY q.created_at, q.id"
-    );
-    let mut stmt = match db.prepare(&sql) {
-        Ok(s) => s,
-        Err(_) => return Vec::new(),
-    };
-    let rows = match stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, Option<String>>(5)?,
-            row.get::<_, String>(6)?,
-            row.get::<_, String>(7)?,
-            row.get::<_, String>(8)?,
-            row.get::<_, Option<String>>(9)?,
-            row.get::<_, Option<String>>(10)?,
-            row.get::<_, String>(11)?,
-            row.get::<_, Option<String>>(12)?,
-            row.get::<_, Option<String>>(13)?,
-            row.get::<_, i64>(14)?,
-            row.get::<_, f64>(15)?,
-            row.get::<_, String>(16)?,
-            row.get::<_, String>(17)?,
-            row.get::<_, String>(18)?,
-            row.get::<_, Option<String>>(19)?,
-            row.get::<_, Option<String>>(20)?,
-            row.get::<_, Option<String>>(21)?,
-            row.get::<_, i64>(22)?,
-        ))
-    }) {
-        Ok(rows) => rows,
-        Err(_) => return Vec::new(),
-    };
-    // Same resolver as snapshot `runs` so letterless attention/snapshot letters agree.
-    let live_letter_inputs: Vec<(String, f64, Option<String>)> = {
-        let letter_col = if run_cols.contains("letter") {
-            "letter"
-        } else {
-            "NULL"
-        };
-        let sql = format!(
-            "SELECT id, created_at, {letter_col} FROM workflow_runs WHERE status IN ('running','waiting') ORDER BY created_at, id"
-        );
-        db.prepare(&sql)
-            .ok()
-            .and_then(|mut s| {
-                s.query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, f64>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                })
-                .ok()
-                .map(|rows| rows.flatten().collect())
-            })
-            .unwrap_or_default()
-    };
-    let letters = crate::runs::resolve_run_letters(&live_letter_inputs);
-
-    let mut items = Vec::new();
-    for row in rows.flatten() {
-        let (
-            id,
-            run_id,
-            step_id,
-            attempt,
-            branch,
-            asker_task_id,
-            asker_kind,
-            text_body,
-            answer_type,
-            options,
-            recommended,
-            blocks,
-            artifact,
-            suggested,
-            rev,
-            created_at,
-            title,
-            workflow,
-            _status,
-            priority,
-            letter,
-            origin,
-            run_rev,
-        ) = row;
-        let unblocks = match blocks.as_str() {
-            "branch" => "branch",
-            "nothing" => "nothing",
-            _ => "run",
-        };
-        let severity = if unblocks == "nothing" {
-            "decide"
-        } else {
-            "blocked"
-        };
-        // Item `run.title` keeps the stored value (or workflow when empty) — matches
-        // TS `run.title || run.workflow`. Detail subject is separately normalised (I-2).
-        let run_title = if title.is_empty() {
-            workflow.clone()
-        } else {
-            title.clone()
-        };
-        let detail_subject = run_detail_subject(&title, &workflow);
-        let at = if created_at > 0.0 {
-            created_at
-        } else {
-            ctx.now
-        };
-        // Mirrors TS notifyLevelForRun("question", run, now, {since, unblocks}).
-        // Children inherit the root's origin, so origin alone answers ownership.
-        // A NULL origin is a pre-upgrade run: blocking items were always
-        // important before origin existed, so it stays human-owned. New runs
-        // always record an origin; `unknown:<id>` is not human-owned.
-        let human_owned = matches!(origin.as_deref(), None | Some("human"));
-        let waiting_on = origin.as_deref().filter(|o| o.starts_with("external:"));
-        let notify = if unblocks == "nothing" {
-            "all"
-        } else if human_owned || ctx.now - at >= CALLER_GONE_AFTER_S {
-            "important"
-        } else {
-            "all"
-        };
-        let parsed_options: Option<Vec<Value>> = options
-            .as_ref()
-            .filter(|s| !s.is_empty())
-            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-            .and_then(|v| v.as_array().cloned());
-        let recommended_val = recommended.filter(|s| !s.is_empty());
-        let mut actions = run_question_actions(
-            &id,
-            rev,
-            &answer_type,
-            parsed_options.as_deref(),
-            recommended_val.as_deref(),
-        );
-        if asker_kind == "human_step" {
-            confirm_human_answers(&mut actions, &text_body);
-        }
-        let item_title = run_question_title(&text_body);
-        let detail = run_question_detail(
-            &asker_kind,
-            &answer_type,
-            parsed_options.as_deref(),
-            recommended_val.as_deref(),
-            &detail_subject,
-            &text_body,
-        );
-        let mut question = Map::new();
-        question.insert("id".into(), json!(id));
-        question.insert("text".into(), json!(text_body));
-        question.insert("answerType".into(), json!(answer_type));
-        question.insert("blocks".into(), json!(blocks));
-        question.insert("rev".into(), number(rev as f64));
-        question.insert("askerKind".into(), json!(asker_kind));
-        if let Some(opts) = &parsed_options {
-            question.insert("options".into(), Value::Array(opts.clone()));
-        }
-        if let Some(v) = &recommended_val {
-            question.insert("recommended".into(), json!(v));
-        }
-        if let Some(v) = artifact.filter(|s| !s.is_empty()) {
-            question.insert("artifact".into(), json!(v));
-        }
-        if let Some(v) = suggested.filter(|s| !s.is_empty()) {
-            question.insert("suggested".into(), json!(v));
-        }
-        if let Some(v) = asker_task_id.filter(|s| !s.is_empty()) {
-            question.insert("askerTaskId".into(), json!(v));
-        }
-        if let Some(v) = branch.filter(|s| !s.is_empty()) {
-            question.insert("branch".into(), json!(v));
-        }
-        // Key order matches TS `runQuestionItem` for byte-identical stringify.
-        let mut obj = Map::new();
-        obj.insert("id".into(), json!(format!("question:{id}")));
-        obj.insert("kind".into(), json!("question"));
-        obj.insert("severity".into(), json!(severity));
-        obj.insert("repo".into(), Value::Null);
-        obj.insert("title".into(), json!(item_title));
-        obj.insert("detail".into(), json!(detail));
-        obj.insert("raisedAt".into(), number(at));
-        obj.insert("since".into(), number(at));
-        obj.insert("notify".into(), json!(notify));
-        if let Some(caller) = waiting_on {
-            obj.insert("waitingOn".into(), json!(caller));
-        }
-        // A run held for a publication that did not happen can also be stopped.
-        // Stop the root of the choose chain (mirrors TS): stopping only the held
-        // child would leave the parent waiting with no attention item.
-        let mut actions = actions;
-        if asker_kind == "human_step"
-            && is_publish_hold_step(&db, &run_id, &step_id, attempt)
-            && let Some(list) = actions.as_array_mut()
-        {
-            let (stop_id, stop_rev) = root_run_stop_target(&db, &run_cols, &run_id, run_rev);
-            let (stop_title, stop_workflow) = if stop_id == run_id {
-                (title.clone(), workflow.clone())
-            } else {
-                db.query_row(
-                    "SELECT title, workflow FROM workflow_runs WHERE id = ?1",
-                    rusqlite::params![stop_id],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                )
-                .unwrap_or_else(|_| (title.clone(), workflow.clone()))
-            };
-            let stop_name = run_detail_subject(&stop_title, &stop_workflow);
-            let confirm = if stop_id != run_id {
-                let child_name = run_detail_subject(&title, &workflow);
-                format!(
-                    "Stop run \"{stop_name}\"? This also ends its chosen workflow \"{child_name}\"."
-                )
-            } else {
-                format!("Stop run \"{stop_name}\"?")
-            };
-            list.push(json!({
-                "label": "Stop run",
-                "op": "run.stop",
-                "params": { "id": stop_id, "expect_rev": stop_rev },
-                "style": "danger",
-                "confirm": confirm,
-            }));
-        }
-        obj.insert("actions".into(), actions);
-        obj.insert("unblocks".into(), json!(unblocks));
-        let prio = match priority.as_deref() {
-            Some("urgent") => "urgent",
-            Some("background") => "background",
-            _ => "normal",
-        };
-        let letter_val = letters
-            .get(&run_id)
-            .cloned()
-            .or_else(|| {
-                letter
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-            })
-            .unwrap_or_else(|| run_attention_letter(&run_id));
-        obj.insert(
-            "run".into(),
-            json!({
-                "id":run_id,
-                "letter":letter_val,
-                "title":run_title,
-                "priority":prio
-            }),
-        );
-        obj.insert("question".into(), Value::Object(question));
-        items.push(Value::Object(obj));
-    }
-    sort(&mut items);
-    items
-}
 pub fn derive(
     ctx: &Ctx,
     tasks: &[Value],
@@ -877,8 +524,8 @@ pub fn derive(
     setup: &Value,
     planner: &Value,
     can_pair: bool,
-) -> Vec<Value> {
-    let items = raised(ctx, tasks, executors, accounts, setup, planner, can_pair);
+) -> Result<Vec<Value>, crate::Error> {
+    let items = raised(ctx, tasks, executors, accounts, setup, planner, can_pair)?;
     let store = read(ctx, "state/attention.json");
     let mut items: Vec<Value> = items
         .into_iter()
@@ -900,20 +547,19 @@ pub fn derive(
         })
         .collect();
     sort(&mut items);
-    items
+    Ok(items)
 }
-/// The items the rules raise before `state/attention.json` hides dismissed and snoozed ones.
-pub fn raised(
-    ctx: &Ctx,
+#[allow(clippy::too_many_arguments)]
+fn rule_items(
+    now: f64,
     tasks: &[Value],
     executors: &[Value],
     accounts: &[Value],
     setup: &Value,
     planner: &Value,
-    can_pair: bool,
+    structured_askers: &HashSet<String>,
 ) -> Vec<Value> {
     let mut items = Vec::new();
-    let structured_askers = open_question_asker_ids(ctx);
     let superseded = tasks::superseded(tasks);
     for source in tasks {
         if superseded.contains(&source["id"]) {
@@ -959,8 +605,8 @@ pub fn raised(
                 ),
             );
             stop["style"] = json!("danger");
-            items.push(item_for(
-                "question",
+            items.push(task_item_for(
+                TaskRule::Question,
                 id,
                 title,
                 &slice(text(&t["question"]["text"]), 200),
@@ -972,7 +618,7 @@ pub fn raised(
                     ),
                     stop,
                 ],
-                ctx.now,
+                now,
                 e,
                 Some(&t),
             ));
@@ -987,16 +633,16 @@ pub fn raised(
                 ),
             };
             let kind = if reason == "review_requested" {
-                "review"
+                TaskRule::Review
             } else {
-                "failed"
+                TaskRule::Failed
             };
             let mut e = extra.clone();
-            if kind == "review" {
+            if kind.kind() == "review" {
                 e["since"] = t["reviewRequest"]["at"].clone();
                 e["raisedAt"] = t["reviewRequest"]["at"].clone();
             }
-            items.push(item_for(
+            items.push(task_item_for(
                 kind,
                 id,
                 title,
@@ -1007,7 +653,7 @@ pub fn raised(
                     "view":view,"id":id}
                     ),
                 )],
-                ctx.now,
+                now,
                 e,
                 Some(&t),
             ));
@@ -1049,8 +695,12 @@ pub fn raised(
             } else {
                 "No other executor available".into()
             };
-            items.push(item_for(
-                text(&t["state"]),
+            items.push(task_item_for(
+                if t["state"] == "limit" {
+                    TaskRule::Limit
+                } else {
+                    TaskRule::Failed
+                },
                 id,
                 title,
                 &detail,
@@ -1071,7 +721,7 @@ pub fn raised(
                         ),
                     ),
                 ],
-                ctx.now,
+                now,
                 extra.clone(),
                 Some(&t),
             ));
@@ -1084,13 +734,13 @@ pub fn raised(
                 ),
             );
             stop["style"] = json!("danger");
-            items.push(item_for(
-                "stuck",
+            items.push(task_item_for(
+                TaskRule::Stuck,
                 id,
                 title,
                 "Waiting for output",
                 vec![open("Open task", params.clone()), stop],
-                ctx.now,
+                now,
                 extra.clone(),
                 Some(&t),
             ));
@@ -1110,8 +760,8 @@ pub fn raised(
             );
             convert["style"] = json!("primary");
             let mut row = Map::new();
-            row.insert("id".into(), json!(format!("prompt_wait:{id}")));
-            row.insert("kind".into(), json!("stuck"));
+            row.insert("id".into(), json!(TaskRule::PromptWait.id(id)));
+            row.insert("kind".into(), json!(TaskRule::PromptWait.kind()));
             row.insert("severity".into(), json!("blocked"));
             row.insert("repo".into(), t["repo"].clone());
             row.insert("taskId".into(), json!(id));
@@ -1127,7 +777,7 @@ pub fn raised(
             row.insert("since".into(), t["promptWait"]["at"].clone());
             row.insert(
                 "notify".into(),
-                json!(notify_level("stuck", Some(&t), ctx.now)),
+                json!(notify_level(TaskRule::PromptWait.kind(), Some(&t), now)),
             );
             row.insert(
                 "actions".into(),
@@ -1154,11 +804,11 @@ pub fn raised(
             if truth(&t["liveness"]["waitingOn"]) {
                 e["waitingOn"] = t["liveness"]["waitingOn"].clone();
             }
-            items.push(item_for(
-                "stalled",
+            items.push(task_item_for(
+                TaskRule::Stalled,
                 id,
                 title,
-                &stalled_detail(&t["liveness"], ctx.now),
+                &stalled_detail(&t["liveness"], now),
                 vec![if takes_messages(&t) {
                     open(
                         "Open messages",
@@ -1167,7 +817,7 @@ pub fn raised(
                 } else {
                     open("Open task", json!({"view":"task","id":id}))
                 }],
-                ctx.now,
+                now,
                 e,
                 Some(&t),
             ));
@@ -1203,13 +853,13 @@ pub fn raised(
                     if n == 1.0 { "" } else { "s" }
                 )
             };
-            items.push(item_for(
-                "message",
+            items.push(task_item_for(
+                TaskRule::Message,
                 id,
                 title,
                 &detail,
                 vec![a],
-                ctx.now,
+                now,
                 e,
                 Some(&t),
             ));
@@ -1250,7 +900,7 @@ pub fn raised(
                 &format!("Sign in to {}", capacity::display(text(&a["agent"]))),
                 "Account is signed out",
                 actions,
-                ctx.now,
+                now,
                 json!({
                 "account":a["name"]}
                 ),
@@ -1292,12 +942,12 @@ pub fn raised(
                         ),
                     ),
                 ],
-                ctx.now,
+                now,
                 extra,
             ));
         }
     }
-    if planner["verdict"] == "out" && num(&planner["modeHeldUntil"]) <= ctx.now {
+    if planner["verdict"] == "out" && num(&planner["modeHeldUntil"]) <= now {
         items.push(item(
             "planner_quota",
             text(&planner["runner"]),
@@ -1321,7 +971,7 @@ pub fn raised(
                     ),
                 ),
             ],
-            ctx.now,
+            now,
             json!({
             "executor":planner["runner"]}
             ),
@@ -1340,11 +990,55 @@ pub fn raised(
                     "view":"settings","section":s["id"]}
                     ),
                 )],
-                ctx.now,
+                now,
                 object(),
             ));
         }
     }
+    sort(&mut items);
+    items
+}
+
+/// The items the rules raise before `state/attention.json` hides dismissed and snoozed ones.
+pub fn raised(
+    ctx: &Ctx,
+    tasks: &[Value],
+    executors: &[Value],
+    accounts: &[Value],
+    setup: &Value,
+    planner: &Value,
+    can_pair: bool,
+) -> Result<Vec<Value>, crate::Error> {
+    let workflow = workflow::items(ctx)?;
+    let composition = composition(ctx, can_pair, workflow);
+    let mut items = rule_items(
+        ctx.now,
+        tasks,
+        executors,
+        accounts,
+        setup,
+        planner,
+        &composition.0,
+    );
+    items.extend(composition.1);
+    sort(&mut items);
+    Ok(items)
+}
+
+// One context-backed composition shared by the normal read model and tick producer.
+fn composition(
+    ctx: &Ctx,
+    can_pair: bool,
+    workflow: (HashSet<String>, Vec<Value>),
+) -> (HashSet<String>, Vec<Value>) {
+    let mut items = discovery_items(ctx, can_pair);
+    items.extend(workflow.1);
+    items.extend(canvas_delivery_items(ctx));
+    (workflow.0, items)
+}
+
+fn discovery_items(ctx: &Ctx, can_pair: bool) -> Vec<Value> {
+    let mut items = Vec::new();
     let state = read(ctx, "discovery/state.json");
     if state.is_null() || state["enabled"] != false {
         let mut seen = values(&state["seen"]);
@@ -1429,8 +1123,6 @@ pub fn raised(
             object(),
         ));
     }
-    items.extend(run_question_items(ctx));
-    items.extend(canvas_delivery_items(ctx));
     items
 }
 
@@ -1567,7 +1259,7 @@ mod managed_action_tests {
     use std::collections::HashMap;
 
     #[test]
-    fn managed_and_ordinary_attention_actions_preserve_protocol() -> std::io::Result<()> {
+    fn managed_and_ordinary_attention_actions_preserve_protocol() -> Result<(), crate::Error> {
         let dir = tempfile::tempdir()?;
         let ctx = Ctx::with(
             dir.path().into(),
@@ -1589,7 +1281,7 @@ mod managed_action_tests {
                     &json!({"items":[]}),
                     &Value::Null,
                     false,
-                );
+                )?;
                 let action = &items[0]["actions"][0];
                 let kind = if state == "needs_input" {
                     "answer"
@@ -1684,7 +1376,7 @@ mod planner_message_tests {
     use serde_json::json;
 
     #[test]
-    fn a_stalled_planner_is_opened_not_messaged() -> std::io::Result<()> {
+    fn a_stalled_planner_is_opened_not_messaged() -> Result<(), crate::Error> {
         let task = json!({"id":"t-1","title":"orchestrate","goal":"orchestrate","kind":"orchestrate","state":"done","updatedAt":10,
             "liveness":{"stalled":true,"reason":"no_progress","since":40}});
         let dir = tempfile::tempdir()?;
@@ -1702,7 +1394,7 @@ mod planner_message_tests {
             &json!({"items":[]}),
             &Value::Null,
             false,
-        );
+        )?;
         let label = items
             .iter()
             .find(|item| item["kind"] == "stalled")
@@ -1711,3 +1403,286 @@ mod planner_message_tests {
         Ok(())
     }
 }
+
+/// Pure attention derivation from read-model snapshot facts. Existing derived
+/// `attention` rows are deliberately ignored; the clock is supplied by the tick.
+pub fn from_snapshot(snapshot: &Value, now: f64) -> Vec<Value> {
+    from_input(snapshot, now, &HashSet::new())
+}
+
+fn from_input(snapshot: &Value, now: f64, structured_askers: &HashSet<String>) -> Vec<Value> {
+    let mut items = rule_items(
+        now,
+        array(&snapshot["tasks"]),
+        array(&snapshot["executors"]),
+        array(&snapshot["accounts"]),
+        &snapshot["setup"],
+        &snapshot["planner"],
+        structured_askers,
+    );
+    for h in array(&snapshot["hosts"]) {
+        let executors = array(&snapshot["executors"]);
+        if h["state"] != "down"
+            || !executors
+                .iter()
+                .any(|e| e["host"] == h["alias"] && truth(&e["enabled"]))
+        {
+            continue;
+        }
+        let candidates: Vec<_> = executors
+            .iter()
+            .filter(|e| {
+                truth(&e["enabled"])
+                    && e["rank"] != "planner"
+                    && e["host"] != h["alias"]
+                    && matches!(text(&e["state"]), "ready" | "busy")
+            })
+            .collect();
+        let next = candidates
+            .iter()
+            .find(|e| truth(&e["next"]))
+            .or(candidates.first());
+        let name = next
+            .map(|e| capacity::display(text(&e["id"])))
+            .unwrap_or_else(|| "the next available executor".to_owned());
+        items.push(item(
+            "host_down",
+            text(&h["alias"]),
+            &format!("{} is down", text(&h["alias"])),
+            &format!(
+                "{} task(s) running there. New work goes to {name} until it is back.",
+                stringify(&h["running"])
+            ),
+            vec![
+                action("Run checks", "host.check", json!({"alias":h["alias"]})),
+                action(
+                    "Pause host",
+                    "host.set",
+                    json!({"alias":h["alias"],"paused":true}),
+                ),
+            ],
+            now,
+            json!({"host":h["alias"]}),
+        ));
+    }
+    let update = &snapshot["update"];
+    if truth(&update["available"]) {
+        let latest = text(&update["latest"]);
+        items.push(item(
+            "update",
+            latest,
+            &format!("Update to {latest}"),
+            "An update is available",
+            vec![
+                action("Update", "update.apply", json!({})),
+                action(
+                    "Later",
+                    "attention.dismiss",
+                    json!({"id":format!("update:{latest}")}),
+                ),
+            ],
+            now,
+            json!({}),
+        ));
+    }
+    let discovery = &snapshot["discovery"];
+    for p in array(&discovery["prompted"]) {
+        let mut pair = if truth(&discovery["canPair"]) {
+            action(
+                "Pair",
+                "discovery.respond",
+                json!({"discoveryId":p["discoveryId"],"action":"pair"}),
+            )
+        } else {
+            open("Pair", json!({"view":"settings","section":"pairing"}))
+        };
+        pair["style"] = json!("primary");
+        items.push(item(
+            "discovery",
+            text(&p["discoveryId"]),
+            &format!("Found pacer on {}", text(&p["name"])),
+            "Unverified name. Pair only if this is your machine.",
+            vec![
+                pair,
+                action(
+                    "Later",
+                    "discovery.respond",
+                    json!({"discoveryId":p["discoveryId"],"action":"later"}),
+                ),
+            ],
+            now,
+            json!({"since":p["at"],"raisedAt":p["at"]}),
+        ));
+    }
+    let network = &discovery["network"];
+    if network.is_object() && network["advertise"].is_null() {
+        let mut allow = action(
+            "Allow",
+            "discovery.network.set",
+            json!({"network":network["key"],"advertise":true,"expect_rev":discovery["networksRev"]}),
+        );
+        allow["style"] = json!("primary");
+        items.push(item("discovery-network", text(&network["key"]),
+            &format!("Let your other machines find this one on {}?", text(&network["label"])),
+            &format!("It will appear as {}.", text(&network["name"])),
+            vec![allow, action("Not on this network", "discovery.network.set", json!({"network":network["key"],"advertise":false,"expect_rev":discovery["networksRev"]}))], now, json!({})));
+    }
+    sort(&mut items);
+    items
+}
+
+#[cfg(test)]
+mod snapshot_rule_tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_facts_raise_host_update_and_discovery_without_derived_rows() {
+        let snapshot = json!({
+            "attention":[{"id":"ignored:old","notify":"important"}],
+            "tasks":[], "accounts":[], "planner":null, "setup":{"items":[]},
+            "hosts":[{"alias":"remote","state":"down","running":2}],
+            "executors":[
+                {"id":"codex@remote","host":"remote","enabled":true,"state":"down"},
+                {"id":"codex","enabled":true,"state":"ready","next":true}
+            ],
+            "update":{"available":true,"latest":"9.0.0"},
+            "discovery":{"canPair":false,"networksRev":3,
+                "prompted":[{"discoveryId":"peer","name":"Fixture","at":50}],
+                "network":{"key":"net","label":"Fixture LAN","advertise":null,"name":"Local"}}
+        });
+        let items = from_snapshot(&snapshot, 100.0);
+        let find = |id: &str| items.iter().find(|i| i["id"] == id);
+        assert!(find("ignored:old").is_none());
+        assert_eq!(
+            find("host_down:remote").map(|i| &i["detail"]),
+            Some(&json!(
+                "2 task(s) running there. New work goes to Codex until it is back."
+            ))
+        );
+        assert_eq!(
+            find("update:9.0.0").map(|i| &i["since"]),
+            Some(&number(100.0))
+        );
+        assert_eq!(
+            find("discovery:peer").map(|i| &i["since"]),
+            Some(&json!(50))
+        );
+        assert_eq!(
+            find("discovery:peer").map(|i| &i["actions"][0]["op"]),
+            Some(&json!("ui.open"))
+        );
+        assert_eq!(
+            find("discovery-network:net").map(|i| &i["actions"][0]["params"]["expect_rev"]),
+            Some(&json!(3))
+        );
+        assert!(items.iter().all(|i| i["notify"] == "all"));
+    }
+}
+
+/// Explicit source facts for a notification pass. Presentation windows are partial;
+/// only `ReadModel::attention_facts` produces a complete task/domain scope.
+pub struct Facts {
+    input: Value,
+    additional: Vec<Value>,
+    structured_askers: HashSet<String>,
+    covered_tasks: Option<HashSet<String>>,
+}
+impl Facts {
+    /// A partial presentation snapshot covers only its listed task identities.
+    /// Omitted tasks and non-task store entries must survive reconciliation.
+    pub fn partial(snapshot: &Value) -> Self {
+        Self {
+            input: snapshot.clone(),
+            additional: Vec::new(),
+            structured_askers: HashSet::new(),
+            covered_tasks: Some(
+                array(&snapshot["tasks"])
+                    .iter()
+                    .map(|t| text(&t["id"]).to_owned())
+                    .collect(),
+            ),
+        }
+    }
+    pub fn derive(&self, now: f64) -> Vec<Value> {
+        let mut items = from_input(&self.input, now, &self.structured_askers);
+        items.extend(self.additional.clone());
+        sort(&mut items);
+        items
+    }
+    /// Whether this producer authoritatively covers a stored identity.
+    pub fn covers(&self, id: &str) -> bool {
+        let Some((kind, owner)) = id.split_once(':') else {
+            return false;
+        };
+        let task_kind = TASK_IDENTITIES.iter().any(|(prefix, _)| *prefix == kind);
+        match &self.covered_tasks {
+            Some(tasks) => task_kind && tasks.contains(owner),
+            None => {
+                task_kind
+                    || matches!(
+                        kind,
+                        "executor_down"
+                            | "account_signin"
+                            | "planner_quota"
+                            | "setup"
+                            | "host_down"
+                            | "discovery"
+                            | "discovery-network"
+                            | "update"
+                            | "canvas_delivery"
+                            | "orchestrator_failed"
+                            | "unresolved_wake"
+                            | "budget_spent"
+                            | "budget_warn"
+                            | "budget_msg_spent"
+                            | "budget_msg_warn"
+                            | "step_failed"
+                            | "run_review"
+                            | "missing_tool"
+                            | "publish_hold"
+                    )
+            }
+        }
+    }
+}
+impl crate::ReadModel {
+    /// Complete attention facts, independent of the 200-row presentation window.
+    /// `update` is the supported `{available, latest}` probe, or null (TS read-model default).
+    pub fn attention_facts(
+        &mut self,
+        ctx: &Ctx,
+        snapshot: &Value,
+        can_pair: bool,
+        update: &Value,
+        alive: &dyn Fn(i64) -> bool,
+    ) -> Result<Facts, crate::Error> {
+        let records = self.store(ctx)?.list(&pacer_store::TaskFilter {
+            all: true,
+            ..Default::default()
+        })?;
+        let records: Vec<_> = records
+            .into_iter()
+            .filter(|t| {
+                !truth(&t["archived"])
+                    && !matches!(text(&t["kind"]), "workflow-root" | "orchestrate")
+            })
+            .collect();
+        let active = crate::ActiveCounts::default();
+        let tasks = tasks::api_tasks(ctx, &active, &records, self.store(ctx)?, alive)?;
+        let mut input = snapshot.clone();
+        input["tasks"] = json!(tasks);
+        input["update"] = update.clone();
+        // Context-backed discovery owns prompt filtering and network questions.
+        input["discovery"] = Value::Null;
+        let (structured_askers, additional) = composition(ctx, can_pair, workflow::items(ctx)?);
+        Ok(Facts {
+            input,
+            additional,
+            structured_askers,
+            covered_tasks: None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

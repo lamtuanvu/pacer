@@ -1468,11 +1468,14 @@ dependencies = [
  "nix 0.31.4",
  "pacer-admission",
  "pacer-agents",
+ "pacer-events",
  "pacer-exec",
  "pacer-foundation",
  "pacer-install",
  "pacer-lifecycle",
  "pacer-mdns",
+ "pacer-notify",
+ "pacer-read-model",
  "pacer-repos",
  "pacer-session-host",
  "pacer-store",
@@ -1840,6 +1843,7 @@ name = "pacer-events"
 version = "0.1.0"
 dependencies = [
  "pacer-foundation",
+ "pacer-js-json",
  "pacer-lifecycle",
  "pacer-sessions",
  "pacer-store",
@@ -2075,6 +2079,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-notify"
+version = "0.1.0"
+dependencies = [
+ "pacer-events",
+ "pacer-foundation",
+ "pacer-js-json",
+ "pacer-lifecycle",
+ "pacer-read-model",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "pacer-planners"
 version = "0.0.0"
 dependencies = [
@@ -2306,6 +2323,7 @@ dependencies = [
  "pacer-engine",
  "pacer-foundation",
  "pacer-js-json",
+ "pacer-lifecycle",
  "pacer-store",
  "regex",
  "rusqlite",

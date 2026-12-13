@@ -238,6 +238,17 @@ fn write_script(path: &Path, text: &str) {
 
 impl Sandbox {
     pub fn new(opts: Opts) -> Self {
+        Self::create(opts, false)
+    }
+
+    /// A sandbox for an in-process domain tick with injected effects. It keeps
+    /// the normal stubs and core tripwire, but never builds the service binary.
+    /// CLI/service methods are unavailable (their executable path is absent).
+    pub fn for_library(opts: Opts) -> Self {
+        Self::create(opts, true)
+    }
+
+    fn create(opts: Opts, library: bool) -> Self {
         let root = tempfile::tempdir().unwrap_or_else(|e| panic!("cannot make a sandbox: {e}"));
         let base = root.path();
         for dir in ["home", "pacer-home", "stubs", "repo", "origin.git"] {
@@ -259,6 +270,18 @@ impl Sandbox {
             &["remote", "add", "origin", &origin.to_string_lossy()],
         );
         git(&repo, &["push", "-u", "origin", "main"]);
+        // Never reach the real desktop notifier: recording stubs for every OS notification
+        // command sit first on the sandbox PATH. A scenario can overwrite them (`stub_script`).
+        let notify_log = base.join("os-notifications.log");
+        for name in ["osascript", "notify-send"] {
+            write_script(
+                &base.join("stubs").join(name),
+                &format!(
+                    "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\nexit 0\n",
+                    notify_log.display()
+                ),
+            );
+        }
         if let Some(yaml) = &opts.strategy_yaml {
             std::fs::write(base.join("pacer-home/strategy.yaml"), yaml)
                 .unwrap_or_else(|e| panic!("cannot write strategy.yaml: {e}"));
@@ -273,10 +296,15 @@ impl Sandbox {
                 marker.display()
             ),
         );
+        let pacer = if library {
+            base.join("no-service-binary")
+        } else {
+            locate_pacer()
+        };
         Self {
             root,
             mode: opts.mode,
-            pacer: locate_pacer(),
+            pacer,
             fake_core,
             stub_agent,
             marker,
@@ -380,6 +408,13 @@ impl Sandbox {
             env.push(("PACER_CORE".into(), "off".into()));
         }
         env.extend(self.extra_env.iter().cloned());
+        // The stub directory stays first even when a scenario sets its own PATH.
+        let stubs = stubs.display().to_string();
+        for (key, value) in &mut env {
+            if key == "PATH" && !value.starts_with(&format!("{stubs}:")) {
+                *value = format!("{stubs}:{value}");
+            }
+        }
         env
     }
 

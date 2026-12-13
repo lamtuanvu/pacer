@@ -87,7 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             "run_questions" => stringify(&Value::Array(
-                pacer_read_model::attention::run_question_items(&ctx),
+                pacer_read_model::attention::run_question_items(&ctx)?,
             )),
             "runs" => stringify(&Value::Array(pacer_read_model::runs::snapshot_runs(&ctx))),
             "raised" => stringify(&Value::Array(pacer_read_model::attention::raised(
@@ -98,7 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &input["setup"],
                 &input["planner"],
                 truth(&input["canPair"]),
-            ))),
+            )?)),
             _ => {
                 let probes = Probes {
                     setup: input["setup"].clone(),

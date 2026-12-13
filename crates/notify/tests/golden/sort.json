@@ -1,0 +1,174 @@
+{
+  "input": [
+    {
+      "id": "question:z",
+      "kind": "question",
+      "severity": "blocked",
+      "repo": null,
+      "title": "z",
+      "detail": "Choice",
+      "since": 10,
+      "raisedAt": 10,
+      "notify": "important",
+      "actions": [],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "priority": "normal"
+      }
+    },
+    {
+      "id": "question:é",
+      "kind": "question",
+      "severity": "blocked",
+      "repo": null,
+      "title": "é",
+      "detail": "Choice",
+      "since": 10,
+      "raisedAt": 10,
+      "notify": "important",
+      "actions": [],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "priority": "normal"
+      }
+    },
+    {
+      "id": "question:a",
+      "kind": "question",
+      "severity": "blocked",
+      "repo": null,
+      "title": "a",
+      "detail": "Choice",
+      "since": 1,
+      "raisedAt": 1,
+      "notify": "important",
+      "actions": [],
+      "unblocks": "branch",
+      "run": {
+        "id": "run_testxxxx",
+        "priority": "urgent"
+      }
+    },
+    {
+      "id": "question:u",
+      "kind": "question",
+      "severity": "blocked",
+      "repo": null,
+      "title": "u",
+      "detail": "Choice",
+      "since": 50,
+      "raisedAt": 50,
+      "notify": "important",
+      "actions": [],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "priority": "urgent"
+      }
+    },
+    {
+      "id": "question:b",
+      "kind": "question",
+      "severity": "blocked",
+      "repo": null,
+      "title": "b",
+      "detail": "Choice",
+      "since": 1,
+      "raisedAt": 1,
+      "notify": "important",
+      "actions": [],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "priority": "background"
+      }
+    },
+    {
+      "id": "question:o",
+      "kind": "question",
+      "severity": "blocked",
+      "repo": null,
+      "title": "o",
+      "detail": "Choice",
+      "since": 1,
+      "raisedAt": 1,
+      "notify": "important",
+      "actions": []
+    },
+    {
+      "id": "question:w",
+      "kind": "question",
+      "severity": "problem",
+      "repo": null,
+      "title": "w",
+      "detail": "Choice",
+      "since": 1,
+      "raisedAt": 1,
+      "notify": "important",
+      "actions": [],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "priority": "urgent"
+      }
+    },
+    {
+      "id": "question:r",
+      "kind": "question",
+      "severity": "decide",
+      "repo": null,
+      "title": "r",
+      "detail": "Choice",
+      "since": 1,
+      "raisedAt": 1,
+      "notify": "important",
+      "actions": [],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "priority": "urgent"
+      }
+    },
+    {
+      "id": "question:late",
+      "kind": "question",
+      "severity": "blocked",
+      "repo": null,
+      "title": "late",
+      "detail": "Choice",
+      "since": 11,
+      "raisedAt": 11,
+      "notify": "important",
+      "actions": [],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "priority": "normal"
+      }
+    }
+  ],
+  "derived": [
+    "question:u",
+    "question:é",
+    "question:z",
+    "question:late",
+    "question:b",
+    "question:a",
+    "question:o",
+    "question:w",
+    "question:r"
+  ],
+  "visible": [
+    "question:u",
+    "question:é",
+    "question:late",
+    "question:z",
+    "question:b",
+    "question:a",
+    "question:o",
+    "question:w",
+    "question:r"
+  ]
+}
