@@ -61,7 +61,7 @@ pub fn main(argv: Vec<String>) -> i32 {
     if let Some(cmd) = args.first().map(String::as_str)
         && matches!(cmd, "_attempt" | "_attempt-exec")
     {
-        return pacer_exec::wrapper::main(cmd, &args[1..], &pacer_exec::driver::Drivers::builtin());
+        return pacer_exec::wrapper::main(cmd, &args[1..], &pacer_agents::registry());
     }
     // The installer's detached helper is private plumbing, outside the public command table.
     // Its install gate still checks roots, identity and executor refusals before any effect.

@@ -104,11 +104,21 @@ fn registered(ctx: &Ctx, value: &str, read_only: bool) -> Result<Value, CoreErro
 /// executors); any other value names a registered repository. Unlike TypeScript, registration
 /// takes the `repos` lock, so a lock timeout answers `internal`.
 pub fn policy_repo(ctx: &Ctx, value: &str, projects: &Value) -> Result<Value, CoreError> {
+    policy_repo_with(ctx, value, projects, LockOptions::default())
+}
+
+/// [`policy_repo`] with the `repos` lock bound the caller can afford (the drain waits 250 ms).
+pub fn policy_repo_with(
+    ctx: &Ctx,
+    value: &str,
+    projects: &Value,
+    lock: LockOptions,
+) -> Result<Value, CoreError> {
     if !Path::new(value).is_absolute() {
         return registered(ctx, value, false);
     }
     let strict = policy_is_strict(projects);
-    let mut repo = with_lock(ctx, "repos", LockOptions::default(), || {
+    let mut repo = with_lock(ctx, "repos", lock, || {
         pacer_repos::register_repo(ctx, value, strict)
     })
     .map_err(internal)??;

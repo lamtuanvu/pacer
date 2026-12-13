@@ -1,5 +1,5 @@
 //! Disposable admission contention driver; never opens an unmarked home.
-use pacer_lifecycle::{AdmissionState, DrainRoute};
+use pacer_lifecycle::AdmissionState;
 use serde_json::{Value, json};
 use std::{env, error::Error, path::PathBuf};
 fn run() -> Result<(), Box<dyn Error>> {
@@ -22,12 +22,6 @@ fn run() -> Result<(), Box<dyn Error>> {
             let parent = args.next();
             state.register(&id, &json!({}), parent.as_deref(), 1.0)?
         }
-        "drain" => json!(state.drain(
-            2.0,
-            false,
-            |_| Ok(vec![DrainRoute::local("codex", 1)]),
-            |_| Ok(None)
-        )?),
         "review" => {
             let id = args.next().ok_or("id required")?;
             let rev = args.next().ok_or("revision required")?.parse::<f64>()?;

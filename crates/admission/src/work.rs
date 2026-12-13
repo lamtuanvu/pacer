@@ -59,9 +59,10 @@ impl Blocker {
     }
 }
 
-/// Begins a new desktop work lease with an explicit blocker. This is the core
-/// admission entry point; `begin` delegates here with `BlockerKind::Session`.
-pub fn begin_blocker(home: &Path, blocker: Blocker) -> Result<WorkLease, AdmissionError> {
+/// Begins a new desktop work lease with an explicit blocker (`beginWorkSync`). The lease is
+/// persisted as `pending` before any side effect, and refused while an update reservation or a
+/// reconciliation fence is held. `WorkLease::begin` delegates here with `BlockerKind::Session`.
+pub fn begin_work(home: &Path, blocker: Blocker) -> Result<WorkLease, AdmissionError> {
     if blocker.id.is_empty() {
         return Err(AdmissionError::Invalid("desktop work blocker"));
     }
@@ -96,8 +97,8 @@ pub fn begin_blocker(home: &Path, blocker: Blocker) -> Result<WorkLease, Admissi
     })
 }
 
-/// A desktop work lease. TypeScript remains the executor owner; this type lets
-/// the native shadow record the same pending/active state and release rules.
+/// A desktop work lease held by this process incarnation. Its id can be handed to exactly one
+/// child, which claims it ([`claim`]) before it starts work.
 pub struct WorkLease {
     home: PathBuf,
     id: String,
@@ -106,9 +107,9 @@ pub struct WorkLease {
 
 impl WorkLease {
     /// Begins a desktop work lease with a `session` blocker (the historical
-    /// default). Use `begin_blocker` for the other kinds.
+    /// default). Use `begin_work` for the other kinds.
     pub fn begin(home: &Path, id: &str, label: &str) -> Result<Self, AdmissionError> {
-        begin_blocker(
+        begin_work(
             home,
             Blocker {
                 kind: BlockerKind::Session,
@@ -339,4 +340,16 @@ fn closure_proof(close: Option<&Value>, terminal: Option<&[u16]>) -> bool {
                 _ => false,
             })
             && close["ptyKilled"] == true)
+}
+
+/// Claims the lease `id` for this process before work starts (`claimWorkSync`). True when it
+/// was newly claimed; refused while an update reservation is held.
+pub fn claim(home: &Path, id: &str) -> Result<bool, AdmissionError> {
+    WorkLease::resume(home, id).claim()
+}
+
+/// Ends the lease `id` once its work has ended, or before any side effect occurred
+/// (`finishWorkSync`). A lease another incarnation owns is refused; a missing lease is done.
+pub fn finish(home: &Path, id: &str) -> Result<(), AdmissionError> {
+    WorkLease::resume(home, id).finish()
 }

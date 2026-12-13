@@ -145,3 +145,27 @@ fn release_front_door_pins_only_release_identifiers() {
         );
     }
 }
+
+#[test]
+fn a_socket_peer_outside_the_pinned_team_is_refused_for_every_role() {
+    let trust = NativeTrust::from_pins(Some("ABCDE12345"), None)
+        .unwrap()
+        .unwrap();
+    let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+    let peer = pacer_desktop_native::peer::peer_credentials(&a).unwrap();
+    assert!(peer.audit_token.is_some());
+    for role in [NativeRole::Cli, NativeRole::Desktop, NativeRole::Helper] {
+        assert!(
+            trust
+                .verify_guest(peer.pid, peer.audit_token.as_ref(), role)
+                .is_err()
+        );
+        assert!(trust.verify_guest(peer.pid, None, role).is_err());
+    }
+    // A token that names another pid is refused before any signature check.
+    assert!(
+        trust
+            .verify_guest(peer.pid + 1, peer.audit_token.as_ref(), NativeRole::Cli)
+            .is_err()
+    );
+}

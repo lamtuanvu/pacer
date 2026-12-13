@@ -34,6 +34,7 @@ pacer-lifecycle = { path = "../lifecycle" }
 pacer-config = { path = "../config" }
 pacer-agent-connect = { path = "../agent-connect" }
 pacer-planners = { path = "../planners" }
+pacer-agents = { path = "../agents" }
 
 [build-dependencies]
 serde_json.workspace = true

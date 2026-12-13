@@ -34,6 +34,18 @@ impl NativeListener {
         }
         Self::bind_at(path, process)
     }
+    /// Binds under `root` instead of `/private/tmp/pacer-native-<uid>`: the acceptance seam of
+    /// the core-off channel (S4.12), so tests never touch the shared runtime directory.
+    pub fn bind_in(
+        root: &Path,
+        home: &Path,
+        port: u16,
+        process: &ProcessIdentity,
+    ) -> io::Result<Self> {
+        let uid = nix::unistd::getuid().as_raw();
+        let path = pacer_desktop_native::control::socket_path(root, home, port, uid)?;
+        Self::bind_at(path, process)
+    }
     pub fn listener(&self) -> &UnixListener {
         &self.listener
     }

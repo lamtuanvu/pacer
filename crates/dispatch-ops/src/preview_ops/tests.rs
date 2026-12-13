@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::HashMap;
 
-const STRATEGY: &str = "planner: claude-code\naccounts: {claude: {kind: claude}, codex: {kind: codex}, cursor: {kind: cursor}}\nrunners: {claude-code: {}, codex: {}, cursor: {}}\n";
+const STRATEGY: &str = "planner: claude-code\naccounts: {claude: {kind: claude}, codex: {kind: codex}, grok: {kind: grok}}\nrunners: {claude-code: {}, codex: {}, grok: {}}\n";
 
 fn ctx(home: &std::path::Path, strategy: &str) -> Ctx {
     let ctx = Ctx::with(
@@ -36,7 +36,7 @@ impl Bridge for Fake {
     fn status(&mut self, params: Value) -> OpFuture<'_> {
         self.calls.push(("status", params.clone()));
         let parts = json!({"accounts": [], "providers": [provider("claude-code", "claude"),
-            provider("codex", "codex"), provider("cursor", "cursor")]});
+            provider("codex", "codex"), provider("grok", "grok")]});
         Box::pin(async move {
             Ok(match params.get("draft") {
                 Some(_) => json!({"current": parts, "draft": parts}),
@@ -182,7 +182,8 @@ fn forwards_inputs_only_typescript_answers() {
     let hosted = "planner: claude-code\naccounts: {claude: {kind: claude}, codex: {kind: codex}}\nrunners: {claude-code: {}, codex@devbox: {}}\nhosts:\n  devbox: {ssh: devbox, repos: {}}\n";
     std::fs::write(ctx.pacer_home.join("strategy.yaml"), hosted).unwrap();
     assert!(load_strategy(&ctx.pacer_home).is_ok());
-    assert!(stays_forwarded(&ctx, "dispatch.preview", &preview));
+    // Host runners are excluded natively ("remote hosts not available"), not forwarded.
+    assert!(!stays_forwarded(&ctx, "dispatch.preview", &preview));
     std::fs::write(ctx.pacer_home.join("strategy.yaml"), "not: [valid").unwrap();
     assert!(stays_forwarded(&ctx, "dispatch.preview", &preview));
 }
@@ -205,7 +206,7 @@ async fn preview_reads_strict_enforcement_from_core_without_the_cache() {
     let (_, parts) = &fake.calls[1];
     assert_eq!(parts["kind"], "dispatch.enforcement-exclusions");
     assert_eq!(parts["cached"], false);
-    assert_eq!(parts["runners"], json!(["codex", "cursor"]));
+    assert_eq!(parts["runners"], json!(["codex", "grok"]));
     assert!(excluded_ids(&out).contains(&"codex".to_owned()));
     assert_eq!(out["engine"], json!({"id": "ladder", "version": "1"}));
     assert_eq!(out["request"]["now"], json!(1_700_000_000.123));
@@ -252,7 +253,7 @@ async fn explain_reads_guards_and_cached_enforcement() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(dir.path(), STRATEGY);
     let mut fake = Fake::default();
-    fake.guards.insert("cursor".into(), "Blocked by you".into());
+    fake.guards.insert("grok".into(), "Blocked by you".into());
     fake.enforcement
         .insert("codex".into(), (Value::Null, json!("codex")));
     let params = json!({"repo": repo(dir.path()), "goal": "g", "kind": "tests", "via": "dispatch"});
@@ -270,13 +271,13 @@ async fn explain_reads_guards_and_cached_enforcement() {
         .map(|u| &u["code"])
         .collect();
     assert!(codes.contains(&&json!("enforcement_unverified")));
-    let cursor = out["fallbacks"]
+    let grok = out["fallbacks"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|f| f["runner"] == "cursor")
+        .find(|f| f["runner"] == "grok")
         .unwrap();
-    assert_eq!(cursor["reason"]["code"], "blocked_by_user");
+    assert_eq!(grok["reason"]["code"], "blocked_by_user");
     assert!(!dir.path().join(".pacer/repos.json").exists());
 }
 
@@ -322,7 +323,7 @@ async fn explain_errors_match_typescript() {
     assert_eq!(executor.code, Code::UnknownExecutor);
     assert_eq!(
         executor.hint.as_deref(),
-        Some("Configured: claude-code, codex, cursor")
+        Some("Configured: claude-code, codex, grok")
     );
     let draft = json!({"from": "default", "set": {"pacing.policy": "nope"}});
     let invalid =
@@ -373,7 +374,7 @@ fn slot_blocks_name_the_executor_then_the_machine() {
         slot_block(&strategy, "codex", &full).unwrap(),
         "this machine busy (2/2)"
     );
-    assert_eq!(slot_block(&strategy, "cursor", &busy), None);
+    assert_eq!(slot_block(&strategy, "grok", &busy), None);
 }
 
 fn load_strategy_from(yaml: &str) -> Value {

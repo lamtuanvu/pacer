@@ -24,6 +24,7 @@ pub mod secrets;
 pub mod socket;
 pub mod spawn;
 pub mod start;
+pub mod verify;
 pub mod wrapper;
 
 pub use error::{ExecError, Result};

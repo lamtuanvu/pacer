@@ -588,6 +588,12 @@ pub fn summarize_api_task(task: &Value) -> Value {
                 .unwrap_or(Value::Null),
             "model": pending.get("model").cloned().unwrap_or(Value::Null),
             "started_at": task.get("attemptStartedAt").cloned().unwrap_or(Value::Null),
+            // FIX14: the phase the tracker last wrote and the harness session it folded.
+            "phase": task.pointer("/progress/phase").cloned().unwrap_or(Value::Null),
+            "harness_session": pending
+                .get("harnessSession")
+                .cloned()
+                .unwrap_or(Value::Null),
         });
     }
     out

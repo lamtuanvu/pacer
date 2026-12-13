@@ -65,37 +65,7 @@ impl AdmitHost for Host<'_> {
         read_pause(self.ctx).is_some()
     }
     fn policy(&self) -> PolicyGate {
-        let strategy = load_strategy(&self.ctx.pacer_home).unwrap_or(Value::Null);
-        let plugins = &strategy["plugins"];
-        let closed = plugins["policy"]["mode"] == "closed";
-        let disabled: Vec<&str> = plugins["disabled"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        let mut installed: Vec<String> = plugins["installed"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            // `policy` is absent on legacy grants: only an explicit `false` opts out (TS
-            // `policyUnavailable`), so a grant without the key is a policy this build cannot run.
-            .filter(|(id, grant)| grant["policy"] != false && !disabled.contains(&id.as_str()))
-            .map(|(id, _)| id.clone())
-            .collect();
-        installed.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-        PolicyGate::new(
-            PolicySnapshot {
-                mode: Some(if closed {
-                    PolicyMode::Closed
-                } else {
-                    PolicyMode::Open
-                }),
-                installed,
-                unavailable: vec![],
-            },
-            vec![],
-        )
+        policy_gate(self.ctx)
     }
     fn new_task_id(&self, now: f64) -> String {
         let mut suffix = [0u8; 2];
@@ -118,6 +88,42 @@ impl AdmitHost for Host<'_> {
     fn default_title(&self, goal: &str) -> String {
         pacer_read_model::tasks::goal_title(goal, true)
     }
+}
+
+/// The route and delegate policy gate this build can run (R28a): the installed policy plugins
+/// and the mode, read from the strategy. No built-in hook exists, so closed mode refuses.
+pub fn policy_gate(ctx: &Ctx) -> PolicyGate {
+    let strategy = load_strategy(&ctx.pacer_home).unwrap_or(Value::Null);
+    let plugins = &strategy["plugins"];
+    let closed = plugins["policy"]["mode"] == "closed";
+    let disabled: Vec<&str> = plugins["disabled"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut installed: Vec<String> = plugins["installed"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        // `policy` is absent on legacy grants: only an explicit `false` opts out (TS
+        // `policyUnavailable`), so a grant without the key is a policy this build cannot run.
+        .filter(|(id, grant)| grant["policy"] != false && !disabled.contains(&id.as_str()))
+        .map(|(id, _)| id.clone())
+        .collect();
+    installed.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    PolicyGate::new(
+        PolicySnapshot {
+            mode: Some(if closed {
+                PolicyMode::Closed
+            } else {
+                PolicyMode::Open
+            }),
+            installed,
+            unavailable: vec![],
+        },
+        vec![],
+    )
 }
 
 /// `YYYYMMDD-HHMMSS` of `now` in local wall-clock time, as `newTaskId`.

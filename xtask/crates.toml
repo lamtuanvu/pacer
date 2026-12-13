@@ -91,6 +91,8 @@ layer = 1
 layer = 2
 [crates.pacer-admission]
 layer = 2
+[crates.pacer-desktop-native]
+layer = 3
 [crates.pacer-screen]
 layer = 2
 [crates.pacer-mdns]
@@ -228,6 +230,10 @@ layer = 7
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 
 [crates.pacer-events]
+layer = 7
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-desktop-update]
 layer = 7
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 

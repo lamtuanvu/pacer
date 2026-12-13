@@ -31,6 +31,10 @@ mod log_sse;
 #[cfg(test)]
 #[path = "tests/log_sse.rs"]
 mod log_sse_tests;
+// The drain and the supervise loop run only in test-seams builds with the core off. S1.10 landed
+// recovery and stop; the release registration waits for answer and review (S1.11) and a live run.
+#[cfg(feature = "test-seams")]
+mod drain_loop;
 mod loops;
 pub(crate) mod meta_routes;
 #[cfg(test)]
@@ -40,6 +44,8 @@ mod meta_routes_tests;
 mod native_bootstrap;
 #[cfg(target_os = "macos")]
 pub mod native_bundle;
+#[cfg(target_os = "macos")]
+pub mod native_channel;
 #[cfg(target_os = "macos")]
 pub mod native_context;
 #[cfg(target_os = "macos")]
@@ -52,6 +58,7 @@ pub mod native_listener;
 #[cfg(target_os = "macos")]
 pub mod native_trust;
 pub mod proxy;
+mod pump_loop;
 pub(crate) mod read_cache;
 mod session_ws;
 #[cfg(test)]
@@ -460,8 +467,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::preview_ops::needs_dispatch_parts(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
-            let mut bridge = crate::native::dispatch_preview_sync::HttpBridge {
-                target: state.core.target().await,
+            let mut bridge = crate::native::preview_bridge::HttpBridge {
                 ctx: ctx.clone(),
                 status: Arc::clone(&state.status),
             };
@@ -524,17 +530,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             };
             let result =
                 crate::native::install_apply_sync::call(&ctx, op.name, params, &mut effects);
-            return match result.await {
-                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                Err(error) => native_error(error),
-            };
-        }
-        if crate::native::handover_sync::uses_effects(op.name) {
-            crate::native::msg_write_sync::trace(op.name, None);
-            let mut effects = crate::native::handover_sync::HttpEffects {
-                target: state.core.target().await,
-            };
-            let result = crate::native::handover_sync::call(&ctx, op.name, params, &mut effects);
             return match result.await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error) => native_error(error),
@@ -618,6 +613,19 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         } else {
             None
         };
+        // The core off: stop is native, with no probe or effects bridge (R52). Only where the
+        // supervise loop that carries a recorded stop out is registered (test-seams, until the
+        // release flip).
+        if op.name == "task.stop"
+            && cfg!(feature = "test-seams")
+            && pacer_foundation::core_off::is_off()
+        {
+            crate::native::msg_write_sync::trace(op.name, None);
+            return match crate::native::task_stop_native(&ctx, params).await {
+                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
+                Err(error) => native_error(error),
+            };
+        }
         let task_stop_probe_cache = if op.name == "task.stop" {
             let Some(id) = params
                 .get("id")
@@ -855,7 +863,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 task_stop_effects,
                 task_review_probe_cache,
                 task_review_effects,
-                None,
             )
             .await
         };
@@ -1314,6 +1321,14 @@ pub async fn run_serve(
     };
     #[cfg(target_os = "macos")]
     let _native_socket_watch = native.as_ref().map(|native| native.spawn_socket_watch());
+    // With the core off the service answers the desktop's and the helper's control socket
+    // itself and runs native desktop updates (S4.12, S4.11).
+    #[cfg(target_os = "macos")]
+    let _native_channel = if core_off {
+        native_channel::start(&ctx, port, _version)
+    } else {
+        None
+    };
     if std::env::var("PACER_SERVE_ANNOUNCE").as_deref() == Ok("1") {
         println!("{}", serde_json::json!({"port":port}));
     }
@@ -1377,20 +1392,24 @@ pub async fn run_serve(
     });
     // The one scheduler for background loops (pacer-runtime): it takes run/runtime.lock, so a
     // second serve on this home runs none. Health shows in /health and service.status.
-    let loops = loops::start(
-        &ctx,
-        core_off,
-        radio
-            .iter()
-            .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
-            .collect(),
-        Some(status_loops::StatusParts {
-            runtime: status.clone(),
-            cache: status_cache.clone(),
-            ctx: ctx.clone(),
-            handle: tokio::runtime::Handle::current(),
-        }),
-    );
+    let status_parts = status_loops::StatusParts {
+        runtime: status.clone(),
+        cache: status_cache.clone(),
+        ctx: ctx.clone(),
+        handle: tokio::runtime::Handle::current(),
+    };
+    #[allow(unused_mut)]
+    let mut service_loops: Vec<Arc<dyn pacer_runtime::Loop>> = radio
+        .iter()
+        .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
+        .collect();
+    #[cfg(feature = "test-seams")]
+    if core_off {
+        let (drain, supervise) = drain_loop::loops(&ctx, status_parts.clone());
+        service_loops.push(drain);
+        service_loops.extend(supervise);
+    }
+    let loops = loops::start(&ctx, core_off, service_loops, Some(status_parts));
     beats.attach_runtime(loops.clone());
     let probe = if core_off {
         // No core to probe: the service itself is the only thing health can speak for.
