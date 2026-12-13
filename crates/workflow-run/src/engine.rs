@@ -618,6 +618,13 @@ pub fn settle_task_tx(
         // still belong to their engine pieces.
         return Ok(false);
     }
+    // A driver may record refusal after the tick's recovery scan. Never claim
+    // this step's settlement: W6 must rebind its same-turn replacement first.
+    if matches!(def.steps.get(&step.key.step_id), Some(StepDef::Agent(a)) if a.role == Some(AgentRole::Orchestrator))
+        && crate::planner::resume_rejected(&task)
+    {
+        return Ok(false);
+    }
     let done = state == "done" && step.result.is_some();
     let tool_miss = task
         .pointer("/toolRoute/missing")

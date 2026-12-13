@@ -32,14 +32,14 @@ fn lines(rows: Vec<String>) -> String {
     }
 }
 
-pub fn handover(conn: &Connection, run: &RunRow) -> Result<String, CoreError> {
-    render(conn, run, true)
+pub fn handover(conn: &Connection, run: &RunRow, turn: &str) -> Result<String, CoreError> {
+    render(conn, run, turn, true)
 }
 
 /// TypeScript buildTurnPrompt: first turns and successful native resumes receive
 /// the current wake-up payloads and definition instructions, just like handovers.
-pub fn turn(conn: &Connection, run: &RunRow) -> Result<String, CoreError> {
-    render(conn, run, false)
+pub fn turn(conn: &Connection, run: &RunRow, turn: &str) -> Result<String, CoreError> {
+    render(conn, run, turn, false)
 }
 
 // TS renderPrompt uses randomBytes(4), independently of the 8-byte outer turn nonce.
@@ -47,24 +47,22 @@ pub(super) fn template_nonce() -> String {
     format!("{:08x}", rand::random::<u32>())
 }
 
-fn render(conn: &Connection, run: &RunRow, handover: bool) -> Result<String, CoreError> {
+fn render(
+    conn: &Connection,
+    run: &RunRow,
+    turn: &str,
+    handover: bool,
+) -> Result<String, CoreError> {
     let nonce = format!("{:016x}", rand::random::<u64>());
     let steps = super::planner_prompt_data::tree_steps(conn, &run.id)?;
     let def = crate::engine::load_def(conn, run)?;
     let mut blocks = Vec::new();
-    let mut wakes = conn.prepare("SELECT cause, ref, created_at, by_person FROM workflow_wakeups WHERE run_id = ? AND done_at IS NULL ORDER BY created_at, ref").map_err(internal)?;
-    let wakeups = wakes
-        .query_map([&run.id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, f64>(2)?,
-                r.get::<_, bool>(3)?,
-            ))
-        })
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
+    // The turn_id persisted by claim is the durable batch. Admission replay and
+    // same-turn handover read this ownership, never the root's unclaimed wakes.
+    let wakeups: Vec<_> = crate::wakeups::claimed(conn, turn)?
+        .into_iter()
+        .map(|w| (w.cause, w.reference, w.created_at, w.by_person))
+        .collect();
     for (cause, reference, created, person) in &wakeups {
         let payload = super::planner_prompt_data::wake_payload(
             conn, run, &steps, cause, reference, *created, *person,

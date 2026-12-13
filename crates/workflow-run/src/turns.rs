@@ -68,7 +68,7 @@ pub fn start(ctx: &Ctx, conn: &mut Connection, run_id: &str) -> Result<Option<Tu
         }
         let id = new_id("turn_");
         let failures: i64 = tx.query_row("SELECT failures FROM workflow_turns WHERE run_id=? AND status IN ('done','failed','stopped') AND ended_at IS NOT NULL ORDER BY ended_at DESC,seq DESC,id DESC LIMIT 1",[run_id],|r|r.get(0)).optional().map_err(internal)?.unwrap_or(0);
-        tx.execute("INSERT INTO workflow_turns(id,run_id,planner,session_id,status,started_at,deadline,failures,seq) VALUES (?,?,?,?,'starting',?,?,?,(SELECT COALESCE(MAX(seq),0)+1 FROM workflow_turns))",params![id,run_id,planner,run.session_id,ctx.now,ctx.now+1200.0,failures]).map_err(internal)?;
+        tx.execute("INSERT INTO workflow_turns(id,run_id,planner,session_id,status,started_at,deadline,failures,seq) VALUES (?,?,?,?,'starting',?,?,?,(SELECT COALESCE(MAX(seq),0)+1 FROM workflow_turns))",params![id,run_id,planner,uuid::Uuid::new_v4().to_string(),ctx.now,ctx.now+1200.0,failures]).map_err(internal)?;
         spend(tx, run_id, 1, ctx.now)?;
         wakeups::claim(tx, run_id, &id)?;
         tx.execute("UPDATE workflow_runs SET orchestrator_state='turn',next_wake_at=NULL,reason=NULL,rev=rev+1,updated_at=? WHERE id=?",params![ctx.now,run_id]).map_err(internal)?;
@@ -271,4 +271,65 @@ pub fn recover(conn: &mut Connection, now: f64) -> Result<usize, CoreError> {
     }
     crate::grant::revoke_orphans(conn)?;
     Ok(handled)
+}
+
+/// TS orchestrateRuns reaps overdue turns before considering a new launch. A
+/// successful stop request is not proof of termination; retain ownership until
+/// the store confirms it. Failed stops retry for ten minutes and at least three
+/// attempts before giving up, using the persisted reason across restarts.
+pub fn reap(
+    ctx: &Ctx,
+    conn: &mut Connection,
+    tasks: &dyn crate::StepTasks,
+) -> Result<(), CoreError> {
+    let overdue = {
+        let mut stmt = conn.prepare("SELECT id, task_id, deadline, reason FROM workflow_turns WHERE status IN ('starting','running') AND deadline <= ? ORDER BY deadline,id").map_err(internal)?;
+        stmt.query_map([ctx.now], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, f64>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?
+    };
+    for (id, task, deadline, reason) in overdue {
+        let mut outcome = "deadline";
+        if let Some(task) = task {
+            if let Err(error) = tasks.stop(ctx, &task) {
+                let attempts = reason
+                    .as_deref()
+                    .and_then(|r| r.split("; stop pending (").nth(1))
+                    .and_then(|r| r.split(')').next())
+                    .and_then(|r| r.parse::<u64>().ok())
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                conn.execute("UPDATE workflow_turns SET reason=? WHERE id=? AND status IN ('starting','running')", params![format!("deadline; stop pending ({attempts})"), id]).map_err(internal)?;
+                if attempts == 1 || attempts % 20 == 0 {
+                    eprintln!(
+                        "workflow: planner stop pending ({attempts}): {:?}",
+                        error.code
+                    );
+                }
+                if ctx.now <= deadline + 600.0 || attempts < 3 {
+                    continue;
+                }
+                outcome = "deadline; stop failed";
+            } else if db::read_task(conn, &task)?.as_ref().is_some_and(|t| {
+                !matches!(
+                    t["state"].as_str(),
+                    Some("done" | "partial" | "failed" | "limit" | "stopped" | "needs_input")
+                )
+            }) {
+                // Preserve any prior failed-stop count for a subsequent retry.
+                conn.execute("UPDATE workflow_turns SET reason=CASE WHEN reason LIKE 'deadline; stop pending%' THEN reason ELSE 'deadline; stop pending' END WHERE id=? AND status IN ('starting','running')", [&id]).map_err(internal)?;
+                continue;
+            }
+        }
+        settle(conn, &id, "failed", Some(outcome), false, ctx.now)?;
+    }
+    Ok(())
 }

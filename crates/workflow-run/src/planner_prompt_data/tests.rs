@@ -23,7 +23,7 @@ fn block(template: &str, brief: &str) -> String {
     conn.execute("INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at) VALUES ('root','test',1,'repo',?,'title','running','{}',1,1,1)", [brief]).unwrap();
     conn.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at) VALUES ('root','work',1,'','running',1)", []).unwrap();
     let root = db::require_run(&conn, "root").unwrap();
-    let turn = crate::planner_prompt::turn(&conn, &root).unwrap();
+    let turn = crate::planner_prompt::turn(&conn, &root, "turn").unwrap();
     let outer_nonce = turn
         .split("carries the nonce ")
         .nth(1)

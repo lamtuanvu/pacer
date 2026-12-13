@@ -59,6 +59,7 @@ fn handover_contains_owning_child_instructions_answers_and_wake_payloads_with_cl
     conn.execute("INSERT INTO workflow_wakeups(run_id,cause,ref,created_at,by_person) VALUES ('root','review_due','child/work#1',1,0)",[]).unwrap();
     conn.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,result) VALUES ('child','done',1,'','done',1,'\"joined-result\"')",[]).unwrap();
     conn.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,result,trigger) VALUES ('child','done',2,'branch','done',2,'\"stale-branch\"','retry:1:branch')",[]).unwrap();
+    pacer_workflow_run::wakeups::claim(&conn, "root", "turn").unwrap();
     let tasks = Capture(Mutex::new(String::new()));
     let choice = planner::choose_session(true, None, true, false, true, "fresh".into());
     planner::launch(&ctx, &tasks, "turn", &choice, "").unwrap();
@@ -105,6 +106,7 @@ fn handover_contains_owning_child_instructions_answers_and_wake_payloads_with_cl
     // to the capture-only planner task, which has no persisted review metadata.
     conn.execute("UPDATE workflow_steps SET task_id='t-20261211-000002-aadd' WHERE run_id='child' AND step_id='work'", []).unwrap();
     conn.execute("INSERT INTO workflow_wakeups(run_id,cause,ref,created_at,by_person) VALUES ('root','returned','root',2,1)", []).unwrap();
+    pacer_workflow_run::wakeups::claim(&conn, "root", "turn").unwrap();
     planner::reconcile(&ctx, &tasks).unwrap();
     let ordinary = tasks.0.lock().unwrap();
     for text in [

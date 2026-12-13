@@ -104,6 +104,17 @@ fn settle_one(
     task_id: &str,
     report: &mut TickReport,
 ) -> Result<(), CoreError> {
+    if db::read_task(db, task_id)?
+        .as_ref()
+        .is_some_and(crate::planner::resume_rejected)
+    {
+        // Recovery runs outside the settlement transaction: admission may write
+        // the task store. Errors retain the live step/turn for the next pass.
+        if let Err(error) = crate::planner::reconcile(ctx, tasks) {
+            eprintln!("workflow: planner handover pending: {}", error.message);
+        }
+        return Ok(());
+    }
     let settled = db::immediate(db, |tx| {
         let mut fx = Effects::default();
         let claimed = engine::settle_task_tx(tx, task_id, ctx.now, &mut fx)?;
@@ -217,7 +228,7 @@ fn process_changes(
             return Ok(());
         }
         for change in changes {
-            if SETTLE_STATES.contains(&change.state.as_str())
+            if (SETTLE_STATES.contains(&change.state.as_str()) || change.state == "partial")
                 && db::step_by_task(db, &change.task_id)?.is_some()
                 && let Err(error) = settle_one(ctx, db, tasks, &change.task_id, report)
             {
@@ -291,10 +302,11 @@ fn reconcile_orphans(
 
 /// One pass of the 1 s loop.
 pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
+    let mut db = db::open(ctx)?;
+    crate::turns::reap(ctx, &mut db, tasks)?;
     if let Err(error) = crate::planner::reconcile(ctx, tasks) {
         eprintln!("workflow: planner launch pending: {}", error.message);
     }
-    let mut db = db::open(ctx)?;
     let mut report = TickReport::default();
     // An orphan the store cannot read now must not hold back the settlements.
     let orphans = reconcile_orphans(ctx, &mut db, tasks, &mut report);
@@ -598,3 +610,6 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
     }
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests;

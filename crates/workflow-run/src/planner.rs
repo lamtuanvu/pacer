@@ -78,6 +78,13 @@ pub fn choose_session(
     choice
 }
 
+/// Only the driver's typed refusal of an actual native resume owes a handover.
+pub(crate) fn resume_rejected(task: &Value) -> bool {
+    matches!(task["state"].as_str(), Some("failed" | "partial"))
+        && task["result"]["resumeRejected"] == true
+        && task["orchestratorSession"]["resume"] == true
+}
+
 /// Typed refusal input. Ordinary text and launcher errors never trigger a handover.
 #[derive(Debug, Clone)]
 pub enum PlannerEvent {
@@ -120,7 +127,7 @@ pub fn launch(
         return Err(CoreError::new(Code::Conflict, "Run has ended"));
     }
     let goal = if choice.handover {
-        crate::planner_prompt::handover(&conn, &run)?
+        crate::planner_prompt::handover(&conn, &run, turn)?
     } else {
         prompt.to_owned()
     };
@@ -237,8 +244,8 @@ impl pacer_runner::attempt::credentials::WorkflowCredentials for Credentials {
 pub fn reconcile(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<(), CoreError> {
     let mut conn = db::open(ctx)?;
     let turns = {
-        let mut stmt = conn.prepare("SELECT id, run_id, planner, session_id, task_id, reason FROM workflow_turns WHERE (status = 'starting' OR task_id IS NOT NULL OR reason IN ('resume_refused', 'handover_pending')) AND status IN ('starting', 'running') ORDER BY started_at").map_err(internal)?;
-        stmt.query_map([], |r| {
+        let mut stmt = conn.prepare("SELECT id, run_id, planner, session_id, task_id, reason FROM workflow_turns WHERE (status = 'starting' OR task_id IS NOT NULL OR reason IN ('resume_refused', 'handover_pending')) AND status IN ('starting', 'running') AND deadline > ? ORDER BY started_at").map_err(internal)?;
+        stmt.query_map([ctx.now], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -272,9 +279,7 @@ pub fn reconcile(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<(), CoreError> {
             if !terminal {
                 continue;
             }
-            let refused = matches!(task["state"].as_str(), Some("failed" | "partial"))
-                && task["result"]["resumeRejected"] == true
-                && task["orchestratorSession"]["resume"] == true;
+            let refused = resume_rejected(task);
             if refused {
                 if let Some(id) = assigned.as_deref() {
                     retire(
@@ -413,18 +418,22 @@ pub fn reconcile(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<(), CoreError> {
                 assigned.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             )
         };
-        // Persist the fresh assignment before admission, so replay cannot change it.
-        conn.execute(
-            "UPDATE workflow_turns SET session_id = ? WHERE id = ?",
-            params![choice.id, turn],
-        )
-        .map_err(internal)?;
+        // Persist fresh assignments before admission. A resume keeps the fresh
+        // candidate until attachment commits: if admission fails and the stored
+        // marker disappears, replay must still have a distinct fallback id.
+        if !choice.resume {
+            conn.execute(
+                "UPDATE workflow_turns SET session_id = ? WHERE id = ?",
+                params![choice.id, turn],
+            )
+            .map_err(internal)?;
+        }
         launch(
             ctx,
             tasks,
             &turn,
             &choice,
-            &crate::planner_prompt::turn(&conn, &run)?,
+            &crate::planner_prompt::turn(&conn, &run, &turn)?,
         )?;
     }
     Ok(())
