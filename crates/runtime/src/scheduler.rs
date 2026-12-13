@@ -30,6 +30,9 @@ use std::{
 use tokio::{sync::Notify, task::JoinHandle, time::Instant};
 use tokio_util::sync::CancellationToken;
 
+/// A tick that has not started after this long shows as queued in health.
+const QUEUE_WARN: Duration = Duration::from_secs(1);
+
 /// How long loops in phases after a missed shutdown deadline still get, together.
 const LATE_GRACE: Duration = Duration::from_millis(250);
 
@@ -284,10 +287,29 @@ async fn drive(
             let cx = TickCx::new(tick_name, tick_cancel, deadline, tick_keepalives);
             ticking.tick(&cx)
         });
-        let started = tokio::select! {
-            joined = &mut tick => Err(joined),
-            started = &mut started_rx => Ok(started),
+        // A tick queued behind a saturated blocking pool is visible in health: after
+        // `QUEUE_WARN` it shows as `queuedSince`, and when it starts its wait is recorded.
+        let queued_at = Instant::now();
+        let mut flagged = false;
+        let started = loop {
+            tokio::select! {
+                joined = &mut tick => break Err(joined),
+                started = &mut started_rx => break Ok(started),
+                _ = tokio::time::sleep(QUEUE_WARN), if !flagged => {
+                    flagged = true;
+                    eprintln!("pacer: loop {name}: tick still queued for a blocking thread after {QUEUE_WARN:?}");
+                    inner.update(|health| health.queued_since(name.as_str(), Some(crate::health::now_ms())));
+                }
+            }
         };
+        if flagged && !matches!(started, Ok(Ok(_))) {
+            // The tick ended (or was dropped) before it signalled a start: it is not queued.
+            inner.update(|health| health.queued_since(name.as_str(), None));
+        }
+        if matches!(started, Ok(Ok(_))) {
+            let waited = queued_at.elapsed();
+            inner.update(|health| health.queue_wait(name.as_str(), waited));
+        }
         let joined = match started {
             Err(joined) => joined,
             Ok(Err(_)) => tick.await,

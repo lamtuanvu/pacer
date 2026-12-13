@@ -201,21 +201,9 @@ pub async fn call_native(
     } else if op.name == "mode.hold" {
         engine_ops::mode_hold(ctx, params, broker_sync).await?
     } else if needs_usage_broker(op.name) {
-        // These two rank executors from usage readings, which arrive with the status slice (S1.5).
-        // Core-off there is no plugin channel to read them from: answer at once, never a 500
-        // or a wait for the channel's timeout.
-        if pacer_foundation::core_off::is_off()
-            && matches!(op.name, "strategy.preview" | "runner.list")
-        {
-            // A missing, legacy or invalid strategy is still the more useful answer.
+        // A missing, legacy or invalid strategy is the more useful answer, before any reading.
+        if matches!(op.name, "strategy.preview" | "runner.list") {
             pacer_config::strategy::load_strategy(&ctx.pacer_home)?;
-            return Err(op_slice::unavailable_until(
-                op.name,
-                format!(
-                    "{} needs usage readings, which arrive with the status slice (S1.5)",
-                    op.name
-                ),
-            ));
         }
         let parts = broker_sync.ok_or_else(|| {
             CoreError::new(
@@ -324,6 +312,9 @@ pub async fn call_native(
             )
         })?;
         account_list_ops::account_list(ctx, params, parts).await?
+    } else if op.name == "doctor.run" && pacer_foundation::core_off::is_off() {
+        // No core to supply checks: the doctor crate's registry answers and stores the report.
+        pacer_doctor::ops::doctor_run(ctx, params).await?
     } else if needs_core_bridge(op.name) {
         let parsed = p8_bridge_ops::bridge_params(op.name, &params)?;
         let parts = core_bridge_sync.ok_or_else(|| {

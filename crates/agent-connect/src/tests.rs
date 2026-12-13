@@ -591,6 +591,21 @@ fn snapshot_store_is_private_and_expired_snapshots_are_pruned() {
     assert!(!dir.exists(), "an expired snapshot is pruned at start");
 }
 
+#[test]
+fn prune_expired_drops_only_expired_snapshots_without_a_restart() {
+    let e = env();
+    fs::write(settings(&e), USER_SETTINGS).expect("write");
+    connect(&e, NOW);
+    let dir = e.pacer_home.join("undo/claude-code");
+    engine(&e).prune_expired(NOW + 86_400).expect("prune");
+    assert!(dir.exists(), "a fresh snapshot stays");
+    engine(&e).prune_expired(NOW + 8 * 86_400).expect("prune");
+    assert!(
+        !dir.exists(),
+        "an expired snapshot goes with no connect or restart"
+    );
+}
+
 // ---- editors against output the TypeScript installer wrote -------------------------------
 
 fn fixture(name: &str) -> Value {

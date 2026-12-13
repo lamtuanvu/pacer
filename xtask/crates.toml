@@ -166,6 +166,8 @@ layer = 6
 layer = 7
 [crates.pacer-config-ops]
 layer = 7
+[crates.pacer-doctor]
+layer = 7
 [crates.pacer-dispatch-ops]
 layer = 7
 [crates.pacer-issues]

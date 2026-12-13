@@ -31,9 +31,13 @@ struct State {
     computes: usize,
 }
 
+type CtxSource = Arc<dyn Fn() -> Ctx + Send + Sync>;
+
 pub struct StatusCache {
     rt: Arc<StatusRuntime>,
     state: Arc<Mutex<State>>,
+    /// Builds a `Ctx` for a lazy first refresh, so a standby serve (no status loop) still answers.
+    lazy: std::sync::OnceLock<CtxSource>,
 }
 
 /// One compute, shared by every caller that arrives while it runs. The task
@@ -75,7 +79,14 @@ impl StatusCache {
                 pending: None,
                 computes: 0,
             })),
+            lazy: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Lets a cold `get` start its own refresh when nothing else is computing: a standby serve
+    /// never runs the status loop, and would otherwise answer "warming up" until promoted.
+    pub fn lazy_refresh_with(&self, ctx: impl Fn() -> Ctx + Send + Sync + 'static) {
+        let _ = self.lazy.set(Arc::new(ctx));
     }
 
     /// Number of completed computes, for the cache tests and latency evidence.
@@ -119,7 +130,18 @@ impl StatusCache {
                 return Ok(value.clone());
             }
         }
-        let pending = self.state.lock().await.pending.clone();
+        let pending = {
+            let mut state = self.state.lock().await;
+            if state.pending.is_none()
+                && let Some(source) = self.lazy.get()
+            {
+                let task = refresh_task(self.rt.clone(), self.state.clone(), source());
+                // Driven on its own so a reader that gives up waiting does not stall it.
+                tokio::spawn(task.clone());
+                state.pending = Some(task);
+            }
+            state.pending.clone()
+        };
         if let Some(pending) = pending {
             let _ =
                 tokio::time::timeout(Duration::from_millis(STATUS_WARMUP_WAIT_MS), pending).await;

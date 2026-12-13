@@ -634,16 +634,17 @@ async fn a_loop_that_always_asks_again_still_waits_between_bursts() {
     let runtime = Runtime::new(opts(home.path()));
     let eager = Probe::new(
         "eager",
-        Schedule::every(Duration::from_millis(300)),
+        // Far longer than any stall of this test's thread, so the next burst cannot start
+        // between the two reads below.
+        Schedule::every(Duration::from_secs(20)),
         |_, _| Ok(TickReport::again()),
     );
     runtime.register(eager.clone()).unwrap();
     runtime.start().unwrap();
     assert!(wait_for(Duration::from_secs(5), || eager.ticks() >= 64).await);
-    let at_burst = eager.ticks();
-    // After the cap the loop waits its interval instead of spinning.
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(eager.ticks() < at_burst + 8, "{} ticks", eager.ticks());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // After the cap the loop waits its interval instead of spinning: exactly one burst.
+    assert_eq!(eager.ticks(), 64, "{} ticks", eager.ticks());
     runtime.shutdown().await;
 }
 
@@ -669,7 +670,15 @@ async fn a_tick_sees_its_full_deadline_when_it_starts() {
             >= 1)
         .await
     );
-    assert_eq!(runtime.health().loops["late"].overruns, 0);
+    // A failed assert inside the tick is a panic, which is a restart: none may have happened.
+    let health = runtime.health();
+    assert_eq!(
+        health.loops["late"].restarts, 0,
+        "{:?}",
+        health.loops["late"]
+    );
+    assert_eq!(health.loops["late"].last_error, None);
+    assert_eq!(health.loops["late"].overruns, 0);
     runtime.shutdown().await;
 }
 
@@ -694,4 +703,28 @@ async fn health_read_after_the_owner_is_gone_is_stale() {
     let health = pacer_runtime::read_health(home.path(), true).await.unwrap();
     assert_eq!(health["state"], "running");
     assert!(health.get("stale").is_none());
+}
+
+#[test]
+fn a_probe_does_not_make_a_starting_owner_lose_the_lease() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().to_path_buf();
+    std::fs::create_dir_all(path.join("run")).unwrap();
+    std::fs::write(path.join("run/runtime.lock"), b"").unwrap();
+    let probing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let probe = {
+        let (path, probing) = (path.clone(), probing.clone());
+        std::thread::spawn(move || {
+            while probing.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = pacer_runtime::RuntimeLease::is_free(&path);
+            }
+        })
+    };
+    for _ in 0..200 {
+        let lease = pacer_runtime::RuntimeLease::try_acquire(&path).unwrap();
+        assert!(lease.is_some(), "a probe made the acquire fail");
+        lease.unwrap().release();
+    }
+    probing.store(false, std::sync::atomic::Ordering::Relaxed);
+    probe.join().unwrap();
 }

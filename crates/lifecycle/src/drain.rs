@@ -417,24 +417,31 @@ fn reserve(
     })
 }
 
-/// Same validation as core/pause.ts. Missing or malformed state is unpaused.
+/// Same validation as core/pause.ts, except that a file that exists but is corrupt keeps
+/// launches held (FIX12; TypeScript treated it as no pause).
 fn read_pause(ctx: &Ctx) -> bool {
     use crate::json::Value as PauseValue;
-    let Ok(text) = std::fs::read_to_string(ctx.pacer_home.join("state/pause.json")) else {
-        return false;
+    let text = match std::fs::read_to_string(ctx.pacer_home.join("state/pause.json")) {
+        Ok(text) => text,
+        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
     };
     let Ok(state) = PauseValue::parse(&text) else {
-        return false;
+        return true;
     };
     let valid_text = |key| {
         state
             .get(key)
             .is_some_and(|v| matches!(v, PauseValue::Null | PauseValue::String(_)))
     };
-    state.get("until").is_some_and(|v| {
-        matches!(v, PauseValue::Null) || v.as_f64().is_some_and(|n| n.is_finite() && n > ctx.now)
-    }) && valid_text("reason")
-        && valid_text("by")
+    let valid_until = state
+        .get("until")
+        .is_some_and(|v| matches!(v, PauseValue::Null) || v.as_f64().is_some_and(f64::is_finite));
+    if !(valid_until && valid_text("reason") && valid_text("by")) {
+        return true;
+    }
+    state
+        .get("until")
+        .is_some_and(|v| matches!(v, PauseValue::Null) || v.as_f64().is_some_and(|n| n > ctx.now))
 }
 
 #[derive(Clone, Copy, Default)]

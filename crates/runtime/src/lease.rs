@@ -12,6 +12,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// `try_acquire` retries a refused lock this many times, `ACQUIRE_PAUSE` apart (about 50 ms).
+const ACQUIRE_ATTEMPTS: u32 = 6;
+const ACQUIRE_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+
 pub struct RuntimeLease {
     lock: Flock<File>,
     path: PathBuf,
@@ -31,7 +35,7 @@ pub fn lease_path(pacer_home: &Path) -> PathBuf {
 }
 
 impl RuntimeLease {
-    /// Takes the lease without waiting. `Ok(None)` when another process (or another open of
+    /// Takes the lease, waiting at most about 50 ms for a probe to let go. `Ok(None)` when another process (or another open of
     /// the same file in this process) holds it.
     pub fn try_acquire(pacer_home: &Path) -> io::Result<Option<Self>> {
         let path = lease_path(pacer_home);
@@ -49,10 +53,23 @@ impl RuntimeLease {
             .truncate(false)
             .mode(0o600)
             .open(&path)?;
-        let mut lock = match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
-            Ok(lock) => lock,
-            Err((_, nix::errno::Errno::EWOULDBLOCK)) => return Ok(None),
-            Err((_, errno)) => return Err(io::Error::from(errno)),
+        // `is_free` probes with a short-lived lock of its own, so a refusal can be a probe rather
+        // than an owner: retry for about 50 ms before concluding someone holds the lease.
+        let mut file = file;
+        let mut attempts = 0;
+        let mut lock = loop {
+            match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+                Ok(lock) => break lock,
+                Err((back, nix::errno::Errno::EWOULDBLOCK)) => {
+                    attempts += 1;
+                    if attempts >= ACQUIRE_ATTEMPTS {
+                        return Ok(None);
+                    }
+                    file = back;
+                    std::thread::sleep(ACQUIRE_PAUSE);
+                }
+                Err((_, errno)) => return Err(io::Error::from(errno)),
+            }
         };
         // Diagnostics only: the lock is the flock, not this text.
         lock.set_len(0)?;
