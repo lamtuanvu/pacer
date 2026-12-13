@@ -4,7 +4,8 @@
 //! State lives under a root directory so a second process (an `_update-apply` child) sees the
 //! same jobs: `jobs/<label>.json` holds the registered file and the state, `events.log` is an
 //! append-only list of `<op> <label>` lines, and a file `fail/<op>` makes the next `<op>` fail
-//! once (and is consumed). Bootstrapping a job "starts" it with a pid of this process's id.
+//! once (and is consumed). An opt-in `record-calls` marker enables `calls.log` for attempted
+//! mutations and state queries. Bootstrapping a job "starts" it with this process's id.
 use super::{JobState, ServiceError, ServiceManager};
 use crate::guard::Guard;
 use std::{
@@ -50,12 +51,25 @@ impl Fake {
             .join(format!("{}.json", sanitize(label)))
     }
 
+    fn call(&self, op: &str, label: &str) -> Result<(), ServiceError> {
+        if !self.root.join("record-calls").is_file() {
+            return Ok(());
+        }
+        self.guard
+            .check_path(&self.root.join("calls.log"), "record a manager call")?;
+        self.log("calls.log", op, label)
+    }
+
     fn event(&self, op: &str, label: &str) -> Result<(), ServiceError> {
+        self.log("events.log", op, label)
+    }
+
+    fn log(&self, file: &str, op: &str, label: &str) -> Result<(), ServiceError> {
         fs::create_dir_all(&self.root)?;
         let mut log = fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(self.root.join("events.log"))?;
+            .open(self.root.join(file))?;
         writeln!(log, "{op} {label}")?;
         Ok(())
     }
@@ -137,6 +151,7 @@ impl ServiceManager for Fake {
     }
 
     fn bootstrap(&self, label: &str, definition: &Path) -> Result<(), ServiceError> {
+        self.call("bootstrap", label)?;
         self.guard.check_label(label, "bootstrap a fake job")?;
         super::check_definition(&self.guard, label, definition)?;
         self.injected_failure("bootstrap", label)?;
@@ -159,6 +174,7 @@ impl ServiceManager for Fake {
     }
 
     fn bootout(&self, label: &str) -> Result<(), ServiceError> {
+        self.call("bootout", label)?;
         self.guard.check_label(label, "boot out a fake job")?;
         self.injected_failure("bootout", label)?;
         match fs::remove_file(self.job(label)) {
@@ -171,6 +187,7 @@ impl ServiceManager for Fake {
     }
 
     fn restart(&self, label: &str) -> Result<(), ServiceError> {
+        self.call("restart", label)?;
         self.guard.check_label(label, "restart a fake job")?;
         self.injected_failure("restart", label)?;
         let (mut state, file) = self
@@ -183,6 +200,7 @@ impl ServiceManager for Fake {
     }
 
     fn state(&self, label: &str) -> Result<JobState, ServiceError> {
+        self.call("state", label)?;
         Ok(self.read(label).map(|(state, _)| state).unwrap_or_default())
     }
 }

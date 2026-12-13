@@ -66,7 +66,7 @@ pub fn main(argv: Vec<String>) -> i32 {
     // The installer's detached helper is private plumbing, outside the public command table.
     // Its install gate still checks roots, identity and executor refusals before any effect.
     if args.first().is_some_and(|arg| arg == "_service-reload") {
-        return pacer_install::cli::run(args, &env, &exe).unwrap_or(2);
+        return run_install(args, &env, &exe).unwrap_or(2);
     }
     let mode = match core_mode(&env) {
         Ok(mode) => mode,
@@ -97,7 +97,7 @@ pub fn main(argv: Vec<String>) -> i32 {
     }
     // S4 verbs share their native implementation with and without the companion core.
     // Installation ownership must be checked before any fallback or self-repair.
-    if let Some(code) = pacer_install::cli::run(args, &env, &exe) {
+    if let Some(code) = run_install(args, &env, &exe) {
         return code;
     }
     if let Some(code) = crate::verbs::agents::run(args, &env) {
@@ -227,6 +227,32 @@ pub fn main(argv: Vec<String>) -> i32 {
             }
         }
     }
+}
+
+/// Installation policy shares the API caller's role/grant/task-worktree detection.
+fn run_install(
+    args: &[String],
+    env: &HashMap<String, String>,
+    exe: &std::path::Path,
+) -> Option<i32> {
+    if !args.first().is_some_and(|verb| {
+        matches!(
+            verb.as_str(),
+            "update" | "service" | "_service-reload" | "uninstall"
+        )
+    }) {
+        return None;
+    }
+    let cli_env = CliEnv::from_vars(env.clone());
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(error) => {
+            eprintln!("pacer: could not read working directory: {error}");
+            return Some(1);
+        }
+    };
+    let executor = crate::caller_policy::executor_session_by_role(&cli_env, &cwd);
+    pacer_install::cli::run(args, env, exe, executor)
 }
 
 /// `PACER_CORE=off`: the verbs the Rust build answers itself, and exit 69 for the rest. No

@@ -131,7 +131,13 @@ fn release_ownership(
 
 /// Runs the owner-related part of a verb. `Some(code)` when it answered; `None` when the verb
 /// is not one of these (or has nothing to say about ownership) and the caller carries on.
-pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option<i32> {
+/// `executor` is the caller's TS-equivalent session decision, including task worktree cwd.
+pub fn run(
+    args: &[String],
+    env: &HashMap<String, String>,
+    exe: &Path,
+    executor: bool,
+) -> Option<i32> {
     let verb = args.first()?.as_str();
     let relevant = match verb {
         "update" => true,
@@ -141,6 +147,23 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
     };
     if !relevant {
         return None;
+    }
+    // The caller uses the shared TS-equivalent role/grant/cwd session detection.
+    // Refuse before even resolving the installation guard, let alone migrating ownership.
+    let mutating = match verb {
+        "update" => parse_update(&args[1..]).is_ok_and(|flags| !flags.check),
+        "service" => service_verbs::parse(&args[1..]).is_ok_and(|verb| {
+            !matches!(
+                verb,
+                service_verbs::Verb::Status { .. } | service_verbs::Verb::Logs { .. }
+            )
+        }),
+        "_service-reload" => true,
+        _ => false,
+    };
+    if executor && mutating {
+        eprintln!("pacer {verb}: {DELEGATED_REFUSAL}");
+        return Some(2);
     }
     let setup = InstallRoots::resolve(env)
         .map_err(|e| e.to_string())
@@ -152,7 +175,6 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
             return Some(1);
         }
     };
-    let executor = env.get("PACER_ROLE").is_some_and(|r| r == "executor");
     // A desktop that consented before the owner record existed gets one, once. Only a verb
     // that is about to change the installation looks (not `update --check`, not `uninstall`).
     let migrate = || {
@@ -168,10 +190,6 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
                     return Some(2);
                 }
             };
-            if !flags.check && executor {
-                eprintln!("pacer update: {DELEGATED_REFUSAL}");
-                return Some(2);
-            }
             if !flags.check {
                 migrate();
             }
@@ -193,10 +211,6 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
             None
         }
         "_service-reload" => {
-            if executor {
-                eprintln!("pacer _service-reload: {DELEGATED_REFUSAL}");
-                return Some(2);
-            }
             let manager = manager_for(env, &guard, &roots, exe);
             let setup = Setup {
                 roots,
@@ -216,11 +230,6 @@ pub fn run(args: &[String], env: &HashMap<String, String>, exe: &Path) -> Option
                 }
             };
             use service_verbs::Verb;
-            let mutating = !matches!(verb, Verb::Status { .. } | Verb::Logs { .. });
-            if mutating && executor {
-                eprintln!("pacer service: {DELEGATED_REFUSAL}");
-                return Some(2);
-            }
             let owned = matches!(verb, Verb::Install { .. } | Verb::Uninstall { .. });
             if owned {
                 migrate();
