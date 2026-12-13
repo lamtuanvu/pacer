@@ -819,7 +819,23 @@ done
                 .is_some()
         );
         for method in ["host.check", "client.list", "desktop.capture.targets"] {
-            for params in [r#"{"nested":[{"alias":"\ud800"}]}"#, r#"{"alias":"box"}"#] {
+            let mut cases = vec![
+                r#"{"nested":[{"alias":"\ud800"}]}"#.to_owned(),
+                r#"{"alias":"box"}"#.to_owned(),
+                r#"{"number":1e400}"#.to_owned(),
+                r#"{"number":-1e400}"#.to_owned(),
+            ];
+            for depth in [513, 10_000] {
+                for leaf in [r#""\ud800""#, "0"] {
+                    cases.push(format!(
+                        "{}{}{}",
+                        "[".repeat(depth),
+                        leaf,
+                        "]".repeat(depth)
+                    ));
+                }
+            }
+            for params in cases {
                 for (id, echoed) in [
                     ("1", "1"),
                     ("9007199254740992", "9007199254740992"),
@@ -830,7 +846,7 @@ done
                     (r#""café""#, r#""café""#),
                 ] {
                     rpc.send_line(&format!(
-                        r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{params}}}"#
+                        r#"{{"params":{params},"jsonrpc":"2.0","id":{id},"method":"{method}"}}"#
                     ));
                     let wire = rpc
                         .read_line(Duration::from_secs(5))
@@ -860,18 +876,25 @@ done
         if core_on {
             // JavaScript-invalid envelopes retain the existing Core forwarding
             // path. These are separate from the zero-forward refusal session.
-            let invalid = [
-                r#"{"jsonrpc":"2.0","id":1,"method":"host.check","params":{"alias":"\ud800",}}"#,
-                r#"{"jsonrpc":"2.0","id":1.5,"method":"client.list","params":{"alias":"\uZZZZ"}}"#,
-                r#"{"jsonrpc":"2.0","id":9007199254740992,"method":"desktop.capture.targets","params":undefined}"#,
+            let mut invalid = vec![
+                r#"{"jsonrpc":"2.0","id":1,"method":"host.check","params":{"alias":"\ud800",}}"#.to_owned(),
+                r#"{"jsonrpc":"2.0","id":1.5,"method":"client.list","params":{"alias":"\uZZZZ"}}"#.to_owned(),
+                r#"{"jsonrpc":"2.0","id":9007199254740992,"method":"desktop.capture.targets","params":undefined}"#.to_owned(),
             ];
+            for method in ["host.check", "client.list", "desktop.capture.targets"] {
+                invalid.push(format!(
+                    r#"{{"params":[{}"\ud800"{},],"id":1.5,"method":"{method}","jsonrpc":"2.0"}}"#,
+                    "[".repeat(10_000),
+                    "]".repeat(10_000)
+                ));
+            }
             let mut rpc = sb.stdio();
             assert!(
                 rpc.call("hello", json!({"protocol":3}))
                     .get("result")
                     .is_some()
             );
-            for line in invalid {
+            for line in &invalid {
                 rpc.send_line(line);
             }
             assert_eq!(rpc.finish(), Some(0));

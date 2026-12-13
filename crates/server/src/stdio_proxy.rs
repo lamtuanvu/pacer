@@ -273,10 +273,25 @@ async fn forward_input<
         // rejects (for example a lone surrogate anywhere in params). Keep this
         // quoted representation local to the refusal gates; ordinary dispatch
         // and forwarding retain their existing parsing and id policy.
-        let refusal_request = request
+        let refusal_request = match request
             .as_ref()
-            .map(|r| js_json::from_utf8(r.clone()))
-            .or_else(|| js_json::parse(&line).ok());
+            .map(|r| Ok(js_json::from_utf8(r.clone())))
+            .unwrap_or_else(|| match js_json::parse(&line) {
+                Ok(request) => Ok(request),
+                Err(_) => js_json::parse_top_level(&line),
+            }) {
+            Ok(request) => Some(request),
+            Err(js_json::TopLevelError::Invalid) => None,
+            Err(js_json::TopLevelError::Indeterminate) => {
+                if scoped_work && protocol == 3 {
+                    let error =
+                        CoreError::new(Code::NotAllowed, "cannot determine scoped request method");
+                    write_line(out, &refusal_line(&Value::Null, error)).await?;
+                    continue;
+                }
+                None
+            }
+        };
         let refusal_method = refusal_request
             .as_ref()
             .and_then(|r| r.get("method"))
