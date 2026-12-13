@@ -16,11 +16,11 @@ use super::lifecycle_ops::{
 
 /// Executor sessions may review only a child they dispatched through a valid work grant (F4); the
 /// native front door only ever handles plain non-work reviews, which an executor may never make.
-const TASK_REVIEW_REFUSAL: &str = "PACER_ROLE=executor: executors cannot review their own task; only a child they dispatched this run (use pacer dispatch review).";
+pub(crate) const TASK_REVIEW_REFUSAL: &str = "PACER_ROLE=executor: executors cannot review their own task; only a child they dispatched this run (use pacer dispatch review).";
 
 /// TypeScript `isExecutorSession`: PACER_ROLE=executor, a cwd inside a pacer task worktree, or an
 /// Orca workspace lane. `cwd` is the serving process's working directory.
-fn is_executor_session(ctx: &Ctx, cwd: &std::path::Path) -> bool {
+pub(crate) fn is_executor_session(ctx: &Ctx, cwd: &std::path::Path) -> bool {
     executor_session(ctx, cwd, || providers(ctx))
 }
 

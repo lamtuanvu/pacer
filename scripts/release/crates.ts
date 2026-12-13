@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { sha256Hex } from "../../src/update/manifest";
+import { sha256Hex } from "../lib/release-manifest";
 
 interface Crate { name: string; version: string }
 interface Publishing {

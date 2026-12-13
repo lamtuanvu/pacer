@@ -16,10 +16,9 @@ pub(crate) fn dispatch_lifecycle_stays_forwarded(ctx: &Ctx, op: &str, params: &V
 /// surrogate escapes and numbers past the f64 range.
 pub(crate) fn forwards_undecodable_body(op: &str) -> bool {
     op == "config.set"
-        || lifecycle_ops::LIFECYCLE_OPS.contains(&op)
+        || (lifecycle_ops::LIFECYCLE_OPS.contains(&op) && !pacer_foundation::core_off::is_off())
         || pacer_task_ops::session_lifecycle_ops::uses_admission(op)
         || pacer_task_ops::task_delegation_ops::is_delegation_op(op)
-        || crate::native::client_ops::is_client_op(op)
         || matches!(
             op,
             "terminal.list" | "terminal.create" | "terminal.rename" | "terminal.close"
@@ -72,7 +71,6 @@ mod tests {
         for op in lifecycle_ops::LIFECYCLE_OPS
             .iter()
             .chain(&["config.set"])
-            .chain(crate::native::client_ops::CLIENT_OPS)
             .chain(TERMINAL.iter())
         {
             assert!(forwards_undecodable_body(op));

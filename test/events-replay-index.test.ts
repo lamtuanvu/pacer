@@ -1,8 +1,12 @@
 import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { eventsSince } from "../src/api/events";
-import { V3_CURSOR_BASE } from "../src/api/v2-compat";
+import { eventsSince, V3_CURSOR_BASE } from "../src/api/events";
+
+/** A cursor at outbox sequence `n` in the v3 numbering. */
+const cur = (n: number) => (n > 0 ? V3_CURSOR_BASE + n : 0);
+/** Outbox sequence numbers of replayed events. */
+const seqs = (events: { seq: number }[]) => events.map(e => e.seq - V3_CURSOR_BASE);
 import type { OutboxEvent } from "../src/link/envelope";
 import { linkDir, outboxPath } from "../src/link/paths";
 import { isWorkflowAttentionId, outboxIndexStats, replayOutbox } from "../src/link/outbox-index";
@@ -28,9 +32,9 @@ function rescan(ctx: Ctx): Ctx {
 
 function expectSameReplay(ctx: Ctx, cursors: number[]) {
   const reference = rescan(ctx);
-  for (const since of cursors) for (const protocol of [2, 3] as const) {
-    const cursor = protocol === 3 && since > 0 ? V3_CURSOR_BASE + since : since;
-    expect(JSON.stringify(eventsSince(ctx, cursor, protocol))).toBe(JSON.stringify(eventsSince(reference, cursor, protocol)));
+  for (const since of cursors) {
+    const cursor = cur(since);
+    expect(JSON.stringify(eventsSince(ctx, cursor))).toBe(JSON.stringify(eventsSince(reference, cursor)));
   }
   expect(readOutboxSince(ctx, 0)).toEqual(readOutboxSince(reference, 0));
 }
@@ -48,16 +52,16 @@ test("replay reads only lines after the cursor", () => {
   const ctx = fakeCtx(), padding = "x".repeat(400);
   appendOutbox(ctx, Array.from({ length: OUTBOX_KEEP }, (_, i) => alert(i + 1, padding)));
   const size = statSync(outboxPath(ctx)).size, lineSize = size / OUTBOX_KEEP;
-  expect(eventsSince(ctx, 0, 3).events).toHaveLength(OUTBOX_KEEP);
+  expect(eventsSince(ctx, 0).events).toHaveLength(OUTBOX_KEEP);
 
-  const caughtUp = bytesRead(() => expect(eventsSince(ctx, V3_CURSOR_BASE + OUTBOX_KEEP, 3).events).toEqual([]));
+  const caughtUp = bytesRead(() => expect(eventsSince(ctx, V3_CURSOR_BASE + OUTBOX_KEEP).events).toEqual([]));
   expect(caughtUp).toBeLessThan(4 * lineSize);
 
-  const tail = bytesRead(() => expect(eventsSince(ctx, OUTBOX_KEEP - 10, 2).events.map(e => e.seq)).toEqual(Array.from({ length: 10 }, (_, i) => OUTBOX_KEEP - 9 + i)));
+  const tail = bytesRead(() => expect(seqs(eventsSince(ctx, cur(OUTBOX_KEEP - 10)).events)).toEqual(Array.from({ length: 10 }, (_, i) => OUTBOX_KEEP - 9 + i)));
   expect(tail).toBeLessThan(14 * lineSize);
 
   appendFileSync(outboxPath(ctx), line(OUTBOX_KEEP + 1, alert(0).envelope));
-  const appended = bytesRead(() => expect(eventsSince(ctx, V3_CURSOR_BASE + OUTBOX_KEEP, 3).events.map(e => e.seq)).toEqual([V3_CURSOR_BASE + OUTBOX_KEEP + 1]));
+  const appended = bytesRead(() => expect(eventsSince(ctx, V3_CURSOR_BASE + OUTBOX_KEEP).events.map(e => e.seq)).toEqual([V3_CURSOR_BASE + OUTBOX_KEEP + 1]));
   expect(appended).toBeLessThan(4 * lineSize);
   expect(appended).toBeLessThan(size / 50);
   expectSameReplay(ctx, [0, 500, OUTBOX_KEEP, OUTBOX_KEEP + 1]);
@@ -66,7 +70,7 @@ test("replay reads only lines after the cursor", () => {
 test("rotation rebuilds the index", () => {
   const ctx = fakeCtx();
   appendOutbox(ctx, Array.from({ length: OUTBOX_KEEP }, (_, i) => alert(i + 1)));
-  expect(eventsSince(ctx, 0, 2).events).toHaveLength(OUTBOX_KEEP);
+  expect(eventsSince(ctx, 0).events).toHaveLength(OUTBOX_KEEP);
   // This process rotates: the oldest lines go and the file is replaced.
   appendOutbox(ctx, Array.from({ length: 300 }, (_, i) => alert(OUTBOX_KEEP + i + 1)));
   expect(readOutboxSince(ctx, 0)[0]?.seq).toBe(301);
@@ -94,7 +98,7 @@ test("fifty appends past the limit rebuild the index at most once", () => {
   const before = outboxIndexStats.rebuilds;
   for (let seq = start + 1; seq <= start + 50; seq++) {
     appendOutbox(ctx, [alert(seq)]);
-    expect(eventsSince(ctx, seq - 1, 2).events.map(e => e.seq)).toEqual([seq]);
+    expect(seqs(eventsSince(ctx, cur(seq - 1)).events)).toEqual([seq]);
   }
   expect(outboxIndexStats.rebuilds - before).toBeLessThanOrEqual(1);
   expect(readOutboxSince(ctx, 0).length).toBeLessThanOrEqual(OUTBOX_ROTATE_LINES);
@@ -119,19 +123,14 @@ test("discovery aggregates match a full rescan after appends and rotation", () =
   let seq = 0;
   const add = (...events: OutboxEvent[]) => appendOutbox(ctx, events.map(envelope => ({ seq: ++seq, at: ctx.now, envelope })));
   add(attention("discovery:peer-a"), attention("discovery-network:k1"), attention("failed:t-1"), counts(3));
-  const v2Counts = (since: number) => eventsSince(ctx, since, 2).events.filter(e => e.type === "counts").map(e => (e.data as { attention: number }).attention);
-  expect(v2Counts(0)).toEqual([1]);
   add(attention("discovery-network:k1", true), counts(2));
   add(attention("discovery:peer-b"), counts(3));
-  expect(v2Counts(0)).toEqual([1, 1, 1]);
-  expect(v2Counts(seq - 1)).toEqual([1]);
   expectSameReplay(ctx, [0, 3, 5, seq]);
 
   // Rotation trims the raise of peer-a, so the rebuilt open set forgets it.
   for (let i = 0; i < OUTBOX_ROTATE_LINES / 2; i++) add(alert(0).envelope, alert(0).envelope);
   add(attention("discovery:peer-c"), counts(4));
   expect(readOutboxSince(ctx, 0)[0]?.seq).toBeGreaterThan(8);
-  expect(v2Counts(seq - 2)).toEqual([3]);
   expectSameReplay(ctx, [0, seq - 2, seq]);
 });
 
@@ -158,8 +157,7 @@ test("a replay from a cursor still sees items opened before it", () => {
   const mid = replayOutbox(ctx, 3);
   expect([...mid.discoveryOpen]).toEqual([[4, 1]]);
   expect(mid.entries.map(e => e.seq)).toEqual([4]);
-  const v2 = eventsSince(ctx, 3, 2).events.filter(e => e.type === "counts").map(e => (e.data as { attention: number }).attention);
-  expect(v2).toEqual([1]);
+  expect(seqs(eventsSince(ctx, cur(3)).events)).toEqual([4]);
 });
 
 test("replayOutbox pins open workflow aggregates at counts seq 7", () => {
@@ -176,7 +174,7 @@ test("replayOutbox pins open workflow aggregates at counts seq 7", () => {
   expect(replay.discoveryOpen.get(7)).toBe(0);
 });
 
-test("replayOutbox counts publish_hold as workflow attention for v2 aggregates", () => {
+test("replayOutbox counts publish_hold as workflow attention", () => {
   const ctx = fakeCtx();
   const workflow = (id: string, severity: string, removed = false): OutboxEvent =>
     ({ type: "entity", data: removed
@@ -195,10 +193,6 @@ test("replayOutbox counts publish_hold as workflow attention for v2 aggregates",
   expect(replay.workflowOpen.get(2)).toBe(1);
   expect(replay.workflowProblemsOpen.get(2)).toBe(1);
   expect(replay.workflowOpen.get(4)).toBe(0);
-  // v2 drops the item and subtracts it from counts (snapshot already hides it).
-  const v2 = eventsSince(ctx, 0, 2).events;
-  expect(v2.filter(e => e.type === "attention").map(e => (e.data as { id: string }).id)).toEqual([]);
-  expect(v2.filter(e => e.type === "counts").map(e => (e.data as { attention: number }).attention)).toEqual([1, 0]);
 });
 
 test("replayOutbox counts missing_tool as workflow attention, including removal", () => {
@@ -218,29 +212,23 @@ test("replayOutbox counts missing_tool as workflow attention, including removal"
   expect(replay.workflowProblemsOpen.get(2)).toBe(1);
   expect(replay.workflowOpen.get(4)).toBe(0);
   expect(replay.workflowProblemsOpen.get(4)).toBe(0);
-  const v2 = eventsSince(ctx, 0, 2).events;
-  expect(v2.filter(e => e.type === "attention").map(e => (e.data as { id: string }).id)).toEqual([]);
-  expect(v2.filter(e => e.type === "counts").map(e => (e.data as { attention: number }).attention)).toEqual([1, 0]);
 });
 
 test("reset behaviour unchanged for a too-old cursor", () => {
   const ctx = fakeCtx();
   appendOutbox(ctx, Array.from({ length: OUTBOX_KEEP }, (_, i) => alert(i + 1)));
   const cursor = 600;
-  expect(eventsSince(ctx, cursor, 2)).toMatchObject({ reset: false, last: OUTBOX_KEEP });
+  expect(eventsSince(ctx, cur(cursor))).toMatchObject({ reset: false, last: V3_CURSOR_BASE + OUTBOX_KEEP });
   // The client holds its cursor while the outbox rotates past it.
   appendOutbox(ctx, Array.from({ length: 700 }, (_, i) => alert(OUTBOX_KEEP + i + 1)));
   const oldest = readOutboxSince(ctx, 0)[0]!.seq;
   expect(oldest).toBe(701);
-  const v2 = eventsSince(ctx, cursor, 2);
-  expect(v2.reset).toBe(true);
-  expect(v2.events[0]).toMatchObject({ type: "reset", seq: oldest - 1 });
-  expect(v2.events.slice(1).map(e => e.seq)).toEqual(Array.from({ length: OUTBOX_KEEP }, (_, i) => oldest + i));
-  const v3 = eventsSince(ctx, V3_CURSOR_BASE + cursor, 3);
+  const v3 = eventsSince(ctx, V3_CURSOR_BASE + cursor);
   expect(v3).toMatchObject({ reset: true, last: V3_CURSOR_BASE + 1700 });
   expect(v3.events[0]).toMatchObject({ type: "reset", seq: V3_CURSOR_BASE + oldest - 1 });
-  expect(eventsSince(ctx, oldest - 1, 2).reset).toBe(false);
-  const protocolReset = eventsSince(ctx, 1, 3);
+  expect(seqs(v3.events.slice(1))).toEqual(Array.from({ length: OUTBOX_KEEP }, (_, i) => oldest + i));
+  expect(eventsSince(ctx, cur(oldest - 1)).reset).toBe(false);
+  const protocolReset = eventsSince(ctx, 1);
   expect(protocolReset.reset).toBe(true);
   expect(protocolReset.events[0]).toMatchObject({ type: "reset", seq: V3_CURSOR_BASE });
   expectSameReplay(ctx, [1, cursor, oldest - 2, oldest - 1, oldest]);
@@ -251,23 +239,23 @@ test("multi-byte and invalid UTF-8 text keeps the indexed offsets exact", () => 
   appendOutbox(ctx, [alert(1, "Tiếng Việt 🚀"), alert(2, "日本語")]);
   appendFileSync(outboxPath(ctx), Buffer.from([0xe2, 0x82, 0x0a, 0xff, 0x0a]));
   appendOutbox(ctx, [alert(3, "naïve ✓")]);
-  expect(eventsSince(ctx, 0, 2).events.map(e => e.seq)).toEqual([1, 2, 3]);
+  expect(seqs(eventsSince(ctx, 0).events)).toEqual([1, 2, 3]);
   appendOutbox(ctx, [alert(4, "über 🚀"), alert(5)]);
-  expect(eventsSince(ctx, 3, 2).events.map(e => [e.seq, (e.data as { body: string }).body])).toEqual([[4, "über 🚀"], [5, ""]]);
-  expect(eventsSince(ctx, 4, 2).events.map(e => e.seq)).toEqual([5]);
+  expect(eventsSince(ctx, cur(3)).events.map(e => [e.seq - V3_CURSOR_BASE, (e.data as { body: string }).body])).toEqual([[4, "über 🚀"], [5, ""]]);
+  expect(seqs(eventsSince(ctx, cur(4)).events)).toEqual([5]);
   expectSameReplay(ctx, [0, 1, 2, 3, 4, 5]);
 });
 
 test("an unterminated last line is replayed when it is complete and not before", () => {
   const ctx = fakeCtx();
   appendOutbox(ctx, [alert(1), alert(2)]);
-  expect(eventsSince(ctx, 0, 2).last).toBe(2);
+  expect(eventsSince(ctx, 0).last).toBe(V3_CURSOR_BASE + 2);
   const third = line(3, alert(3).envelope);
   appendFileSync(outboxPath(ctx), third.slice(0, 20));
-  expect(eventsSince(ctx, 2, 2).events).toEqual([]);
+  expect(eventsSince(ctx, cur(2)).events).toEqual([]);
   appendFileSync(outboxPath(ctx), third.slice(20, -1));
-  expect(eventsSince(ctx, 2, 2).events.map(e => e.seq)).toEqual([3]);
+  expect(seqs(eventsSince(ctx, cur(2)).events)).toEqual([3]);
   appendFileSync(outboxPath(ctx), `\n${line(4, alert(4).envelope)}`);
-  expect(eventsSince(ctx, 2, 2).events.map(e => e.seq)).toEqual([3, 4]);
+  expect(seqs(eventsSince(ctx, cur(2)).events)).toEqual([3, 4]);
   expectSameReplay(ctx, [0, 2, 3]);
 });

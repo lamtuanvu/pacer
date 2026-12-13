@@ -16,6 +16,7 @@ axum = { version = "0.8", features = ["ws"] }
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 http-body-util = "0.1"
+pacer-cleanup = { path = "../cleanup" }
 pacer-config-ops = { path = "../config-ops" }
 pacer-foundation = { path = "../foundation" }
 pacer-machine-ops = { path = "../machine-ops" }

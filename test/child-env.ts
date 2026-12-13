@@ -39,3 +39,19 @@ export function pinnedEnv<T extends NodeJS.ProcessEnv>(env: T): T {
   }
   return env;
 }
+
+/**
+ * Environment for a compiled pacer that updates itself in a fixture (update-e2e). The signing refusal and the
+ * self-repair opt-out keep it from the login keychain and the real install; a recording fake service manager is
+ * first on PATH as a backstop for anything that looks one up by name.
+ */
+export function compiledUpdateEnv(home: string, releaseBase: string, basePath: string = process.env.PATH ?? "/usr/bin:/bin"): Record<string, string> {
+  const env: Record<string, string | undefined> = {
+    ...childEnv(home),
+    PATH: `${fakeServiceManager(join(home, "fake-managers"))}:${basePath}`,
+    PACER_RELEASE_BASE: releaseBase,
+    PACER_REFUSE_REAL_SIGNING: "1",
+    PACER_NO_SELF_REPAIR: "1",
+  };
+  return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
+}

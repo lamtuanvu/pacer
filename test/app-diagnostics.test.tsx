@@ -5,7 +5,6 @@ import { TaskContext } from "../app/src/screens/task-shared";
 import { initialState } from "../app/src/data/store";
 import { callOp, opNames } from "../src/api/ops";
 import { writeUndoSnapshot } from "../src/install/undo-store";
-import { V3_ONLY_OPS } from "../src/api/v2-compat";
 import { fakeCtx, localTs, tmpDir } from "./helpers";
 import type { Remedy } from "../src/install/doctor";
 
@@ -39,9 +38,8 @@ test("unverified and informational checks stay out of Needs a fix and passed cou
   expect(html).toContain('Information and not checked · 1');
   for (const word of ['Configured', 'Tested working', 'Unverified']) expect(diagnosticReportText(report)).toContain(word);
 });
-test("doctor operation is additive and v3-only, with structured results and honest host evidence", async () => {
+test("doctor operation is additive, with structured results and honest host evidence", async () => {
   expect(opNames()).toContain("doctor.run");
-  expect(V3_ONLY_OPS.has("doctor.run")).toBe(true);
   const ctx=fakeCtx({which:()=>null});
   const {mkdirSync,writeFileSync} = await import('node:fs');
   const {join} = await import('node:path');

@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join, relative } from "node:path";
-import { RELEASE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
-import type { NativeProcess } from "../../src/update/desktop/native-os";
-import { processIdentity, sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
+import { RELEASE_IDENTIFIERS } from "../lib/desktop-identifiers";
+import type { NativeProcess } from "../lib/native-os";
+import { processIdentity, sameProcess, type ProcessIdentity } from "../lib/process-identity";
 
 export const REAL_APP_EXECUTABLE = "/Applications/pacer.app/Contents/MacOS/pacer";
 export type RealAppSnapshot = {

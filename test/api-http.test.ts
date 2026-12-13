@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { handleV2 } from "../src/api/http";
+import { handleV3 } from "../src/api/http";
 import { publish } from "../src/link/publish";
 import { appendOutbox } from "../src/link/store";
 import { startServer } from "../src/serve/http";
@@ -30,15 +30,15 @@ async function readSse(res: Response, n: number): Promise<string> {
 
 test("hello and snapshot need the token and describe the protocol", async () => {
   const { url, h } = await serve();
-  expect((await fetch(`${url}/v2/hello`)).status).toBe(401);
-  const hello = await (await fetch(`${url}/v2/hello`, { headers: h })).json();
-  expect(hello).toMatchObject({ protocol: "2.8.0", ops: expect.arrayContaining(["task.list", "limits.check"]) });
-  expect(await (await fetch(`${url}/v2/snapshot`, { headers: h })).json()).toMatchObject({ protocol: "2.8.0", seq: expect.any(Number) });
+  expect((await fetch(`${url}/v3/hello`)).status).toBe(401);
+  const hello = await (await fetch(`${url}/v3/hello`, { headers: h })).json();
+  expect(hello).toMatchObject({ protocol: "3.0.0", ops: expect.arrayContaining(["task.list", "limits.check"]) });
+  expect(await (await fetch(`${url}/v3/snapshot`, { headers: h })).json()).toMatchObject({ protocol: "3.0.0", seq: expect.any(Number) });
 });
 
 test("ops run through the registry and return results", async () => {
   const { url, h, spawned } = await serve();
-  const r = await post(`${url}/v2/ops/task.delegate`, h, JSON.stringify({ goal: "g", repo: tmpDir() }));
+  const r = await post(`${url}/v3/ops/task.delegate`, h, JSON.stringify({ goal: "g", repo: tmpDir() }));
   expect(r.status).toBe(200);
   const { result } = await r.json();
   expect(spawned).toEqual([result.task_id]);
@@ -46,53 +46,53 @@ test("ops run through the registry and return results", async () => {
 
 test("ops reject bad JSON, wrong params and oversized bodies", async () => {
   const { url, h } = await serve();
-  expect((await post(`${url}/v2/ops/task.get`, h, "{")).status).toBe(400);
-  const bad = await post(`${url}/v2/ops/task.get`, h, JSON.stringify({ id: 1 }));
+  expect((await post(`${url}/v3/ops/task.get`, h, "{")).status).toBe(400);
+  const bad = await post(`${url}/v3/ops/task.get`, h, JSON.stringify({ id: 1 }));
   expect(bad.status).toBe(400);
   expect((await bad.json()).error.code).toBe("invalid_input");
-  expect((await post(`${url}/v2/ops/task.get`, h, JSON.stringify({ id: "x".repeat(300_000) }))).status).toBe(413);
+  expect((await post(`${url}/v3/ops/task.get`, h, JSON.stringify({ id: "x".repeat(300_000) }))).status).toBe(413);
 });
 
 test("unknown op and unknown task map to 404 with codes", async () => {
   const { url, h } = await serve();
-  const a = await post(`${url}/v2/ops/task.nope`, h, "{}");
+  const a = await post(`${url}/v3/ops/task.nope`, h, "{}");
   expect([a.status, (await a.json()).error.code]).toEqual([404, "unknown_op"]);
-  const b = await post(`${url}/v2/ops/task.get`, h, JSON.stringify({ id: "missing" }));
+  const b = await post(`${url}/v3/ops/task.get`, h, JSON.stringify({ id: "missing" }));
   expect([b.status, (await b.json()).error.code]).toEqual([404, "unknown_task"]);
 });
 
 test("SSE resumes from Last-Event-ID", async () => {
   const { ctx, url, h } = await serve(true);
   await publish(ctx, [{ type: "alert", data: { key: "a", level: "info", title: "a", body: "", at: ctx.now } }, { type: "alert", data: { key: "b", level: "info", title: "b", body: "", at: ctx.now } }]);
-  const first = await fetch(`${url}/v2/events?since=0`, { headers: h });
+  const first = await fetch(`${url}/v3/events?since=0`, { headers: h });
   const text = await readSse(first, 2);
   const ids = [...text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
   expect(ids).toHaveLength(2);
-  const resumed = await readSse(await fetch(`${url}/v2/events`, { headers: { ...h, "last-event-id": String(ids[0]) } }), 1);
+  const resumed = await readSse(await fetch(`${url}/v3/events`, { headers: { ...h, "last-event-id": String(ids[0]) } }), 1);
   expect(resumed).toContain(`id: ${ids[1]}`);
 });
 
 test("SSE on a fresh outbox whose oldest entry is newer than since sends reset first", async () => {
   const { ctx, url, h } = await serve(true);
   appendOutbox(ctx, [{ seq: 1000, envelope: { type: "alert", data: { key: "z", level: "info", title: "z", body: "", at: ctx.now } } }]);
-  const gap = await readSse(await fetch(`${url}/v2/events?since=500`, { headers: h }), 2);
+  const gap = await readSse(await fetch(`${url}/v3/events?since=${3_000_000_000_500}`, { headers: h }), 2);
   expect(gap.indexOf("event: reset")).toBeGreaterThanOrEqual(0);
-  expect(gap.indexOf("event: reset")).toBeLessThan(gap.indexOf("id: 1000"));
+  expect(gap.indexOf("event: reset")).toBeLessThan(gap.indexOf(`id: ${3_000_000_001_000}`));
 });
 
 test("ops cap UTF-8 bodies by bytes", async () => {
   const { url, h } = await serve();
-  const r = await post(`${url}/v2/ops/task.get`, h, JSON.stringify({ id: "é".repeat(140_000) }));
+  const r = await post(`${url}/v3/ops/task.get`, h, JSON.stringify({ id: "é".repeat(140_000) }));
   expect([r.status, (await r.json()).error.code]).toEqual([413, "too_large"]);
 });
 
 test("ops reject oversized content-length before reading the body", async () => {
   let reads = 0;
   const body = new ReadableStream<Uint8Array>({ pull(controller) { reads++; controller.close(); } }, { highWaterMark: 0 });
-  const req = new Request("http://localhost/v2/ops/task.get", {
+  const req = new Request("http://localhost/v3/ops/task.get", {
     method: "POST", headers: { "content-length": String(256 * 1024 + 1) }, body,
   });
-  const res = await handleV2(req, { getCtx: () => fakeCtx() });
+  const res = await handleV3(req, { getCtx: () => fakeCtx() });
   expect(res.status).toBe(413);
   expect(reads).toBe(0);
 });
@@ -106,9 +106,9 @@ test("ops cancel an oversized streamed body without content-length", async () =>
     },
     cancel() { cancelled = true; },
   }, { highWaterMark: 0 });
-  const req = new Request("http://localhost/v2/ops/task.get", { method: "POST", body });
+  const req = new Request("http://localhost/v3/ops/task.get", { method: "POST", body });
   expect(req.headers.has("content-length")).toBe(false);
-  const res = await handleV2(req, { getCtx: () => fakeCtx() });
+  const res = await handleV3(req, { getCtx: () => fakeCtx() });
   expect([res.status, (await res.json()).error.code]).toEqual([413, "too_large"]);
   expect(cancelled).toBe(true);
   expect(reads).toBe(5);
@@ -124,7 +124,7 @@ test("log follow streams new output and ends when the task is done", async () =>
     x.state = "running";
     x.run = { dir, attempt: 1, executor: "codex", startedAt: ctx.now, mode: "current", workdir: ctx.home, logFile: "" };
   });
-  const res = await fetch(`${url}/v2/tasks/${t.id}/log?follow=1`, { headers: h });
+  const res = await fetch(`${url}/v3/tasks/${t.id}/log?follow=1`, { headers: h });
   expect(res.status).toBe(200);
   const reader = res.body!.getReader(), dec = new TextDecoder();
   let first = "";
@@ -141,7 +141,7 @@ test("log follow streams new output and ends when the task is done", async () =>
   expect(rest).toContain('data: {"stdout":"second\\n","stderr":""}');
   expect(rest).toContain("event: done\n");
   expect(rest).not.toContain("first");
-  const missing = await fetch(`${url}/v2/tasks/missing/log?follow=1`, { headers: h });
+  const missing = await fetch(`${url}/v3/tasks/missing/log?follow=1`, { headers: h });
   expect([missing.status, (await missing.json()).error.code]).toEqual([404, "unknown_task"]);
 });
 
@@ -155,7 +155,7 @@ test("log follow paces completed logs at four chunks per tick before done", asyn
     x.run = { dir, attempt: 1, executor: "codex", startedAt: ctx.now, mode: "current", workdir: dir, logFile: "" };
   });
   // Read directly so network buffering cannot merge frames from different ticks.
-  const res = await handleV2(new Request(`http://localhost/v2/tasks/${t.id}/log?follow=1`), { getCtx: () => ctx, tailMs: 10 });
+  const res = await handleV3(new Request(`http://localhost/v3/tasks/${t.id}/log?follow=1`), { getCtx: () => ctx, tailMs: 10 });
   const reader = res.body!.getReader(), decoder = new TextDecoder();
   const batches: string[][] = [];
   let batch: string[] = [], doneFrame = false;
@@ -188,8 +188,8 @@ test("idle SSE events and log follow deliver the first chunk within one second",
   const ctx = fakeCtx(), dir = tmpDir();
   const task = createTask(ctx, { brief: { goal: "g", repo: dir }, kind: null, requestedExecutor: null, timeoutS: 60 });
   updateTask(ctx, task.id, t => { t.state = "running"; t.run = { dir, attempt: 1, executor: "codex", startedAt: ctx.now, mode: "current", workdir: dir, logFile: "" }; });
-  for (const path of ["/v2/events", `/v2/tasks/${task.id}/log?follow=1`]) {
-    const response = await handleV2(new Request(`http://localhost${path}`), { getCtx: () => ctx });
+  for (const path of ["/v3/events", `/v3/tasks/${task.id}/log?follow=1`]) {
+    const response = await handleV3(new Request(`http://localhost${path}`), { getCtx: () => ctx });
     const reader = response.body!.getReader();
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -200,22 +200,22 @@ test("idle SSE events and log follow deliver the first chunk within one second",
 });
 
 test("client version header labels delegated tasks and ignores invalid labels",async()=>{
- const {handleV2}=await import("../src/api/http");
+ const {handleV3}=await import("../src/api/http");
  const {fakeCtx}=await import("./helpers");
  const {mkdirSync}=await import("node:fs");const {join}=await import("node:path");
  const {readTask}=await import("../src/tasks/store");
  const ctx=fakeCtx();mkdirSync(ctx.pacerHome,{recursive:true});
  await Bun.write(join(ctx.pacerHome,"strategy.yaml"),"planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n");
  for(const client of ["tui/0.3.0","<script>"]){
- const response=await handleV2(new Request("http://localhost/v2/ops/task.delegate",{method:"POST",headers:{"X-Pacer-Client":client},body:JSON.stringify({goal:"test",repo:ctx.home})}),{getCtx:()=>ctx,opDeps:{spawnRunner:()=>1}});
+ const response=await handleV3(new Request("http://localhost/v3/ops/task.delegate",{method:"POST",headers:{"X-Pacer-Client":client},body:JSON.stringify({goal:"test",repo:ctx.home})}),{getCtx:()=>ctx,opDeps:{spawnRunner:()=>1}});
  expect(response.status).toBe(200);const body=await response.json() as any;
  expect(readTask(ctx,body.result.task_id)?.client).toBe(client==="tui/0.3.0"?client:undefined);
  }
 });
 
-for (const major of [2, 3]) test(`v${major} clients receive pause, resume and expiry events`, async () => {
+for (const major of [3]) test(`v${major} clients receive pause, resume and expiry events`, async () => {
   const ctx = fakeCtx(), url = "http://localhost";
-  const request = async (input: string, init?: RequestInit) => handleV2(new Request(input, init), {getCtx:() => ctx});
+  const request = async (input: string, init?: RequestInit) => handleV3(new Request(input, init), {getCtx:() => ctx});
   const op = (name: string, body: string) => request(`${url}/v${major}/ops/${name}`, {method:"POST", body});
   const { pumpOnce } = await import("../src/link/pump");
   const hello = await (await request(`${url}/v${major}/hello`)).json();
@@ -232,7 +232,7 @@ for (const major of [2, 3]) test(`v${major} clients receive pause, resume and ex
     status:async () => {throw new Error("provider unavailable");}, tasks:() => [], publish,
   });
   const { eventsSince } = await import("../src/api/events");
-  const count = eventsSince(ctx, 0, major as 2 | 3).events.length;
+  const count = eventsSince(ctx, 0).events.length;
   const text = await readSse(await request(`${url}/v${major}/events?since=0`), count);
   const data = text.split("\n\n").filter(frame => frame.includes("event: pause\n"))
     .map(frame => JSON.parse(frame.match(/^data: (.+)$/m)![1]!));
@@ -240,9 +240,9 @@ for (const major of [2, 3]) test(`v${major} clients receive pause, resume and ex
 });
 
 test("persisted same-process events wake SSE promptly despite a long fallback interval", async () => {
-  for (const version of [2, 3]) {
+  for (const version of [3]) {
     const ctx = fakeCtx();
-    const response = await handleV2(new Request(`http://localhost/v${version}/events`), { getCtx: () => ctx, tailMs: 60_000 });
+    const response = await handleV3(new Request(`http://localhost/v${version}/events`), { getCtx: () => ctx, tailMs: 60_000 });
     const reader = response.body!.getReader(), decoder = new TextDecoder();
     await reader.read(); // connected, with the initial empty replay already complete
     const started = performance.now();
@@ -262,7 +262,7 @@ test("SSE coalesces persisted bursts, isolates homes and stops reading after can
   const events = await import("../src/api/events");
   const { spyOn } = await import("bun:test");
   const ctx = fakeCtx(), other = fakeCtx(), reads = spyOn(events, "eventsSince");
-  const response = await handleV2(new Request("http://localhost/v3/events"), { getCtx: () => ctx, tailMs: 60_000 });
+  const response = await handleV3(new Request("http://localhost/v3/events"), { getCtx: () => ctx, tailMs: 60_000 });
   const reader = response.body!.getReader();
   try {
     await reader.read();
@@ -293,7 +293,7 @@ test("SSE fallback discovers writes that bypass process-local notification", asy
   const { outboxPath } = await import("../src/link/paths");
   const ctx = fakeCtx();
   appendOutbox(ctx, [{ seq: 1, envelope: { type: "alert", data: { key: "initial", level: "info", title: "Initial", body: "", at: ctx.now } } }]);
-  const response = await handleV2(new Request("http://localhost/v2/events?since=1"), { getCtx: () => ctx, tailMs: 20 });
+  const response = await handleV3(new Request("http://localhost/v3/events?since=3000000000001"), { getCtx: () => ctx, tailMs: 20 });
   const reader = response.body!.getReader();
   try {
     await reader.read();
@@ -303,13 +303,13 @@ test("SSE fallback discovers writes that bypass process-local notification", asy
   } finally { await reader.cancel(); }
 });
 
-for (const version of [2, 3]) test(`v${version} default event fallback delivers external writes within 750ms`, async () => {
+for (const version of [3]) test(`v${version} default event fallback delivers external writes within 750ms`, async () => {
   const { appendFileSync } = await import("node:fs");
   const { outboxPath } = await import("../src/link/paths");
   const ctx = fakeCtx();
   appendOutbox(ctx, [{ seq: 1, envelope: { type: "alert", data: { key: "initial", level: "info", title: "Initial", body: "", at: ctx.now } } }]);
   const since = version === 3 ? 3_000_000_000_001 : 1;
-  const response = await handleV2(new Request(`http://localhost/v${version}/events?since=${since}`), { getCtx: () => ctx });
+  const response = await handleV3(new Request(`http://localhost/v${version}/events?since=${since}`), { getCtx: () => ctx });
   const reader = response.body!.getReader();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -329,7 +329,7 @@ test("default task-log follow retains its one-second fallback", async () => {
     t.state = "running";
     t.run = { dir, attempt: 1, executor: "codex", startedAt: ctx.now, mode: "current", workdir: dir, logFile: "" };
   });
-  const response = await handleV2(new Request(`http://localhost/v3/tasks/${task.id}/log?follow=1`), { getCtx: () => ctx });
+  const response = await handleV3(new Request(`http://localhost/v3/tasks/${task.id}/log?follow=1`), { getCtx: () => ctx });
   const reader = response.body!.getReader();
   try {
     await reader.read();

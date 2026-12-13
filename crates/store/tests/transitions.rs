@@ -138,17 +138,56 @@ fn stop_forced_stops_a_settled_task() {
 }
 
 #[test]
-fn resume_turn_is_defined_but_disabled_until_s1_11_or_s1_14() {
+fn resume_turn_requeues_settled_and_stopped_work() {
     for from in ["done", "failed", "partial", "limit", "needs_input"] {
-        refused(Transition::ResumeTurn, from, "queued");
-        // Not reachable by inference either.
-        let (_dir, mut store) = seeded(from);
-        assert!(
-            store
-                .update(ID, 1, 2000.0, |task| task["state"] = json!("queued"))
-                .is_err()
-        );
+        allowed(Transition::ResumeTurn, from, "queued");
     }
+    for from in ["queued", "running", "stopped"] {
+        refused(Transition::ResumeTurn, from, "queued");
+    }
+}
+
+#[test]
+fn a_generic_write_cannot_requeue_settled_work() {
+    for from in ["done", "failed", "partial", "limit", "needs_input"] {
+        let (_dir, mut store) = seeded(from);
+        let error = store
+            .update(ID, 1, 2000.0, |task| task["state"] = json!("queued"))
+            .unwrap_err();
+        assert!(
+            matches!(error, StoreError::StateChanged { .. }),
+            "{from}: {error:?}"
+        );
+        assert_eq!(store.read(ID).unwrap().unwrap()["state"], from);
+        // The named row still does it.
+        let written = store
+            .transition(ID, 1, 2000.0, Transition::ResumeTurn, |task| {
+                task["state"] = json!("queued")
+            })
+            .unwrap();
+        assert_eq!(written["state"], "queued");
+    }
+}
+
+#[test]
+fn only_the_named_owner_restart_requeues_stopped_work() {
+    allowed(Transition::OwnerRestart, "stopped", "queued");
+    for from in ["queued", "running", "done", "failed", "needs_input"] {
+        refused(Transition::OwnerRestart, from, "queued");
+    }
+    // A generic write (inferred transition) cannot move stopped to queued.
+    let (_dir, mut store) = seeded("stopped");
+    let error = store
+        .update_admitted(ID, 1, 2000.0, |_, task| {
+            task["state"] = json!("queued");
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(
+        matches!(error, StoreError::StateChanged { .. }),
+        "{error:?}"
+    );
+    assert_eq!(store.read(ID).unwrap().unwrap()["state"], "stopped");
 }
 
 #[test]
@@ -207,7 +246,6 @@ fn refused_pairs_are_refused_by_the_generic_update_too() {
     for (from, to) in [
         ("queued", "done"),
         ("done", "running"),
-        ("stopped", "queued"),
         ("failed", "running"),
     ] {
         let (_dir, mut store) = seeded(from);

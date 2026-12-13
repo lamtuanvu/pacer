@@ -7,8 +7,7 @@ import { capacityFixture } from "./read-model-helpers";
 import { fakeCtx, localTs, realRun, tmpDir } from "./helpers";
 import { record } from "./read-model-helpers";
 import { apiTask } from "../src/api/read-model/tasks";
-import { liveSnapshot, liveV2Snapshot } from "../src/api/events";
-import { emptySnapshot } from "../src/link/envelope";
+import { liveSnapshot } from "../src/api/events";
 import { createTask, updateTask } from "../src/tasks/store";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -21,14 +20,6 @@ test("counts split by repo, today uses local midnight and setup counts required 
  expect(model.today).toMatchObject({since:localTs(2026,10,16),done:4,accepted:1,rejected:1,failed:1});
  expect(model.hosts[0]).toMatchObject({state:"ready",maxTasks:3});
 });
-test("v2 adapter preserves every old snapshot key",async()=>{
- const ctx=fakeCtx(),{st}=capacityFixture();mkdirSync(ctx.pacerHome,{recursive:true});
- await Bun.write(join(ctx.pacerHome,"strategy.yaml"),"planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n");
- const {snapshot}=await liveV2Snapshot(ctx,{status:async()=>st});
- for(const key of Object.keys(emptySnapshot()))expect(snapshot).toHaveProperty(key);
- expect(snapshot).toHaveProperty("budget");expect(snapshot).toHaveProperty("planner");expect(snapshot).toHaveProperty("counts");
-});
-
 test("unconfigured and unavailable services still provide a read model",async()=>{
  const ctx=fakeCtx();
  const unconfigured=await liveSnapshot(ctx,{status:async()=>{throw Error("unavailable");}});

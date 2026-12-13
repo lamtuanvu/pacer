@@ -1,0 +1,176 @@
+//! `PolicyHook` and the gate that applies it (R28a, design §3.4).
+//!
+//! `applyPolicy` gates `delegate`, `route` and `review`
+//! (`src/plugins/policy-evaluator.ts`, `src/tasks/creation-admission.ts:55`,
+//! `src/core/tasks.ts:275`). S1 compiles no built-in hook, so a policy plugin that is
+//! installed has nothing to run it:
+//! - closed mode refuses `delegate` and `review` as `unavailable`, and the drain holds
+//!   `waiting_retry` instead of failing the task;
+//! - open mode carries a warning and decides without the plugin.
+//!
+//! S2's plugin-backed hooks plug in behind the same trait.
+use serde_json::Value;
+use std::{sync::Arc, time::Instant};
+
+/// The message of every closed-mode refusal for a policy nothing can run.
+pub const POLICY_UNAVAILABLE: &str = "policy plugin unavailable in this build";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PolicyMode {
+    Open,
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PolicyPoint {
+    Delegate,
+    Route,
+    Review,
+}
+
+impl PolicyPoint {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Delegate => "delegate",
+            Self::Route => "route",
+            Self::Review => "review",
+        }
+    }
+}
+
+/// Why a hook did not give a receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdapterError {
+    /// An explicit veto, with the policy's reason.
+    Veto(String),
+    /// The hook failed or timed out.
+    Failed(String),
+}
+
+/// The input a hook authorizes, possibly amended. A `review` hook never amends.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PolicyReceipt {
+    pub input: Value,
+}
+
+pub trait PolicyHook: Send + Sync {
+    fn id(&self) -> &str;
+    fn mode(&self) -> PolicyMode;
+    fn decide(
+        &self,
+        point: PolicyPoint,
+        input: &Value,
+        deadline: Instant,
+    ) -> Result<PolicyReceipt, AdapterError>;
+}
+
+/// What the host knows about policy plugins, read once per decision.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PolicySnapshot {
+    pub mode: Option<PolicyMode>,
+    /// Ids of the installed policy plugins, in registry order.
+    pub installed: Vec<String>,
+    /// Granted plugins whose manifest cannot be verified, with the reason.
+    pub unavailable: Vec<(String, String)>,
+}
+
+impl PolicySnapshot {
+    pub fn closed(&self) -> bool {
+        self.mode == Some(PolicyMode::Closed)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PolicyRefusal {
+    /// Closed mode and a policy that cannot run in this build.
+    Unavailable(String),
+    /// A veto, or a closed-mode failure.
+    NotAllowed { reason: String, plugin: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PolicyOutcome {
+    pub input: Value,
+    pub policies: usize,
+    /// Open-mode notes, never errors.
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct PolicyGate {
+    pub snapshot: PolicySnapshot,
+    pub hooks: Vec<Arc<dyn PolicyHook>>,
+}
+
+impl PolicyGate {
+    pub fn new(snapshot: PolicySnapshot, hooks: Vec<Arc<dyn PolicyHook>>) -> Self {
+        Self { snapshot, hooks }
+    }
+
+    /// `applyPolicy`. Runs outside every task lock; the caller re-checks its context after.
+    pub fn apply(
+        &self,
+        point: PolicyPoint,
+        input: &Value,
+        deadline: Instant,
+    ) -> Result<PolicyOutcome, PolicyRefusal> {
+        let closed = self.snapshot.closed()
+            || self
+                .hooks
+                .iter()
+                .any(|hook| hook.mode() == PolicyMode::Closed);
+        let mut warnings = Vec::new();
+        for (id, reason) in &self.snapshot.unavailable {
+            let reason = format!("Granted plugin {id} cannot be verified ({reason})");
+            if closed {
+                return Err(PolicyRefusal::NotAllowed {
+                    reason,
+                    plugin: id.clone(),
+                });
+            }
+            warnings.push(reason);
+        }
+        let mut current = input.clone();
+        let mut policies = 0;
+        for id in &self.snapshot.installed {
+            let Some(hook) = self.hooks.iter().find(|hook| hook.id() == id) else {
+                if closed {
+                    return Err(PolicyRefusal::Unavailable(POLICY_UNAVAILABLE.into()));
+                }
+                warnings.push(format!("policy plugin {id} is unavailable in this build"));
+                continue;
+            };
+            policies += 1;
+            match hook.decide(point, &current, deadline) {
+                Ok(receipt) => {
+                    current = if point == PolicyPoint::Review {
+                        current
+                    } else {
+                        receipt.input
+                    };
+                }
+                Err(AdapterError::Veto(reason)) => {
+                    return Err(PolicyRefusal::NotAllowed {
+                        reason,
+                        plugin: id.clone(),
+                    });
+                }
+                Err(AdapterError::Failed(why)) if closed => {
+                    let _ = why;
+                    return Err(PolicyRefusal::NotAllowed {
+                        reason: "Policy decision failed".into(),
+                        plugin: id.clone(),
+                    });
+                }
+                Err(AdapterError::Failed(why)) => warnings.push(format!(
+                    "Policy decision failed and was ignored in open mode ({why})"
+                )),
+            }
+        }
+        Ok(PolicyOutcome {
+            input: current,
+            policies,
+            warnings,
+        })
+    }
+}

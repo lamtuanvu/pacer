@@ -6037,9 +6037,6 @@ impl<'de> ::serde::Deserialize<'de> for FilesSearchParamsRepo {
 ///    "pacer": {
 ///      "type": "string"
 ///    },
-///    "previous": {
-///      "type": "string"
-///    },
 ///    "protocol": {
 ///      "type": "string"
 ///    }
@@ -6052,8 +6049,6 @@ impl<'de> ::serde::Deserialize<'de> for FilesSearchParamsRepo {
 pub struct Hello {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub pacer: ::std::option::Option<::std::string::String>,
-    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-    pub previous: ::std::option::Option<::std::string::String>,
     pub protocol: ::std::string::String,
 }
 ///`HostAccountAddParams`

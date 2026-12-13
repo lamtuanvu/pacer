@@ -2132,7 +2132,7 @@ export class PluginRegistry {
     owner.assertGranted("events.subscribe");
     const { eventsSince } = await import("../api/events");
     const { pluginEvent } = await import("./policy-protocol");
-    const batch = eventsSince(owner.readContext(), since ?? 0, 3);
+    const batch = eventsSince(owner.readContext(), since ?? 0);
     if (since === null) return { last: batch.last };
     const wanted = new Set(types);
     return { events: batch.events.filter(event => event.type === "reset" || wanted.has(event.type)).map(pluginEvent), last: batch.last, reset: batch.reset };
@@ -2339,7 +2339,7 @@ export class PluginRegistry {
             generationOwner.assertGranted("events.subscribe");
             e.subscription?.retire(undefined,false);
             const subscription=new EventSubscription(generationOwner,types,{
-              read:cursor=>eventsSince(generationOwner.readContext(),cursor,3),
+              read:cursor=>eventsSince(generationOwner.readContext(),cursor),
               deliver:(event,guard)=>proc.notifyBounded("$/event",event,()=>{guard();if(e.process!==proc)throw new CoreError("capability_denied","event process retired");}),
               onRetire:reason=>{if(e.subscription!==subscription)return;appendPluginLog(ctx,e.id,"observation",reason);this.setState(ctx,e,"failing",reason);void this.stop(e).catch(()=>{});},
             });

@@ -163,9 +163,9 @@ test("two service clients sending at once: one is delivered, the other gets conf
 });
 
 test("two app windows under one client label contend over HTTP; one window never contends with itself", async () => {
-  const { handleV2 } = await import("../src/api/http");
+  const { handleV3 } = await import("../src/api/http");
   const { ctx, task, sends } = setup();
-  const post = (instance: string, text: string) => handleV2(new Request("http://localhost/v3/ops/task.send", {
+  const post = (instance: string, text: string) => handleV3(new Request("http://localhost/v3/ops/task.send", {
     method: "POST", headers: { "X-Pacer-Client": "app", "X-Pacer-Client-Instance": instance }, body: JSON.stringify({ id: task.id, text }),
   }), { getCtx: () => ctx });
   expect((await post("window-a", "one")).status).toBe(200);

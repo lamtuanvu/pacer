@@ -1,13 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { makeCtx } from "../../src/ctx";
-import { installPlanner } from "../../src/install";
-import { pacerArgv } from "../../src/install/self";
-import { restorePlannerInstall } from "../../src/plugins/planner-install";
-import { readManifest } from "../../src/install/manifest";
-import { pluginRegistry, shutdownPlugins } from "../../src/plugins";
-import { BUNDLED } from "../../plugins/bundled";
-import { record, type Session } from "./core";
+import { frontDoorBinary, openOps, transitionalCoreEnv } from "../lib/rust-ops";
+import { checkout, record, type Session } from "./core";
+
+interface UndoSnapshot { revision: string; files: Array<{ copy?: string }> }
 
 /**
  * CT-11 (N1/N4 round 2): connect -> user edit -> reconnect -> undo under a
@@ -29,15 +25,18 @@ export async function exerciseUndoStore(session: Session): Promise<void> {
     PACER_NO_UPDATE_CHECK: "1", PACER_NO_SELF_REPAIR: "1", LANG: "C",
   };
   mkdirSync(env.TMPDIR, { recursive: true, mode: 0o700 });
-  const ctx = makeCtx({ home, pacerHome, env, which: () => null,
-    run: async () => { throw Error("Unexpected installer subprocess"); } });
-  pluginRegistry(ctx, {
-    bundled: BUNDLED,
-    spawnBundled: (_c, id) => ({
-      argv: [process.execPath, join(import.meta.dir, "../../src/cli.ts"), "plugin", "run", id],
-      cwd: home, env: { PATH: process.env.PATH },
-    }),
-  });
+  // The integration ops run through the Rust binary in-process (`pacer api --stdio`); the install and undo
+  // themselves are still the TypeScript core's until the Rust port, so it is started from this checkout.
+  const ops = await openOps({ binary: frontDoorBinary(checkout), home, env: { ...env, ...transitionalCoreEnv(checkout) } });
+  const connect = async () => {
+    const preview = await ops.call("agent.preview", { agent: "codex" }) as { revision: string };
+    return ops.call("agent.connect", { agent: "codex", consent: true, preview_revision: preview.revision });
+  };
+  // The recorded snapshot of the last connect; a missing one fails the `must` checks that follow each call.
+  const undoOf = (): UndoSnapshot => {
+    const text = manifestText();
+    return (text ? JSON.parse(text).planners?.codex?.undoConnect : undefined) as UndoSnapshot;
+  };
   const must = (ok: boolean, message: string) => { if (!ok) throw Error(message); };
   const manifestText = () => existsSync(join(pacerHome, "install-manifest.json"))
     ? readFileSync(join(pacerHome, "install-manifest.json"), "utf8")
@@ -50,12 +49,12 @@ export async function exerciseUndoStore(session: Session): Promise<void> {
   };
 
   // 1. Connect.
-  await installPlanner({ ctx, pacerArgv: pacerArgv(env), mcp: false, folder: codex }, "codex");
+  await connect();
   const skillPath = join(codex, "skills/pacer/SKILL.md");
   must(existsSync(skillPath), "connect did not install the codex skill file");
   // Fake key built at runtime so secret scanners do not flag the fixture.
   const secret = ["UNDO_LIVE", "SECRET", "9f2c81"].join("_");
-  const first = readManifest(ctx).planners.codex.undoConnect;
+  const first = undoOf();
   must(!!first && !!first.revision && first.files.length > 0, "connect did not record a snapshot with a revision");
   assertMetadataOnly("after connect", secret);
   record(session, { kind: "note", behavior: "connect snapshot", surface: "installer", verdict: "PASS", text: "Connect recorded snapshot metadata with a revision; the manifest has no file contents or modes." });
@@ -67,14 +66,14 @@ export async function exerciseUndoStore(session: Session): Promise<void> {
   must(edited.includes(secret), "edit did not apply");
 
   // 3. Reconnect supersedes the snapshot.
-  await installPlanner({ ctx, pacerArgv: pacerArgv(env), mcp: false, folder: codex }, "codex");
-  const second = readManifest(ctx).planners.codex.undoConnect;
+  await connect();
+  const second = undoOf();
   must(!!second && !!second.revision && second.revision !== first.revision, "reconnect did not supersede the snapshot revision");
   assertMetadataOnly("after reconnect", secret);
   record(session, { kind: "note", behavior: "reconnect supersede", surface: "installer", verdict: "PASS", text: "Reconnect replaced the snapshot with a new revision and the manifest remained metadata-only." });
 
   // 4. Undo restores from the private store.
-  const undo = await restorePlannerInstall(ctx, "codex", "codex", second.revision);
+  const undo = await ops.call("agent.undo", { agent: "codex", consent: true, preview_revision: second.revision }) as { restored: string[]; kept: string[] };
   must(undo.restored.includes(skillPath) || undo.kept.includes(skillPath), "undo did not restore/keep the edited file");
   const afterUndo = readFileSync(skillPath, "utf8");
   must(afterUndo === edited, "undo did not restore the reconnect's pre-image from the private copy");
@@ -87,15 +86,15 @@ export async function exerciseUndoStore(session: Session): Promise<void> {
 
   // 5. Tamper with a fresh snapshot's copy; undo must refuse (M1).
   writeFileSync(skillPath, edited + "# user marker " + secret + "\n");
-  await installPlanner({ ctx, pacerArgv: pacerArgv(env), mcp: false, folder: codex }, "codex");
-  const third = readManifest(ctx).planners.codex.undoConnect;
+  await connect();
+  const third = undoOf();
   must(!!third && !!third.revision, "tamper-step reconnect did not record a snapshot");
   const copyName = third.files.find((file) => file.copy)?.copy;
   must(!!copyName, "tamper-step snapshot has no private copy");
   writeFileSync(join(pacerHome, "undo", "codex", copyName), "LIVE_TAMPERED");
   let refused = false;
   try {
-    await restorePlannerInstall(ctx, "codex", "codex", third.revision);
+    await ops.call("agent.undo", { agent: "codex", consent: true, preview_revision: third.revision });
   } catch (error) {
     refused = String((error as Error).message).includes("don't match this repair");
   }
@@ -103,5 +102,5 @@ export async function exerciseUndoStore(session: Session): Promise<void> {
   must(readFileSync(skillPath, "utf8") !== "", "file state after refused undo unexpected");
   record(session, { kind: "note", behavior: "tamper refusal", surface: "undo", verdict: "PASS",
     text: "After tampering with the private snapshot copy, undo refused with the mismatch error instead of restoring foreign content." });
-  await shutdownPlugins({ pacerHome });
+  await ops.close();
 }

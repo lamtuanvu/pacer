@@ -45,14 +45,14 @@ test("a passive (non-serve) registry does not publish plugin lifecycle events", 
   registries.push(serveReg);
   await serveReg.enable(ctx, "fx-good", true);
   await serveReg.shutdown();
-  const before = eventsSince(ctx, 0, 3).last;
+  const before = eventsSince(ctx, 0).last;
   // Passive read path: a fresh non-serve registry refreshes and starts the plugin (as a usage read would).
   const r = new PluginRegistry({ bundled: [], spawnBundled: () => { throw new Error("no bundled plugins"); }, sleep: async () => {} });
   registries.push(r);
   const [report] = await r.doctor(live(ctx), "fx-good");
   expect(report).toMatchObject({ id: "fx-good", ok: true, state: "ready" });
   await r.shutdown();
-  const pluginEvents = eventsSince(ctx, before, 3).events.filter(e => e.type === "plugin");
+  const pluginEvents = eventsSince(ctx, before).events.filter(e => e.type === "plugin");
   expect(pluginEvents).toHaveLength(0);
 });
 
@@ -65,7 +65,7 @@ test("a registry from pluginRegistry(ctx) defaults to not publishing runtime sta
   const [report] = await r.doctor(live(ctx), "fx-good");
   expect(report).toMatchObject({ id: "fx-good", ok: true, state: "ready" });
   await r.shutdown(); // drains any queued publish before reading the outbox
-  const states = eventsSince(ctx, 0, 3).events
+  const states = eventsSince(ctx, 0).events
     .filter(e => e.type === "plugin" && (e.data as { id: string }).id === "fx-good")
     .map(e => (e.data as { state: string }).state);
   expect(states).not.toContain("idle");
@@ -84,7 +84,7 @@ test("markServeRegistry() flips an already-created pluginRegistry(ctx) registry 
   const [report] = await r.doctor(live(ctx), "fx-good");
   expect(report).toMatchObject({ id: "fx-good", ok: true, state: "ready" });
   await r.shutdown(); // drains the queued publishes
-  const states = eventsSince(ctx, 0, 3).events
+  const states = eventsSince(ctx, 0).events
     .filter(e => e.type === "plugin" && (e.data as { id: string }).id === "fx-good")
     .map(e => (e.data as { state: string }).state);
   expect(states).toContain("ready");
@@ -120,7 +120,7 @@ test("shutdown drains a burst of plugin state events in transition order", async
     expected.push("needs_grant");
   }
   await r.shutdown();
-  const states = eventsSince(ctx, 0, 3).events
+  const states = eventsSince(ctx, 0).events
     .filter(e => e.type === "plugin" && (e.data as { id: string }).id === "fx-good")
     .map(e => (e.data as { state: string }).state);
   expect(states).toEqual(expected);
@@ -139,8 +139,8 @@ test("enable needs a grant once, then starts lazily, answers declared capabiliti
   const end = Date.now() + 2000; while (!readFileSync(pluginLogPath(ctx, "fx-good"), "utf8").includes("ping 1") && Date.now() < end) await Bun.sleep(10);
   expect(readFileSync(pluginLogPath(ctx, "fx-good"), "utf8")).toContain("[stderr] fixture fx-good: ping 1");
   const published = Date.now() + 2000;
-  while (eventsSince(ctx, 0, 3).events.filter(e => e.type === "plugin").length < 4 && Date.now() < published) await Bun.sleep(10);
-  const types = eventsSince(ctx, 0, 3).events.filter(e => e.type === "plugin").map(e => (e.data as { state: string }).state);
+  while (eventsSince(ctx, 0).events.filter(e => e.type === "plugin").length < 4 && Date.now() < published) await Bun.sleep(10);
+  const types = eventsSince(ctx, 0).events.filter(e => e.type === "plugin").map(e => (e.data as { state: string }).state);
   expect(types).toEqual(["needs_grant", "idle", "ready"]);
   await r.disable(live(ctx), "fx-good");
   expect(r.list(ctx).find(p => p.id === "fx-good")).toMatchObject({ state: "disabled", pid: null });

@@ -93,16 +93,14 @@ test("stop() clears every timer and watch handle, and nothing is published after
 test("pokeCanvas with no running watcher scans and publishes entity events to the event stream", async () => {
   const { ctx, root, project } = setup();
   await pokeCanvas(ctx, project.id);
-  const first = eventsSince(ctx, 0, 3).events;
+  const first = eventsSince(ctx, 0).events;
   expect(first.some(e => e.type === "canvas_board")).toBe(true);
   expect(first.some(e => e.type === "canvas_project")).toBe(true);
-  // canvas events are v3-only
-  expect(eventsSince(ctx, 0, 2).events.some(e => String(e.type).startsWith("canvas_"))).toBe(false);
 
-  const last = eventsSince(ctx, 0, 3).last;
+  const last = eventsSince(ctx, 0).last;
   writeFileSync(join(root, "a.html"), "<p>changed</p>");
   await pokeCanvas(ctx, project.id);
-  const next = eventsSince(ctx, last, 3).events;
+  const next = eventsSince(ctx, last).events;
   expect(next.filter(e => e.type === "canvas_board")).toHaveLength(1);
   expect(next.filter(e => e.type === "canvas_project")).toHaveLength(0);
 });
@@ -119,7 +117,7 @@ test("pokeCanvas forwards to a registered watcher for the same data home", async
   await pokeCanvas(ctx, project.id);
   expect(await until(() => batches.length > before, 2000)).toBe(true);
   // The watcher's publish received the events; pokeCanvas did not scan and publish itself.
-  expect(eventsSince(ctx, 0, 3).events.some(e => String(e.type).startsWith("canvas_"))).toBe(false);
+  expect(eventsSince(ctx, 0).events.some(e => String(e.type).startsWith("canvas_"))).toBe(false);
 });
 
 test("a failed publish loses nothing: the next scan re-emits the change", async () => {

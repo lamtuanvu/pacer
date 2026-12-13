@@ -236,6 +236,7 @@ Sizes are agent-days; tier is builder / reviewer (m medium, L largest). Total 63
 1. Given each agent's fixture config directory, when preview runs, then the change list matches golden files in `test/fixtures/` (create, update, unchanged, kept).
 2. Given `--mcp`, then the MCP entry is added; `--no-mcp` removes only pacer's entry.
 3. Given a user-edited pacer skill file, then update keeps it and doctor reports "you changed".
+   Note (S4.4 build): the Rust planners keep the TypeScript behavior, which rewrites the pacer skill file on every connect and keeps only edited plugin skills. Acceptance 3 is not met for the pacer skill until a later change; "you changed" belongs to doctor (S4.8/S4.9).
 4. Given an agent stub that rejects `mcp add`, then connect reports a note and leaves files consistent.
 5. Given the tests run, then no file outside the temp `HOME` is read or written.
 

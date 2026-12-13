@@ -58,6 +58,11 @@ impl AttemptClient {
         self.frame(&ToWrapper::Stop { grace_ms })
     }
 
+    /// Ask the wrapper to close the agent's input (the done rule).
+    pub fn close(&mut self) -> std::io::Result<()> {
+        self.frame(&ToWrapper::Close)
+    }
+
     fn frame(&mut self, frame: &ToWrapper) -> std::io::Result<()> {
         tolerate_closed_peer(self.stream.set_write_timeout(Some(Duration::from_secs(5))))?;
         write_frame(&mut self.stream, frame)

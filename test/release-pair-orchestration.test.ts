@@ -7,7 +7,7 @@ import { tmpDir } from "./helpers";
 test("production paired release forwards the same explicit trust to both compiler processes", async () => {
   const root = tmpDir(), script = join(root, "orchestration.ts");
   const build = pathToFileURL(join(import.meta.dir, "../scripts/release/build.ts")).href;
-  const signing = pathToFileURL(join(import.meta.dir, "../src/update/signing.ts")).href;
+  const signing = pathToFileURL(join(import.meta.dir, "../scripts/lib/local-signing.ts")).href;
   writeFileSync(script, `
 import { mock } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";

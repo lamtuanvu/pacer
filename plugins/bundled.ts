@@ -3,7 +3,15 @@ import { manifestSchema } from "@pacer/protocol-schema/plugin/protocol";
 import { manifest as endpointManifest } from "./pacer-endpoints/manifest";
 import { manifest as notifierManifest } from "./pacer-notify/manifest";
 import { manifest as classifierManifest } from "./pacer-classify/manifest";
-import type { BundledPlugin } from "../src/plugins/types";
+import type { PluginManifest } from "@pacer/protocol-schema/plugin/protocol";
+
+/** A plugin compiled into the binary (shape of the TypeScript host's registry entry). */
+interface BundledPlugin {
+  manifest: PluginManifest;
+  main?: () => Promise<{ handlers: Record<string, unknown> }>;
+  executable?: string;
+  files?: Readonly<Record<string, string>>;
+}
 import { manifest as sshManifest } from "./pacer-ssh/manifest";
 import { manifest as remoteCallerManifest } from "./pacer-remote-caller/index";
 import { manifest as directExecutorManifest } from "./pacer-exec-direct/manifest";

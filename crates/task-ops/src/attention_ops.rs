@@ -3,8 +3,7 @@
 //! the snapshot probe bridge, and the `state/attention.json` transaction is
 //! Rust's.
 //!
-//! Stays forwarded: `discovery-network` items (raised from the radio's network
-//! in TypeScript memory), workflow-run items other than person questions (only
+//! Stays forwarded: workflow-run items other than person questions (only
 //! TypeScript derives them), dismissing a task item (it also dismisses the task),
 //! an unloadable strategy (TypeScript raises from a reduced input), and a store
 //! file or entry the TypeScript transaction would throw on.
@@ -79,8 +78,7 @@ pub fn attention_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     }
     let id = params.get("id").and_then(Value::as_str).unwrap_or("");
     let kind = id.split(':').next().unwrap_or("");
-    kind == "discovery-network"
-        || workflow_kind(kind)
+    workflow_kind(kind)
         || (op == "attention.dismiss" && TASK_KINDS.contains(&kind))
         || pacer_config::strategy::load_strategy(&ctx.pacer_home).is_err()
         || !store_native(ctx, id)
@@ -281,6 +279,57 @@ pub async fn attention_snooze(
         entry.insert("snoozedUntil".into(), value);
     })?;
     Ok(json!({"until": until}))
+}
+
+/// The probe parts a service with no core can give: no sessions, no setup, machine, service or
+/// desktop-update items, and a neutral status. The items it raises are the task-derived ones; the
+/// rest comes with the native snapshot (S1.15).
+pub fn core_off_parts(ctx: &Ctx) -> Value {
+    json!({
+        "revision": "", "active": [], "alivePids": [],
+        "setup": {"open": 0, "items": []}, "policy": {}, "machine": {},
+        "service": {}, "desktopUpdates": [],
+        "serviceInstalled": false, "canPair": false,
+        "status": {"generatedAt": ctx.now, "strategy": "", "planner": "", "mode": "normal",
+            "disabled": false, "calendarPace": false, "providers": [],
+            "executors": {"ranked": [], "excluded": []}},
+    })
+}
+
+/// `attention.dismiss` and `attention.snooze` with the core off. Dismissing the item of a task
+/// also dismisses the task, as `src/core/attention.ts` does.
+pub async fn attention_core_off(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
+    let parts = || -> OpFuture<'_> {
+        let value = core_off_parts(ctx);
+        Box::pin(async move { Ok(value) })
+    };
+    if op == "attention.snooze" {
+        return attention_snooze(ctx, params, parts()).await;
+    }
+    authorize(ctx)?;
+    let (id, _) = parse(&params, false)?;
+    let items = raised(ctx, parts()).await?;
+    let kind = id.split(':').next().unwrap_or("");
+    let task = items
+        .iter()
+        .find(|item| item["id"] == id)
+        .and_then(|item| item["taskId"].as_str())
+        .filter(|_| !workflow_kind(kind))
+        .map(str::to_owned);
+    transaction(ctx, &id, &items, true, |entry| {
+        match entry.get("since").cloned() {
+            Some(since) => {
+                entry.insert("dismissedSince".into(), since);
+            }
+            None => {
+                entry.shift_remove("dismissedSince");
+            }
+        }
+    })?;
+    if let Some(task) = task {
+        crate::task_dismiss_ops::task_dismiss(ctx, json!({"ids": [task]})).await?;
+    }
+    Ok(json!({"dismissed": true}))
 }
 
 #[cfg(test)]

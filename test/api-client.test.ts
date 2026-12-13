@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ApiError, connectClient, InProcessClient } from "../src/api/client";
-import { liveV2Snapshot as liveSnapshot } from "../src/api/events";
+import { liveSnapshot } from "../src/api/events";
 import { publish } from "../src/link/publish";
 import { createTask, updateTask } from "../src/tasks/store";
 import { fakeCtx } from "./helpers";
@@ -23,8 +23,8 @@ test("liveSnapshot refreshes capacity status while preserving fresh budgets and 
     const status = async (c: typeof ctx) => { calls++; return fakeStatus(c.now)(); };
     const a = await liveSnapshot(ctx, { status });
     expect(calls).toBe(1);
-    expect(a.snapshot.budget?.generatedAt).toBe(ctx.now);
-    await publish(ctx, [{ type: "budget", data: a.snapshot.budget! }]);
+    expect(a.snapshot.planner?.runner).toBe("claude-code");
+    await publish(ctx, [{ type: "budget", data: { generatedAt: ctx.now, strategy: "default", planner: "claude-code", mode: "normal", providers: [], ranked: [] } }]);
     await liveSnapshot({ ...ctx, now: ctx.now + 30 }, { status });
     expect(calls).toBe(2);
     await liveSnapshot({ ...ctx, now: ctx.now + 120 }, { status });
@@ -39,7 +39,7 @@ test("liveSnapshot refreshes capacity status while preserving fresh budgets and 
 test("InProcessClient calls ops, maps errors and streams events", async () => {
   const ctx = await ctxWithStrategy();
   const client = new InProcessClient(() => ctx, { pollMs: 20, status: fakeStatus(ctx.now) });
-  expect((await client.hello()).protocol).toBe("2.8.0");
+  expect((await client.hello()).protocol).toBe("3.0.0");
   const err = await client.call("task.get", { id: "missing" }).catch((e) => e);
   expect(err).toBeInstanceOf(ApiError);
   if (!(err instanceof ApiError)) throw new Error("expected an ApiError");
@@ -49,7 +49,7 @@ test("InProcessClient calls ops, maps errors and streams events", async () => {
   await publish(ctx, [{ type: "alert", data: { key: "k", level: "info", title: "t", body: "", at: ctx.now } }]);
   const end = Date.now() + 2000; while (!seen.length && Date.now() < end) await Bun.sleep(10);
   stop(); client.close();
-  expect(seen).toEqual(["alert"]);
+  expect(seen).toEqual(["notify"]);
 });
 
 

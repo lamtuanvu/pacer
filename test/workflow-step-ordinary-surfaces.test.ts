@@ -3,7 +3,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
 import { eventsSince, liveSnapshot } from "../src/api/events";
-import { v2OpJsonSchemas, v2Params } from "../src/api/v2-compat";
 import { publish } from "../src/link/publish";
 import { main } from "../src/cli";
 import { listWork } from "../src/dispatch/work";
@@ -181,7 +180,7 @@ describe("ordinary surfaces hide run steps; snapshot keeps them marked", () => {
     const step = task(ctx, "plain step", true);
     updateTask(ctx, step.id, t => { t.state = "queued"; });
     await publish(ctx, [{ type: "task", data: { id: step.id, state: "queued", goal: "plain step", executor: null, backend: null, worktree: null, updatedAt: ctx.now } }]);
-    const batch = eventsSince(ctx, 0, 3);
+    const batch = eventsSince(ctx, 0);
     const event = batch.events.find(item => item.type === "task" && (item.data as { id?: string }).id === step.id);
     expect(event).toBeDefined();
     expect((event!.data as { runStep?: boolean }).runStep).toBe(true);
@@ -194,7 +193,7 @@ describe("ordinary surfaces hide run steps; snapshot keeps them marked", () => {
     const before = queryRevision(state, "task.get", { id: step.id });
     updateTask(ctx, step.id, t => { t.state = "needs_input"; t.question = { text: "Which name?", at: ctx.now }; });
     await publish(ctx, [{ type: "task", data: { id: step.id, state: "needs_input", goal: "plain step", executor: null, backend: null, worktree: null, updatedAt: ctx.now } }]);
-    const replay = eventsSince(ctx, 0, 3);
+    const replay = eventsSince(ctx, 0);
     const changed = replay.events.filter(item => item.type === "task" && (item.data as { id?: string }).id === step.id).at(-1);
     expect((changed!.data as { runStep?: boolean; state?: string }).runStep).toBe(true);
     expect((changed!.data as { state?: string }).state).toBe("needs_input");
@@ -275,13 +274,5 @@ describe("ordinary surfaces hide run steps; snapshot keeps them marked", () => {
     const client = clientOf(snap.snapshot);
     expect(taskCounts(client).running).toBe(0);
     expect(snapshotItems(client, ctx.now).some(item => item.id === `task:${step.id}`)).toBe(false);
-  });
-
-  test("v2 rejects include_run_steps and drops it from the frozen schema", () => {
-    expect(() => v2Params("task.list", { include_run_steps: true })).toThrow('Unrecognized key: "include_run_steps"');
-    expect(() => v2Params("task.list", { q: "a", include_run_steps: true })).toThrow('Unrecognized key: "q"');
-    const schema = v2OpJsonSchemas()["task.list"]!.params as { properties: Record<string, unknown> };
-    expect(schema.properties.include_run_steps).toBeUndefined();
-    expect(schema.properties.q).toBeUndefined();
   });
 });

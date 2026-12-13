@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { assetFile, parseManifest, TARGETS, type ReleaseOs } from "../../src/update/manifest";
+import { assetFile, parseManifest, TARGETS, type ReleaseOs } from "../lib/release-manifest";
 
 export const HOMEBREW_USAGE = "usage: bun run release:homebrew --manifest <path> --out <file>";
 export function generateHomebrew(manifestPath: string, out: string): void {

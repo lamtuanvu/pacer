@@ -3,39 +3,39 @@
   "operations": [
     {
       "name": "desktop.capture.claim",
-      "status": "selective",
-      "slice": "P8/P9 desktop capture",
-      "reason": "Rust validates every param set through `pacer-config-ops::desktop_capture_ops` with Zod-order issue text, then the sealed desktop-capture bridge runs the real handler (`src/desktop/capture-broker.ts`, `src/api/ops-desktop.ts`) for the reply: worker credential renewal, owned-window inventory, request/claim/complete lifecycle and PNG metadata reads. The bridge rides `needs_core_bridge` over `/_internal/desktop-capture` (HTTP) / `_internal.desktop.capture` (stdio), reusing the setup-doctor bridge precedent. `targets` reads the in-memory worker/window map of the running service process; nothing is persisted for Rust to read, so that op alone has no selective-forward condition beyond the global escape hatches. Bounded image upload stays on authenticated HTTP routes. Parity: `test/native-desktop-capture-update-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "status": "native",
+      "slice": "S4.14",
+      "reason": "S4.14: native on both doors, core-off included, no forward and no core bridge. The in-memory broker is `pacer-desktop-capture` (workers capped at 64, 60 s worker lease, 16 open requests, 60 s request life, 30 s result keep, PNG validation with 16 MiB and 16384 px limits, HMAC renewal proof keyed per service run), wired by `pacer-machine-ops::capture_ops`; `client.register capture:true` returns the worker credential. The bounded image route `/v3/desktop/capture/<id>/image` is native (`crates/server/src/serve/capture_routes.rs`). Scoped callers are refused `not_allowed`; a restart drops every request and credential (`not_found` for an old request id). `crates/acceptance/tests/desktop_capture.rs` C1 to C8."
     },
     {
       "name": "desktop.capture.complete",
-      "status": "selective",
-      "slice": "P8/P9 desktop capture",
-      "reason": "Rust validates every param set through `pacer-config-ops::desktop_capture_ops` with Zod-order issue text, then the sealed desktop-capture bridge runs the real handler (`src/desktop/capture-broker.ts`, `src/api/ops-desktop.ts`) for the reply: worker credential renewal, owned-window inventory, request/claim/complete lifecycle and PNG metadata reads. The bridge rides `needs_core_bridge` over `/_internal/desktop-capture` (HTTP) / `_internal.desktop.capture` (stdio), reusing the setup-doctor bridge precedent. `targets` reads the in-memory worker/window map of the running service process; nothing is persisted for Rust to read, so that op alone has no selective-forward condition beyond the global escape hatches. Bounded image upload stays on authenticated HTTP routes. Parity: `test/native-desktop-capture-update-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "status": "native",
+      "slice": "S4.14",
+      "reason": "S4.14: native on both doors, core-off included, no forward and no core bridge. The in-memory broker is `pacer-desktop-capture` (workers capped at 64, 60 s worker lease, 16 open requests, 60 s request life, 30 s result keep, PNG validation with 16 MiB and 16384 px limits, HMAC renewal proof keyed per service run), wired by `pacer-machine-ops::capture_ops`; `client.register capture:true` returns the worker credential. The bounded image route `/v3/desktop/capture/<id>/image` is native (`crates/server/src/serve/capture_routes.rs`). Scoped callers are refused `not_allowed`; a restart drops every request and credential (`not_found` for an old request id). `crates/acceptance/tests/desktop_capture.rs` C1 to C8."
     },
     {
       "name": "desktop.capture.register",
-      "status": "selective",
-      "slice": "P8/P9 desktop capture",
-      "reason": "Rust validates every param set through `pacer-config-ops::desktop_capture_ops` with Zod-order issue text, then the sealed desktop-capture bridge runs the real handler (`src/desktop/capture-broker.ts`, `src/api/ops-desktop.ts`) for the reply: worker credential renewal, owned-window inventory, request/claim/complete lifecycle and PNG metadata reads. The bridge rides `needs_core_bridge` over `/_internal/desktop-capture` (HTTP) / `_internal.desktop.capture` (stdio), reusing the setup-doctor bridge precedent. `targets` reads the in-memory worker/window map of the running service process; nothing is persisted for Rust to read, so that op alone has no selective-forward condition beyond the global escape hatches. Bounded image upload stays on authenticated HTTP routes. Parity: `test/native-desktop-capture-update-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "status": "native",
+      "slice": "S4.14",
+      "reason": "S4.14: native on both doors, core-off included, no forward and no core bridge. The in-memory broker is `pacer-desktop-capture` (workers capped at 64, 60 s worker lease, 16 open requests, 60 s request life, 30 s result keep, PNG validation with 16 MiB and 16384 px limits, HMAC renewal proof keyed per service run), wired by `pacer-machine-ops::capture_ops`; `client.register capture:true` returns the worker credential. The bounded image route `/v3/desktop/capture/<id>/image` is native (`crates/server/src/serve/capture_routes.rs`). Scoped callers are refused `not_allowed`; a restart drops every request and credential (`not_found` for an old request id). `crates/acceptance/tests/desktop_capture.rs` C1 to C8."
     },
     {
       "name": "desktop.capture.request",
-      "status": "selective",
-      "slice": "P8/P9 desktop capture",
-      "reason": "Rust validates every param set through `pacer-config-ops::desktop_capture_ops` with Zod-order issue text, then the sealed desktop-capture bridge runs the real handler (`src/desktop/capture-broker.ts`, `src/api/ops-desktop.ts`) for the reply: worker credential renewal, owned-window inventory, request/claim/complete lifecycle and PNG metadata reads. The bridge rides `needs_core_bridge` over `/_internal/desktop-capture` (HTTP) / `_internal.desktop.capture` (stdio), reusing the setup-doctor bridge precedent. `targets` reads the in-memory worker/window map of the running service process; nothing is persisted for Rust to read, so that op alone has no selective-forward condition beyond the global escape hatches. Bounded image upload stays on authenticated HTTP routes. Parity: `test/native-desktop-capture-update-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "status": "native",
+      "slice": "S4.14",
+      "reason": "S4.14: native on both doors, core-off included, no forward and no core bridge. The in-memory broker is `pacer-desktop-capture` (workers capped at 64, 60 s worker lease, 16 open requests, 60 s request life, 30 s result keep, PNG validation with 16 MiB and 16384 px limits, HMAC renewal proof keyed per service run), wired by `pacer-machine-ops::capture_ops`; `client.register capture:true` returns the worker credential. The bounded image route `/v3/desktop/capture/<id>/image` is native (`crates/server/src/serve/capture_routes.rs`). Scoped callers are refused `not_allowed`; a restart drops every request and credential (`not_found` for an old request id). `crates/acceptance/tests/desktop_capture.rs` C1 to C8."
     },
     {
       "name": "desktop.capture.result",
-      "status": "selective",
-      "slice": "P8/P9 desktop capture",
-      "reason": "Rust validates every param set through `pacer-config-ops::desktop_capture_ops` with Zod-order issue text, then the sealed desktop-capture bridge runs the real handler (`src/desktop/capture-broker.ts`, `src/api/ops-desktop.ts`) for the reply: worker credential renewal, owned-window inventory, request/claim/complete lifecycle and PNG metadata reads. The bridge rides `needs_core_bridge` over `/_internal/desktop-capture` (HTTP) / `_internal.desktop.capture` (stdio), reusing the setup-doctor bridge precedent. `targets` reads the in-memory worker/window map of the running service process; nothing is persisted for Rust to read, so that op alone has no selective-forward condition beyond the global escape hatches. Bounded image upload stays on authenticated HTTP routes. Parity: `test/native-desktop-capture-update-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "status": "native",
+      "slice": "S4.14",
+      "reason": "S4.14: native on both doors, core-off included, no forward and no core bridge. The in-memory broker is `pacer-desktop-capture` (workers capped at 64, 60 s worker lease, 16 open requests, 60 s request life, 30 s result keep, PNG validation with 16 MiB and 16384 px limits, HMAC renewal proof keyed per service run), wired by `pacer-machine-ops::capture_ops`; `client.register capture:true` returns the worker credential. The bounded image route `/v3/desktop/capture/<id>/image` is native (`crates/server/src/serve/capture_routes.rs`). Scoped callers are refused `not_allowed`; a restart drops every request and credential (`not_found` for an old request id). `crates/acceptance/tests/desktop_capture.rs` C1 to C8."
     },
     {
       "name": "desktop.capture.targets",
-      "status": "selective",
-      "slice": "P8/P9 desktop capture",
-      "reason": "Rust validates every param set through `pacer-config-ops::desktop_capture_ops` with Zod-order issue text, then the sealed desktop-capture bridge runs the real handler (`src/desktop/capture-broker.ts`, `src/api/ops-desktop.ts`) for the reply: worker credential renewal, owned-window inventory, request/claim/complete lifecycle and PNG metadata reads. The bridge rides `needs_core_bridge` over `/_internal/desktop-capture` (HTTP) / `_internal.desktop.capture` (stdio), reusing the setup-doctor bridge precedent. `targets` reads the in-memory worker/window map of the running service process; nothing is persisted for Rust to read, so that op alone has no selective-forward condition beyond the global escape hatches. Bounded image upload stays on authenticated HTTP routes. Parity: `test/native-desktop-capture-update-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "status": "native",
+      "slice": "S4.14",
+      "reason": "S4.14: native on both doors, core-off included, no forward and no core bridge. The in-memory broker is `pacer-desktop-capture` (workers capped at 64, 60 s worker lease, 16 open requests, 60 s request life, 30 s result keep, PNG validation with 16 MiB and 16384 px limits, HMAC renewal proof keyed per service run), wired by `pacer-machine-ops::capture_ops`; `client.register capture:true` returns the worker credential. The bounded image route `/v3/desktop/capture/<id>/image` is native (`crates/server/src/serve/capture_routes.rs`). Scoped callers are refused `not_allowed`; a restart drops every request and credential (`not_found` for an old request id). `crates/acceptance/tests/desktop_capture.rs` C1 to C8."
     },
     {
       "name": "desktop.reconcile.cancel",

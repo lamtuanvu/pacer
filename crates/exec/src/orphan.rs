@@ -24,9 +24,12 @@ use std::time::{Duration, Instant};
 pub enum Orphan {
     /// Nothing of this run is left alive.
     Settled,
-    /// Cannot attribute the group to this run, or the wrapper is alive: no
-    /// signal was sent.
+    /// The wrapper is alive, the guard vetoed, or the process table is unreadable: no signal
+    /// was sent and the run may still own the group.
     Refused,
+    /// The group cannot be attributed to this run (a reused pid, a reboot, members born outside
+    /// the run): it is not ours, so nothing of the run is left to stop. No signal was sent.
+    NotOurs,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,6 +52,57 @@ fn run_start(dir: &Path) -> Option<i64> {
     Some(secs as i64)
 }
 
+/// The files only the wrapper writes. The service's own markers and the agent's stderr are not
+/// among them: they are written later, by others, and would widen the bound.
+const WRAPPER_FILES: [&str; 7] = [
+    "exit",
+    "protocol.jsonl",
+    "child",
+    "started",
+    "pid",
+    "harness-session",
+    "failure",
+];
+
+/// Where the run's last member can have been born: when the caller saw the wrapper die (its
+/// reap or the moment contact was lost), else the newest write among the wrapper's own files.
+fn run_ended(dir: &Path, observed: Option<i64>) -> Option<i64> {
+    if observed.is_some() {
+        return observed;
+    }
+    WRAPPER_FILES
+        .iter()
+        .filter_map(|n| std::fs::metadata(dir.join(n)).ok()?.modified().ok())
+        .filter_map(|m| Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64))
+        .max()
+}
+
+/// The leaderless-group rule (N14): the anchor is gone but members remain, and the group is
+/// still this run's only if the machine has not rebooted since the run started (every process
+/// is then newer than the run, so births prove nothing), no live member leads the group, and
+/// every member was born inside the run: after it started and not after the wrapper ended.
+/// Anything unknown refuses.
+fn leaderless_is_ours(
+    rows: &[Proc],
+    pgid: i32,
+    start: i64,
+    ended: Option<i64>,
+    boot: Option<i64>,
+) -> bool {
+    let (Some(ended), Some(boot)) = (ended, boot) else {
+        return false;
+    };
+    if boot > start {
+        return false;
+    }
+    let leaderless = !live(rows).any(|p| p.pgid == pgid && p.pid == pgid);
+    leaderless
+        && live(rows).filter(|p| p.pgid == pgid).all(|p| {
+            p.birth()
+                .is_some_and(|b| b >= start - SLOP_S && b <= ended + SLOP_S)
+        })
+}
+
 /// A live process at the wrapper's pid is the wrapper if its command says so,
 /// or if it was born no later than `limit` (the time the run's records were
 /// written): the pid file names the wrapper, so whatever was born before the
@@ -67,9 +121,87 @@ fn live(rows: &[Proc]) -> impl Iterator<Item = &Proc> {
     rows.iter().filter(|p| !p.is_dead())
 }
 
+/// Whether the recorded group is this run's. `Some(anchor)` when it is (the anchor's `lstart`
+/// when the recorded child is still alive, `None` for a leaderless group); `None` when it cannot
+/// be attributed. The recorded child anchors the group to this run. When it is gone but members
+/// remain (the agent exited and left background tools in its group), the leaderless rule decides
+/// (N14).
+fn attribute(
+    rows: &[Proc],
+    child: &Child,
+    start: i64,
+    dir: &Path,
+    observed: Option<i64>,
+) -> Option<Option<String>> {
+    let in_window = |birth: i64| birth >= start - SLOP_S && birth <= child.at + SLOP_S;
+    match live(rows).find(|p| p.pid == child.pid && p.pgid == child.pgid) {
+        Some(anchor) => {
+            // Same birth as recorded, and inside the run's window: a pid reused by another
+            // process fails one or the other.
+            if anchor
+                .birth()
+                .is_none_or(|b| (b - child.birth).abs() > 1 || !in_window(b))
+            {
+                return None;
+            }
+            Some(Some(anchor.lstart.clone()))
+        }
+        None => leaderless_is_ours(
+            rows,
+            child.pgid,
+            start,
+            run_ended(dir, observed),
+            crate::procs::boot_time(),
+        )
+        .then_some(None),
+    }
+}
+
+/// True when a live member of the run's recorded agent group exists and the group is provably
+/// this run's. A group that exists but is not attributable is somebody else's and does not
+/// count as the run still being alive.
+pub fn run_group_alive(dir: &Path, rows: &[Proc]) -> bool {
+    let Some(child) = std::fs::read(dir.join("child"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Child>(&b).ok())
+        .filter(|c| c.pid > 1 && c.pgid > 1)
+    else {
+        return false;
+    };
+    if !live(rows).any(|p| p.pgid == child.pgid) {
+        return false;
+    }
+    run_start(dir).is_some_and(|start| attribute(rows, &child, start, dir, None).is_some())
+}
+
 /// `guard` is called before every signal; false aborts (the caller lost
 /// ownership of the run).
 pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) -> Orphan {
+    stop_orphaned_run_with(dir, grace, guard, false)
+}
+
+/// [`stop_orphaned_run`] when the caller knows the wrapper is gone for certain (its own reaper
+/// collected it): a live process now at the wrapper's pid is then a reused pid whatever its
+/// birth time says, and does not stop the scan (N16).
+pub fn stop_orphaned_run_with(
+    dir: &Path,
+    grace: Duration,
+    guard: &dyn Fn() -> bool,
+    wrapper_reaped: bool,
+) -> Orphan {
+    stop_orphaned_run_seen(dir, grace, guard, wrapper_reaped, None)
+}
+
+/// [`stop_orphaned_run_with`] for a caller that saw the wrapper die: `observed_end` (unix
+/// seconds, the reap or the moment contact was lost) is the upper bound for the births of the
+/// members of a leaderless group. Without it the newest write of the wrapper's own files is.
+pub fn stop_orphaned_run_seen(
+    dir: &Path,
+    grace: Duration,
+    guard: &dyn Fn() -> bool,
+    wrapper_reaped: bool,
+    observed_end: Option<i64>,
+) -> Orphan {
     let Some(wrapper) = crate::launch::read_pid(dir).filter(|&p| p > 1) else {
         return Orphan::Refused;
     };
@@ -84,7 +216,7 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
         Some(c) => Some(c.at + SLOP_S),
         None => run_start(dir).map(|t| t + SLOP_S),
     };
-    if wrapper_running(&rows, wrapper, dir, limit) {
+    if !wrapper_reaped && wrapper_running(&rows, wrapper, dir, limit) {
         return Orphan::Refused;
     }
     let Some(child) = child else {
@@ -96,24 +228,13 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
     let Some(start) = run_start(dir) else {
         return Orphan::Refused;
     };
-    let in_window = |birth: i64| birth >= start - SLOP_S && birth <= child.at + SLOP_S;
-    // The recorded child anchors the group to this run.
-    let Some(anchor) = live(&rows).find(|p| p.pid == child.pid && p.pgid == child.pgid) else {
-        return Orphan::Refused;
+    let Some(anchor_birth) = attribute(&rows, &child, start, dir, observed_end) else {
+        return Orphan::NotOurs;
     };
-    // Same birth as recorded, and inside the run's window: a pid reused by
-    // another process fails one or the other.
-    if anchor
-        .birth()
-        .is_none_or(|b| (b - child.birth).abs() > 1 || !in_window(b))
-    {
-        return Orphan::Refused;
-    }
-    let anchor_birth = anchor.lstart.clone();
-    // TODO(S1.10, N14): when the anchor is gone but members remain, accept
-    // the group if no live member has pid == pgid and every member was born
-    // inside [start - 2 s, now]. Until then such a group is `Refused` (this
-    // matches the TypeScript scan).
+    let upper = anchor_birth
+        .is_none()
+        .then(|| run_ended(dir, observed_end).map(|e| e + SLOP_S))
+        .flatten();
     for (sig, wait) in [
         (Signal::SIGTERM, grace.min(Duration::from_secs(25))),
         (Signal::SIGKILL, Duration::from_secs(1)),
@@ -126,7 +247,7 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
             let Some(rows) = table() else {
                 return Orphan::Refused;
             };
-            if wrapper_running(&rows, wrapper, dir, Some(child.at + SLOP_S)) {
+            if !wrapper_reaped && wrapper_running(&rows, wrapper, dir, Some(child.at + SLOP_S)) {
                 return Orphan::Refused;
             }
             let members: Vec<&Proc> = live(&rows).filter(|p| p.pgid == child.pgid).collect();
@@ -137,12 +258,13 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
             // is the same process, and no member predates the run.
             if members
                 .iter()
-                .any(|p| p.pid == child.pid && p.lstart != anchor_birth)
+                .any(|p| p.pid == child.pid && Some(&p.lstart) != anchor_birth.as_ref())
                 || members
                     .iter()
                     .any(|p| p.birth().is_none_or(|b| b < start - SLOP_S))
+                || upper.is_some_and(|u| members.iter().any(|p| p.birth().is_none_or(|b| b > u)))
             {
-                return Orphan::Refused;
+                return Orphan::NotOurs;
             }
             if !sent {
                 if !guard() {
@@ -160,5 +282,104 @@ pub fn stop_orphaned_run(dir: &Path, grace: Duration, guard: &dyn Fn() -> bool) 
     match table() {
         Some(rows) if !live(&rows).any(|p| p.pgid == child.pgid) => Orphan::Settled,
         _ => Orphan::Refused,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::procs::birth_epoch;
+
+    fn row(pid: i32, pgid: i32, lstart: &str) -> Proc {
+        Proc {
+            pid,
+            ppid: 1,
+            pgid,
+            state: "S".into(),
+            lstart: lstart.into(),
+            command: "sleep".into(),
+        }
+    }
+
+    const T0: &str = "Thu Dec 10 12:00:10 2026";
+
+    fn at(lstart: &str) -> i64 {
+        birth_epoch(lstart).unwrap()
+    }
+
+    #[test]
+    fn a_leaderless_group_born_inside_the_run_is_ours() {
+        let start = at("Thu Dec 10 12:00:00 2026");
+        let rows = [row(900, 500, T0)];
+        assert!(leaderless_is_ours(
+            &rows,
+            500,
+            start,
+            Some(start + 60),
+            Some(start - 3600)
+        ));
+    }
+
+    #[test]
+    fn a_reboot_since_the_run_started_refuses() {
+        let start = at("Thu Dec 10 12:00:00 2026");
+        // Everything now is newer than the run: births prove nothing.
+        let rows = [row(900, 500, "Thu Dec 10 18:00:00 2026")];
+        assert!(!leaderless_is_ours(
+            &rows,
+            500,
+            start,
+            Some(start + 60),
+            Some(start + 3600)
+        ));
+        assert!(!leaderless_is_ours(
+            &rows,
+            500,
+            start,
+            Some(start + 60),
+            None
+        ));
+    }
+
+    #[test]
+    fn a_member_born_after_the_wrapper_ended_refuses() {
+        let start = at("Thu Dec 10 12:00:00 2026");
+        let rows = [row(900, 500, "Thu Dec 10 12:10:00 2026")];
+        assert!(!leaderless_is_ours(
+            &rows,
+            500,
+            start,
+            Some(start + 60),
+            Some(start - 10)
+        ));
+        assert!(!leaderless_is_ours(
+            &rows,
+            500,
+            start,
+            None,
+            Some(start - 10)
+        ));
+    }
+
+    #[test]
+    fn a_live_leader_or_an_older_member_refuses() {
+        let start = at("Thu Dec 10 12:00:00 2026");
+        let led = [row(500, 500, T0)];
+        assert!(!leaderless_is_ours(
+            &led,
+            500,
+            start,
+            Some(start + 60),
+            Some(start - 10)
+        ));
+        let old = [row(900, 500, "Thu Dec 10 11:00:00 2026")];
+        assert!(!leaderless_is_ours(
+            &old,
+            500,
+            start,
+            Some(start + 60),
+            Some(start - 10)
+        ));
     }
 }

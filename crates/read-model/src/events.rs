@@ -39,86 +39,20 @@ pub fn discovery_id(v: &Value) -> bool {
     let id = text(v);
     id.starts_with("discovery:") || id.starts_with("discovery-network:")
 }
-pub fn v3_only(e: &Value) -> bool {
-    let d = &e["data"];
-    match text(&e["type"]) {
-        "discovery.found" => true,
-        "terminal" | "canvas_project" | "canvas_board" | "canvas_comment" | "canvas_attachment"
-        | "canvas_finding" => true,
-        "config" => d["area"] == "discovery",
-        "attention" => {
-            discovery_id(&d["id"])
-                || crate::v2_compat::is_workflow_attention_id(&d["id"])
-                || d.get("kind").and_then(Value::as_str) == Some("orchestrator_failed")
-        }
-        "notify" => {
-            discovery_id(&d["key"]) || crate::v2_compat::is_workflow_attention_id(&d["key"])
-        }
-        "control" => true,
-        _ => false,
-    }
-}
-pub fn to_v2_event(e: &Value) -> Option<Value> {
-    if [
-        "desktop.update",
-        "planner",
-        "assistant",
-        "machine",
-        "message",
-        // Workflow runs, decisions and structured questions are v3-only.
-        "run",
-        "decision",
-        "question",
-        "discovery.found",
-        "control",
-        "terminal",
-        "canvas_project",
-        "canvas_board",
-        "canvas_comment",
-        "canvas_attachment",
-        "canvas_finding",
-    ]
-    .contains(&text(&e["type"]))
-        || e["type"] == "config" && ["machine", "discovery"].contains(&text(&e["data"]["area"]))
-    {
-        return None;
-    }
-    let mut out = e.clone();
-    out["seq"] = number(if num(&e["seq"]) >= V3_CURSOR_BASE {
-        num(&e["seq"]) - V3_CURSOR_BASE
-    } else {
-        num(&e["seq"])
-    });
-    // promptWait is v3-only; strip it from task event payloads on the frozen 2.x surface.
-    if e["type"] == "task"
-        && let Some(map) = out["data"].as_object_mut()
-    {
-        map.remove("promptWait");
-    }
-    Some(out)
-}
 pub fn events_since(
     ctx: &Ctx,
     since: f64,
-    protocol: u8,
     store: &mut TaskStore,
     zone: chrono_tz::Tz,
     alive: &dyn Fn(i64) -> bool,
 ) -> Result<Value, Error> {
-    let old = protocol == 3 && since > 0.0 && since < V3_CURSOR_BASE;
-    let raw_since = if protocol == 3 {
-        if since >= V3_CURSOR_BASE {
-            since - V3_CURSOR_BASE
-        } else {
-            0.0
-        }
+    let old = since > 0.0 && since < V3_CURSOR_BASE;
+    let raw_since = if since >= V3_CURSOR_BASE {
+        since - V3_CURSOR_BASE
     } else {
-        since
+        0.0
     };
     let replay = read_outbox_replay(ctx, raw_since)?;
-    let at = replay.discovery_at_counts;
-    let workflow_at = replay.workflow_at_counts;
-    let workflow_problems_at = replay.workflow_problems_at_counts;
     let oldest = replay.oldest;
     let reset = raw_since > 0.0 && oldest.is_some_and(|n| n > raw_since + 1.0);
     let after = replay.entries;
@@ -220,46 +154,6 @@ pub fn events_since(
     let last = after.last().map_or(raw_since, |e| num(&e["seq"]));
     let mut converted = Vec::new();
     for e in raw {
-        if protocol == 2 {
-            if e["type"] == "planner"
-                || e["type"] == "desktop.update"
-                || e["type"] == "run"
-                || e["type"] == "decision"
-                || e["type"] == "question"
-                || v3_only(&e)
-            {
-                continue;
-            }
-            {
-                // Replay carries V2_EVENT in TS: preserve the raw legacy payload,
-                // including families excluded by standalone toV2Event.
-                let mut v = e.clone();
-                if e["type"] == "counts" {
-                    let seq = num(&e["seq"]) as i64;
-                    let discovery = at.get(&seq).copied().unwrap_or(0);
-                    let workflow = workflow_at.get(&seq).copied().unwrap_or(0);
-                    let workflow_problems = workflow_problems_at.get(&seq).copied().unwrap_or(0);
-                    let open = discovery + workflow;
-                    if open > 0 && e["data"]["attention"].is_number() {
-                        v["data"]["attention"] =
-                            number((num(&e["data"]["attention"]) - open as f64).max(0.0));
-                    }
-                    if workflow_problems > 0 && e["data"]["problems"].is_number() {
-                        v["data"]["problems"] = number(
-                            (num(&e["data"]["problems"]) - workflow_problems as f64).max(0.0),
-                        );
-                    }
-                }
-                // promptWait is v3-only; strip it from task event payloads.
-                if e["type"] == "task"
-                    && let Some(map) = v["data"].as_object_mut()
-                {
-                    map.remove("promptWait");
-                }
-                converted.push(v);
-            }
-            continue;
-        }
         let mut v = e.clone();
         v["seq"] = number(V3_CURSOR_BASE + num(&e["seq"]));
         match text(&e["type"]) {
@@ -304,30 +198,18 @@ p}
             ),
         );
     }
-    let mut result = json!({
-    "events":converted,"last":number(if protocol==3{
-    V3_CURSOR_BASE+last}
-    else{
-    last}
-    ),"reset":old||reset}
-    );
-    if protocol == 2 {
-        // Match JSON.stringify of the TS Maps on the internal batch (always {}).
-        result["discoveryOpen"] = json!({});
-        result["workflowOpen"] = json!({});
-        result["workflowProblemsOpen"] = json!({});
-    }
-    Ok(result)
+    Ok(json!({
+    "events":converted,"last":number(V3_CURSOR_BASE+last),"reset":old||reset}
+    ))
 }
 pub fn events_document(
     ctx: &Ctx,
     since: f64,
-    protocol: u8,
     store: &mut TaskStore,
     zone: chrono_tz::Tz,
     alive: &dyn Fn(i64) -> bool,
 ) -> Result<crate::wire::Document, Error> {
-    let value = events_since(ctx, since, protocol, store, zone, alive)?;
+    let value = events_since(ctx, since, store, zone, alive)?;
     let needs_questions = array(&value["events"])
         .iter()
         .any(|e| e["type"] == "task" && !e["data"]["messages"]["question"].is_null());
@@ -363,20 +245,13 @@ pub fn frame(e: &Value) -> String {
 /// poll interval and one heartbeat, and drop them when cancel() is called.
 pub struct SseCursor {
     last: f64,
-    protocol: u8,
     closed: bool,
     next_heartbeat: f64,
 }
 impl SseCursor {
-    pub fn new(
-        header: Option<&str>,
-        query: Option<&str>,
-        protocol: u8,
-        now_ms: f64,
-    ) -> Result<Self, Error> {
+    pub fn new(header: Option<&str>, query: Option<&str>, now_ms: f64) -> Result<Self, Error> {
         Ok(Self {
             last: parse_cursor(header, query)?,
-            protocol,
             closed: false,
             next_heartbeat: now_ms + 15000.0,
         })
@@ -408,7 +283,7 @@ impl SseCursor {
         if self.closed {
             return Ok(String::new());
         }
-        let result = events_document(ctx, self.last, self.protocol, store, zone, alive);
+        let result = events_document(ctx, self.last, store, zone, alive);
         match result {
             Ok(batch) => {
                 self.last = num(&batch.value["last"]);

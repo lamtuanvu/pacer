@@ -3,21 +3,21 @@
   "operations": [
     {
       "name": "project.messaging.get",
-      "status": "selective",
-      "slice": "P6",
-      "reason": "`pacer-config::project_messaging` owns `project-messaging.json` reads, Zod-order normalization, revision checks and atomic writes under the shared `project-messaging` lock; set/remove publish the `project-messaging` config area via the P3-B publisher. Repository keys are native. Absolute checkout paths (Core repository probe), an unreadable or schema-invalid policy file (Node read errors and Zod issue text) and set params with invalid nested `rules` items or `liveness` selectively forward to TypeScript. `PACER_FORWARD_OPS` remains the escape hatch."
+      "status": "native",
+      "slice": "S5.2",
+      "reason": "S5.2: native on both doors, core-off included. An absolute repo path resolves to its repository key through the read-only identity probe in `pacer-repos`; set and remove publish a `config` event for `project-messaging`. An unusable `project-messaging.json` is `invalid_input` naming the file, and is never overwritten. The write is atomic mode 0600 under the `project-messaging` lock. No Core call remains. `crates/acceptance/tests/repos.rs` R2, R3."
     },
     {
       "name": "project.messaging.remove",
-      "status": "selective",
-      "slice": "P6",
-      "reason": "`pacer-config::project_messaging` owns `project-messaging.json` reads, Zod-order normalization, revision checks and atomic writes under the shared `project-messaging` lock; set/remove publish the `project-messaging` config area via the P3-B publisher. Repository keys are native. Absolute checkout paths (Core repository probe), an unreadable or schema-invalid policy file (Node read errors and Zod issue text) and set params with invalid nested `rules` items or `liveness` selectively forward to TypeScript. `PACER_FORWARD_OPS` remains the escape hatch."
+      "status": "native",
+      "slice": "S5.2",
+      "reason": "S5.2: native on both doors, core-off included. An absolute repo path resolves to its repository key through the read-only identity probe in `pacer-repos`; set and remove publish a `config` event for `project-messaging`. An unusable `project-messaging.json` is `invalid_input` naming the file, and is never overwritten. The write is atomic mode 0600 under the `project-messaging` lock. No Core call remains. `crates/acceptance/tests/repos.rs` R2, R3."
     },
     {
       "name": "project.messaging.set",
-      "status": "selective",
-      "slice": "P6",
-      "reason": "`pacer-config::project_messaging` owns `project-messaging.json` reads, Zod-order normalization, revision checks and atomic writes under the shared `project-messaging` lock; set/remove publish the `project-messaging` config area via the P3-B publisher. Repository keys are native. Absolute checkout paths (Core repository probe), an unreadable or schema-invalid policy file (Node read errors and Zod issue text) and set params with invalid nested `rules` items or `liveness` selectively forward to TypeScript. `PACER_FORWARD_OPS` remains the escape hatch."
+      "status": "native",
+      "slice": "S5.2",
+      "reason": "S5.2: native on both doors, core-off included. An absolute repo path resolves to its repository key through the read-only identity probe in `pacer-repos`; set and remove publish a `config` event for `project-messaging`. An unusable `project-messaging.json` is `invalid_input` naming the file, and is never overwritten. The write is atomic mode 0600 under the `project-messaging` lock. No Core call remains. `crates/acceptance/tests/repos.rs` R2, R3."
     },
     {
       "name": "project.strategy.get",

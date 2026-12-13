@@ -1,8 +1,9 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ASSISTANT_PACER_EXECUTABLE } from "../../src/plugins/native-bundled";
-import { signLocal } from "../../src/update/signing";
-import type { Platform } from "../../src/update/manifest";
+/** Product name of the bundled native assistant plugin binary. */
+export const ASSISTANT_PACER_EXECUTABLE = "pacer-assistant-pacer";
+import { signLocal } from "./local-signing";
+import type { Platform } from "./release-manifest";
 
 /** Release asset basename for the native assistant plugin next to a platform core. */
 export function assistantPacerFile(platform: Platform): string {

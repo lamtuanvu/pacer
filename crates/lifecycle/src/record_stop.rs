@@ -130,6 +130,31 @@ pub fn record_task_stop(
     now: f64,
     runner_alive: bool,
 ) -> Result<Value, RecordStopError> {
+    record(store, id, expect_rev, now, runner_alive, false)
+}
+
+/// R52 for the native service (the core off). Every running task takes a `stopPending`: there
+/// is no TypeScript runner whose liveness decides, and a task that is reserved or being
+/// launched has no `executorProvider` yet. The attempt's tracker, or supervision when none
+/// exists, interrupts the agent and settles the task `stopped` once the processes are gone.
+/// Queued tasks stop at once with "stopped before an executor ran"; `needs_input` stops at once.
+pub fn record_task_stop_native(
+    store: &mut TaskStore,
+    id: &str,
+    expect_rev: Option<f64>,
+    now: f64,
+) -> Result<Value, RecordStopError> {
+    record(store, id, expect_rev, now, false, true)
+}
+
+fn record(
+    store: &mut TaskStore,
+    id: &str,
+    expect_rev: Option<f64>,
+    now: f64,
+    runner_alive: bool,
+    native: bool,
+) -> Result<Value, RecordStopError> {
     if id.is_empty() || utf16_len(id) > 128 {
         return Err(RecordStopError::InvalidInput(
             "id: Invalid input: expected string length 1–128".into(),
@@ -149,7 +174,7 @@ pub fn record_task_stop(
         if task.get("stopPending").is_some_and(|v| !v.is_null()) {
             return Ok(task);
         }
-        if task.get("executorProvider").is_some()
+        if (native || task.get("executorProvider").is_some())
             && task.get("state").and_then(Value::as_str) == Some("running")
         {
             if remote_transfer_blocks(&task) {
@@ -259,6 +284,32 @@ mod tests {
         let out = record_task_stop(&mut store, &id, Some(3.0), 11.0, true).unwrap();
         assert_eq!(out["state"], "running");
         assert_eq!(out["stopPending"]["reason"], "user");
+    }
+
+    #[test]
+    fn native_stop_marks_a_running_task_before_its_provider_is_recorded() {
+        let (_dir, mut store, id) = seed("running", 10.0);
+        store
+            .update(&id, 2, 10.0, |t| {
+                t["run"] = json!({"attempt": 1, "dir": "d", "state": "reserved"});
+            })
+            .unwrap();
+        // The generic path settles it at once, which would leave the launch running.
+        let out = record_task_stop_native(&mut store, &id, None, 11.0).unwrap();
+        assert_eq!(out["state"], "running");
+        assert_eq!(out["stopPending"]["attempt"], 1);
+        assert_eq!(out["stopPending"]["graceMs"], 5000);
+        // A repeated stop is a no-op.
+        let again = record_task_stop_native(&mut store, &id, None, 12.0).unwrap();
+        assert_eq!(again["stopPending"]["requestedAt"], 11.0);
+    }
+
+    #[test]
+    fn native_stop_of_a_queued_task_settles_it() {
+        let (_dir, mut store, id) = seed("queued", 10.0);
+        let out = record_task_stop_native(&mut store, &id, None, 11.0).unwrap();
+        assert_eq!(out["state"], "stopped");
+        assert_eq!(out["result"]["report"], "stopped before an executor ran");
     }
 
     #[test]

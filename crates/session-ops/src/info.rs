@@ -181,7 +181,7 @@ pub async fn session_info(ctx: &Ctx, id: &str, include_targets: bool) -> Result<
         "active": Value::Null,
         "viewers": 0,
         "targets": <Vec<&str>>::new(),
-        "attach": {"cli": attach_cli, "ws": format!("/v2/tasks/{id}/session")},
+        "attach": {"cli": attach_cli, "ws": format!("/v3/tasks/{id}/session")},
     });
     let Some(dir) = session_directory(ctx, id)? else {
         return Ok(info);

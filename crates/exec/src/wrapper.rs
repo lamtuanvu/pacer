@@ -399,7 +399,19 @@ impl Core<'_> {
             }
             ToWrapper::Send { msg } => self.on_send(msg),
             ToWrapper::Stop { grace_ms } => self.begin_stop(Duration::from_millis(grace_ms)),
+            ToWrapper::Close => self.close_input(),
         }
+    }
+
+    /// The done rule's close (R3-B2): the driver may write a last message, then the agent's
+    /// stdin is closed once everything queued has been written. Idempotent.
+    fn close_input(&mut self) {
+        if self.stdin.is_none() {
+            return;
+        }
+        let driver = self.driver.clone();
+        driver.close(self);
+        self.stdin = None;
     }
 
     fn replay(&mut self, from_seq: u64) {

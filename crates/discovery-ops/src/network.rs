@@ -108,6 +108,94 @@ pub fn set_probe_outputs_for_tests(outputs: Option<HashMap<String, String>>) {
     memory.sightings.clear();
 }
 
+/// The default route's interface address and netmask whose subnet holds the gateway, else its
+/// first external IPv4 one (N17): the radio answers and listens only on that link (SEC-11).
+pub fn interface_ipv4(iface: &str, gw: &str) -> Option<(std::net::Ipv4Addr, std::net::Ipv4Addr)> {
+    #[cfg(feature = "test-seams")]
+    if let Some(seam) = seam::read() {
+        return (seam.iface == iface).then_some((seam.addr, seam.mask));
+    }
+    let gateway: Option<std::net::Ipv4Addr> = gw.parse().ok();
+    let mut found: Vec<(std::net::Ipv4Addr, std::net::Ipv4Addr)> = Vec::new();
+    for entry in nix::ifaddrs::getifaddrs().ok()? {
+        if entry.interface_name != iface
+            || entry
+                .flags
+                .contains(nix::net::if_::InterfaceFlags::IFF_LOOPBACK)
+        {
+            continue;
+        }
+        let ip = entry
+            .address
+            .as_ref()
+            .and_then(|a| a.as_sockaddr_in())
+            .map(|a| a.ip());
+        let mask = entry
+            .netmask
+            .as_ref()
+            .and_then(|a| a.as_sockaddr_in())
+            .map(|a| a.ip());
+        if let (Some(ip), Some(mask)) = (ip, mask) {
+            found.push((ip, mask));
+        }
+    }
+    let on_gateway = |(ip, mask): &(std::net::Ipv4Addr, std::net::Ipv4Addr)| {
+        gateway
+            .is_some_and(|gw| u32::from(*ip) & u32::from(*mask) == u32::from(gw) & u32::from(*mask))
+    };
+    found
+        .iter()
+        .find(|pair| on_gateway(pair))
+        .or_else(|| found.first())
+        .copied()
+}
+
+/// The fixed network a `test-seams` build reads from the file named by
+/// `PACER_TEST_DISCOVERY_NETWORK` on each probe, so no scenario depends on the host's network.
+#[cfg(feature = "test-seams")]
+mod seam {
+    use super::NetworkInfo;
+    use std::net::Ipv4Addr;
+
+    pub(super) struct Seam {
+        pub info: NetworkInfo,
+        pub iface: String,
+        pub addr: Ipv4Addr,
+        pub mask: Ipv4Addr,
+    }
+
+    pub(super) fn read() -> Option<Seam> {
+        let path = std::env::var_os("PACER_TEST_DISCOVERY_NETWORK")?;
+        let text = std::fs::read_to_string(path).ok();
+        let value: serde_json::Value = serde_json::from_str(&text?).ok()?;
+        let text = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+        let iface = text("iface")?;
+        Some(Seam {
+            info: NetworkInfo {
+                key: text("key")?,
+                label: text("label")?,
+                iface: iface.clone(),
+                group: text("group"),
+                kind: if text("kind").as_deref() == Some("ra") {
+                    "ra"
+                } else {
+                    "mac"
+                },
+                gw: text("gw")?,
+                continues: Vec::new(),
+            },
+            iface,
+            addr: text("addr")?.parse().ok()?,
+            mask: text("mask")?.parse().ok()?,
+        })
+    }
+
+    /// The seam variable is set, whether or not its file holds a network yet.
+    pub(super) fn active() -> bool {
+        std::env::var_os("PACER_TEST_DISCOVERY_NETWORK").is_some()
+    }
+}
+
 /// The radio pulled its config; `discovery.list` reports it available for 30 s.
 pub fn record_radio_contact() {
     memory().contact = Some(unix_now());
@@ -175,9 +263,15 @@ async fn wifi_port(iface: &str) -> bool {
         .any(|block| WIFI_PORT.is_match(block) && capture(&DEVICE, Some(block), 1) == Some(iface))
 }
 
+/// SEC-16: a network name is untrusted text that reaches the state file and the attention title,
+/// so it is cleaned like any discovered text; a name with nothing left counts as no name.
+fn clean_ssid(ssid: &str) -> Option<String> {
+    crate::sanitize::sanitize_text(ssid, 64)
+}
+
 fn usable_ssid(ssid: Option<&str>) -> Option<String> {
     ssid.filter(|s| !s.is_empty() && *s != "<redacted>")
-        .map(str::to_owned)
+        .and_then(clean_ssid)
 }
 
 async fn darwin() -> Option<Found> {
@@ -248,7 +342,7 @@ async fn linux() -> Option<Found> {
             .find_map(|line| line.strip_prefix("yes:"))
             .map(|value| js_trim(&unescape(value)).to_owned())
     });
-    let ssid = ssid.filter(|s| !s.is_empty());
+    let ssid = ssid.filter(|s| !s.is_empty()).and_then(|s| clean_ssid(&s));
     let incomplete = ssid.is_none()
         && Path::new(NMCLI).exists()
         && Path::new(&format!("/sys/class/net/{iface}/wireless")).exists();
@@ -318,6 +412,10 @@ fn remember(memory: &mut Memory, found: Found, now: f64) -> NetworkInfo {
 /// advertisement or gateway MAC is found, or the probe is incomplete and does
 /// not match the last network.
 pub async fn current_network() -> Option<NetworkInfo> {
+    #[cfg(feature = "test-seams")]
+    if seam::active() {
+        return seam::read().map(|seam| seam.info);
+    }
     let found = if cfg!(target_os = "macos") {
         darwin().await
     } else if cfg!(target_os = "linux") {

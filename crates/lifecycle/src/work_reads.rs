@@ -1073,7 +1073,7 @@ fn rollup_tokens(items: &[TokenItem]) -> Value {
 }
 
 /// `observedUsageDelta` != null.
-fn observed_usage(a: Option<&Value>, b: Option<&Value>) -> bool {
+pub(crate) fn observed_usage(a: Option<&Value>, b: Option<&Value>) -> bool {
     let finite = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|n| n.is_finite());
     if !truthy(a) || !truthy(b) {
         return false;

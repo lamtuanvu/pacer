@@ -81,7 +81,7 @@ describe("I10: TS-vs-Rust parity with workflow-root + orchestrate", () => {
     }
     expect(ts.snapshot.machine.used).toBeGreaterThanOrEqual(2);
 
-    const rust = await rustSnapshot(ctx, ts, { status: statusFn }, 3) as {
+    const rust = await rustSnapshot(ctx, ts, { status: statusFn }) as {
       snapshot: {
         machine: { used: number };
         counts: { running: number; queued: number };
@@ -171,7 +171,7 @@ describe("I10: TS-vs-Rust parity with workflow-root + orchestrate", () => {
     const { loadStrategy } = await import("../src/config/strategy");
     const statusFn = async (c: typeof ctx) => computeStatus(c, loadStrategy(c));
     const before = await liveSnapshot(ctx, { status: statusFn });
-    const beforeRust = await rustSnapshot(ctx, before, { status: statusFn }, 3) as { snapshot: typeof before.snapshot };
+    const beforeRust = await rustSnapshot(ctx, before, { status: statusFn }) as { snapshot: typeof before.snapshot };
     const stepIds = [marked.id, asking.id, stepped.id, child.id, retry.id, live.id];
     for (const id of stepIds) {
       expect(before.snapshot.tasks.find(t => t.id === id)?.runStep).toBe(true);
@@ -189,7 +189,7 @@ describe("I10: TS-vs-Rust parity with workflow-root + orchestrate", () => {
       updateTask(ctx, queued.id, t => { t.state = "queued"; });
     }
     const ts = await liveSnapshot(ctx, { status: statusFn });
-    const rust = await rustSnapshot(ctx, ts, { status: statusFn }, 3) as { snapshot: typeof ts.snapshot };
+    const rust = await rustSnapshot(ctx, ts, { status: statusFn }) as { snapshot: typeof ts.snapshot };
     expect(ts.snapshot.tasks.find(t => t.id === asking.id)?.runStep).toBe(true);
     expect(ts.snapshot.tasks.find(t => t.id === live.id)?.runStep).toBe(true);
     expect(rust.snapshot.tasks.find(t => t.id === live.id)?.runStep).toBe(true);
@@ -209,7 +209,7 @@ describe("I10: TS-vs-Rust parity with workflow-root + orchestrate", () => {
     const { readTask } = await import("../src/tasks/store");
     await callOp(ctx, "task.stop", { id: toStop.id, expect_rev: readTask(ctx, toStop.id)!.rev });
     await publish(ctx, [{ type: "task", data: { id: toStop.id, state: "stopped", goal: "stop me", executor: null, backend: null, worktree: null, updatedAt: ctx.now } }]);
-    const tsEvents = eventsSince(ctx, 0, 3).events.filter(event => event.type === "task" && (event.data as { id?: string }).id === toStop.id);
+    const tsEvents = eventsSince(ctx, 0).events.filter(event => event.type === "task" && (event.data as { id?: string }).id === toStop.id);
     const rustEvents = await rustRequest(ctx, { op: "events", since: 0, protocol: 3 }) as { events: { type: string; data: { id?: string; runStep?: boolean; state?: string } }[] };
     const rustStop = rustEvents.events.filter(event => event.type === "task" && event.data.id === toStop.id);
     expect(tsEvents.at(-1) && (tsEvents.at(-1)!.data as { runStep?: boolean }).runStep).toBe(true);

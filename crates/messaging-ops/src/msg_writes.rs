@@ -474,7 +474,7 @@ fn headless_turn(ctx: &Ctx, executor: &str) -> bool {
 }
 
 /// `turnCapable`: a local direct run whose executor resumes or replays headless.
-fn turn_capable(ctx: &Ctx, t: &Value) -> bool {
+pub fn turn_capable(ctx: &Ctx, t: &Value) -> bool {
     let executor = t
         .pointer("/run/executor")
         .filter(|v| !v.is_null())

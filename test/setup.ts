@@ -34,6 +34,8 @@ const realPacerHome = canonical(join(userInfo().homedir, ".pacer"));
     }
   }
 };
+// Tests (and the scripts they spawn) must never reach /usr/bin/security or /usr/bin/codesign through the default signing runner.
+process.env.PACER_REFUSE_REAL_SIGNING = "1";
 // Compiled release tests must reuse the provisioned Rust toolchain and targets
 // after HOME changes. Keep caller overrides; otherwise capture the original defaults.
 const toolchainHome = process.env.HOME ?? userInfo().homedir;

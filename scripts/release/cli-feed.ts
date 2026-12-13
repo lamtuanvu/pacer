@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { resolve } from "node:path";
-import { compareVersions } from "../../src/update/version";
+import { compareVersions } from "../lib/release-manifest";
 import { isNightlyVersion } from "./nightly";
 
 /** Every feed file lives on this branch of this repository. */

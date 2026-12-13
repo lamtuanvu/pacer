@@ -10,8 +10,8 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 test('subscriptions begin at current canonical v3 cursor and filter only future events',async()=>{
  const ctx=fakeCtx();await publish(ctx,[{type:'task',data:{id:'before',state:'queued',goal:'before',executor:null,backend:null,worktree:null,updatedAt:ctx.now}}]);
  const owner=new ReadOwner(ctx,manifest,['events.subscribe'],()=>true),received:unknown[]=[];
- const subscription=new EventSubscription(owner,['task'],{read:cursor=>eventsSince(owner.readContext(),cursor,3),deliver:async(event,guard)=>{guard();received.push(event);}});
- expect(subscription.cursor).toBe(eventsSince(ctx,0,3).last);
+ const subscription=new EventSubscription(owner,['task'],{read:cursor=>eventsSince(owner.readContext(),cursor),deliver:async(event,guard)=>{guard();received.push(event);}});
+ expect(subscription.cursor).toBe(eventsSince(ctx,0).last);
  await subscription.pump();await tick();expect(received).toEqual([]);
  await publish(ctx,[{type:'task',data:{id:'after',state:'queued',goal:'after',executor:null,backend:null,worktree:null,updatedAt:ctx.now}},{type:'mode',data:{mode:'normal',previous:null,strategy:'default',at:ctx.now}}]);
  await Promise.all([subscription.pump(),subscription.pump(),subscription.pump()]);await tick();
@@ -39,7 +39,7 @@ test('retirement forbids queued or new sends and executor work grants cannot sub
  const sub=new EventSubscription(owner,['task'],{read:()=>({events:rows,last:rows.length,reset:false}),deliver:async(_event,guard)=>{guard();sent++;}});
  rows=[{seq:1,at:1,type:'task',data:{}}];sub.retire();await sub.pump();expect(sent).toBe(0);
  const scoped=new ReadOwner({...ctx,env:{PACER_WORK_GRANT:'synthetic'}},manifest,['events.subscribe'],()=>true);
- expect(()=>new EventSubscription(scoped,['task'],{read:cursor=>eventsSince(scoped.readContext(),cursor,3),deliver:async()=>{}})).toThrow('global');
+ expect(()=>new EventSubscription(scoped,['task'],{read:cursor=>eventsSince(scoped.readContext(),cursor),deliver:async()=>{}})).toThrow('global');
 });
 test('an active near-limit delivery still leaves bounded space for a reset',async()=>{
  const owner=new ReadOwner(fakeCtx(),manifest,['events.subscribe'],()=>true);let cursor=0,rows:any[]=[];let finish!:()=>void;

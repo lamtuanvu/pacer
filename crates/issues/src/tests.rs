@@ -370,6 +370,30 @@ fn executors_and_unknown_repositories_are_refused_before_gh() {
 }
 
 #[test]
+fn an_unusable_registry_is_refused_like_repo_list() {
+    // A relative path is a registry only TypeScript reads: refuse it with the repo.list
+    // message and repair hint, not as an unknown repository.
+    let f = fixture("echo '[]'");
+    let file = f.ctx.pacer_home.join("state").join("repos.json");
+    std::fs::write(
+        &file,
+        json!({"relative/path": {"key": KEY, "path": "relative/path", "lastUsed": 1}}).to_string(),
+    )
+    .unwrap();
+    let error = block(issue_import(&f.ctx, json!({"repo": KEY, "issue": "1"}))).unwrap_err();
+    assert_eq!(error.code, Code::InvalidInput);
+    assert_eq!(
+        error.message,
+        format!("Cannot use the repository registry {}", file.display())
+    );
+    assert_eq!(
+        error.hint.as_deref(),
+        Some("Repair or move the file aside; pacer will start a new registry.")
+    );
+    assert!(calls(&f.log).is_empty(), "gh must not run");
+}
+
+#[test]
 fn at_most_two_gh_runs_at_once_and_eight_wait() {
     let _gh = serial();
     let f = fixture(

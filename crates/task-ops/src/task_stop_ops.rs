@@ -3,7 +3,7 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
-use pacer_lifecycle::{RecordStopError, record_task_stop};
+use pacer_lifecycle::{RecordStopError, record_task_stop, record_task_stop_native};
 use pacer_read_model::tasks::{ordinary_visibility, task_data};
 use pacer_store::{TaskStore, publish};
 use serde_json::{Map, Value, json};
@@ -97,5 +97,29 @@ pub fn task_stop<'a>(
             publish_report(publish(ctx, &[event]));
         }
         effects.await
+    })
+}
+
+/// `task.stop` with the core off (R52): the request is recorded and the attempt's tracker, or
+/// supervision when there is none, carries it out. The reply is the task summary, as TypeScript's
+/// `summarizeTask`; a running task still shows `running` until its processes are confirmed gone.
+pub fn task_stop_native(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = object(&params)?;
+        let id = require_task_id(p, "id")?;
+        let expect_rev = optional_expect_rev(p)?;
+        let mut store = TaskStore::open(&ctx.pacer_home)
+            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+        let task = match record_task_stop_native(&mut store, &id, expect_rev, ctx.now) {
+            Ok(task) => task,
+            Err(error) => return Err(map_stop_error(ctx, &mut store, error)),
+        };
+        let kind = task.get("kind").and_then(Value::as_str).unwrap_or("");
+        if ordinary_visibility(kind, false) != "engine-owned" {
+            let event = json!({"type":"task","data": task_data(&task, &|_| false)});
+            publish_report(publish(ctx, &[event]));
+        }
+        // The summary reads the stored record, which still has the attempt in flight.
+        Ok(crate::task_reads::summarize_api_task(&task))
     })
 }

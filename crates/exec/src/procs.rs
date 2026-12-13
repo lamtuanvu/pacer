@@ -47,6 +47,24 @@ pub fn birth_epoch(lstart: &str) -> Option<i64> {
     Some(zoned.timestamp().as_second())
 }
 
+/// Unix seconds the machine booted: `kern.boottime` on macOS, `btime` in `/proc/stat` on Linux.
+/// `None` when it cannot be read, which makes every boot-dependent rule refuse.
+pub fn boot_time() -> Option<i64> {
+    if let Ok(stat) = std::fs::read_to_string("/proc/stat") {
+        return stat
+            .lines()
+            .find_map(|l| l.strip_prefix("btime "))
+            .and_then(|v| v.trim().parse().ok());
+    }
+    let out = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "kern.boottime"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let after = text.split("sec =").nth(1)?;
+    after.trim_start().split(',').next()?.trim().parse().ok()
+}
+
 fn parse_row(line: &str) -> Option<Proc> {
     let mut it = line.split_whitespace();
     let pid = it.next()?.parse().ok()?;
@@ -196,6 +214,7 @@ impl Ended {
 #[derive(Default)]
 pub struct Reaper {
     pids: Mutex<Vec<i32>>,
+    ended: Mutex<HashMap<i32, Ended>>,
 }
 
 impl Reaper {
@@ -206,8 +225,31 @@ impl Reaper {
             .push(pid);
     }
 
+    /// How `pid` ended, when this reaper collected it. A reaped wrapper is certainly gone, so
+    /// the orphan scan need not guess from `ps` whether a process at its pid is the wrapper.
+    pub fn ended(&self, pid: i32) -> Option<Ended> {
+        self.ended
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&pid)
+            .copied()
+    }
+
     /// `waitpid(WNOHANG)` for every registered pid; returns those that ended.
     pub fn poll(&self) -> Vec<(i32, Ended)> {
+        let ended = self.poll_inner();
+        if !ended.is_empty() {
+            let mut known = self.ended.lock().unwrap_or_else(|e| e.into_inner());
+            // A pid is only reused after a wrap of the pid space; a bounded memory is enough.
+            if known.len() > 4096 {
+                known.clear();
+            }
+            known.extend(ended.iter().copied());
+        }
+        ended
+    }
+
+    fn poll_inner(&self) -> Vec<(i32, Ended)> {
         let mut pids = self.pids.lock().unwrap_or_else(|e| e.into_inner());
         let mut ended = Vec::new();
         pids.retain(

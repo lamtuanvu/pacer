@@ -145,7 +145,7 @@ fn door_agnostic_guards_trigger_only_for_their_op() {
     let dir = std::env::temp_dir().join(format!("pacer_forward_trigger_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    // `state` as a plain file makes `repo.remove` need the TypeScript core.
+    // `state` as a plain file no longer sends `repo.remove` to the TypeScript core (S5.2).
     std::fs::write(dir.join("state"), b"x").unwrap();
     let ctx = pacer_foundation::Ctx::with(
         "/nonexistent".into(),
@@ -155,7 +155,7 @@ fn door_agnostic_guards_trigger_only_for_their_op() {
     );
     let result = std::panic::catch_unwind(|| {
         let rm = json!({"key": "k"});
-        assert!(crate::native::forward::stays_forwarded(
+        assert!(!crate::native::forward::stays_forwarded(
             &ctx,
             "repo.remove",
             &rm

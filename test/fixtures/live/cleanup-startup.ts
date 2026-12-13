@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { mock } from "bun:test";
 import { stopOwnedProcessGroup } from "../../../scripts/live/process-group";
 import type { Session } from "../../../scripts/live/core";
-import * as processProvider from "../../../src/update/desktop/process-identity";
+import * as processProvider from "../../../scripts/lib/process-identity";
 const actual = { ...processProvider };
 
 function table() {
@@ -51,6 +51,8 @@ for (const entry of readdirSync(join(source, "src"))) {
   if (entry !== "cli.ts")
     symlinkSync(join(source, "src", entry), join(checkout, "src", entry));
 }
+// The harness reads workspace packages, node_modules and the work schema from the checkout root.
+for (const entry of ["node_modules", "packages", "crates"]) symlinkSync(join(source, entry), join(checkout, entry));
 const controlled = join(import.meta.dir, "cleanup-capture-process.ts");
 symlinkSync(controlled, join(checkout, "src/cli.ts"));
 unlinkSync(join(checkout, "scripts/live/proxy.ts"));
@@ -60,7 +62,7 @@ let persistedAtIdentity: number | undefined,
 if (mode === "identity") {
   let failed = false;
   mock.module(
-    realpathSync(join(checkout, "src/update/desktop/process-identity.ts")),
+    realpathSync(join(checkout, "scripts/lib/process-identity.ts")),
     () => ({
       ...actual,
       processIdentity(pid: number) {

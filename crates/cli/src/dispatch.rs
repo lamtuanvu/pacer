@@ -61,7 +61,7 @@ pub fn main(argv: Vec<String>) -> i32 {
     if let Some(cmd) = args.first().map(String::as_str)
         && matches!(cmd, "_attempt" | "_attempt-exec")
     {
-        return pacer_exec::wrapper::main(cmd, &args[1..], &pacer_exec::driver::Drivers::builtin());
+        return pacer_exec::wrapper::main(cmd, &args[1..], &pacer_agents::registry());
     }
     let mode = match core_mode(&env) {
         Ok(mode) => mode,
@@ -207,6 +207,12 @@ fn run_core_off(
     exe: &std::path::Path,
     version: &str,
 ) -> i32 {
+    // The installation owner decides first: a desktop-owned install defers `update` and
+    // `service install|uninstall`, `--release-ownership` hands it back, `uninstall --all`
+    // removes what was recorded.
+    if let Some(code) = pacer_install::cli::run(args, env, exe) {
+        return code;
+    }
     let env = child_env(env, exe);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words == ["api", "--stdio"] {

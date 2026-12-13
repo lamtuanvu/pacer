@@ -1,0 +1,82 @@
+//! What the drain asks of its host, so this crate keeps its layer: configuration, repository
+//! identity, provider status, local guards and the policy hooks arrive as trait objects from
+//! the service (design §3.1, CRATE-4).
+use pacer_foundation::{Ctx, api::CoreError};
+use pacer_lifecycle::{AdmissionError, policy::PolicyGate};
+use pacer_routing::{
+    machine::Signals,
+    support::{HostRunner, LocalHost},
+};
+use serde_json::Value;
+
+/// Everything the drain reads that does not live in the task store.
+pub trait DrainHost: Send + Sync {
+    /// The strategy as it is on disk now.
+    fn strategy(&self) -> Result<Value, AdmissionError>;
+    /// `project-strategies.json`, validated.
+    fn projects(&self) -> Result<Value, AdmissionError>;
+    /// The status provider rows for `strategy`, with the host's blocked and broken marks merged
+    /// (`blockedReason`, `brokenReason`). An error leaves every task as it is until the next tick.
+    fn providers(&self, ctx: &Ctx, strategy: &Value) -> Result<Vec<Value>, CoreError>;
+    /// `resolvePolicyRepo`: the repository of `path`, registered, with its identity `key`. The
+    /// host takes the `repos` lock with the drain's 250 ms bound.
+    fn resolve_repo(&self, ctx: &Ctx, path: &str, projects: &Value) -> Result<Value, CoreError>;
+    /// `executorExclusion`: why a runner is held back by local state alone (blocked by the
+    /// user, exhausted), read again under the slots lock.
+    fn executor_exclusion(&self, ctx: &Ctx, strategy: &Value, id: &str) -> Option<String>;
+    /// The machine signals the local guard reads.
+    fn machine_signals(&self) -> Signals;
+    /// The route policy gate.
+    fn policy(&self) -> PolicyGate;
+    /// Host and driver support; the local host unless a build has remote runners.
+    fn hosts(&self) -> &dyn HostRunner {
+        &LocalHost
+    }
+    /// The task kind routing ranks for (`taskKind` hook): the tagged kind unless the host
+    /// classifies.
+    fn task_kind(&self, task: &Value) -> Option<String> {
+        task["kind"].as_str().map(str::to_owned)
+    }
+}
+
+/// Why starting the attempt failed. The task is queued again with its wait intact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchError(pub String);
+
+impl std::fmt::Display for LaunchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The attempt side of the drain (S1.9b). Called after the reservation (write-ahead step 1)
+/// committed and the task's desktop lease is marked as launching, with no lock held.
+pub trait Launcher: Send + Sync {
+    /// Starts the attempt of the reserved task `task` (`state: running`, `run.state:
+    /// reserved`). `lease` is the desktop work lease the attempt process claims. Returns the
+    /// wrapper's pid when it is known.
+    fn launch(&self, ctx: &Ctx, task: &Value, lease: &str) -> Result<Option<u32>, LaunchError>;
+}
+
+/// Why a drain tick stopped before it finished. Held and refused tasks are not errors.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DrainError {
+    /// The store, a lock or a lease failed.
+    #[error("{0}")]
+    Store(String),
+    /// The launcher failed; the task is queued again.
+    #[error("launching {task} failed: {message}")]
+    Launch { task: String, message: String },
+}
+
+impl From<AdmissionError> for DrainError {
+    fn from(error: AdmissionError) -> Self {
+        Self::Store(error.0)
+    }
+}
+
+impl From<pacer_store::StoreError> for DrainError {
+    fn from(error: pacer_store::StoreError) -> Self {
+        Self::Store(error.to_string())
+    }
+}

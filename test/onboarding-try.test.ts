@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callOp, type OpDeps } from "../src/api/ops";
-import { callV2Op, v2Hello } from "../src/api/v2-compat";
 import { delegate } from "../src/core/tasks";
 import { readTask, updateTask } from "../src/tasks/store";
 import { apiTask, needsReview } from "../src/api/read-model/tasks";
@@ -46,13 +45,11 @@ test("onboarding.try commits the bundled README and delegates the fixed tagged b
  expect(second.repo).not.toBe(result.repo);
 });
 
-test("onboarding.try refuses missing executors, executor sessions and v2", async () => {
+test("onboarding.try refuses missing executors, executor sessions", async () => {
  const {ctx,deps}=fixture();
  await expect(callOp(ctx,"onboarding.try",{}, {...deps,onboardingRoute:async()=>({kind:"docs",ranked:[],excluded:[]})})).rejects.toMatchObject({code:"unknown_executor",message:"Add an executor first"});
  expect(existsSync(join(ctx.pacerHome,"onboarding"))).toBe(false);
  await expect(callOp({...ctx,env:{PACER_ROLE:"executor"}},"onboarding.try",{},deps)).rejects.toMatchObject({code:"not_allowed"});
- await expect(callV2Op(ctx,"onboarding.try",{},deps)).rejects.toMatchObject({code:"unknown_op"});
- expect(v2Hello().ops).not.toContain("onboarding.try");
 });
 
 test("onboarding.try serializes starts and surfaces git failures without delegating", async () => {

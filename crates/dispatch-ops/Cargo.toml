@@ -12,14 +12,18 @@ serde_json.workspace = true
 pacer-foundation = { path = "../foundation" }
 pacer-config = { path = "../config" }
 pacer-dispatch = { path = "../dispatch" }
+pacer-routing = { path = "../routing" }
 pacer-engine = { path = "../engine" }
 pacer-repos = { path = "../repos" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-store = { path = "../store" }
+pacer-status = { path = "../status" }
+pacer-js-json = { path = "../js-json" }
 rusqlite = { version = "0.41", features = ["bundled"] }
 icu_collator = { version = "=2.4.0", features = ["unstable"] }
 ryu-js = "1"
 sha2 = "0.10"
+rand = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal"] }

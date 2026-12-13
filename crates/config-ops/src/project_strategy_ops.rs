@@ -352,26 +352,25 @@ pub fn project_strategy_list(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 pub fn project_strategy_get(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = parse("project.strategy.get", &params)?;
+        // The strategy is refused first: a legacy file must not depend on a repo probe.
+        let strategy = strategy(ctx)?;
         let repo = resolve(ctx, &p.repo)?;
         let data = policies(ctx)?;
         let key = repo["key"].as_str().unwrap_or("");
-        Ok(view(
-            &strategy(ctx)?,
-            repo.clone(),
-            data["projects"].get(key),
-        ))
+        Ok(view(&strategy, repo.clone(), data["projects"].get(key)))
     })
 }
 
 pub fn project_strategy_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = parse("project.strategy.set", &params)?;
+        // The strategy is refused first: a legacy file must not depend on a repo probe.
+        let strategy = strategy(ctx)?;
         let repo = if Path::new(&p.repo).is_absolute() {
             register(ctx, &p.repo, true)?
         } else {
             resolve(ctx, &p.repo)?
         };
-        let strategy = strategy(ctx)?;
         let refs = references(&strategy, &p.executors)?;
         let entry = write(
             ctx,

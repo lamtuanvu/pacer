@@ -13,7 +13,7 @@ use pacer_exec::env::executor_env;
 use pacer_exec::frames::FromWrapper;
 use pacer_exec::journal;
 use pacer_exec::login_env::{Env, TerminalEnv};
-use pacer_exec::orphan::{Orphan, stop_orphaned_run};
+use pacer_exec::orphan::{Orphan, stop_orphaned_run, stop_orphaned_run_seen};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -219,7 +219,7 @@ fn v4_orphan_scan_kills_the_group_only_when_it_is_provably_the_runs() {
     std::fs::write(fx.dir.join("child"), forged.to_string()).unwrap();
     assert_eq!(
         stop_orphaned_run(&fx.dir, Duration::from_millis(200), &|| true),
-        Orphan::Refused
+        Orphan::NotOurs
     );
     assert!(group_alive(pgid));
     // A record written before the process was born: outside the window.
@@ -228,7 +228,7 @@ fn v4_orphan_scan_kills_the_group_only_when_it_is_provably_the_runs() {
     std::fs::write(fx.dir.join("child"), early.to_string()).unwrap();
     assert_eq!(
         stop_orphaned_run(&fx.dir, Duration::from_millis(200), &|| true),
-        Orphan::Refused
+        Orphan::NotOurs
     );
     assert!(group_alive(pgid));
     // The guard can veto.
@@ -251,6 +251,115 @@ fn v4_orphan_scan_kills_the_group_only_when_it_is_provably_the_runs() {
         stop_orphaned_run(&fx.dir, Duration::from_millis(200), &|| true),
         Orphan::Settled
     );
+}
+
+// N14: the agent's leader died and a background tool kept the group alive. The group has no
+// live process with pid == pgid, and every member was born inside the run: it is the run's.
+// The reaper also knows how the wrapper ended (N16).
+#[test]
+fn n14_a_group_whose_leader_died_is_still_stopped() {
+    let mut fx = Fx::new();
+    let launch = fx.launch("sleep 120 & sleep 120");
+    let wrapper = fx.start(launch);
+    fx.wait_file("started");
+    let pgid = fx.child_pgid().unwrap();
+    let child = fx.child().unwrap();
+    wait_until("the background tool runs", Duration::from_secs(10), || {
+        pacer_exec::procs::table().is_some_and(|rows| {
+            rows.iter()
+                .filter(|p| p.pgid == pgid && !p.is_dead())
+                .count()
+                >= 2
+        })
+    });
+    killpg(Pid::from_raw(wrapper), Signal::SIGKILL).unwrap();
+    wait_until("the wrapper is reaped", Duration::from_secs(5), || {
+        !fx.reaper.poll().is_empty()
+    });
+    assert!(fx.reaper.ended(wrapper).is_some(), "the reaper remembers");
+    let leader = child["pid"].as_i64().unwrap() as i32;
+    nix::sys::signal::kill(Pid::from_raw(leader), Signal::SIGKILL).unwrap();
+    wait_until("the leader is gone", Duration::from_secs(5), || {
+        !pid_alive(leader)
+    });
+    assert!(group_alive(pgid), "a background tool keeps the group");
+    assert_eq!(
+        stop_orphaned_run_seen(
+            &fx.dir,
+            Duration::from_secs(2),
+            &|| true,
+            true,
+            Some(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs() as i64
+            ),
+        ),
+        Orphan::Settled
+    );
+    wait_until("the group is gone", Duration::from_secs(10), || {
+        !group_alive(pgid)
+    });
+}
+
+// RR2-B2: recovery never saw the wrapper die, so a leaderless group born after the wrapper's own
+// files were last written is not this run's and is left alone.
+#[test]
+fn n14_recovery_bound_leaves_a_group_born_after_the_wrapper_files() {
+    let mut fx = Fx::new();
+    let launch = fx.launch("sleep 120 & sleep 120");
+    let wrapper = fx.start(launch);
+    fx.wait_file("started");
+    let pgid = fx.child_pgid().unwrap();
+    let child = fx.child().unwrap();
+    wait_until("the background tool runs", Duration::from_secs(10), || {
+        pacer_exec::procs::table().is_some_and(|rows| {
+            rows.iter()
+                .filter(|p| p.pgid == pgid && !p.is_dead())
+                .count()
+                >= 2
+        })
+    });
+    killpg(Pid::from_raw(wrapper), Signal::SIGKILL).unwrap();
+    wait_until("the wrapper is reaped", Duration::from_secs(5), || {
+        !fx.reaper.poll().is_empty()
+    });
+    let leader = child["pid"].as_i64().unwrap() as i32;
+    nix::sys::signal::kill(Pid::from_raw(leader), Signal::SIGKILL).unwrap();
+    wait_until("the leader is gone", Duration::from_secs(5), || {
+        !pid_alive(leader)
+    });
+    assert!(group_alive(pgid), "a background tool keeps the group");
+    // The wrapper's files are old: the run ended long before this group's members were born.
+    let old = std::time::SystemTime::now() - Duration::from_secs(100);
+    for entry in std::fs::read_dir(&fx.dir).unwrap().flatten() {
+        if entry.path().is_file() {
+            std::fs::File::options()
+                .write(true)
+                .open(entry.path())
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+    }
+    assert_eq!(
+        stop_orphaned_run_seen(&fx.dir, Duration::from_millis(300), &|| true, true, None),
+        Orphan::NotOurs
+    );
+    assert!(group_alive(pgid), "a group outside the bound was signalled");
+    // The tracker, which saw the death, may name now as the end.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert_eq!(
+        stop_orphaned_run_seen(&fx.dir, Duration::from_secs(2), &|| true, true, Some(now)),
+        Orphan::Settled
+    );
+    wait_until("the group is gone", Duration::from_secs(10), || {
+        !group_alive(pgid)
+    });
 }
 
 // V4: the wrapper died and its pid went to a bystander. The scan is not

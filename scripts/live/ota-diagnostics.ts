@@ -29,7 +29,7 @@ export function validateDiagnosticFiles(directory: string, expected: FixtureDiag
 
 import type { OtaRecord } from "./ota";
 import type { FixtureJobs } from "./ota-native";
-import type { ProcessIdentity } from "../../src/update/desktop/process-identity";
+import type { ProcessIdentity } from "../lib/process-identity";
 /** A signed report is still insufficient without positive OS incarnation exits. */
 export function assertStartupRetirement(state: OtaRecord, report: FixtureJobs, exited: (process: ProcessIdentity) => boolean): void {
   if (state.phase !== "prepared" || !state.nativeFixture || (!state.diagnostics && !signedAttachedStartup(state)) || state.exercise || state.runtime?.state !== "starting" || state.runtime.request !== null || !state.runtime.desktop) throw Error("Fixture was not an unresolved never-armed startup");

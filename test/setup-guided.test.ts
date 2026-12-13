@@ -6,7 +6,6 @@ import {checkSetup,integrationIntact,withStatus} from "../src/setup/check";
 import {legacySetup} from "../src/setup/v2";
 import {setupAct} from "../src/dashboard/screens/setup";
 import {callOp} from "../src/api/ops";
-import {callV2Op,v2Hello} from "../src/api/v2-compat";
 import {tmpDir} from "./helpers";
 import {fakeCtx} from "./install-plugin-fixtures";
 import {sha256} from "../src/install/fsx";
@@ -61,15 +60,13 @@ test("v2 maps chosen signed-out planner to Strategy and removes new rows and fie
  expect(v2.items.map(i=>i.id)).toEqual(["binary","strategy","service","link","live","agent:claude-code","agent:codex","agent:cursor","agent:opencode"]);
  expect(v2.items.every(i=>!i.action&&!i.agent&&!i.detail)).toBe(true);
 });
-test("skip is persistent and private; new ops stay v3-only and install requires true consent",async()=>{
+test("skip is persistent and private; install requires true consent",async()=>{
  const ctx=fakeCtx({home:tmpDir(),pacerHome:tmpDir(),which:()=>null});
  for(const params of [{},{consent:false}])await expect(callOp(ctx,"service.install",params)).rejects.toMatchObject({code:"invalid_input"});
  expect(await callOp(ctx,"onboarding.skip",{})).toEqual({skipped:true});
  expect(await callOp(ctx,"onboarding.skip",{})).toEqual({skipped:true});
  const marker=join(ctx.pacerHome,"onboarding/skipped");expect(existsSync(marker)).toBe(true);expect(statSync(marker).mode&0o777).toBe(0o600);
  expect(statSync(join(ctx.pacerHome,"onboarding")).mode&0o777).toBe(0o700);
- expect(v2Hello().ops).not.toContain("onboarding.skip");
- await expect(callV2Op(ctx,"onboarding.skip",{})).rejects.toMatchObject({code:"unknown_op"});
  const s=await checkSetup(ctx,{snapshotProbe:false});expect(s.items.find(i=>i.id==="first")?.status).toBe("done");
 });
 test("integration checks accept managed edits but reject missing or altered pieces",()=>{

@@ -1,7 +1,16 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, linkSync, openSync, readdirSync, readSync, unlinkSync, writeSync, fsyncSync, type Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { gzipSync } from "node:zlib";
-import { archiveSignedMessage, inspectArchive, MAX_ARCHIVE_BYTES, MAX_ENTRIES, MAX_FILE_BYTES } from "../src/plugins/archive";
+import { gunzipSync, gzipSync } from "node:zlib";
+
+// Archive limits and signing context. These mirror the verifier in the TypeScript plugin host
+// (and its Rust successor); test/plugins-archive.test.ts packs with this script and verifies with that host.
+const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
+const MAX_FILE_BYTES = 200 * 1024 * 1024;
+const MAX_ENTRIES = 10_000;
+const ARCHIVE_SIGNATURE_CONTEXT = "pacer-plugin-archive/v1\0";
+function archiveSignedMessage(archive: Uint8Array): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(Buffer.concat([Buffer.from(ARCHIVE_SIGNATURE_CONTEXT, "ascii"), archive]));
+}
 
 const BLOCK = 512;
 type Input = { path: string; directory: boolean; bytes: Buffer };
@@ -24,6 +33,35 @@ function header(entry: Input, entryPoint: string | null): Buffer {
   block.write("ustar\0", 257, 6, "ascii"); block.write("00", 263, 2, "ascii");
   octal(block, 148, 8, block.reduce((sum, byte) => sum + byte, 0));
   return block;
+}
+/** Structural check of the emitted archive: header checksums, one id root, no data on directories, manifest present, zero padding, trailer. */
+function selfCheck(archive: Uint8Array): void {
+  const tar = gunzipSync(Buffer.from(archive), { maxOutputLength: MAX_FILE_BYTES + MAX_ENTRIES * 2 * BLOCK + 1024 });
+  let cursor = 0, root: string | null = null, manifest = false, count = 0, ended = false;
+  while (cursor + BLOCK <= tar.length) {
+    const head = tar.subarray(cursor, cursor + BLOCK);
+    if (head.every(byte => byte === 0)) { ended = tar.subarray(cursor).every(byte => byte === 0); break; }
+    if (++count > MAX_ENTRIES) throw new Error("plugin archive entry count exceeds 10000");
+    const sum = head.reduce((total, byte, i) => total + (i >= 148 && i < 156 ? 32 : byte), 0);
+    if (Number.parseInt(head.toString("ascii", 148, 155), 8) !== sum) throw new Error("tar checksum mismatch");
+    const raw = head.toString("utf8", 0, 100).replace(/\0.*$/s, "");
+    const directory = head[156] === 0x35;
+    const name = directory ? raw.replace(/\/$/, "") : raw;
+    const size = Number.parseInt(head.toString("ascii", 124, 135), 8);
+    if (!name || name.startsWith("/") || name.split("/").some(part => part === ".." || part === "." || part === "")) throw new Error("invalid archive path");
+    if (root === null) {
+      if (!directory) throw new Error("archive must begin with one id root directory");
+      root = name;
+    } else if (name !== root && !name.startsWith(root + "/")) throw new Error("second root or root shadowing refused");
+    if (directory && size !== 0) throw new Error("directory has data");
+    const padded = Math.ceil(size / BLOCK) * BLOCK;
+    if (cursor + BLOCK + padded > tar.length) throw new Error("truncated tar entry");
+    if (tar.subarray(cursor + BLOCK + size, cursor + BLOCK + padded).some(byte => byte !== 0)) throw new Error("nonzero tar padding");
+    if (name === `${root}/pacer-plugin.json`) manifest = true;
+    cursor += BLOCK + padded;
+  }
+  if (!ended) throw new Error("truncated tar trailer");
+  if (!manifest) throw new Error("missing manifest");
 }
 function inventory(folder: string): Input[] {
   const root = basename(folder);
@@ -148,7 +186,7 @@ export async function packPlugin(folder: string, privateKeyFile: string, archive
   blocks.push(Buffer.alloc(1024));
   const archive = gzipSync(Buffer.concat(blocks));
   if (archive.length > MAX_ARCHIVE_BYTES) throw new Error("archive exceeds 50 MB compressed limit");
-  inspectArchive(archive); // The packer must emit only the verifier's grammar.
+  selfCheck(archive); // The packer must emit only the verifier's grammar.
   const keyBytes = privateKeyBytes(privateKeyFile);
   let key: CryptoKey;
   try { key = await crypto.subtle.importKey("pkcs8", Uint8Array.from(keyBytes), "Ed25519", false, ["sign"]); }

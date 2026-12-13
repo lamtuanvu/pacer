@@ -15,14 +15,12 @@ pub(crate) mod account;
 pub(crate) mod assistant;
 pub(crate) mod client;
 pub(crate) mod desktop;
-pub(crate) mod discovery;
 pub(crate) mod dispatch;
 pub(crate) mod host;
 pub(crate) mod insights;
 pub(crate) mod job;
 pub(crate) mod messaging;
 pub(crate) mod planning;
-pub(crate) mod repo;
 pub(crate) mod runner;
 pub(crate) mod service;
 pub(crate) mod session;
@@ -38,11 +36,9 @@ type AreaFn = fn(&Ctx, &str, &Value) -> bool;
 /// Static table of per-area forward decisions, one entry per area; order is irrelevant (see module docs).
 static AREAS: &[(&str, AreaFn)] = &[
     ("status", status::stays_forwarded),
-    ("repo", repo::stays_forwarded),
     ("messaging", messaging::stays_forwarded),
     ("workflow", workflow::stays_forwarded),
     ("dispatch", dispatch::stays_forwarded),
-    ("discovery", discovery::stays_forwarded),
     ("desktop", desktop::stays_forwarded),
     ("assistant", assistant::stays_forwarded),
     ("insights", insights::stays_forwarded),

@@ -1,4 +1,4 @@
-import type { ApiEvent } from "../../src/api/protocol";
+import type { ApiEvent } from "@pacer/view-model/wire/api";
 import { record, type Session } from "./core";
 
 export function recordOtaEvent(session: Session, scenario: string, event: ApiEvent): void {

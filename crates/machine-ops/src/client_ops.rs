@@ -1,12 +1,11 @@
 //! Native `client.register`, `client.heartbeat`, `client.list` and `client.control.*`
 //! (`src/clients/registry.ts`, `src/api/ops-client-control.ts`).
 //!
-//! Rust owns the published params (Zod issue order and text) and the client registry
-//! file, `state/clients.json`, byte for byte. Core keeps what lives only in its process:
-//! the control broker's workers and requests, and the desktop capture broker's worker
-//! credentials. Those cross the sealed `client-control` bridge, so credentials never
-//! leave the private channel between the front door and Core.
+//! Rust owns the published params, the client registry file `state/clients.json` and the
+//! in-memory control broker (`client_control`). Nothing is forwarded to the TypeScript core.
+//! `client.register capture:true` also enrols a desktop capture worker (`capture_ops`).
 #![allow(clippy::result_large_err)]
+use crate::client_control::{knows_request, knows_worker, normalize_action, with_broker};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
@@ -16,7 +15,6 @@ use pacer_js_json::quoted;
 use serde_json::{Map, Number, Value, json};
 use std::{
     fs,
-    io::ErrorKind,
     path::PathBuf,
     sync::{Mutex, PoisonError},
 };
@@ -32,10 +30,6 @@ pub const CLIENT_OPS: &[&str] = &[
     "client.control.claim",
     "client.control.complete",
 ];
-
-/// Core asked the door to run the original request: its reply holds values the
-/// bridge's serde documents cannot carry exactly.
-pub const FORWARD_TO_CORE: &str = "client control request stays with Core";
 
 const KINDS: &[&str] = &["app", "desktop", "orca", "tui", "status", "tray", "cli"];
 const PERMISSIONS: &[&str] = &[
@@ -61,86 +55,107 @@ const DISCRIMINATOR: &str = "action.type: Invalid discriminator value. Expected 
 /// its single thread for the same guarantee.
 static REGISTRY: Mutex<()> = Mutex::new(());
 
-/// One Core call per request; see `src/api/client-control-bridge.ts`.
-pub trait ClientBridge: Send {
-    fn call(&mut self, request: Value) -> OpFuture<'_>;
-}
-
-/// For callers without a Core channel; every bridged request reports it as unavailable.
-pub struct NoBridge;
-
-impl ClientBridge for NoBridge {
-    fn call(&mut self, _: Value) -> OpFuture<'_> {
-        Box::pin(async { Err(unavailable()) })
-    }
-}
-
-fn unavailable() -> CoreError {
-    CoreError::new(Code::Unavailable, "client control bridge unavailable")
+/// Whether a live client of `kind` is registered as `client_id`.
+pub(crate) fn client_connected(ctx: &Ctx, client_id: &str, kind: &str) -> bool {
+    read_entries(ctx).into_iter().any(|entry| {
+        ctx.now - number(&entry, "heartbeatAt") <= LAPSE_S
+            && entry.get("client_id").and_then(Value::as_str) == Some(client_id)
+            && entry.get("kind").and_then(Value::as_str) == Some(kind)
+    })
 }
 
 pub fn is_client_op(op: &str) -> bool {
     CLIENT_OPS.contains(&op)
 }
 
-/// True when answering this request needs Core: the control broker or a capture credential.
-pub fn needs_core(op: &str, params: &Value) -> bool {
-    op.starts_with("client.control.")
-        || (op == "client.register" && params.get("capture") == Some(&Value::Bool(true)))
-}
-
-/// Registry entries for ops that only run through [`call`] with a bridge.
-pub fn control_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
-    Box::pin(async { Err(unavailable()) })
-}
-
-pub fn client_register(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    Box::pin(async move { call(ctx, "client.register", params, &mut NoBridge).await })
-}
-
-pub fn client_heartbeat(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    Box::pin(async move { call(ctx, "client.heartbeat", params, &mut NoBridge).await })
-}
-
-pub fn client_list(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    Box::pin(async move { call(ctx, "client.list", params, &mut NoBridge).await })
-}
-
-/// Callers Core authorizes itself, and registry files only TypeScript reads faithfully.
-pub fn client_stays_forwarded(ctx: &Ctx, op: &str) -> bool {
-    if !is_client_op(op) {
-        return false;
-    }
-    let scoped = [
+/// Callers holding a work grant, enforcement token or assistant grant may not use `client.*`.
+pub(crate) fn scoped_caller(ctx: &Ctx) -> bool {
+    [
         "PACER_WORK_GRANT",
         "PACER_ENFORCEMENT_TOKEN",
         "PACER_ASSISTANT_GRANT",
+        "PACER_RUN_GRANT",
     ]
     .iter()
-    .any(|name| ctx.env.get(*name).is_some_and(|value| !value.is_empty()));
-    scoped || (!op.starts_with("client.control.") && registry_needs_core(ctx))
+    .any(|name| ctx.env.get(*name).is_some_and(|value| !value.is_empty()))
 }
 
-pub async fn call(
-    ctx: &Ctx,
-    op: &str,
-    params: Value,
-    bridge: &mut dyn ClientBridge,
-) -> Result<Value, CoreError> {
+/// Canvas report workers, and the claims and completions of workers the Rust broker does not
+/// hold, stay with the TypeScript core's canvas report broker until the canvas area takes
+/// report requests (S6.C6). Never forwarded with the core off or for a scoped caller.
+pub fn client_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    if pacer_foundation::core_off::is_off() || scoped_caller(ctx) {
+        return false;
+    }
+    let home = ctx.pacer_home.as_path();
+    let text = |key: &str| params.get(key).and_then(Value::as_str);
+    match op {
+        "client.control.enroll" => params
+            .get("features")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|f| f.as_str().is_some_and(|f| f.starts_with("canvas.report:")))
+            }),
+        "client.control.claim" => {
+            text("client_id").is_some_and(|id| !knows_worker(home, ctx.now, id))
+        }
+        "client.control.complete" => {
+            text("request_id").is_some_and(|id| !knows_request(home, ctx.now, id))
+        }
+        _ => false,
+    }
+}
+
+pub fn client_register(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move { call(ctx, "client.register", params) })
+}
+
+pub fn client_heartbeat(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move { call(ctx, "client.heartbeat", params) })
+}
+
+pub fn client_list(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move { call(ctx, "client.list", params) })
+}
+
+macro_rules! control_op {
+    ($name:ident, $op:literal) => {
+        pub fn $name(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+            Box::pin(async move { call(ctx, $op, params) })
+        }
+    };
+}
+control_op!(control_enroll, "client.control.enroll");
+control_op!(control_targets, "client.control.targets");
+control_op!(control_request, "client.control.request");
+control_op!(control_result, "client.control.result");
+control_op!(control_claim, "client.control.claim");
+control_op!(control_complete, "client.control.complete");
+
+pub fn call(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
+    if scoped_caller(ctx) {
+        return Err(CoreError::new(
+            Code::NotAllowed,
+            format!("{op} is not available to this caller"),
+        ));
+    }
     let p = params_object(&params)?;
     finish(issues(op, &p)?)?;
+    let home = ctx.pacer_home.as_path();
+    let text = |key: &str| p.get(key).and_then(Value::as_str).unwrap_or_default();
     match op {
         "client.register" => {
-            let capture = p.get("capture") == Some(&Value::Bool(true));
-            let registration = register(ctx, &p)?;
-            if !capture {
-                return Ok(registration);
+            let mut registration = register(ctx, &p)?;
+            if p.get("capture") == Some(&Value::Bool(true)) {
+                let id = registration["client_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                registration["capture_worker"] =
+                    Value::String(crate::capture_ops::enrol(ctx, &id)?);
             }
-            let request =
-                json!({"op": "client.capture.register", "client_id": registration["client_id"]});
-            let worker = reply(bridge.call(request).await?)?;
-            let mut registration = registration;
-            registration["capture_worker"] = worker;
             Ok(registration)
         }
         "client.heartbeat" => heartbeat(ctx, &p),
@@ -151,15 +166,47 @@ pub async fn call(
                 .map(Value::Object)
                 .collect(),
         )),
-        _ => reply(bridge.call(json!({"op": op, "params": p})).await?),
+        "client.control.enroll" => {
+            let features: Vec<String> = p
+                .get("features")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            with_broker(home, ctx.now, |b| {
+                b.enroll(text("kind"), text("window"), &features)
+            })
+        }
+        "client.control.targets" => with_broker(home, ctx.now, |b| Ok(b.targets())),
+        "client.control.request" => {
+            let action = p
+                .get("action")
+                .and_then(Value::as_object)
+                .map(normalize_action)
+                .unwrap_or(Value::Null);
+            with_broker(home, ctx.now, |b| b.request(text("client_id"), action))
+        }
+        "client.control.result" => with_broker(home, ctx.now, |b| b.result(text("request_id"))),
+        "client.control.claim" => with_broker(home, ctx.now, |b| {
+            b.claim(text("client_id"), text("worker_token"))
+        }),
+        "client.control.complete" => with_broker(home, ctx.now, |b| {
+            b.complete(
+                text("request_id"),
+                text("worker_token"),
+                p.get("result").cloned(),
+                p.get("error").and_then(Value::as_str),
+            )
+        }),
+        _ => Err(CoreError::new(
+            Code::UnknownOp,
+            format!("unknown operation \"{op}\""),
+        )),
     }
-}
-
-fn reply(value: Value) -> Result<Value, CoreError> {
-    if value.get("forward") == Some(&Value::Bool(true)) {
-        return Err(CoreError::new(Code::Unavailable, FORWARD_TO_CORE));
-    }
-    value.get("reply").cloned().ok_or_else(unavailable)
 }
 
 // Published params, in Zod's issue order.
@@ -371,6 +418,26 @@ fn action_field(value: Option<&Value>, issues: &mut Vec<String>) {
     }
 }
 
+/// `z.array(z.string().max(64)).max(16).optional()`.
+fn features_field(value: Option<&Value>, issues: &mut Vec<String>) {
+    let Some(value) = value else { return };
+    let Some(items) = value.as_array() else {
+        issues.push(expected("features", "array", Some(value)));
+        return;
+    };
+    if items.len() > 16 {
+        issues.push("features: Too big: expected array to have <=16 items".to_owned());
+    }
+    for (index, item) in items.iter().enumerate() {
+        let name = format!("features.{index}");
+        match item.as_str() {
+            None => issues.push(expected(&name, "string", Some(item))),
+            Some(text) if text.chars().count() > 64 => issues.push(too_big(&name, 64)),
+            Some(_) => {}
+        }
+    }
+}
+
 fn register_issues(p: &Map<String, Value>) -> Vec<String> {
     let mut issues = Vec::new();
     // Zod runs the object's refinement unless an issue aborted it; only `min` does not abort.
@@ -430,6 +497,7 @@ fn issues(op: &str, p: &Map<String, Value>) -> Result<Vec<String>, CoreError> {
         "client.control.enroll" => {
             enum_field("kind", p.get("kind"), &["app", "desktop"], &mut out);
             enum_field("window", p.get("window"), &["main", "tray"], &mut out);
+            features_field(p.get("features"), &mut out);
         }
         "client.control.request" => {
             uuid_field("client_id", p.get("client_id"), &mut out);
@@ -472,98 +540,6 @@ fn js_number(n: f64) -> Option<Value> {
         return Some(Value::from(n as i64));
     }
     Number::from_f64(n).map(Value::Number)
-}
-
-fn exact_number(n: f64) -> bool {
-    // serde's number text must repeat exactly what `JSON.stringify` writes, or
-    // the plain reply would diverge from the bridged TypeScript string. Render
-    // serde's `value` into a fixed stack buffer and ryu-js's `n` into its own,
-    // then compare the two text slices — no owned String is created just for the
-    // comparison.
-    let Some(value) = js_number(n) else {
-        return false;
-    };
-    let mut serde_txt = NumberText::default();
-    let mut js = ryu_js::Buffer::new();
-    serde_txt.render(&value);
-    serde_txt.as_slice() == js.format(n).as_bytes()
-}
-
-/// A fixed stack buffer for the short decimal a JSON number renders as. The
-/// largest is a binary64 exponent string (~24 chars); 96 bytes leaves headroom
-/// for a full 64-bit integer too. Only ASCII digits are ever written here.
-struct NumberText {
-    bytes: [u8; 96],
-    len: usize,
-}
-
-impl Default for NumberText {
-    fn default() -> Self {
-        Self {
-            bytes: [0; 96],
-            len: 0,
-        }
-    }
-}
-
-impl NumberText {
-    fn render(&mut self, value: &Value) {
-        use std::fmt::Write as _;
-        let _ = write!(self, "{value}");
-    }
-
-    fn as_slice(&self) -> &[u8] {
-        &self.bytes[..self.len]
-    }
-}
-
-impl std::fmt::Write for NumberText {
-    fn write_str(&mut self, text: &str) -> std::fmt::Result {
-        let end = self.len + text.len();
-        if end > self.bytes.len() {
-            return Err(std::fmt::Error);
-        }
-        self.bytes[self.len..end].copy_from_slice(text.as_bytes());
-        self.len = end;
-        Ok(())
-    }
-}
-
-/// Text or numbers a plain serde reply would not repeat as `JSON.stringify` writes them.
-fn inexact(value: &Value) -> bool {
-    match value {
-        Value::String(text) => text.contains('\u{fdd0}'),
-        Value::Number(n) => n.as_f64().is_none_or(|n| !exact_number(n)),
-        Value::Array(items) => items.iter().any(inexact),
-        Value::Object(map) => map
-            .iter()
-            .any(|(key, value)| key.contains('\u{fdd0}') || inexact(value)),
-        Value::Null | Value::Bool(_) => false,
-    }
-}
-
-/// Paths whose failures name Node's temporary file, nesting past the native bound, and
-/// values only `JSON.stringify` repeats exactly stay with TypeScript.
-fn registry_needs_core(ctx: &Ctx) -> bool {
-    let file = registry_path(ctx);
-    match fs::metadata(ctx.pacer_home.join("state")) {
-        Ok(meta) if !meta.is_dir() => return true,
-        Err(error) if error.kind() != ErrorKind::NotFound => return true,
-        _ => {}
-    }
-    match fs::metadata(&file) {
-        Ok(meta) if !meta.is_file() => return true,
-        Err(error) if error.kind() == ErrorKind::NotFound => return false,
-        Err(_) => return true,
-        Ok(_) => {}
-    }
-    let Ok(bytes) = fs::read(&file) else {
-        return true;
-    };
-    match quoted::parse_file(&bytes) {
-        Ok(value) => inexact(&value),
-        Err(error) => error == quoted::NESTING_FALLBACK,
-    }
 }
 
 fn number(entry: &Map<String, Value>, key: &str) -> f64 {
@@ -641,21 +617,6 @@ fn write_entries(ctx: &Ctx, entries: Vec<Map<String, Value>>) -> Result<(), Core
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))
 }
 
-fn client_uuid() -> String {
-    let mut bytes: [u8; 16] = rand::random();
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex = hex::encode(bytes);
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
-}
-
 fn now_value(ctx: &Ctx) -> Result<Value, CoreError> {
     js_number(ctx.now).ok_or_else(|| CoreError::new(Code::Internal, "clock is not finite"))
 }
@@ -664,7 +625,7 @@ fn register(ctx: &Ctx, p: &Map<String, Value>) -> Result<Value, CoreError> {
     let _guard = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
     let mut entries = read_entries(ctx);
     entries.retain(|entry| ctx.now - number(entry, "heartbeatAt") <= KEEP_S);
-    let client_id = client_uuid();
+    let client_id = crate::client_control::new_id()?;
     let now = now_value(ctx)?;
     // `{...options, notifier, client_id, ...}`: an omitted notifier lands after the options.
     let mut entry = Map::new();
@@ -751,7 +712,7 @@ mod tests {
         tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()
-            .block_on(call(ctx, op, params, &mut NoBridge))
+            .block_on(async { call(ctx, op, params) })
     }
 
     #[test]
@@ -809,13 +770,10 @@ mod tests {
     }
 
     #[test]
-    fn scoped_callers_and_unreadable_registries_stay_with_core() {
+    fn scoped_callers_are_refused() {
         let (_dir, mut ctx) = ctx(10.0);
-        assert!(!client_stays_forwarded(&ctx, "client.list"));
-        fs::create_dir_all(registry_path(&ctx)).unwrap();
-        assert!(client_stays_forwarded(&ctx, "client.list"));
-        assert!(!client_stays_forwarded(&ctx, "client.control.targets"));
         ctx.env.insert("PACER_WORK_GRANT".into(), "pwg_x".into());
-        assert!(client_stays_forwarded(&ctx, "client.control.targets"));
+        let error = run(&ctx, "client.control.targets", json!({})).unwrap_err();
+        assert_eq!(error.code, Code::NotAllowed);
     }
 }
