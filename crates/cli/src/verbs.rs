@@ -7,6 +7,7 @@ pub mod help;
 pub mod accounts;
 pub mod executors;
 pub mod plugins;
+mod prompt;
 pub mod runners;
 pub mod s2;
 pub mod x;

@@ -379,10 +379,35 @@
         },
         "delete_home": {
           "type": "boolean"
+        },
+        "delete_key": {
+          "type": "boolean"
         }
       },
       "required": [
         "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "account.set": {
+    "description": "Set whether an account may use paid overflow after its included quota.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "allow_paid": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "allow_paid"
       ],
       "additionalProperties": false
     }

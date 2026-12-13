@@ -5,6 +5,7 @@
  "account.list": "S2",
  "account.models": "S2",
  "account.remove": "S2",
+ "account.set": "S2",
  "account.signin": "S2",
  "account.test": "S2",
  "account.usage.check": "S1",

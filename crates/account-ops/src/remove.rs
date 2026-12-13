@@ -124,7 +124,7 @@ pub(crate) fn remove(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     } else {
         None
     };
-    edit(home, |doc, _| {
+    let diff = edit(home, |doc, _| {
         doc.remove_mapping_entry("accounts", &name)
             .map_err(|e| StrategyError::Other(e.to_string()))
     })
@@ -141,7 +141,16 @@ pub(crate) fn remove(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             _ => {}
         }
     }
-    let mut result = json!({"removed": true});
+    if params["delete_key"] == true
+        && let Some(source) = account["connection"]["key"]
+            .as_str()
+            .filter(|s| matches!(*s, "file" | "keychain"))
+    {
+        pacer_endpoints::KeyStore::from_ctx(ctx)
+            .delete(&name, source)
+            .map_err(|e| refuse(e.to_string()))?;
+    }
+    let mut result = json!({"removed": true, "diff":diff});
     if let Some(migrated) = migrated {
         result["migrated"] = migrated;
     }

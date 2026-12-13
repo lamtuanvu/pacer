@@ -33,7 +33,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "runner.list",
-            call: runner_ops::runner_list_stub,
+            call: crate::native::local_lists::runner_list,
         },
         NativeOp {
             name: "runner.settings.get",

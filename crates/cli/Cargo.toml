@@ -22,7 +22,7 @@ sha2 = "0.10"
 flate2 = "1"
 url = "2"
 tokio.workspace = true
-nix = { version = "0.31", features = ["user", "fs"] }
+nix = { version = "0.31", features = ["user", "fs", "term"] }
 jiff = "0.2.38"
 pacer-server = { path = "../server", default-features = false }
 pacer-session-host = { path = "../session-host" }

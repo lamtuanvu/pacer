@@ -59,7 +59,8 @@ async fn remove_refuses_and_retires_evidence() {
         "--delete-home is only available for pacer-managed accounts"
     );
     let reply = account_remove(&ctx, json!({"name": "ep"})).await.unwrap();
-    assert_eq!(reply, json!({"removed": true}));
+    assert_eq!(reply["removed"], true);
+    assert!(reply["diff"].as_str().unwrap().contains("-  ep:"));
     let text = std::fs::read_to_string(ctx.pacer_home.join("strategy.yaml")).unwrap();
     assert!(!text.contains("  ep:"), "{text}");
     let evidence = std::fs::read_dir(ctx.pacer_home.join("state/evidence")).unwrap();
@@ -134,4 +135,57 @@ async fn endpoint_add_and_edit_write_strategy_and_state() {
         .await
         .unwrap_err();
     assert_eq!(error.message, "a configured endpoint account is required");
+}
+
+#[tokio::test]
+async fn paid_overflow_returns_its_own_diff_and_executor_cannot_enable_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ctx = ctx(dir.path());
+    strategy(&ctx, STRATEGY);
+    let before = std::fs::read(ctx.pacer_home.join("strategy.yaml")).unwrap();
+    ctx.env.insert("PACER_ROLE".into(), "executor".into());
+    let e = account_set(&ctx, json!({"name":"claude","allow_paid":true}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, pacer_foundation::api::Code::NotAllowed);
+    assert_eq!(
+        std::fs::read(ctx.pacer_home.join("strategy.yaml")).unwrap(),
+        before
+    );
+    ctx.env.clear();
+    let r = account_set(&ctx, json!({"name":"claude","allow_paid":true}))
+        .await
+        .unwrap();
+    assert_eq!(r["previous"], false);
+    assert_eq!(r["allowPaid"], true);
+    assert!(r["diff"].as_str().unwrap().contains("allow_paid: true"));
+    assert_eq!(
+        account_set(&ctx, json!({"name":"claude","allow_paid":true}))
+            .await
+            .unwrap()["diff"],
+        ""
+    );
+}
+
+#[tokio::test]
+async fn remove_key_only_when_explicit_and_in_the_owning_operation() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path());
+    strategy(&ctx, &STRATEGY.replace("key: env:EP_KEY", "key: file"));
+    let secret = ctx.pacer_home.join("secrets");
+    std::fs::create_dir_all(&secret).unwrap();
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(secret.join("ep.key"), "fixture-private").unwrap();
+    std::fs::set_permissions(
+        secret.join("ep.key"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let r = account_remove(&ctx, json!({"name":"ep","delete_key":true}))
+        .await
+        .unwrap();
+    assert!(r["diff"].as_str().unwrap().contains("-  ep:"));
+    assert!(!secret.join("ep.key").exists());
+    assert!(!r.to_string().contains("fixture-private"));
 }

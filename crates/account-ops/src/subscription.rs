@@ -18,6 +18,7 @@ use std::{os::unix::fs::DirBuilderExt, os::unix::fs::PermissionsExt, path::Path}
 pub(crate) struct Added {
     pub name: String,
     pub migrated: Option<Value>,
+    pub diff: String,
 }
 
 fn make_home(folder: &Path) -> std::io::Result<()> {
@@ -49,7 +50,7 @@ pub(crate) fn add(ctx: &Ctx, p: &Subscription) -> Result<Added, CoreError> {
     }
     let folder_text = folder.to_string_lossy().into_owned();
     // Validate before creating a folder; the edit writes no bytes on refusal.
-    edit(home, |doc, _| {
+    let diff = edit(home, |doc, _| {
         doc.add_mapping_entry(
             "accounts",
             &p.name,
@@ -79,5 +80,6 @@ pub(crate) fn add(ctx: &Ctx, p: &Subscription) -> Result<Added, CoreError> {
     Ok(Added {
         name: p.name.clone(),
         migrated,
+        diff,
     })
 }

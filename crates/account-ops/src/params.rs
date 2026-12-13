@@ -157,6 +157,9 @@ pub(crate) fn remove(params: &Value) -> Option<(String, bool)> {
         None => false,
         Some(v) => v.as_bool()?,
     };
+    if p.get("delete_key").is_some_and(|v| !v.is_boolean()) {
+        return None;
+    }
     Some((name.to_owned(), delete))
 }
 

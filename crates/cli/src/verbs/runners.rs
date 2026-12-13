@@ -41,7 +41,20 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         }
         [verb @ ("add" | "rm"), id] => {
             check_flags(inv, if *verb == "add" { &["model"] } else { &[] })?;
-            let mut p = json!({"id":id,"test":false});
+            let mut p = if *verb == "add" {
+                let (agent, account, host) = pacer_config::config_writes::parse_runner_ref(id)
+                    .ok_or_else(|| CliError::invalid("invalid runner id"))?;
+                let mut p = json!({"agent":agent,"test":false});
+                if let Some(account) = account {
+                    p["account"] = json!(account);
+                }
+                if let Some(host) = host {
+                    p["host"] = json!(host);
+                }
+                p
+            } else {
+                json!({"id":id})
+            };
             string_flags(inv, &mut p, &[("model", "model")]);
             let r = inv.call(
                 if *verb == "add" {
@@ -60,11 +73,23 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
                 inv.io.line(diff);
             }
         }
-        ["add"] if inv.env.core => return Err(CliError::pass_to_core()),
         ["add"] => {
-            return Err(CliError::invalid(
-                "interactive account/runner setup requires a terminal",
-            ));
+            check_flags(inv, &[])?;
+            let id = super::prompt::ask(inv, "Runner (agent#account)", "account/runner setup")?;
+            let model = if id.starts_with("opencode#") {
+                super::prompt::ask(
+                    inv,
+                    "Model (provider/model, empty for account default)",
+                    "account/runner setup",
+                )?
+            } else {
+                String::new()
+            };
+            inv.args.positionals.push(id);
+            if !model.is_empty() {
+                inv.args.flags.push(("model", model));
+            }
+            return run(inv);
         }
         _ => {
             return Err(usage(

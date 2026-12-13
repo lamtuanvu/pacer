@@ -1,9 +1,10 @@
 //! The account CLI is a thin client of the native S2 operations.
 use super::s2::*;
+mod wizard;
 use crate::{error::CliError, router::Invocation, table::Flag};
 use serde_json::{Value, json};
 use std::{
-    io::{self, IsTerminal, Read, Write},
+    io::{self, IsTerminal, Read},
     process::{Command, Stdio},
 };
 pub const FLAGS: &[Flag] = &[
@@ -29,7 +30,7 @@ pub const FLAGS: &[Flag] = &[
     Flag::valued("allow-paid", "<true|false>", "paid overflow"),
     Flag::valued("target", "<target>", "sign-in terminal"),
 ];
-fn endpoint_message(name: &str, r: &Value, added: bool) -> String {
+pub(super) fn endpoint_message(name: &str, r: &Value, added: bool) -> String {
     let state = r
         .get("endpoint")
         .or_else(|| r.get("state").filter(|v| v.is_object()))
@@ -60,7 +61,7 @@ fn endpoint_message(name: &str, r: &Value, added: bool) -> String {
         }
     )
 }
-fn size(value: Option<&str>, fallback: u64) -> Result<u64, CliError> {
+pub(super) fn size(value: Option<&str>, fallback: u64) -> Result<u64, CliError> {
     let Some(value) = value else {
         return Ok(fallback);
     };
@@ -223,6 +224,9 @@ fn account_list(inv: &mut Invocation<'_>) -> Result<(), CliError> {
             if shown.is_empty() {
                 shown = text(r, "usage").into();
             }
+            if let Some(spend) = spend_copy(r) {
+                shown = spend;
+            }
             if r["runnable"] == false {
                 shown.push_str(" · usage-only: account folder not found");
             }
@@ -255,6 +259,9 @@ fn login(inv: &mut Invocation<'_>, kind: &str, name: &str, folder: &str) -> Resu
     } else {
         "Starting Claude; run /login to sign in, then exit to return to pacer."
     };
+    // TS prints the login notice before spawning, then returns the accumulated
+    // account output (including the notice) after the login exits.
+    let account_output = std::mem::take(&mut inv.io.out);
     inv.io.line(message);
     inv.io.flush();
     let mut cmd = Command::new(if kind == "codex" { "codex" } else { "claude" });
@@ -279,6 +286,8 @@ fn login(inv: &mut Invocation<'_>, kind: &str, name: &str, folder: &str) -> Resu
         .map_err(|e| CliError::invalid(e.to_string()))?
         .code()
         .unwrap_or(1);
+    inv.io.out.extend_from_slice(&account_output);
+    inv.io.line(message);
     if code != 0 {
         inv.io.error_line(&format!(
             "Login exited {code}; account {name} remains configured."
@@ -290,15 +299,6 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     let pos = inv.args.positionals.clone();
     // Forms whose native effects are absent stay with the core during coexistence. Decide
     // before reading stdin or changing state, so the original command can run intact.
-    let needs_core = matches!(pos.first().map(String::as_str), Some("set"))
-        || (pos.first().is_some_and(|v| v == "add")
-            && (pos.len() == 1 || pos.get(1).is_some_and(|v| v == "opencode")))
-        || (pos.first().is_some_and(|v| v == "edit") && inv.args.flags.is_empty())
-        || inv.args.has("refresh")
-        || inv.args.has("delete-key");
-    if needs_core && inv.env.core {
-        return Err(CliError::pass_to_core());
-    }
 
     match pos
         .iter()
@@ -310,11 +310,7 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
             check_flags(inv, &["json"])?;
             account_list(inv)?;
         }
-        ["add"] => {
-            return Err(CliError::invalid(
-                "interactive account/runner setup requires a terminal",
-            ));
-        }
+        ["add"] => return wizard::account(inv),
         ["add", kind @ ("claude" | "codex"), name] => {
             check_flags(inv, &["home", "no-login", "orca"])?;
             let mut p = json!({"kind":kind,"name":name});
@@ -350,23 +346,78 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
                     "no-test",
                 ],
             )?;
+            if inv.args.flags.is_empty() {
+                return wizard::endpoint(inv, name, edit);
+            }
             let p = endpoint_flags(inv, name, edit)?;
             let r = inv.call(if edit { "account.edit" } else { "account.add" }, p)?;
             inv.io.line(&endpoint_message(name, &r, !edit));
         }
         ["add", "opencode", provider] => {
-            let mut p = json!({"kind":"endpoint","source":"opencode","provider":provider,"test":!inv.args.has("no-test")});
-            string_flags(
-                inv,
-                &mut p,
-                &[("model", "model"), ("name", "name"), ("usage", "usage")],
-            );
-            if let Some(n) = inv.args.flag("cap-usd") {
-                p["cap_usd"] = number(n)?;
+            check_flags(inv, &["model", "name", "usage", "cap-usd", "no-test"])?;
+            let model = match inv.args.flag("model") {
+                Some(m) => m.to_owned(),
+                None => {
+                    let r = inv.call(
+                        "executor.setup.models",
+                        json!({"provider":provider,"group":"signed_in"}),
+                    )?;
+                    r["pick"]["id"].as_str().map(str::to_owned).ok_or_else(|| {
+                        CliError::invalid(if let Some(note) = r["note"].as_str() {
+                            format!("{note} Or pass --model <id>.")
+                        } else {
+                            format!("no usable model found for {provider}; pass --model <id>")
+                        })
+                    })?
+                }
+            };
+            let mut p = json!({"kind":"endpoint","source":"opencode","provider":provider,"model":model,"test":!inv.args.has("no-test")});
+            string_flags(inv, &mut p, &[("name", "name"), ("usage", "usage")]);
+            let cap = inv
+                .args
+                .flag("cap-usd")
+                .map(|n| {
+                    n.parse::<f64>()
+                        .ok()
+                        .filter(|n| n.is_finite() && *n > 0.0)
+                        .ok_or_else(|| {
+                            CliError::invalid(
+                                "--cap-usd must be a positive number of dollars, e.g. 10",
+                            )
+                        })
+                })
+                .transpose()?;
+            if let Some(n) = cap {
+                p["cap_usd"] = json!(n);
             }
             let r = inv.call("account.add", p)?;
-            inv.io
-                .line(&endpoint_message(text(&r["account"], "name"), &r, true));
+            let name = text(&r["account"], "name");
+            let shown = endpoint_message(name, &r, true).replace(
+                &format!("opencode#{name}"),
+                &format!(
+                    "opencode#{name} ({provider}/{model}){}",
+                    cap.map(|n| format!(" · cap ${n}/week")).unwrap_or_default()
+                ),
+            );
+            inv.io.line(&shown);
+        }
+        ["set", name] => {
+            check_flags(inv, &["allow-paid"])?;
+            let value = inv.args.flag("allow-paid").ok_or_else(|| {
+                CliError::invalid("usage: pacer account set <name> --allow-paid true|false")
+            })?;
+            let allow = boolean(value, "allow-paid")?;
+            let r = inv.call("account.set", json!({"name":name,"allow_paid":allow}))?;
+            inv.io.line(&format!(
+                "{name}: allow_paid {} → {}",
+                r["previous"], r["allowPaid"]
+            ));
+            if r["allowPaid"] == true && r["previous"] != true {
+                inv.io.line("pacer may now launch this account after its included quota is used up; this can spend paid credits.");
+            }
+            if let Some(d) = r["diff"].as_str().filter(|d| !d.is_empty()) {
+                inv.io.line(d);
+            }
         }
         ["signin", name] => {
             check_flags(inv, &["target"])?;
@@ -393,9 +444,11 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
             }
             let models = &a["connection"]["models"];
             if inv.args.has("refresh") {
-                return Err(CliError::invalid(
-                    "interactive endpoint setup requires a terminal",
-                ));
+                let discovered = inv.call("account.models", json!({"name":name}))?;
+                let models = wizard::choose_models(inv, &discovered)?;
+                let r = inv.call("account.edit", json!({"name":name,"models":models}))?;
+                inv.io.line(&endpoint_message(name, &r, false));
+                return Ok(0);
             }
             inv.io.line(&table(
                 &["MODEL", "CONTEXT", "OUTPUT"],
@@ -413,28 +466,45 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         }
         ["rm", name] => {
             check_flags(inv, &["delete-home", "delete-key"])?;
-            if inv.args.has("delete-key") {
-                return Err(CliError::invalid(
-                    "stored key deletion is unavailable through the native account.remove operation",
-                ));
+            let s = strategy(inv)?;
+            let account = &s["accounts"][name];
+            if account.is_null() {
+                return Err(CliError::invalid(format!("unknown account: {name}")));
+            }
+            if s["planner"]["account"] == *name
+                || s["runners"]
+                    .as_object()
+                    .is_some_and(|rs| rs.values().any(|r| r["account"] == *name))
+            {
+                return Err(CliError::invalid(format!("account {name} is in use")));
             }
             if inv.args.has("delete-home") {
                 if !io::stdin().is_terminal() {
                     return Err(CliError::invalid("account removal cancelled"));
                 }
-                print!("Delete account home for {name}? [y/N] ");
-                let _ = io::stdout().flush();
-                let mut answer = String::new();
-                io::stdin()
-                    .read_line(&mut answer)
-                    .map_err(|e| CliError::invalid(e.to_string()))?;
-                if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                let rows = inv.call("account.list", json!({}))?;
+                let folder = list(&rows)
+                    .into_iter()
+                    .find(|r| r["name"] == *name)
+                    .and_then(|r| r["folder"].as_str().map(str::to_owned));
+                if let Some(folder) = folder
+                    && !super::prompt::confirm(inv, &format!("Delete account home {folder}?"))?
+                {
                     return Err(CliError::invalid("account removal cancelled"));
                 }
             }
+            let stored = account["connection"]["key"]
+                .as_str()
+                .is_some_and(|s| matches!(s, "file" | "keychain"));
+            let delete_key = stored
+                && (inv.args.has("delete-key")
+                    || super::prompt::confirm(
+                        inv,
+                        &format!("Delete stored key for endpoint {name}?"),
+                    )?);
             let r = inv.call(
                 "account.remove",
-                json!({"name":name,"delete_home":inv.args.has("delete-home")}),
+                json!({"name":name,"delete_home":inv.args.has("delete-home"),"delete_key":delete_key}),
             )?;
             inv.io.line(&format!("Removed account {name}."));
             if let Some(d) = r["diff"].as_str() {
@@ -449,4 +519,79 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         }
     }
     Ok(0)
+}
+
+// Number.toFixed(2) rounds an exact binary64 midpoint away from zero. Rust's
+// decimal formatter uses ties-to-even; integer arithmetic keeps the TS behavior.
+fn fixed_two(value: f64) -> String {
+    let bits = value.abs().to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i32;
+    let fraction = bits & ((1_u64 << 52) - 1);
+    let significand = if exponent == 0 {
+        fraction
+    } else {
+        fraction | (1_u64 << 52)
+    };
+    let shift = if exponent == 0 {
+        -1074
+    } else {
+        exponent - 1023 - 52
+    };
+    let numerator = u128::from(significand) * 100;
+    let cents = if shift >= 0 {
+        numerator.checked_shl(shift as u32)
+    } else if -shift >= 128 {
+        Some(0)
+    } else {
+        let divisor = 1_u128 << (-shift as u32);
+        Some(numerator / divisor + u128::from(numerator % divisor >= divisor / 2))
+    };
+    match cents {
+        Some(cents) if value.abs() < 1e21 => format!(
+            "{}{}.{:02}",
+            if value < 0.0 { "-" } else { "" },
+            cents / 100,
+            cents % 100
+        ),
+        _ => value.to_string(),
+    }
+}
+fn spend_copy(row: &Value) -> Option<String> {
+    let spend = row["usageState"]["spend"]["usdWeek"]
+        .as_f64()
+        .or_else(|| row["usageReading"]["spendUsd"].as_f64())?;
+    let shown = format!("${}", fixed_two(spend));
+    match row["weeklyUsd"].as_f64().filter(|n| *n != 0.0) {
+        Some(cap) => Some(format!(
+            "{shown} of ${cap} this week{}",
+            if spend >= cap { " · cap reached" } else { "" }
+        )),
+        None => Some(format!("{shown} this week")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn spend_copy_matches_the_typescript_usage_column() {
+        assert_eq!(fixed_two(1.125), "1.13");
+        assert_eq!(fixed_two(2.675), "2.67");
+        assert_eq!(fixed_two(-1.125), "-1.13");
+        assert_eq!(spend_copy(&json!({})), None);
+        assert_eq!(
+            spend_copy(&json!({"usageReading":{"spendUsd":0}})),
+            Some("$0.00 this week".into())
+        );
+        assert_eq!(
+            spend_copy(
+                &json!({"usageState":{"spend":{"usdWeek":2.25}},"usageReading":{"spendUsd":9},"weeklyUsd":2})
+            ),
+            Some("$2.25 of $2 this week · cap reached".into())
+        );
+        assert_eq!(
+            spend_copy(&json!({"usageReading":{"spendUsd":1.25},"weeklyUsd":0})),
+            Some("$1.25 this week".into())
+        );
+    }
 }

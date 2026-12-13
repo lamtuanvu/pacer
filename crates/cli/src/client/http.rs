@@ -111,15 +111,66 @@ impl Http {
         Ok(Hello { protocol, ops })
     }
 
-    pub fn call(&self, op: &str, params: &Value, timeout: Duration) -> Result<Value, CliError> {
-        let body = serde_json::to_string(params).map_err(|_| failed())?;
+    /// Derive a local-human session using the existing bearer-authenticated exchange.
+    /// Keep it in memory for this one explicit human action; never grant a task this route.
+    pub fn human_call(
+        &self,
+        op: &str,
+        params: &Value,
+        timeout: Duration,
+    ) -> Result<Value, CliError> {
         let response = agent(timeout)
-            .post(format!("{}/v3/ops/{}", self.base, encode(op)))
+            .post(format!("{}/v3/session/exchange", self.base))
             .header("authorization", format!("Bearer {}", self.bearer))
             .header("x-pacer-client", "cli")
-            .content_type("application/json")
-            .send(&body)
+            .send_empty()
             .map_err(|_| failed())?;
+        if response.status().as_u16() != 204 {
+            Self::finish(response)?;
+            return Err(failed());
+        }
+        let session = response
+            .headers()
+            .get("set-cookie")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.strip_prefix("pacer_session="))
+            .and_then(|s| s.split(';').next())
+            .filter(|s| {
+                s.len() == 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+            .ok_or_else(failed)?
+            .to_owned();
+        self.call_with_session(op, params, timeout, Some(&session))
+    }
+    pub fn call(&self, op: &str, params: &Value, timeout: Duration) -> Result<Value, CliError> {
+        self.call_with_session(op, params, timeout, None)
+    }
+    fn call_with_session(
+        &self,
+        op: &str,
+        params: &Value,
+        timeout: Duration,
+        session: Option<&str>,
+    ) -> Result<Value, CliError> {
+        let body = serde_json::to_string(params).map_err(|_| failed())?;
+        let mut request = agent(timeout)
+            .post(format!("{}/v3/ops/{}", self.base, encode(op)))
+            .content_type("application/json");
+        if let Some(session) = session {
+            // Cookie authority is the existing human route, including when the
+            // service inherited a planner identity. Its Origin/client checks remain.
+            request = request
+                .header("cookie", format!("pacer_session={session}"))
+                .header("origin", &self.base)
+                .header("x-pacer-client", "app");
+        } else {
+            request = request
+                .header("authorization", format!("Bearer {}", self.bearer))
+                .header("x-pacer-client", "cli");
+        }
+        let response = request.send(&body).map_err(|_| failed())?;
         let mut value = Self::finish(response)?;
         Ok(value
             .get_mut("result")

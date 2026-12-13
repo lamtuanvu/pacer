@@ -10,6 +10,10 @@ pub(crate) fn ops() -> &'static [NativeOp] {
             call: account_add,
         },
         NativeOp {
+            name: "account.set",
+            call: pacer_account_ops::account_set,
+        },
+        NativeOp {
             name: "account.edit",
             call: account_edit,
         },
@@ -35,7 +39,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "account.list",
-            call: crate::native::account_list_ops::account_list_stub,
+            call: crate::native::local_lists::account_list,
         },
         NativeOp {
             name: "account.signin",

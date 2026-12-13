@@ -71,9 +71,8 @@ pub(crate) fn settings_error(error: SettingsError) -> CoreError {
 pub fn area(op: &str) -> Option<&'static str> {
     match op {
         "strategy.use" | "strategy.save" | "strategy.remove" => Some("strategy"),
-        "account.add" | "account.edit" | "account.adopt" | "account.remove" | "account.test" => {
-            Some("accounts")
-        }
+        "account.add" | "account.edit" | "account.adopt" | "account.remove" | "account.set"
+        | "account.test" => Some("accounts"),
         "runner.add"
         | "runner.set"
         | "runner.reorder"
@@ -350,7 +349,7 @@ fn run<'a>(ctx: &'a Ctx, op: &'static str, params: Value) -> OpFuture<'a> {
                     .collect::<Vec<_>>(),
             ),
             "runner.remove" => config_writes::remove_runner(home, id).map(|value| {
-                let mut result = json!({"removed":true});
+                let mut result = json!({"removed":true,"id":value["id"],"diff":value["diff"]});
                 if let Some(migrated) = value.get("migrated") {
                     result["migrated"] = migrated.clone();
                 }

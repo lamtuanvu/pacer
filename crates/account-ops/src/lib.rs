@@ -15,7 +15,9 @@ mod evidence;
 mod js;
 mod model;
 pub mod net;
+mod paid;
 mod params;
+mod provider;
 mod refusals;
 mod remove;
 mod subscription;
@@ -100,6 +102,7 @@ pub fn account_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
         "account.remove" => remove::stays_forwarded(ctx, params),
         "account.add" if params::orca_requested(params) => false,
+        "account.add" if params["source"] == "opencode" => false,
         "account.add" if let Some(p) = params::subscription(params) => {
             prototype_key(&p.name) || !strategy_loads(ctx)
         }
@@ -199,6 +202,9 @@ async fn account_add_bare(ctx: &Ctx, params: &Value) -> Result<Value, CoreError>
     if params::orca_requested(params) {
         return Err(orca_refusal());
     }
+    if params["source"] == "opencode" {
+        return provider::add(ctx, params).await;
+    }
     let Some(p) = params::subscription(params) else {
         return endpoint::save(ctx, "account.add", params).await;
     };
@@ -207,6 +213,7 @@ async fn account_add_bare(ctx: &Ctx, params: &Value) -> Result<Value, CoreError>
     if let Some(migrated) = added.migrated {
         result.insert("migrated".into(), migrated);
     }
+    result.insert("diff".into(), json!(added.diff));
     result.insert("account".into(), json!({"name": added.name}));
     Ok(Value::Object(result))
 }
@@ -284,5 +291,13 @@ pub fn account_test(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         let name = params::test_params(&params)
             .ok_or_else(|| CoreError::new(Code::InvalidInput, "params.name: invalid input"))?;
         net::test_endpoint(ctx, &name).await
+    })
+}
+
+/// Paid overflow is an explicit account edit, with executor refusal before any write.
+pub fn account_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        authorize(ctx)?;
+        paid::set(ctx, &params)
     })
 }

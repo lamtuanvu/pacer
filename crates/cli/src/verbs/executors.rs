@@ -92,7 +92,26 @@ fn models(inv: &mut Invocation<'_>, id: &str) -> Result<(), CliError> {
             text(&current, "runner"),
             current["default"].as_str().unwrap_or("(agent default)")
         ));
-        warnings(inv, &current);
+        let s = strategy(inv)?;
+        let runner = &s["runners"][text(&current, "runner")];
+        let declarations = list(&runner["models"]);
+        if runner["models"].is_array()
+            && runner["model"].is_string()
+            && !declarations.iter().any(|m| m["id"] == runner["model"])
+        {
+            inv.io.line(&format!(
+                "runners.{}: default model \"{}\" is not in models",
+                text(&current, "runner"),
+                text(runner, "model")
+            ));
+        }
+        for m in declarations.iter().filter(|m| m["tier"] == "unknown") {
+            inv.io.line(&format!(
+                "runners.{}: model \"{}\" is unrated (tier unknown)",
+                text(&current, "runner"),
+                text(m, "id")
+            ));
+        }
         return Ok(());
     }
     let mut declared = list(&current["models"]);

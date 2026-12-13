@@ -242,7 +242,7 @@ fn at(parts: &[&str]) -> Vec<Value> {
 }
 
 /// `addRunnerAndRoute`: the runner and the default routing rule, in the same edit.
-fn add_runner_and_route(
+pub(crate) fn add_runner_and_route(
     doc: &mut StrategyDoc,
     s: &Value,
     id: &str,
@@ -451,7 +451,7 @@ async fn save_with(ctx: &Ctx, op: &str, p: Endpoint) -> Result<Value, CoreError>
     {
         write_key(ctx, &name, &source, key).await?;
     }
-    edit(home, |doc, current| {
+    let diff = edit(home, |doc, current| {
         change(doc, current, &input, &connection, editing)
             .map_err(|e| StrategyError::Other(e.to_string()))
     })
@@ -473,6 +473,7 @@ async fn save_with(ctx: &Ctx, op: &str, p: Endpoint) -> Result<Value, CoreError>
     if let Some(migrated) = migrated {
         result.insert("migrated".into(), migrated);
     }
+    result.insert("diff".into(), json!(diff));
     result.insert("account".into(), Value::Object(account));
     if let Some(runner) = updated["runners"].get(format!("opencode#{name}")) {
         result.insert("runner".into(), ts_runner(runner));

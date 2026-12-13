@@ -40,6 +40,7 @@ pub(crate) mod onboarding_sync;
 pub(crate) use pacer_machine_ops::client_ops;
 use pacer_machine_ops::machine_identity;
 pub(crate) use pacer_task_ops::session_lifecycle_ops;
+mod local_lists;
 mod meta_ops;
 pub(crate) mod op_slice;
 pub(crate) use pacer_config_ops::p8_bridge_ops;

@@ -187,7 +187,27 @@ impl Tools {
                 }));
             }
         }
-        Ok(json!({"caller": caller.kind(), "tools": tools}))
+        let mut result = json!({"caller":caller.kind(),"tools":tools});
+        if !matches!(caller, PluginCaller::Executor { .. }) {
+            let mut plugins: Vec<_> = self
+                .host
+                .snapshot(ctx)?
+                .into_iter()
+                .filter_map(|entry| {
+                    let manifest = entry.manifest?;
+                    let has = |point: &str| {
+                        manifest["contributes"][point]
+                            .as_array()
+                            .is_some_and(|a| !a.is_empty())
+                    };
+                    (has("mcpTools") || has("commands"))
+                        .then(|| json!({"id":entry.id,"allowed":opted.contains(&entry.id)}))
+                })
+                .collect();
+            plugins.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+            result["plugins"] = json!(plugins);
+        }
+        Ok(result)
     }
 
     /// `plugin.tool.allow`: only the person, and only for a plugin that has tools or commands.

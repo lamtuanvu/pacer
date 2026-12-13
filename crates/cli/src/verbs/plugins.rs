@@ -110,8 +110,11 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
             check_flags(inv, &["yes"])?;
             let mut r = call(inv, "plugin.enable", json!({"id":id}))?;
             if r["state"] == "needs_grant" {
-                if !inv.args.has("yes") {
-                    inv.io.error_line(&format!("pacer: {id} not enabled. {id} asks for: {}. It runs as you, with your access, until plugin sandboxing lands. Re-run with --yes to grant.",joined(&r,"needs")));
+                let question = consent(id, &r);
+                if !inv.args.has("yes") && !super::prompt::confirm(inv, &question)? {
+                    inv.io.error_line(&format!(
+                        "pacer: {id} not enabled. {question} Re-run with --yes to grant."
+                    ));
                     return Ok(1);
                 }
                 r = call(inv, "plugin.enable", json!({"id":id,"grant":true}))?;
@@ -142,7 +145,8 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
             let r = call(inv, "plugin.doctor", p)?;
             let reports = list(&r["reports"]);
             let out = if inv.args.has("json") {
-                pretty(&json!({"reports":reports}))
+                inv.io.line(&pretty(&json!({"reports":reports})));
+                return Ok(0);
             } else {
                 let lines = reports
                     .iter()
@@ -160,10 +164,7 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
                                 joined(r, "served")
                             },
                             r["restarts"],
-                            r["error"]
-                                .as_str()
-                                .map(|e| format!("\n  {e}"))
-                                .unwrap_or_default()
+                            doctor_error(r)
                         )
                     })
                     .collect::<Vec<_>>();
@@ -214,16 +215,10 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         ["tools"] => {
             check_flags(inv, &["json"])?;
             let r = call(inv, "plugin.tool.list", json!({}))?;
-            // The operation owns the allow-list; derive one entry per contributing plugin.
-            let mut ids = std::collections::BTreeMap::new();
-            for item in list(&r["tools"]).into_iter().chain(list(&r["commands"])) {
-                if let Some(id) = item["plugin"].as_str() {
-                    ids.insert(id.to_owned(), item["allowed"] != false);
-                }
-            }
-            let plugins = ids
+            let plugins = list(&r["plugins"]);
+            let ids = plugins
                 .iter()
-                .map(|(id, allowed)| json!({"id":id,"allowed":allowed}))
+                .filter_map(|p| p["id"].as_str().map(|id| (id, p["allowed"] == true)))
                 .collect::<Vec<_>>();
             let out = if inv.args.has("json") {
                 pretty(&json!({"plugins":plugins}))
@@ -239,8 +234,7 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         }
         ["tools", id, action @ ("on" | "off")] => {
             check_flags(inv, &[])?;
-            call(
-                inv,
+            inv.client_for("plugin.tool.allow")?.human_call(
                 "plugin.tool.allow",
                 json!({"plugin":id,"allow":*action=="on"}),
             )?;
@@ -289,4 +283,99 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         }
     }
     Ok(0)
+}
+
+fn doctor_error(r: &Value) -> String {
+    r["error"]
+        .as_str()
+        .filter(|e| !e.is_empty())
+        .map(|e| {
+            format!(
+                "\n  {e}{}",
+                if r["state"] == "refused"
+                    && !text(r, "needs").is_empty()
+                    && !e.contains("needs host")
+                {
+                    format!(" (needs host {})", text(r, "needs"))
+                } else {
+                    String::new()
+                }
+            )
+        })
+        .unwrap_or_default()
+}
+fn consent(id: &str, r: &Value) -> String {
+    let adds = if list(&r["surfaces"]).is_empty() {
+        String::new()
+    } else {
+        format!(" and adds UI: {}", joined(r, "surfaces"))
+    };
+    let flows = if list(&r["workflows"]).is_empty() {
+        String::new()
+    } else {
+        format!(
+            " It contributes workflows ({}): they can start agents in your repositories, ask you questions, and publish only through the publishing gate.",
+            joined(r, "workflows")
+        )
+    };
+    let mut agents = Vec::new();
+    let names = |label: &str, key: &str| {
+        if list(&r[key]).is_empty() {
+            String::new()
+        } else {
+            format!(" {label}: {}.", joined(r, key))
+        }
+    };
+    if !list(&r["mcpTools"]).is_empty() || !list(&r["commands"]).is_empty() {
+        agents.push(format!("Add commands and tools that agents can call. When an agent calls one, it can work inside that agent's task folder.{}{}",names("Tools","mcpTools"),names("Commands","commands")));
+    }
+    if !list(&r["agentSkills"]).is_empty() {
+        agents.push(format!("Add skills to the agents you have connected to pacer. A skill is text those agents follow; pacer removes it when you disable the plugin.{}",names("Skills","agentSkills")));
+    }
+    if !list(&r["canvasChecks"]).is_empty() {
+        agents.push(format!("Check the boards of canvas projects of the kinds below, reading their board files and shared files. A board with a blocking finding cannot be marked ready until you override it, and what the plugin finds is shown to your agents.{}",names("Canvas kinds","canvasChecks")));
+    }
+    format!(
+        "{id} asks for: {}{adds}.{flows}{} It runs as you, with your access, until plugin sandboxing lands. Grant and enable?",
+        if list(&r["needs"]).is_empty() {
+            "no capabilities".into()
+        } else {
+            joined(r, "needs")
+        },
+        if agents.is_empty() {
+            String::new()
+        } else {
+            format!(" It also asks to: {}", agents.join(" "))
+        }
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn doctor_refusal_names_required_host_once() {
+        assert_eq!(
+            doctor_error(&json!({"error":"protocol refused","state":"refused","needs":">=99"})),
+            "\n  protocol refused (needs host >=99)"
+        );
+        assert_eq!(
+            doctor_error(&json!({"error":"needs host >=99","state":"refused","needs":">=99"})),
+            "\n  needs host >=99"
+        );
+        assert_eq!(
+            doctor_error(&json!({"error":"broken","state":"crashed","needs":">=99"})),
+            "\n  broken"
+        );
+    }
+    #[test]
+    fn consent_discloses_every_contribution_as_the_typescript_prompt_does() {
+        let r = json!({"needs":["fs.read"],"surfaces":["panel"],"workflows":["build"],"mcpTools":["inspect"],"commands":["run"],"agentSkills":["review"],"canvasChecks":["design"]});
+        let shown = consent("fixture", &r);
+        assert_eq!(
+            shown,
+            "fixture asks for: fs.read and adds UI: panel. It contributes workflows (build): they can start agents in your repositories, ask you questions, and publish only through the publishing gate. It also asks to: Add commands and tools that agents can call. When an agent calls one, it can work inside that agent's task folder. Tools: inspect. Commands: run. Add skills to the agents you have connected to pacer. A skill is text those agents follow; pacer removes it when you disable the plugin. Skills: review. Check the boards of canvas projects of the kinds below, reading their board files and shared files. A board with a blocking finding cannot be marked ready until you override it, and what the plugin finds is shown to your agents. Canvas kinds: design. It runs as you, with your access, until plugin sandboxing lands. Grant and enable?"
+        );
+        assert!(consent("fixture", &json!({})).starts_with("fixture asks for: no capabilities."));
+    }
 }
