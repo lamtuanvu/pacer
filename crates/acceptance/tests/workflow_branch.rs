@@ -597,8 +597,7 @@ fn crash_during_merge_preserves_child_ownership_until_it_exits() {
     wait_step(&sb, &service, &run, &id, "waiting");
     drop(service);
     let marker = sb.scratch("merge-child").join("pid");
-    sb.set_env("GIT_TEST_MERGE_PID", marker.to_str().unwrap());
-    sb.stub_script("git", "#!/bin/sh\nfor arg in \"$@\"; do\nif [ \"$arg\" = merge ] && [ ! -f \"$GIT_TEST_MERGE_PID\" ]; then\n echo $$ > \"$GIT_TEST_MERGE_PID\"\n kill -STOP $$\nfi\ndone\nexec /usr/bin/git \"$@\"\n");
+    sb.stub_script("git", &format!("#!/bin/sh\nmarker='{}'\nfor arg in \"$@\"; do\nif [ \"$arg\" = merge ] && [ ! -f \"$marker\" ]; then\n echo $$ > \"$marker\"\n kill -STOP $$\nfi\ndone\nexec /usr/bin/git \"$@\"\n", marker.display()));
     let mut service = sb.serve();
     let child = std::thread::scope(|scope| {
         let (sb_ref, service_ref, id_ref) = (&sb, &service, &id);
@@ -709,22 +708,40 @@ fn merge_head_oracle_detects_an_unfinished_linked_worktree_merge() {
 }
 
 #[test]
-fn git_helper_requires_release_and_matching_parent() {
+fn git_helper_refuses_unregistered_matching_parent_even_after_release() {
     use std::{io::Write, process::Stdio};
     let sb = Sandbox::new(Opts::core_off());
-    for (parent, release, success) in [
-        (std::process::id(), None, false),
-        (std::process::id(), Some(0), false),
-        (std::process::id() + 1, Some(1), false),
-        (std::process::id(), Some(1), true),
+    let marker = sb.scratch("helper-git").join("ran");
+    sb.stub_script(
+        "git",
+        &format!(
+            "#!/bin/sh\necho ran > '{}'\nexec /usr/bin/git \"$@\"\n",
+            marker.display()
+        ),
+    );
+    for (parent, release) in [
+        (std::process::id(), None),
+        (std::process::id(), Some(0)),
+        (std::process::id() + 1, Some(1)),
+        (std::process::id(), Some(1)),
     ] {
         let mut child = Command::new(std::env::var_os("PACER_ACCEPTANCE_PACER").unwrap())
-            .args(["_workflow-git", &parent.to_string(), "--version"])
+            .args([
+                "_workflow-git",
+                &parent.to_string(),
+                "run_unregistered",
+                "-c",
+                "alias.run=!echo unauthorized-git-ran",
+                "run",
+            ])
             .env_clear()
             .env("HOME", sb.home())
             .env("PACER_HOME", sb.pacer_home())
             .env("PACER_LOGIN_ENV", "off")
-            .env("PATH", "/usr/bin:/bin")
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", sb.stubs_dir().display()),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -736,11 +753,71 @@ fn git_helper_requires_release_and_matching_parent() {
         }
         drop(child.stdin.take());
         let out = child.wait_with_output().unwrap();
-        assert_eq!(out.status.success(), success, "{parent} {release:?}");
-        if success {
-            assert!(out.stdout.starts_with(b"git version"));
-        } else {
-            assert!(out.stdout.is_empty(), "Git ran without authorization");
-        }
+        assert!(!out.status.success(), "{parent} {release:?}");
+        assert!(out.stdout.is_empty(), "Git ran without authorization");
+        assert!(!marker.exists(), "Git ran before authorization");
     }
+}
+
+#[test]
+fn registered_git_helper_accepts_only_operations_and_clears_git_overrides() {
+    use std::{io::Write, process::Stdio};
+    let (sb, service, run) = setup();
+    drop(service);
+    let c = ctx(&sb);
+    let marker = sb.scratch("registered-helper").join("ran");
+    sb.stub_script(
+        "git",
+        &format!(
+            "#!/bin/sh\necho ran >> '{}'\nexec /usr/bin/git \"$@\"\n",
+            marker.display()
+        ),
+    );
+    for (request, register, success) in [
+        (vec!["integration-create"], false, false),
+        (vec!["-c", "alias.run=!echo bad", "run"], true, false),
+        (vec!["merge", "--help"], true, false),
+        (vec!["integration-create", "-C", "/invalid"], true, false),
+        (vec!["integration-create"], true, true),
+    ] {
+        branch::with_merge_lock(&c, &run, || {
+            let mut child = Command::new(std::env::var_os("PACER_ACCEPTANCE_PACER").unwrap())
+                .args(["_workflow-git", &std::process::id().to_string(), &run])
+                .args(&request)
+                .env_clear()
+                .env("HOME", sb.home())
+                .env("PACER_HOME", sb.pacer_home())
+                .env("PACER_LOGIN_ENV", "off")
+                .env(
+                    "PATH",
+                    format!("{}:/usr/bin:/bin", sb.stubs_dir().display()),
+                )
+                .env("GIT_DIR", "/invalid")
+                .env("GIT_CONFIG_COUNT", "invalid")
+                .env("GIT_CONFIG_PARAMETERS", "invalid")
+                .env("GIT_CONFIG_GLOBAL", "/invalid")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            if register {
+                pacer_foundation::lock::record_child(&c, &format!("run-merge-{run}"), child.id())
+                    .unwrap();
+            }
+            child.stdin.take().unwrap().write_all(&[1]).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(
+                out.status.success(),
+                success,
+                "{request:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(marker.exists(), success, "Git execution: {request:?}");
+            Ok(())
+        })
+        .unwrap();
+    }
+    let top = git(&sb, &sb.repo(), &["rev-parse", "--show-toplevel"]);
+    assert!(branch::integration_path(&c, &top, &run).exists());
 }

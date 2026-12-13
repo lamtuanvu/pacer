@@ -17,7 +17,7 @@ fn error(code: Code, message: impl Into<String>) -> CoreError {
 fn unavailable(message: impl Into<String>) -> CoreError {
     error(Code::Unavailable, message)
 }
-fn is_sha(value: &str) -> bool {
+pub(crate) fn is_sha(value: &str) -> bool {
     (40..=64).contains(&value.len())
         && value
             .bytes()

@@ -163,6 +163,24 @@ fn children_gone(content: &str, probe_fn: &dyn Fn(u32) -> Probe) -> bool {
     })
 }
 
+/// Verify this process's exact child identity and its parent's identity in a held lock.
+/// Unreadable records or unavailable start identities fail closed.
+pub fn is_registered_child(ctx: &Ctx, name: &str, parent: u32) -> Result<bool, LockError> {
+    let content = fs::read_to_string(lock_path(ctx, name)?)?;
+    let (Probe::Alive(Some(owner)), Probe::Alive(Some(child))) =
+        (probe(parent), probe(std::process::id()))
+    else {
+        return Ok(false);
+    };
+    Ok(
+        content.lines().next() == Some(format!("{parent}\t{owner}").as_str())
+            && content
+                .lines()
+                .skip(1)
+                .any(|line| line == format!("child\t{}\t{child}", std::process::id())),
+    )
+}
+
 /// Atomically attach a gated child before allowing it to execute Git. The caller must
 /// hold this lock and must reap the child before returning or leave its record owned.
 pub fn record_child(ctx: &Ctx, name: &str, pid: u32) -> Result<(), LockError> {
@@ -568,6 +586,27 @@ mod tests {
             0.0,
         )
     }
+    #[test]
+    fn child_verification_requires_exact_recorded_owner_and_start_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        let pid = std::process::id();
+        with_lock(&c, "verified", quick(), || {
+            assert!(!is_registered_child(&c, "verified", pid).unwrap());
+            record_child(&c, "verified", pid).unwrap();
+            assert!(is_registered_child(&c, "verified", pid).unwrap());
+            assert!(!is_registered_child(&c, "verified", 1).unwrap());
+            lock_file(
+                &c,
+                "verified",
+                &format!("{}child\t{pid}\twrong-start\n", own_record()),
+            );
+            assert!(!is_registered_child(&c, "verified", pid).unwrap());
+        })
+        .unwrap();
+        assert!(is_registered_child(&c, "absent", pid).is_err());
+    }
+
     #[test]
     fn dead_owner_retains_live_child_and_reclaims_after_child_exits() {
         let dir = tempfile::tempdir().unwrap();
