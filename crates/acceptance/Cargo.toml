@@ -21,6 +21,7 @@ pacer-exec = { path = "../exec", optional = true }
 pacer-agents = { path = "../agents", optional = true }
 
 [dev-dependencies]
+pacer-workflow-run = { path = "../workflow-run" }
 # Builds a tasks.db as a TypeScript release leaves it (F1).
 pacer-store = { path = "../store" }
 # S1.7: worktree and verification scenarios run on the sandbox repository and its bare origin.

@@ -145,9 +145,9 @@ pub const TABLE: &[Row] = &[
     row(Transition::StepStart, "step_start", F(&["queued"]), T(&["running"]), "S6", true),
     row(Transition::StepStop, "step_stop", F(&["queued", "running", "needs_input"]), T(&["stopped"]), "S6", false),
     row(Transition::StepHold, "step_hold", F(&["running", "needs_input"]), T(&["queued"]), "S6", false),
-    row(Transition::StepAsk, "step_ask", F(&["queued", "running"]), T(&["needs_input"]), "S6", false),
+    row(Transition::StepAsk, "step_ask", F(&["queued", "running"]), T(&["needs_input"]), "S6", true),
     // core/tasks.ts:294: a review accepts a `wfconflict:` record.
-    row(Transition::StepConflictAccept, "step_conflict_accept", F(&["needs_input"]), T(&["done"]), "S6", false),
+    row(Transition::StepConflictAccept, "step_conflict_accept", F(&["needs_input"]), T(&["done"]), "S6", true),
     // session/agents-checks.ts:106: a failed agent-session acceptance.
     row(Transition::AgentCheckFail, "agent_check_fail", F(&["done"]), T(&["partial"]), "S5", false),
     // plugins/orca-attempt.ts:162-168 (Orca excluded in S1, delivery-plan decision 4)

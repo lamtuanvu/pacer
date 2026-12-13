@@ -3563,6 +3563,28 @@
       "representative": true
     }
   },
+  "run.sync_base": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
   "runner.add": {
     "base": {
       "empty": true,

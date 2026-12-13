@@ -9,7 +9,8 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-pub const RUN_OPS: [&str; 8] = [
+pub const RUN_OPS: [&str; 9] = [
+    "run.sync_base",
     "run.start",
     "run.get",
     "run.list",
@@ -352,7 +353,24 @@ fn retry(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     skip_or_retry(ctx, params, true)
 }
 
-pub const OPS: [NativeOp; 8] = [
+fn sync_base(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::STOP, &params)?;
+        if set(ctx, "PACER_RUN_GRANT") {
+            crate::grant::authorize(ctx, "run.sync_base", &params)?;
+        } else {
+            person(ctx)?;
+        }
+        let id = owned(&p, "id");
+        let rev = params::int(&p, "expect_rev").unwrap_or(0);
+        blocking(ctx, move |ctx| crate::branch::sync_base(&ctx, &id, rev)).await
+    })
+}
+pub const OPS: [NativeOp; 9] = [
+    NativeOp {
+        name: "run.sync_base",
+        call: sync_base,
+    },
     NativeOp {
         name: "run.start",
         call: start,

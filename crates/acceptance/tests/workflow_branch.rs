@@ -1,0 +1,476 @@
+#![cfg(feature = "test-seams")]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::result_large_err)]
+//! Run branch integration over the public core-off HTTP door, with local git fixtures.
+use pacer_acceptance::{Opts, Sandbox, Service};
+use pacer_foundation::Ctx;
+use pacer_workflow_run::{branch, db};
+use serde_json::{Value, json};
+use std::{collections::HashMap, fs, path::Path, process::Command, time::Duration};
+
+const DEF: &str = "id: merges\nversion: 1\nsteps:\n  gate:\n    type: human\n    decision: must\n    question: {text: Proceed?, kind: yes_no}\n  a:\n    type: agent\n    kind: feature\n    prompt: first\n  hold:\n    type: human\n    decision: must\n    question: {text: Continue?, kind: yes_no}\n  b:\n    type: agent\n    kind: feature\n    prompt: second\n  end:\n    type: end\nedges:\n  - [gate, a]\n  - [a, hold]\n  - [hold, b]\n  - [b, end]\n";
+fn ok(sb: &Sandbox, service: &Service, op: &str, p: Value) -> Value {
+    let reply = sb.http(service, op, p);
+    assert_eq!(reply.status, 200, "{op}: {}", reply.body);
+    reply.json()["result"].clone()
+}
+fn git(sb: &Sandbox, dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", sb.home())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_AUTHOR_NAME", "fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@localhost")
+        .env("GIT_COMMITTER_NAME", "fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@localhost")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().into()
+}
+fn ctx(sb: &Sandbox) -> Ctx {
+    Ctx::with(
+        sb.home(),
+        sb.pacer_home(),
+        HashMap::from([
+            ("PATH".into(), "/usr/bin:/bin".into()),
+            ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+        ]),
+        1_800_000_000.0,
+    )
+}
+fn setup() -> (Sandbox, Service, String) {
+    let sb = Sandbox::new(Opts::core_off());
+    for tool in [
+        "launchctl",
+        "systemctl",
+        "claude",
+        "codex",
+        "opencode",
+        "gh",
+        "ssh",
+    ] {
+        sb.stub_script(tool, "#!/bin/sh\nexit 99\n");
+    }
+    let service = sb.serve();
+    ok(&sb, &service, "workflow.add", json!({"source": DEF}));
+    let run = ok(
+        &sb,
+        &service,
+        "run.start",
+        json!({"workflow": "merges", "repo": sb.repo(), "brief": "merge fixtures"}),
+    );
+    let id = run["id"].as_str().unwrap().to_owned();
+    let c = ctx(&sb);
+    let conn = db::open(&c).unwrap();
+    let run = db::require_run(&conn, &id).unwrap();
+    assert!(run.branch.is_none());
+    branch::ensure_run_branch(&c, &conn, &run).unwrap();
+    (sb, service, id)
+}
+fn task(sb: &Sandbox, run: &str, step: &str, suffix: &str, file: &str, text: &str) -> String {
+    let id = format!("t-20261213-120000-{suffix}");
+    let base = git(sb, &sb.repo(), &["rev-parse", "HEAD"]);
+    let wt = sb.scratch(&format!("wt-{suffix}")).join("tree");
+    git(
+        sb,
+        &sb.repo(),
+        &[
+            "worktree",
+            "add",
+            "-b",
+            &format!("pacer/{id}"),
+            wt.to_str().unwrap(),
+            &base,
+        ],
+    );
+    fs::write(wt.join(file), text).unwrap();
+    git(sb, &wt, &["add", file]);
+    git(sb, &wt, &["commit", "-m", "task change"]);
+    pacer_store::TaskStore::open(sb.pacer_home()).unwrap().insert(&json!({"id": id, "rev": 1, "createdAt": 1_800_000_000, "title": "fixture code", "brief": {"goal": "fixture", "repo": sb.repo()}, "kind": "feature", "state": "done", "attempts": [], "worktree": wt, "baseSha": base, "workflowStep": true}), 1_800_000_000.0).unwrap();
+    let conn = db::open(&ctx(sb)).unwrap();
+    conn.execute("INSERT INTO workflow_steps(run_id, step_id, attempt, branch, task_id, status, result, started_at) VALUES (?, ?, 1, '', ?, 'waiting', '{}', 1800000000)", rusqlite::params![run, step, id]).unwrap();
+    id
+}
+fn stored(sb: &Sandbox, id: &str) -> Value {
+    pacer_store::TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .read(id)
+        .unwrap()
+        .unwrap()
+}
+fn run_branch(sb: &Sandbox, id: &str) -> String {
+    db::require_run(&db::open(&ctx(sb)).unwrap(), id)
+        .unwrap()
+        .branch
+        .unwrap()
+}
+
+#[test]
+fn accepted_branches_merge_serially_and_keep_both_changes() {
+    let (sb, service, run) = setup();
+    let a = task(&sb, &run, "a", "aa01", "a.txt", "one\n");
+    let b = task(&sb, &run, "b", "bb01", "b.txt", "two\n");
+    std::thread::scope(|scope| {
+        for id in [&a, &b] {
+            let (sb, service) = (&sb, &service);
+            scope.spawn(move || {
+                let reply = ok(
+                    sb,
+                    service,
+                    "task.review",
+                    json!({"id": id, "verdict": "accept"}),
+                );
+                assert_eq!(reply["task"]["review"]["accepted"], true, "{reply}");
+            });
+        }
+    });
+    let branch = run_branch(&sb, &run);
+    for id in [&a, &b] {
+        git(
+            &sb,
+            &sb.repo(),
+            &[
+                "merge-base",
+                "--is-ancestor",
+                &format!("pacer/{id}"),
+                &branch,
+            ],
+        );
+    }
+    let wt = branch::integration_path(&ctx(&sb), sb.repo().to_str().unwrap(), &run);
+    assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "one\n");
+    assert_eq!(fs::read_to_string(wt.join("b.txt")).unwrap(), "two\n");
+    assert_eq!(
+        git(&sb, &sb.repo(), &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main"
+    );
+    drop(service);
+}
+#[test]
+fn conflicting_accept_has_no_verdict_reuses_record_and_aborts_merge() {
+    let (sb, service, run) = setup();
+    let a = task(&sb, &run, "a", "aa02", "README.md", "first\n");
+    let b = task(&sb, &run, "b", "bb02", "README.md", "second\n");
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": a, "verdict": "accept"}),
+    );
+    let conflict = ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": b, "verdict": "accept"}),
+    );
+    assert_eq!(conflict["merge"], "conflict", "{conflict}");
+    assert_eq!(conflict["accepted"], false);
+    assert!(stored(&sb, &b)["review"].is_null());
+    let resolution = conflict["resolution_task"].as_str().unwrap();
+    assert_eq!(stored(&sb, resolution)["state"], "needs_input");
+    let again = ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": b, "verdict": "accept"}),
+    );
+    assert_eq!(again["resolution_task"], resolution);
+    let wt = branch::integration_path(&ctx(&sb), sb.repo().to_str().unwrap(), &run);
+    assert!(git(&sb, &wt, &["status", "--porcelain"]).is_empty());
+    assert!(!wt.join(".git/MERGE_HEAD").exists());
+    // Resolve on the original task branch; accepting it closes the record.
+    let bw = stored(&sb, &b)["worktree"].as_str().unwrap().to_owned();
+    git(
+        &sb,
+        Path::new(&bw),
+        &["merge", "-s", "ours", "--no-edit", &run_branch(&sb, &run)],
+    );
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": b, "verdict": "accept"}),
+    );
+    assert_eq!(stored(&sb, &b)["review"]["accepted"], true);
+    assert_eq!(stored(&sb, resolution)["dismissed"], true);
+    drop(service);
+}
+#[test]
+fn sync_base_checks_revision_merges_local_tip_and_lock_wait_is_bounded() {
+    let (sb, service, run) = setup();
+    fs::write(sb.repo().join("base.txt"), "new base\n").unwrap();
+    git(&sb, &sb.repo(), &["add", "base.txt"]);
+    git(&sb, &sb.repo(), &["commit", "-m", "base moved"]);
+    let get = ok(&sb, &service, "run.get", json!({"id": run}));
+    let rev = get["run"]["rev"].as_i64().unwrap();
+    assert_eq!(
+        sb.http(
+            &service,
+            "run.sync_base",
+            json!({"id": run, "expect_rev": rev - 1})
+        )
+        .status,
+        409
+    );
+    let synced = ok(
+        &sb,
+        &service,
+        "run.sync_base",
+        json!({"id": run, "expect_rev": rev}),
+    );
+    assert_eq!(synced["ok"], true, "{synced}");
+    assert_eq!(
+        git(
+            &sb,
+            &sb.repo(),
+            &["show", &format!("{}:base.txt", run_branch(&sb, &run))]
+        ),
+        "new base"
+    );
+    let c = ctx(&sb);
+    branch::with_merge_lock(&c, &run, || {
+        let e = branch::with_merge_lock_timeout(&c, &run, Duration::from_millis(30), || Ok(()))
+            .unwrap_err();
+        assert_eq!(e.code, pacer_foundation::api::Code::Unavailable);
+        Ok(())
+    })
+    .unwrap();
+    drop(service);
+}
+
+#[test]
+fn dirty_code_work_is_refused_before_any_verdict_or_merge() {
+    let (sb, service, run) = setup();
+    let id = task(&sb, &run, "a", "aa03", "code.txt", "committed\n");
+    let wt = stored(&sb, &id)["worktree"].as_str().unwrap().to_owned();
+    fs::write(Path::new(&wt).join("untracked.txt"), "unfinished").unwrap();
+    let branch = run_branch(&sb, &run);
+    let before = git(&sb, &sb.repo(), &["rev-parse", &branch]);
+    let reply = sb.http(
+        &service,
+        "task.review",
+        json!({"id": id, "verdict": "accept"}),
+    );
+    assert_eq!(reply.status, 400, "{}", reply.body);
+    assert!(reply.body.contains("uncommitted changes"));
+    assert!(stored(&sb, &id)["review"].is_null());
+    assert_eq!(git(&sb, &sb.repo(), &["rev-parse", &branch]), before);
+    drop(service);
+}
+
+fn report_code_result(sb: &mut Sandbox, run: &str, id: &str, dirty: bool) {
+    let c = ctx(sb);
+    let conn = db::open(&c).unwrap();
+    // Seed the worker boundary: the entry decision has already completed, and the final
+    // code worker is running. The operation itself and subsequent engine ticks are real.
+    conn.execute("UPDATE workflow_steps SET status = 'done', advanced_at = 1800000000 WHERE run_id = ? AND step_id = 'gate'", [run]).unwrap();
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    store
+        .transition(id, 1, c.now, pacer_store::Transition::ResumeTurn, |t| {
+            t["state"] = json!("queued")
+        })
+        .unwrap();
+    store
+        .transition(id, 2, c.now, pacer_store::Transition::Reserve, |t| {
+            t["state"] = json!("running")
+        })
+        .unwrap();
+    conn.execute("UPDATE workflow_steps SET status = 'running', result = NULL WHERE run_id = ? AND task_id = ?", rusqlite::params![run, id]).unwrap();
+    sb.set_env("PACER_ROLE", "executor");
+    sb.set_env("PACER_TASK_ID", id);
+    let mut rpc = sb.stdio();
+    assert!(rpc.call("hello", json!({"protocol": 3}))["error"].is_null());
+    let wt = stored(sb, id)["worktree"].as_str().unwrap().to_owned();
+    let stray = Path::new(&wt).join("unfinished");
+    if dirty {
+        fs::write(&stray, "dirty").unwrap();
+        let reply = rpc.call("step.result", json!({"result": {"ok": true}}));
+        assert_eq!(reply["error"]["data"]["code"], "invalid_input", "{reply}");
+        assert!(
+            db::step_by_task(&conn, id)
+                .unwrap()
+                .unwrap()
+                .result
+                .is_none()
+        );
+        fs::remove_file(&stray).unwrap();
+    }
+    let reply = rpc.call("step.result", json!({"result": {"ok": true}}));
+    assert!(reply["error"].is_null(), "{reply}");
+    assert!(rpc.call("step.result", json!({"result": {"ok": false}}))["error"].is_object());
+    let refused = rpc.call("run.sync_base", json!({"id": run, "expect_rev": 1}));
+    assert_eq!(refused["error"]["data"]["code"], "not_allowed", "{refused}");
+    drop(rpc);
+    sb.unset_env("PACER_ROLE");
+    sb.unset_env("PACER_TASK_ID");
+    let rev = stored(sb, id)["rev"].as_i64().unwrap();
+    store
+        .transition(id, rev, c.now + 1.0, pacer_store::Transition::Settle, |t| {
+            t["state"] = json!("done")
+        })
+        .unwrap();
+}
+fn wait_step(sb: &Sandbox, service: &Service, run: &str, id: &str, state: &str) -> Value {
+    assert!(
+        sb.wait_until(Duration::from_secs(15), || {
+            db::step_by_task(&db::open(&ctx(sb)).unwrap(), id)
+                .unwrap()
+                .is_some_and(|row| row.status == state)
+        }),
+        "step never {state}: {}",
+        ok(sb, service, "run.get", json!({"id": run}))
+    );
+    ok(sb, service, "run.get", json!({"id": run}))
+}
+#[test]
+fn a_reported_code_step_waits_until_accepted_then_advances_once_across_restart() {
+    let (mut sb, service, run) = setup();
+    let id = task(&sb, &run, "b", "aa04", "code.txt", "committed\n");
+    report_code_result(&mut sb, &run, &id, true);
+    let waiting = wait_step(&sb, &service, &run, &id, "waiting");
+    assert_eq!(waiting["run"]["status"], "waiting");
+    assert!(
+        !waiting["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["stepId"] == "end")
+    );
+    let conn = db::open(&ctx(&sb)).unwrap();
+    let due: i64 = conn.query_row("SELECT count(*) FROM workflow_wakeups WHERE run_id = ? AND cause = 'review_due' AND done_at IS NULL", [&run], |r| r.get(0)).unwrap();
+    assert_eq!(due, 1);
+    drop(service);
+    let service = sb.serve();
+    assert_eq!(
+        db::step_by_task(&conn, &id).unwrap().unwrap().status,
+        "waiting"
+    );
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": id, "verdict": "accept"}),
+    );
+    let done = wait_step(&sb, &service, &run, &id, "done");
+    assert_eq!(done["run"]["status"], "done", "{done}");
+    let row = db::step_by_task(&conn, &id).unwrap().unwrap();
+    assert_eq!(row.result, Some(json!({"ok": true})));
+    assert!(row.advanced_at.is_some());
+    assert_eq!(conn.query_row("SELECT count(*) FROM workflow_wakeups WHERE run_id = ? AND cause = 'review_due' AND done_at IS NULL", [&run], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    drop(service);
+}
+#[test]
+fn rejected_code_step_fails_its_review_and_does_not_advance() {
+    let (mut sb, service, run) = setup();
+    let id = task(&sb, &run, "b", "aa05", "code.txt", "committed\n");
+    report_code_result(&mut sb, &run, &id, false);
+    wait_step(&sb, &service, &run, &id, "waiting");
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": id, "verdict": "reject"}),
+    );
+    let failed = wait_step(&sb, &service, &run, &id, "failed");
+    assert_eq!(failed["run"]["status"], "waiting", "{failed}");
+    let row = db::step_by_task(&db::open(&ctx(&sb)).unwrap(), &id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.error.as_deref(), Some("review rejected"));
+    assert!(
+        !failed["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["stepId"] == "end")
+    );
+    drop(service);
+}
+
+#[test]
+fn base_conflict_is_deduplicated_and_a_resolution_must_contain_the_base_commit() {
+    let (sb, service, run) = setup();
+    let id = task(&sb, &run, "b", "aa06", "README.md", "run version\n");
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": id, "verdict": "accept"}),
+    );
+    fs::write(sb.repo().join("README.md"), "base version\n").unwrap();
+    git(&sb, &sb.repo(), &["add", "README.md"]);
+    git(&sb, &sb.repo(), &["commit", "-m", "base change"]);
+    let run_state = ok(&sb, &service, "run.get", json!({"id": run}));
+    let rev = run_state["run"]["rev"].clone();
+    let conflict = ok(
+        &sb,
+        &service,
+        "run.sync_base",
+        json!({"id": run, "expect_rev": rev}),
+    );
+    assert_eq!(conflict["ok"], false, "{conflict}");
+    let resolution = conflict["resolution_task"].as_str().unwrap();
+    let again = ok(
+        &sb,
+        &service,
+        "run.sync_base",
+        json!({"id": run, "expect_rev": rev}),
+    );
+    assert_eq!(again["resolution_task"], resolution);
+    fs::write(sb.repo().join("README.md"), "newer base version\n").unwrap();
+    git(&sb, &sb.repo(), &["add", "README.md"]);
+    git(&sb, &sb.repo(), &["commit", "-m", "base moved again"]);
+    let sha = git(&sb, &sb.repo(), &["rev-parse", "HEAD"]);
+    let replacement = ok(
+        &sb,
+        &service,
+        "run.sync_base",
+        json!({"id": run, "expect_rev": rev}),
+    );
+    assert_ne!(replacement["resolution_task"], resolution);
+    assert_eq!(stored(&sb, resolution)["dismissed"], true);
+    let resolution = replacement["resolution_task"].as_str().unwrap();
+    let refused = sb.http(
+        &service,
+        "task.review",
+        json!({"id": resolution, "verdict": "accept"}),
+    );
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    assert!(stored(&sb, resolution)["review"].is_null());
+    let wt = sb.scratch("base-resolution").join("tree");
+    git(
+        &sb,
+        &sb.repo(),
+        &[
+            "worktree",
+            "add",
+            "-b",
+            &format!("pacer/{resolution}"),
+            wt.to_str().unwrap(),
+            &run_branch(&sb, &run),
+        ],
+    );
+    git(&sb, &wt, &["merge", "-s", "ours", "--no-edit", &sha]);
+    let accepted = ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": resolution, "verdict": "accept"}),
+    );
+    assert_eq!(accepted["task"]["review"]["accepted"], true, "{accepted}");
+    assert_eq!(stored(&sb, resolution)["state"], "done");
+    let live = ok(&sb, &service, "run.get", json!({"id": run}));
+    assert!(live["run"]["conflict"].is_null(), "{live}");
+    let integration = branch::integration_path(&ctx(&sb), sb.repo().to_str().unwrap(), &run);
+    assert!(git(&sb, &integration, &["status", "--porcelain"]).is_empty());
+    drop(service);
+}

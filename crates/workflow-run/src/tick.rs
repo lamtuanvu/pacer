@@ -302,6 +302,8 @@ pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
         eprintln!("workflow: orphan rows not reconciled: {}", error.message);
     }
     process_changes(ctx, &mut db, tasks, &mut report)?;
+    let reviews = crate::review::settle_reviewed(ctx, &mut db)?;
+    apply(ctx, &mut db, tasks, reviews);
     Ok(report)
 }
 

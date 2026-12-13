@@ -27,5 +27,34 @@ impl StepTasks for NativeStepTasks {
 
 /// Installs the step layer for the run operations of this process (both doors).
 pub(crate) fn install() {
+    workflow_step_ops::install_run_review(Arc::new(NativeRunReview));
     pacer_workflow_run::install_step_tasks(Arc::new(NativeStepTasks));
+}
+
+struct NativeRunReview;
+impl workflow_step_ops::RunReview for NativeRunReview {
+    fn retry_base(&self, ctx: &Ctx, id: &str) -> Result<Option<String>, CoreError> {
+        Ok(
+            pacer_workflow_run::branch::task_run(&pacer_workflow_run::db::open(ctx)?, id)?
+                .and_then(|r| r.branch),
+        )
+    }
+    fn adopt_retry(
+        &self,
+        ctx: &Ctx,
+        db: &rusqlite::Connection,
+        id: &str,
+        next: &str,
+    ) -> Result<(), CoreError> {
+        pacer_workflow_run::review::adopt_retried_step(ctx, db, id, next)
+    }
+    fn review(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        accept: bool,
+        body: &mut dyn FnMut() -> Result<Value, CoreError>,
+    ) -> Result<Value, CoreError> {
+        pacer_workflow_run::branch::with_task_review(ctx, id, accept, body)
+    }
 }

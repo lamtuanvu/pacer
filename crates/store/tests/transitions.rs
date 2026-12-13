@@ -244,8 +244,10 @@ fn step_hold_is_defined_but_disabled_until_s6() {
 }
 
 #[test]
-fn step_ask_is_defined_but_disabled_until_s6() {
-    refused(Transition::StepAsk, "running", "needs_input");
+fn conflict_records_can_wait_without_an_executor() {
+    allowed(Transition::StepAsk, "queued", "needs_input");
+    allowed(Transition::StepAsk, "running", "needs_input");
+    allowed(Transition::StepConflictAccept, "needs_input", "done");
 }
 
 #[test]

@@ -1468,6 +1468,7 @@ dependencies = [
  "pacer-mdns",
  "pacer-repos",
  "pacer-store",
+ "pacer-workflow-run",
  "rusqlite",
  "serde_json",
  "sha2",
@@ -2699,6 +2700,7 @@ dependencies = [
 name = "pacer-workflow-run"
 version = "0.0.0"
 dependencies = [
+ "nix 0.31.3",
  "pacer-config",
  "pacer-foundation",
  "pacer-hooks",

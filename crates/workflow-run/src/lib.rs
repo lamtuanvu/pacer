@@ -8,6 +8,8 @@
 //! [`engine::advance_tx`] and [`engine::settle_task_tx`], which defer what they do not run
 //! yet instead of failing it.
 #![allow(clippy::result_large_err)]
+pub mod branch;
+mod branch_git;
 pub mod db;
 pub mod deps;
 pub mod engine;
@@ -20,6 +22,7 @@ pub mod participant;
 pub mod planner;
 mod planner_prompt;
 mod planner_prompt_data;
+pub mod review;
 pub mod root;
 pub mod service;
 pub mod tick;
