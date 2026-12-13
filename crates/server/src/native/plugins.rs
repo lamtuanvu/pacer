@@ -109,9 +109,36 @@ pub struct Service {
     epochs: tokio::sync::Mutex<Epochs>,
     actions: Arc<Mutex<HashSet<String>>>,
     rpc: ProcessRpc,
+    /// The Rust registry (S2.11), set when there is no TypeScript core. Every plugin
+    /// operation is then answered here, with no Core link; the surfaces S2.14 owns
+    /// (tools, commands, UI epochs) are not served by it yet.
+    native: Option<Arc<pacer_plugin_registry::Host>>,
 }
 
 impl Service {
+    /// Plugin operations answered by the Rust registry (core off).
+    pub fn with_registry(host: Arc<pacer_plugin_registry::Host>) -> Self {
+        Self {
+            native: Some(host),
+            ..Self::default()
+        }
+    }
+
+    async fn call_registry(
+        &self,
+        host: &Arc<pacer_plugin_registry::Host>,
+        ctx: &Ctx,
+        op: &str,
+        params: Value,
+    ) -> Result<Value, CoreError> {
+        let mut runtime = pacer_plugin_registry::NativeRuntime::new(Arc::clone(host));
+        if is_mutation(op) {
+            self.ops.call(ctx, &mut runtime, op, params).await
+        } else {
+            self.reads.call(ctx, &mut runtime, op, params).await
+        }
+    }
+
     pub fn with_native_owner(owner: SharedOwner) -> Self {
         Self::with_process_rpc(ProcessRpc::Local(owner))
     }
@@ -253,6 +280,9 @@ impl Service {
         op: &str,
         params: Value,
     ) -> Result<Value, CoreError> {
+        if let Some(host) = &self.native {
+            return self.call_registry(host, ctx, op, params).await;
+        }
         // Retired Orca install: refuse without Core IPC (parity with TS handler).
         if op == "plugin.install" {
             struct Offline;

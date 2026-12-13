@@ -46,7 +46,7 @@ pub use bridge_auth::{
     AUTH_DEADLINE, AuthError, HOST_KEY_NAME, HOST_SOCKET_KEY_ENV, METHOD_AUTH, OwnerKey,
     authenticate,
 };
-pub use bridge_call::CallFailure;
+pub use bridge_call::{CallFailure, ready_info};
 pub use bridge_listener::{
     BRIDGE_MAX_LINE_BYTES, BridgeDispatch, BridgeError, BridgeHandle, PeerAuth, ReverseBridge,
     SharedOwner, bridge_methods_are_private, serve_starts_reverse_bridge_by_default,
@@ -79,6 +79,7 @@ pub use pacer_plugin_host::{
     CallAuthority, CallResources, NativeWrite, PluginState, ProcessError, ProviderSnapshot,
     ReadResource, Registry, SpawnSpec, WriteResource, parse_manifest,
 };
+pub use plugin_log::append_plugin_log;
 pub use process::{PluginProcess, TERMINATE_GRACE};
 pub use serve_host::{
     HOST_SOCKET_PID_NAME, NATIVE_PLUGIN_HOST_ENABLE_ENV, NativeHostError, NativeHostSession,
