@@ -9,7 +9,7 @@ rust-version.workspace = true
 [features]
 default = ["core"]
 core = ["pacer-server/core"]
-test-seams = ["pacer-server/test-seams", "pacer-exec/test-seams", "pacer-install/test-seams"]
+test-seams = ["pacer-update/test-seams", "pacer-server/test-seams", "pacer-exec/test-seams", "pacer-install/test-seams"]
 test-ops = ["pacer-server/test-ops"]
 
 [dependencies]

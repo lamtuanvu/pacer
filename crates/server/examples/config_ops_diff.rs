@@ -2,7 +2,6 @@
 //! bridge integration is exercised separately by the fixed live fixture.
 use pacer_foundation::{Ctx, api::OpFuture};
 use pacer_install::install_ops::ServiceEffects;
-use pacer_update::apply::UpdateEffects;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
 
@@ -21,12 +20,6 @@ impl Effects {
 }
 
 impl ServiceEffects for Effects {
-    fn call(&mut self, request: Value) -> OpFuture<'_> {
-        self.record(request)
-    }
-}
-
-impl UpdateEffects for Effects {
     fn call(&mut self, request: Value) -> OpFuture<'_> {
         self.record(request)
     }
@@ -276,7 +269,7 @@ async fn main() -> io::Result<()> {
             let result = if name == "service.install" {
                 pacer_install::install_ops::service_install(&ctx, params, &mut effects).await
             } else {
-                pacer_update::apply::update_apply(&ctx, params, &mut effects).await
+                pacer_update::apply::update_apply(&ctx, params).await
             };
             let mut output = match result {
                 Ok(value) => json!({"result":value}),

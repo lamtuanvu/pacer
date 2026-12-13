@@ -10,3 +10,5 @@ pub mod setup;
 pub mod open;
 
 pub mod desktop_update;
+
+pub mod update;

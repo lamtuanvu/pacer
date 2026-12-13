@@ -329,6 +329,17 @@ impl Sandbox {
     pub fn pacer_bin(&self) -> &std::path::Path {
         &self.pacer
     }
+    /// Run this sandbox from an owned copy of the already guarded build. Self-update
+    /// scenarios may replace this copy, never the shared Cargo output or another install.
+    #[cfg(feature = "test-seams")]
+    pub fn use_install_copy(&mut self) -> PathBuf {
+        let install = self.scratch("install").join("pacer");
+        std::fs::copy(&self.pacer, &install)
+            .unwrap_or_else(|e| panic!("cannot make disposable install copy: {e}"));
+        self.pacer = install.clone();
+        install
+    }
+
     pub fn home(&self) -> PathBuf {
         self.root.path().join("home")
     }

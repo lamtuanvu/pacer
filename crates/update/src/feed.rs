@@ -102,7 +102,7 @@ fn failed(url: &str, detail: &str) -> String {
 }
 
 /// `normalizeBase`: HTTPS, file URLs or loopback HTTP, without credentials, query or fragment.
-pub(crate) fn normalize_base(base: &str) -> Result<String, String> {
+pub fn normalize_base(base: &str) -> Result<String, String> {
     let b = js_trim(base).trim_end_matches('/');
     let loopback = b.strip_prefix("http://").is_some_and(|rest| {
         ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| {
