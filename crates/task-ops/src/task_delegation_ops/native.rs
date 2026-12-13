@@ -483,7 +483,9 @@ pub(super) fn retry_one(
     from_panel: bool,
     answer: Option<&str>,
 ) -> Result<(Value, Value), CoreError> {
-    retry_inner(ctx, id, expect_rev, executor, from_panel, answer, None)
+    retry_inner(
+        ctx, id, expect_rev, executor, from_panel, answer, None, None,
+    )
 }
 
 /// `send_back` and `retry` of a review: another task with the reviewer's note in its brief.
@@ -493,10 +495,21 @@ pub(crate) fn retry_with_feedback(
     expect_rev: Option<f64>,
     executor: Option<&str>,
     feedback: Option<&str>,
+    cancel: &crate::task_review_native::Cancellation,
 ) -> Result<(Value, Value), CoreError> {
-    retry_inner(ctx, id, expect_rev, executor, false, None, feedback)
+    retry_inner(
+        ctx,
+        id,
+        expect_rev,
+        executor,
+        false,
+        None,
+        feedback,
+        Some(cancel.clone()),
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn retry_inner(
     ctx: &Ctx,
     id: &str,
@@ -505,7 +518,11 @@ fn retry_inner(
     from_panel: bool,
     answer: Option<&str>,
     feedback: Option<&str>,
+    cancel: Option<crate::task_review_native::Cancellation>,
 ) -> Result<(Value, Value), CoreError> {
+    if let Some(cancel) = &cancel {
+        cancel.check()?;
+    }
     let (mut store, task) = open_task(ctx, id)?;
     if expect_rev.is_some_and(|rev| task["rev"].as_f64() != Some(rev)) {
         return Err(changed(ctx, &task));
@@ -536,7 +553,13 @@ fn retry_inner(
     let owned = id.to_owned();
     let answer_text = answer.map(str::to_owned);
     let own_ctx = ctx.clone();
+    let before_cancel = cancel.clone();
     request.before_create = Some(Box::new(move |state: &mut AdmissionState| {
+        if let Some(cancel) = &before_cancel {
+            cancel
+                .check()
+                .map_err(|e| AdmissionError::conflict(e.message))?;
+        }
         let current = state.read(&owned)?;
         if current.as_ref().is_none_or(|t| t["rev"] != rev) {
             return Err(AdmissionError::conflict(
@@ -569,6 +592,9 @@ fn retry_inner(
     // The checkout may be an ancestor's: hold their clean locks until the successor is linked.
     let locks = pacer_cleanup::retry_lock_ids(ctx, id);
     let (admission, retry) = pacer_cleanup::with_clean_locks(ctx, &locks, || {
+        if let Some(cancel) = &cancel {
+            cancel.check()?;
+        }
         let mut admission = state(ctx)?;
         let admitted = admit(ctx, &mut admission, &host, request).map_err(core_error)?;
         Ok::<_, CoreError>((admission, admitted.task))

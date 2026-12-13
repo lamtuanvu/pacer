@@ -16,9 +16,12 @@ server, checked against the live reference and PR #587's goldens by
 Construct `McpServer::new(mode, version, backend)` and pass the server plus an
 async buffered input and output to `run_stdio`. Requests run concurrently;
 `run_stdio` drains calls at EOF for parity drivers; production uses
-`run_stdio_cancel_on_eof`, which cancels calls at disconnect. No process-global
-stdio or production filesystem is
-opened by the library. Validation's delegate `base` refinement invokes
+`run_stdio_cancel_on_eof`, which cancels calls at disconnect. Both transports
+process `notifications/cancelled` by exact request id and suppress the cancelled
+response while leaving the connection usable. Backends with blocking workers must
+signal those workers when their request future is dropped; native task review
+checks cancellation again inside its write transaction. Completed writes are retained.
+No process-global stdio or production filesystem is opened by the library. Validation's delegate `base` refinement invokes
 `git check-ref-format --branch` with an argument vector, matching TypeScript.
 
 A `Backend` receives a tool name and validated arguments and returns the
@@ -28,7 +31,9 @@ name or result shape. In particular, preserve task summarization, strategy
 `activeOk`/`who`, executor delegation refusal, per-connection driving leases,
 caller identity, and revision checks. `Mode::Grant` restricts the tool catalog;
 it does not authorize calls. Its backend must use the authenticated scoped
-service connection and preserve subtree/attempt authorization. The first runtime
+service connection and preserve subtree/attempt authorization. Native grant reviews
+forward to `dispatch.review`. Scoped `task_status` remains unavailable until the
+scoped native service can answer `task.get`; a work tree is not a task detail. The first runtime
 integration must supply and live-validate these responsibilities.
 
 JSON values at this boundary use a lossless encoding for JavaScript strings:

@@ -38,7 +38,12 @@ impl NativeBackend {
         }
     }
 
-    async fn invoke(&self, name: &str, mut params: Value) -> Result<Value, CoreError> {
+    async fn invoke(
+        &self,
+        name: &str,
+        mut params: Value,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Value, CoreError> {
         let ctx = self.ctx.at_now();
         let grant = ctx.env.get("PACER_WORK_GRANT").filter(|v| !v.is_empty());
         let op = operation(name, grant.is_some()).ok_or_else(|| unavailable(name))?;
@@ -119,7 +124,14 @@ impl NativeBackend {
         }
         if matches!(name, "task_wait" | "task_review") {
             let id = params["id"].as_str().unwrap_or_default().to_owned();
-            let value = native::core_off_lifecycle_call(&ctx, op, params).await?;
+            let value = if name == "task_review" {
+                pacer_task_ops::task_review_native::task_review_core_off_cancellable(
+                    &ctx, params, cancelled,
+                )
+                .await?
+            } else {
+                native::core_off_lifecycle_call(&ctx, op, params).await?
+            };
             return if name == "task_wait" {
                 read_summary(&ctx, &id)
             } else {
@@ -182,13 +194,22 @@ impl NativeBackend {
 
 impl Backend for NativeBackend {
     fn call(&self, name: &str, arguments: Value) -> BackendFuture<'_> {
+        self.call_cancellable(name, arguments, Arc::default())
+    }
+
+    fn call_cancellable(
+        &self,
+        name: &str,
+        arguments: Value,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> BackendFuture<'_> {
         let name = name.to_owned();
         Box::pin(async move {
             // Native op Values contain Unicode scalars, not the MCP codec's private
             // sentinels. Reject values this API cannot represent before any effects.
             let arguments = serde_json::from_str(&pacer_mcp::stringify_backend_json(&arguments))
                 .map_err(|_| "invalid_input: native operations cannot represent lone UTF-16 surrogates or nonfinite numbers".to_owned())?;
-            self.invoke(&name, arguments)
+            self.invoke(&name, arguments, cancelled)
                 .await
                 .map(from_value)
                 .map_err(|error| {
@@ -249,7 +270,8 @@ fn operation(name: &str, grant: bool) -> Option<&'static str> {
         "dispatch_preview" => "dispatch.preview",
         "delegate" if grant => "dispatch.child",
         "delegate" => "task.delegate",
-        "task_status" if grant => "dispatch.tree",
+        // The scoped native door cannot serve task.get yet. Never substitute a tree.
+        "task_status" if grant => return None,
         "task_status" => "task.get",
         "task_wait" if grant => "dispatch.wait",
         "task_wait" => "task.wait",
@@ -257,6 +279,7 @@ fn operation(name: &str, grant: bool) -> Option<&'static str> {
         "task_stop" => "task.stop",
         "task_send" => "task.send",
         "task_answer" => "task.answer",
+        "task_review" if grant => "dispatch.review",
         "task_review" => "task.review",
         "task_request_review" => "task.request_review",
         "work_retry" => "dispatch.retry",

@@ -13,7 +13,11 @@ mod wire;
 
 pub use json::{from_value, number as js_number, parse_json};
 use serde_json::{Value, json};
-use std::{future::Future, pin::Pin};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{Arc, atomic::AtomicBool},
+};
 pub use wire::{
     run_stdio, run_stdio_cancel_on_eof, stringify as stringify_json, stringify_backend_json,
 };
@@ -27,6 +31,17 @@ pub type BackendFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> 
 /// spawning, executor refusal and grant authorization remain backend responsibilities.
 pub trait Backend: Send + Sync + 'static {
     fn call(&self, name: &str, arguments: Value) -> BackendFuture<'_>;
+
+    /// Shared with the transport: cancellation is signalled before aborting the
+    /// async task, so blocking workers observe it even before that task is dropped.
+    fn call_cancellable(
+        &self,
+        name: &str,
+        arguments: Value,
+        _cancelled: Arc<AtomicBool>,
+    ) -> BackendFuture<'_> {
+        self.call(name, arguments)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +106,14 @@ impl<B: Backend> McpServer<B> {
     /// Requests use the lossless string representation from `parse_json` or
     /// `from_value`; serialize the returned value with `stringify_json` too.
     pub async fn handle(&self, request: Value) -> Option<Value> {
+        self.handle_cancellable(request, Arc::default()).await
+    }
+
+    pub async fn handle_cancellable(
+        &self,
+        request: Value,
+        cancelled: Arc<AtomicBool>,
+    ) -> Option<Value> {
         let id = request.get("id");
         let method = request.get("method").and_then(Value::as_str);
         if !request.is_object()
@@ -140,6 +163,7 @@ impl<B: Backend> McpServer<B> {
                         .filter(|v| !v.is_null())
                         .cloned()
                         .unwrap_or_else(|| json!({})),
+                    cancelled,
                 )
                 .await
             }
@@ -148,7 +172,7 @@ impl<B: Backend> McpServer<B> {
         Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
     }
 
-    async fn call_tool(&self, name: &str, arguments: Value) -> Value {
+    async fn call_tool(&self, name: &str, arguments: Value, cancelled: Arc<AtomicBool>) -> Value {
         if self.unavailable.iter().any(|tool| tool == name) {
             return structured(
                 json!({"error":format!("unavailable: {name} is unavailable in this build")}),
@@ -173,7 +197,11 @@ impl<B: Backend> McpServer<B> {
                 true,
             );
         }
-        match self.backend.call(name, arguments).await {
+        match self
+            .backend
+            .call_cancellable(name, arguments, cancelled)
+            .await
+        {
             Ok(value) => structured(value, false),
             Err(message)
                 if self.mode == Mode::Grant
@@ -203,4 +231,18 @@ fn tool_error(message: String) -> Value {
 
 fn rpc_error(id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+}
+
+/// Cancellation is a notification, scoped to this connection and an exact RPC id.
+/// Invalid notifications never cancel a request (and never receive a response).
+fn cancelled_request_id(request: &Value) -> Option<&Value> {
+    if request["jsonrpc"] != "2.0"
+        || request.get("id").is_some()
+        || request["method"] != "notifications/cancelled"
+    {
+        return None;
+    }
+    request["params"]
+        .get("requestId")
+        .filter(|id| id.is_string() || id.is_number())
 }

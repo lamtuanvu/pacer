@@ -1,4 +1,3 @@
-#![cfg(feature = "test-seams")]
 #![allow(clippy::unwrap_used)]
 use pacer_acceptance::{Opts, Sandbox};
 use serde_json::{Value, json};
@@ -84,11 +83,7 @@ fn task_status_has_the_ts_summary_shape() {
 #[test]
 fn work_grant_messages_apply_domain_scope_and_write_nothing_outside_subtree() {
     let mut sb = Sandbox::new(Opts::core_off());
-    let now = 1_800_000_000.0;
-    sb.set_env(
-        "PACER_TEST_CLOCK_OFFSET_S",
-        &(now - pacer_foundation::ctx::unix_now()).to_string(),
-    );
+    let now = pacer_foundation::ctx::unix_now();
     let service = sb.serve();
     let root = "t-20261213-000002-abcd";
     let outside = "t-20261213-000003-abcd";
@@ -254,5 +249,119 @@ fn planner_core_tool_handlers_use_native_routing_admission_and_strategy_writes()
             .unwrap()
             .contains("second-fixture-agent")
     );
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+#[test]
+fn grant_status_reports_unavailable_instead_of_a_tree() {
+    let mut sb = Sandbox::new(Opts::core_off());
+    sb.set_env("PACER_WORK_GRANT", "pwg_fixture");
+    let mut rpc = sb.mcp();
+    let list = rpc.call("tools/list", json!({}));
+    assert!(
+        !list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "task_status")
+    );
+    let reply = call(
+        &mut rpc,
+        "task_status",
+        json!({"task_id":"t-20261213-000002-abcd"}),
+    );
+    assert_eq!(reply["isError"], true);
+    assert!(reply.to_string().contains("unavailable"), "{reply}");
+    assert!(reply["structuredContent"].get("nodes").is_none());
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+#[test]
+fn grant_review_records_managed_bookkeeping_and_revision_conflicts() {
+    let mut sb = Sandbox::new(Opts::core_off());
+    let service = sb.serve();
+    let now = pacer_foundation::ctx::unix_now();
+    let root = "t-20261213-000004-abcd";
+    let child = "t-20261213-000005-abcd";
+    let mut state = pacer_lifecycle::AdmissionState::open(sb.pacer_home()).unwrap();
+    for (id, parent, status) in [(root, None, "running"), (child, Some(root), "done")] {
+        state.tasks.insert(&json!({"id":id,"rev":1,"state":status,"createdAt":now,
+            "brief":{"repo":sb.repo(),"goal":"review fixture"},"attempts":[{"executor":"codex","startedAt":now,"endedAt":now,"exitCode":0}],"timeoutS":3600}), now).unwrap();
+        state
+            .register(id, &json!({"allowDelegation":true}), parent, now)
+            .unwrap();
+    }
+    let token = pacer_lifecycle::work_grants::issue_work_grant(
+        state.tasks.connection().unwrap(),
+        root,
+        2,
+        now,
+    )
+    .unwrap();
+    sb.set_env("PACER_WORK_GRANT", &token);
+    sb.set_env("PACER_PORT", &service.port.to_string());
+    let mut rpc = sb.mcp();
+    let status = call(&mut rpc, "task_status", json!({"task_id":child}));
+    assert_eq!(status["isError"], true, "{status}");
+    assert!(status.to_string().contains("unavailable"), "{status}");
+    assert!(status["structuredContent"].get("nodes").is_none());
+    let conflict = call(
+        &mut rpc,
+        "task_review",
+        json!({"task_id":child,"accepted":true,"expect_rev":2}),
+    );
+    assert_eq!(conflict["isError"], true, "{conflict}");
+    assert!(conflict.to_string().contains("conflict"), "{conflict}");
+    assert!(state.tasks.read(child).unwrap().unwrap()["review"].is_null());
+    let reviewed = call(
+        &mut rpc,
+        "task_review",
+        json!({"task_id":child,"accepted":true,"expect_rev":1,"note":"scoped review"}),
+    );
+    assert_ne!(reviewed["isError"], true, "{reviewed}");
+    let task = state.tasks.read(child).unwrap().unwrap();
+    assert_eq!(task["review"]["accepted"], true);
+    assert_eq!(task["review"]["note"], "scoped review");
+    assert_eq!(task["rev"], 2);
+    let db = state.tasks.connection().unwrap();
+    let provenance: String = db
+        .query_row(
+            "SELECT provenance FROM work_reviews WHERE task_id=?",
+            [child],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(provenance, "requesting-agent");
+    let events: i64 = db
+        .query_row(
+            "SELECT count(*) FROM work_events WHERE task_id=? AND kind='work.reviewed'",
+            [child],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(events, 1);
+    let again = call(
+        &mut rpc,
+        "task_review",
+        json!({"task_id":child,"accepted":false,"expect_rev":1}),
+    );
+    assert_eq!(again["isError"], true);
+    assert!(again.to_string().contains("conflict"));
+    assert_eq!(state.tasks.read(child).unwrap().unwrap(), task);
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+#[test]
+fn cancellation_suppresses_wait_reply_and_keeps_connection_usable() {
+    let sb = Sandbox::new(Opts::core_off());
+    let mut rpc = sb.mcp();
+    rpc.send_line(&json!({"jsonrpc":"2.0","id":"cancel-me","method":"tools/call","params":{"name":"msg_wait","arguments":{"timeout_s":1}}}).to_string());
+    rpc.send_line(&json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"cancel-me"}}).to_string());
+    assert_eq!(rpc.call("ping", json!({}))["result"], json!({}));
+    assert!(
+        rpc.read(Duration::from_millis(1500)).is_none(),
+        "cancelled request replied"
+    );
+    assert_eq!(rpc.call("ping", json!({}))["result"], json!({}));
     assert_eq!(rpc.finish(), Some(0));
 }
