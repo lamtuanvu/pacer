@@ -669,6 +669,42 @@ fn direct_lane_reaches_the_pty_and_controller_contention_falls_back() {
             .unwrap(),
         "delivered"
     );
+    let before_scoped = fs::read(&capture).unwrap();
+    for (name, value) in [
+        ("PACER_ROLE", "executor".to_owned()),
+        ("PACER_ROLE", "orchestrator".to_owned()),
+        ("PACER_WORK_GRANT", format!("pwg_{}", "a".repeat(64))),
+        ("PACER_RUN_GRANT", format!("prg_{}", "a".repeat(64))),
+        ("PACER_ASSISTANT_GRANT", format!("pag_{}", "a".repeat(64))),
+        ("PACER_ENFORCEMENT_TOKEN", "fixture-enforcement".to_owned()),
+    ] {
+        sb.set_env(name, &value);
+        let mut scoped = sb.stdio();
+        rpc_ok(&mut scoped, "hello", json!({"protocol":3}));
+        let reply = scoped.call(
+            "task.send",
+            json!({"id":tid,"text":"must not type","force":true}),
+        );
+        assert_eq!(
+            reply["error"]["data"]["code"], "not_allowed",
+            "{name}: {reply}"
+        );
+        sb.unset_env(name);
+    }
+    assert_eq!(fs::read(&capture).unwrap(), before_scoped);
+    // Protocol-3 stdio must use the same native PTY lane with the core off.
+    let mut rpc = sb.stdio();
+    rpc_ok(&mut rpc, "hello", json!({"protocol":3}));
+    rpc_ok(
+        &mut rpc,
+        "task.send",
+        json!({"id":tid,"text":"stdio reaches the same PTY","force":true}),
+    );
+    assert!(sb.wait_until(Duration::from_secs(3), || {
+        fs::read_to_string(&capture)
+            .unwrap_or_default()
+            .contains("stdio reaches the same PTY")
+    }));
     // task.send's cooperative driving lease is shared with canvas's lane sender.
     ok(
         &sb,
@@ -729,4 +765,151 @@ fn direct_lane_reaches_the_pty_and_controller_contention_falls_back() {
         .unwrap();
     assert_eq!(task["driving"], previous);
     assert_eq!(fs::read(&capture).unwrap(), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn negative_final_expired_unused_is_conflict_and_canvas_falls_back() {
+    negative_final_ack("expired-unused", "conflict");
+}
+
+#[cfg(unix)]
+#[test]
+fn negative_final_expired_is_unavailable_and_canvas_falls_back() {
+    negative_final_ack("expired", "unavailable");
+}
+
+// A real PTY host supplies liveness; a scripted protocol-1.2 socket supplies the
+// final acknowledgement deterministically, after observing paste, Enter and done.
+#[cfg(unix)]
+fn negative_final_ack(cause: &'static str, code: &str) {
+    use std::{
+        io::{Read, Write},
+        os::unix::net::{UnixListener, UnixStream},
+        time::Duration,
+    };
+    let (sb, s, id, anchor) = fixture();
+    let run = sb.scratch("negative-ack");
+    sb.stub_script(
+        "canvas-input",
+        "#!/bin/sh\nwhile IFS= read -r line; do :; done\n",
+    );
+    fs::write(run.join("session.json"),json!({"argv":[sb.stubs_dir().join("canvas-input")],"cwd":sb.repo(),"interactive":true,"pacerHome":sb.pacer_home()}).to_string()).unwrap();
+    fs::write(run.join("interactive.json"), "{}").unwrap();
+    let host = sb.session(&run);
+    assert!(
+        sb.wait_until(Duration::from_secs(6), || run.join("session.sock").exists()
+            || run.join("session.sock.path").exists())
+    );
+    let tid = "t-20261214-150000-abcd";
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    let previous = json!({"by":"previous","at":1.0});
+    store.insert(&json!({"id":tid,"rev":1,"state":"running","createdAt":1.0,"interactionMode":"conversation","brief":{"repo":sb.repo(),"goal":"negative acknowledgement fixture"},"attempts":[],"driving":previous,"run":{"dir":run,"pid":host.pid()}}),1.0).unwrap();
+    // Keep the Unix socket name short on macOS; TempDir owns only this fixture.
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("ack.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    fs::write(run.join("session.sock.path"), socket.to_str().unwrap()).unwrap();
+    let scripted = std::thread::spawn(move || {
+        fn frame(stream: &mut UnixStream) -> (u8, Vec<u8>) {
+            let mut header = [0; 5];
+            stream.read_exact(&mut header).unwrap();
+            let size = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
+            assert!(size < 65536);
+            let mut data = vec![0; size];
+            stream.read_exact(&mut data).unwrap();
+            (header[0], data)
+        }
+        fn send(stream: &mut UnixStream, kind: u8, body: Value) {
+            let data = body.to_string().into_bytes();
+            stream.write_all(&[kind]).unwrap();
+            stream
+                .write_all(&(data.len() as u32).to_be_bytes())
+                .unwrap();
+            stream.write_all(&data).unwrap();
+        }
+        let mut pastes = Vec::new();
+        for _ in 0..2 {
+            let until = std::time::Instant::now() + Duration::from_secs(15);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            std::time::Instant::now() < until,
+                            "missing delivery connection"
+                        );
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            assert_eq!(frame(&mut stream).0, 1);
+            send(&mut stream, 5, json!({"versions":[1,2]}));
+            let (kind, body) = frame(&mut stream);
+            assert_eq!(
+                (kind, serde_json::from_slice::<Value>(&body).unwrap()),
+                (13, json!({}))
+            );
+            send(&mut stream, 14, json!({}));
+            let (kind, paste) = frame(&mut stream);
+            assert_eq!(kind, 10);
+            assert!(paste.starts_with(b"\x1b[200~") && paste.ends_with(b"\x1b[201~"));
+            pastes.push(String::from_utf8(paste).unwrap());
+            assert_eq!(frame(&mut stream), (10, b"\r".to_vec()));
+            let (kind, body) = frame(&mut stream);
+            assert_eq!(
+                (kind, serde_json::from_slice::<Value>(&body).unwrap()),
+                (13, json!({"done":true}))
+            );
+            send(
+                &mut stream,
+                15,
+                json!({"ok":false,"cause":cause,"reason":"scripted window expiry"}),
+            );
+        }
+        pastes
+    });
+    let reply = request(
+        &sb,
+        &s,
+        "task.send",
+        json!({"id":tid,"text":"public acknowledgement probe"}),
+    );
+    // Finish both connections before asserting the code, so the failing pre-fix
+    // regression also verifies canvas fallback and joins its scripted host.
+    let returned_code = reply.json()["error"]["code"].clone();
+    assert_eq!(store.read(tid).unwrap().unwrap()["driving"], previous);
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    db.execute_batch(include_str!("../../canvas/src/comments.sql"))
+        .unwrap();
+    db.execute("INSERT INTO canvas_attachments(project_id,view,lease,participant,task_id,attached_at,last_seen_at) VALUES(?,'base','ack-lease',?,?,1,1)",rusqlite::params![id,format!("task:{tid}"),tid]).unwrap();
+    ok(
+        &sb,
+        &s,
+        "canvas.comment.add",
+        json!({"id":id,"anchor":anchor,"text":"negative acknowledgement falls back"}),
+    );
+    let fallback = ok(&sb, &s, "canvas.comment.send", json!({"id":id}));
+    let pastes = scripted.join().unwrap();
+    assert_eq!(pastes.len(), 2);
+    assert!(pastes[0].contains("public acknowledgement probe"));
+    assert!(pastes[1].contains("negative acknowledgement falls back"));
+    assert_eq!(fallback["batches"][0]["path"], "queued", "{fallback}");
+    assert_eq!(
+        db.query_row(
+            "SELECT COUNT(*) FROM messages WHERE recipient=?",
+            [format!("task:{tid}")],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(store.read(tid).unwrap().unwrap()["driving"], previous);
+    assert_eq!(returned_code, code, "cause={cause}: {}", reply.body);
 }

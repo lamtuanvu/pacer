@@ -146,11 +146,16 @@ async fn type_input(ctx: &Ctx, task: &Value, text: &str) -> Result<(), CoreError
             if v["ok"] == true {
                 break;
             }
-            return Err(conflict(
-                v["reason"]
-                    .as_str()
-                    .unwrap_or("the delivery window ended before input was submitted"),
-            ));
+            let reason = v["reason"]
+                .as_str()
+                .unwrap_or("the delivery window ended before input was submitted");
+            // Only an unused window guarantees that the host dropped all input.
+            // Other failures after typing are uncertain, as in typeIntoSession.
+            return Err(if v["cause"] == "expired-unused" {
+                conflict(reason)
+            } else {
+                unavailable(reason)
+            });
         }
         if minor < 2 && kind == 5 && v["you"] != true {
             break;
