@@ -1,20 +1,63 @@
 //! Read-only workflow-store adapter and pure workflow attention rules.
 use super::*;
-use std::collections::HashMap;
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    ops::Deref,
+};
 
+// The pure rules below request tables on demand. A failed requested read is
+// retained and returned before any items leave this adapter; default values are
+// only scratch inputs while finishing the pure computation, never published facts.
+struct FactsTable<'a, T> {
+    value: OnceCell<T>,
+    load: Box<dyn Fn() -> Result<T, crate::Error> + 'a>,
+    error: &'a RefCell<Option<crate::Error>>,
+}
+impl<'a, T> FactsTable<'a, T> {
+    fn new(
+        error: &'a RefCell<Option<crate::Error>>,
+        load: impl Fn() -> Result<T, crate::Error> + 'a,
+    ) -> Self {
+        Self {
+            value: OnceCell::new(),
+            load: Box::new(load),
+            error,
+        }
+    }
+}
+impl<T: Default> Deref for FactsTable<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.value.get_or_init(|| {
+            // TS stops at the first uncaught source failure. Do not issue any
+            // further table reads while the pure rules unwind to the boundary.
+            if self.error.borrow().is_some() {
+                return T::default();
+            }
+            match (self.load)() {
+                Ok(value) => value,
+                Err(error) => {
+                    *self.error.borrow_mut() = Some(error);
+                    T::default()
+                }
+            }
+        })
+    }
+}
 /// Raw store rows retain snake_case names; JSON columns are decoded at the boundary.
-#[derive(Default)]
-struct WorkflowFacts {
+struct WorkflowFacts<'a> {
     runs: Vec<Value>,
-    steps: Vec<Value>,
-    tasks: HashMap<String, Value>,
-    definitions: Vec<Value>,
-    turns: Vec<Value>,
-    wakes: Vec<Value>,
-    decisions: Vec<Value>,
-    questions: Vec<Value>,
-    work_options: HashMap<String, Value>,
-    removed_worktrees: HashMap<String, String>,
+    open_questions: Vec<Value>,
+    steps: FactsTable<'a, Vec<Value>>,
+    tasks: FactsTable<'a, HashMap<String, Value>>,
+    definitions: FactsTable<'a, Vec<Value>>,
+    turns: FactsTable<'a, Vec<Value>>,
+    wakes: FactsTable<'a, Vec<Value>>,
+    decisions: FactsTable<'a, Vec<Value>>,
+    questions: FactsTable<'a, Vec<Value>>,
+    work_options: FactsTable<'a, HashMap<String, Value>>,
+    removed_worktrees: FactsTable<'a, HashMap<String, String>>,
 }
 fn rows(db: &Connection, table: &str) -> Result<Vec<Value>, crate::Error> {
     let present = db
@@ -82,37 +125,51 @@ pub(super) fn items(ctx: &Ctx) -> Result<(HashSet<String>, Vec<Value>), crate::E
     // All workflow tables belong to one read snapshot. A failed read must never
     // authorize complete-facts pruning of a workflow generation.
     db.execute_batch("BEGIN")?;
-    let tasks: HashMap<String, Value> = rows(&db, "tasks")?
-        .into_iter()
-        .map(|r| (text(&r["id"]).to_owned(), r["record"].clone()))
-        .collect();
-    let removed_worktrees = tasks
-        .iter()
-        .filter_map(|(id, t)| {
-            let path = t["worktree"]
-                .as_str()
-                .or_else(|| t["result"]["worktree"].as_str())?;
-            (!path.is_empty() && !truth(&t["run"]["host"]) && !std::path::Path::new(path).exists())
-                .then(|| (id.clone(), path.to_owned()))
-        })
-        .collect();
-    let facts = WorkflowFacts {
-        runs: rows(&db, "workflow_runs")?,
-        steps: rows(&db, "workflow_steps")?,
-        tasks,
-        removed_worktrees,
-        work_options: rows(&db, "work_nodes")?
+    // TS reads liveRuns first, then its catch-protected open person questions.
+    let runs = rows(&db, "workflow_runs")?;
+    let open_questions = rows(&db, "workflow_questions").unwrap_or_default();
+    let error = RefCell::new(None);
+    let connection = &db;
+    let table = |name| FactsTable::new(&error, move || rows(connection, name));
+    let tasks = || -> Result<HashMap<String, Value>, crate::Error> {
+        Ok(rows(&db, "tasks")?
             .into_iter()
-            .map(|r| (text(&r["task_id"]).to_owned(), r["options"].clone()))
-            .collect(),
-        definitions: rows(&db, "workflow_defs")?,
-        turns: rows(&db, "workflow_turns")?,
-        wakes: rows(&db, "workflow_wakeups")?,
-        decisions: rows(&db, "workflow_decisions")?,
-        questions: rows(&db, "workflow_questions")?,
+            .map(|r| (text(&r["id"]).to_owned(), r["record"].clone()))
+            .collect())
+    };
+    let facts = WorkflowFacts {
+        runs,
+        open_questions,
+        steps: table("workflow_steps"),
+        tasks: FactsTable::new(&error, tasks),
+        removed_worktrees: FactsTable::new(&error, || {
+            Ok(tasks()?
+                .into_iter()
+                .filter_map(|(id, t)| {
+                    let path = t["worktree"]
+                        .as_str()
+                        .or_else(|| t["result"]["worktree"].as_str())?;
+                    (!path.is_empty()
+                        && !truth(&t["run"]["host"])
+                        && !std::path::Path::new(path).exists())
+                    .then(|| (id, path.to_owned()))
+                })
+                .collect())
+        }),
+        work_options: FactsTable::new(&error, || {
+            Ok(rows(&db, "work_nodes")?
+                .into_iter()
+                .map(|r| (text(&r["task_id"]).to_owned(), r["options"].clone()))
+                .collect())
+        }),
+        definitions: table("workflow_defs"),
+        turns: table("workflow_turns"),
+        wakes: table("workflow_wakeups"),
+        decisions: table("workflow_decisions"),
+        questions: table("workflow_questions"),
     };
     let askers = facts
-        .questions
+        .open_questions
         .iter()
         .filter(|q| {
             q["status"] == "open"
@@ -126,8 +183,11 @@ pub(super) fn items(ctx: &Ctx) -> Result<(HashSet<String>, Vec<Value>), crate::E
                 .map(str::to_owned)
         })
         .collect();
-    let mut items = derive(&facts, ctx.now);
-    items.extend(question_items(&facts, ctx.now));
+    let mut items = question_items(&facts, ctx.now);
+    items.extend(derive(&facts, ctx.now));
+    if let Some(error) = error.borrow_mut().take() {
+        return Err(error);
+    }
     Ok((askers, items))
 }
 fn live(run: &Value) -> bool {
@@ -224,7 +284,7 @@ fn make(
     }
     row
 }
-impl WorkflowFacts {
+impl WorkflowFacts<'_> {
     fn run(&self, id: &str) -> Option<&Value> {
         self.runs.iter().find(|r| r["id"] == id)
     }
@@ -410,6 +470,7 @@ impl WorkflowFacts {
         if !seen.insert(text(&run["id"]).to_owned()) {
             return false;
         }
+        let _definition = self.definition(run);
         let rows = self.steps(run);
         let open: Vec<_> = rows
             .iter()
@@ -609,6 +670,9 @@ fn derive(f: &WorkflowFacts, now: f64) -> Vec<Value> {
         let root = f.root(run);
         step_items(f, run, root, &letters, now, &mut items);
         conflict_items(f, run, &letters, now, &mut items);
+        if root["orchestrator_state"] != "blocked" && root["orchestrator_state"] != "retrying" {
+            let _acting = f.acting(root);
+        }
         if truth(&run["parent_run_id"]) {
             continue;
         }
@@ -774,7 +838,11 @@ fn step_items(
     items: &mut Vec<Value>,
 ) {
     for row in f.steps(run) {
-        let task = f.tasks.get(text(&row["task_id"])).unwrap_or(&Value::Null);
+        let task = if truth(&row["task_id"]) {
+            f.tasks.get(text(&row["task_id"])).unwrap_or(&Value::Null)
+        } else {
+            &Value::Null
+        };
         let at = if row["ended_at"].is_null() {
             num(&row["started_at"])
         } else {
@@ -933,7 +1001,9 @@ fn step_items(
             let mut actions = vec![accept, reject];
             // Continuability is captured by the store adapter, never probed by the pure rules.
             let gone = f.removed_worktrees.get(text(&task["id"]));
-            let work = f.work_options.get(text(&task["id"]));
+            let work = conflict
+                .as_ref()
+                .and_then(|_| f.work_options.get(text(&task["id"])));
             let can_continue = task["interactionMode"] != "conversation"
                 && truth(&task["run"])
                 && (truth(&task["run"]["agentSession"])
@@ -1136,18 +1206,20 @@ fn publish_items(
         if !roots.insert(text(&root["id"])) {
             continue;
         }
-        let owned = f.tree(root, &mut HashSet::new());
         let tree: Vec<_> = f
             .runs
             .iter()
             .filter(|r| f.root(r)["id"] == root["id"])
             .collect();
-        if !owned.iter().any(|r| f.owes(r))
-            || tree
-                .iter()
-                .filter(|r| live(r))
-                .any(|r| f.busy(r, &mut HashSet::new()))
+        if tree
+            .iter()
+            .filter(|r| live(r))
+            .any(|r| f.busy(r, &mut HashSet::new()))
         {
+            continue;
+        }
+        // TS unpublishedApprovalInTree asks the root before walking children.
+        if !f.owes(root) && !f.tree(root, &mut HashSet::new()).iter().any(|r| f.owes(r)) {
             continue;
         }
         for run in tree.iter().filter(|r| live(r)) {
@@ -1229,7 +1301,7 @@ fn question_items(f: &WorkflowFacts, now: f64) -> Vec<Value> {
             .collect::<Vec<_>>(),
     );
     let mut items = Vec::new();
-    for q in &f.questions {
+    for q in &f.open_questions {
         if q["status"] != "open" || q["answerer"] != "person" {
             continue;
         }

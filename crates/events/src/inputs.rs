@@ -49,9 +49,17 @@ pub trait PumpInputs: Send + Sync {
     fn attention(&self, _ctx: &Ctx, _view: &PassView<'_>) -> Vec<Value> {
         Vec::new()
     }
+    /// Fallible model boundary. A failure skips notification dispatch and entity
+    /// publication; the pump retains pending notifications and retries next tick.
+    fn attention_checked(&self, ctx: &Ctx, view: &PassView<'_>) -> Result<Vec<Value>, String> {
+        Ok(self.attention(ctx, view))
+    }
     /// Entity rows for a full pass.
     fn entities(&self, _ctx: &Ctx, _view: &PassView<'_>) -> Vec<EntityRow> {
         Vec::new()
+    }
+    fn entities_checked(&self, ctx: &Ctx, view: &PassView<'_>) -> Result<Vec<EntityRow>, String> {
+        Ok(self.entities(ctx, view))
     }
     fn strategies(&self, _ctx: &Ctx) -> Vec<StrategyFile> {
         Vec::new()

@@ -651,7 +651,7 @@ fn snapshot_propagates_failed_workflow_query_with_open_person_question() {
     let db = rusqlite::Connection::open(ctx.pacer_home.join("state/tasks.db")).unwrap();
     // The workflow adapter's ORDER BY rowid fails, while task reads and the
     // persisted open person question remain intact and independently readable.
-    db.execute_batch("CREATE TABLE workflow_decisions(id TEXT PRIMARY KEY) WITHOUT ROWID")
+    db.execute_batch("CREATE TABLE workflow_steps(id TEXT PRIMARY KEY) WITHOUT ROWID")
         .unwrap();
     let error = snapshot()
         .err()
@@ -661,7 +661,7 @@ fn snapshot_propagates_failed_workflow_query_with_open_person_question() {
         "{error:?}"
     );
     assert!(error.to_string().contains("rowid"), "{error}");
-    db.execute_batch("DROP TABLE workflow_decisions").unwrap();
+    db.execute_batch("DROP TABLE workflow_steps").unwrap();
     assert_eq!(
         snapshot().unwrap().snapshot["attention"],
         complete.snapshot["attention"]

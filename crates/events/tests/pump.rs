@@ -369,3 +369,40 @@ fn a_checkpoint_drops_session_rows_left_by_the_typescript_pump() {
         .unwrap();
     assert_eq!(rows, 0);
 }
+
+#[test]
+fn failed_model_inputs_preserve_entities_and_defer_notifications_until_next_tick() {
+    for source in ["attention", "entities"] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let inputs = Arc::new(Inputs::with_status(status("normal")));
+        inputs
+            .entities
+            .lock()
+            .unwrap()
+            .push(pacer_events::EntityRow {
+                kind: "planner".into(),
+                id: "planner".into(),
+                value: json!({"id":"planner"}),
+            });
+        let (pump, notifier) = pump(inputs.clone());
+        pump.tick(&ctx(home, 1000.0), POLL).unwrap();
+        let seen = std::fs::read(home.join("link/entities-seen.json")).unwrap();
+        inputs.items.lock().unwrap().push(json!({"id":"pending","kind":"question","severity":"blocked","title":"Answer","detail":"Question","actions":[],"since":1010,"notify":"important"}));
+        *inputs.read_error.lock().unwrap() = Some(source.into());
+        let seq = pacer_store::read_latest(&ctx(home, 1020.0))["seq"].clone();
+        let error = pump.tick(&ctx(home, 1020.0), POLL).unwrap_err();
+        assert!(error.to_string().contains(source), "{error}");
+        assert_eq!(
+            std::fs::read(home.join("link/entities-seen.json")).unwrap(),
+            seen
+        );
+        assert_eq!(pacer_store::read_latest(&ctx(home, 1020.0))["seq"], seq);
+        assert!(notifier.messages().is_empty());
+        *inputs.read_error.lock().unwrap() = None;
+        pump.tick(&ctx(home, 1020.5), POLL).unwrap();
+        let messages = notifier.messages();
+        assert_eq!(messages.len(), 1, "{source}: {messages:?}");
+        assert!(messages[0].key.starts_with("pending:"));
+    }
+}
