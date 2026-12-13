@@ -1650,6 +1650,7 @@ dependencies = [
  "regex",
  "ryu-js",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
 ]

@@ -363,6 +363,7 @@ pub fn clean(ctx: &Ctx, alias: &str, dry: bool) -> Result<Value, CoreError> {
             let fresh = tasks(ctx)?.into_iter().find(|t| t["id"] == task["id"]);
             let allowed = fresh.as_ref() == Some(&task)
                 && cleanup_paths(&task)
+                && cleanup_branch(&task)
                 && self::local(repo)["origin"] == local["origin"]
                 && configured(ctx, alias)?["ssh"] == host["ssh"]
                 && configured(ctx, alias)?["repos"][&key] == host["repos"][&key]
@@ -537,3 +538,16 @@ fn cleanup_paths(task: &Value) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// A received branch belongs only to this task and its current attempt (TS clean issuer).
+fn cleanup_branch(task: &Value) -> bool {
+    let id = task["id"].as_str().unwrap_or("");
+    let base = format!("pacer/{id}");
+    let retry = format!("{base}-{}", task["run"]["attempt"]);
+    let branch = match &task["run"]["remoteBranch"] {
+        Value::Null => base.as_str(),
+        Value::String(branch) => branch.as_str(),
+        _ => return false,
+    };
+    branch == base || branch == retry
+}

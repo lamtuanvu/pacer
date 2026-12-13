@@ -275,6 +275,29 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         return capture_routes::handle(req, &ctx).await;
     }
+    // Host effects have a native scoped refusal gate, including with Core off.
+    // Never let a presented work bearer fall through to the owner's native context.
+    if req.method() == axum::http::Method::POST
+        && req
+            .uri()
+            .path()
+            .strip_prefix("/v3/ops/")
+            .is_some_and(pacer_config_ops::host_check_clean_setup_ops::needs_host_effects)
+    {
+        let mut caller = ctx.clone();
+        if auth == auth::AuthKind::Task
+            && let Some(token) = header_value(req.headers(), "authorization")
+                .and_then(|v| v.strip_prefix("Bearer ").map(str::to_owned))
+                .filter(|v| v.starts_with("pwg_"))
+        {
+            caller.env.insert("PACER_WORK_GRANT".into(), token);
+        }
+        if let Err(error) =
+            pacer_config_ops::host_check_clean_setup_ops::authorize_host_caller(&caller)
+        {
+            return native_error(error);
+        }
+    }
     // The core remains authoritative for task grants and scoped work sessions.
     if !state.scoped_work
         && auth != auth::AuthKind::Task

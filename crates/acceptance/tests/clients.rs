@@ -290,8 +290,7 @@ fn k6_a_work_grant_is_refused_never_forwarded() {
         "client.control.complete",
     ];
     let mut sb = off();
-    // A scoped session's hello is the core's to answer; nothing else may reach it.
-    sb.allow_core_reach("hello");
+    // Work-grant hello negotiates natively; no operation may borrow owner authority.
     sb.set_env("PACER_WORK_GRANT", &format!("pwg_{}", "a".repeat(64)));
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));

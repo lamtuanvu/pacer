@@ -122,8 +122,12 @@ pub(crate) fn probe(
     let identity = pacer_config::evidence::evidence_identity(account, &json!({}));
     let source = json!([host["alias"], host["ssh"], home]).to_string();
     let previous: Value = read_json(&path).unwrap_or(Value::Null);
-    if previous["identity"] == identity
-        && previous["sourceIdentity"] == source
+    if previous["version"] == 3
+        && previous["identity"] == identity
+        && previous["reading"]["windows"].is_array()
+        && previous["reading"]["remoteHost"].is_string()
+        && (previous["reading"]["remoteHost"] != host["alias"]
+            || previous["sourceIdentity"] == source)
         && previous["reading"]["capturedAt"]
             .as_f64()
             .is_some_and(|at| at >= latest["capturedAt"].as_f64().unwrap_or(0.0))
@@ -137,3 +141,6 @@ pub(crate) fn probe(
         eprintln!("pacer: remote usage cache not saved: {error}");
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -720,7 +720,7 @@ fn c9_scoped_sessions_are_refused_never_forwarded() {
     ];
     let image = "/v3/desktop/capture/11111111-1111-4111-8111-111111111111/image";
     let mut sb = off();
-    sb.allow_core_reach("hello");
+    // Work-grant hello is native and grants no capture authority.
     sb.set_env("PACER_WORK_GRANT", &format!("pwg_{}", "a".repeat(64)));
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));

@@ -646,3 +646,133 @@ fn setup_rechecks_the_mapping_captured_before_queuing() {
     );
     assert_eq!(calls(&sb).len(), 1);
 }
+
+#[test]
+fn cleanup_refuses_another_attempt_branch_without_ssh() {
+    let sb = off();
+    sb.stub_script("ssh", SSH);
+    git(
+        &sb,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.invalid/acme/app.git",
+        ],
+    );
+    let head = git(&sb, &["rev-parse", "HEAD"]);
+    let id = "t-20261214-010104-dddd";
+    git(&sb, &["branch", &format!("pacer/{id}")]);
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    store.insert(&json!({"id":id,"rev":1,"state":"done","createdAt":100,"attempts":[],"brief":{"repo":sb.repo()},"review":{"accepted":true},
+        "run":{"host":"box","mode":"new","remoteWorktree":format!("/tmp/home/.pacer-remote/worktrees/repo/{id}-1"),"attempt":1,"remoteDir":format!("/tmp/home/.pacer-remote/runs/{id}/1"),"remoteBranch":format!("pacer/{id}-2"),"transferredHead":head}}),100.0).unwrap();
+    drop(store);
+    let service = sb.serve();
+    ok(
+        &sb,
+        &service,
+        "host.add",
+        json!({"alias":"box","ssh":"box"}),
+    );
+    ok(
+        &sb,
+        &service,
+        "host.repo.map",
+        json!({"alias":"box","key":"example.invalid/acme/app","path":"~/app"}),
+    );
+    let job = ok(&sb, &service, "host.clean", json!({"alias":"box"}));
+    assert_eq!(settled(&sb, &service, &job)["state"], "failed");
+    assert!(calls(&sb).is_empty());
+}
+
+#[test]
+fn work_grant_host_effects_refuse_natively_with_core_off() {
+    use sha2::{Digest, Sha256};
+    let mut sb = off();
+    sb.stub_script("ssh", SSH);
+    let mut service = sb.serve();
+    // Owner request is allowed on the native path; a work grant must never borrow it.
+    ok(
+        &sb,
+        &service,
+        "host.add",
+        json!({"alias":"box","ssh":"box"}),
+    );
+    let job = ok(&sb, &service, "host.check", json!({"alias":"box"}));
+    assert_eq!(settled(&sb, &service, &job)["state"], "passed");
+    let before = calls(&sb).len();
+    let id = "t-20261214-010105-eeee";
+    let token = format!("pwg_{}", "a".repeat(64));
+    {
+        let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+        store.insert(&json!({"id":id,"rev":1,"state":"running","createdAt":100,"attempts":[],"brief":{"repo":sb.repo()}}),100.0).unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute_batch(include_str!("../../lifecycle/src/work.sql"))
+            .unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO work_nodes(task_id,root_id,depth,options) VALUES(?1,?1,0,'{}')",
+                [id],
+            )
+            .unwrap();
+        store.connection().unwrap().execute("INSERT INTO work_grants(hash,task_id,attempt,expires,revoked,kind) VALUES(?1,?2,1,9999999999,0,'work')",[hex::encode(Sha256::digest(token.as_bytes())),id.into()]).unwrap();
+    }
+    // Public HTTP bearer gate and scoped stdio must both answer with no Core child.
+    for grant in [&token, &format!("pwg_{}", "b".repeat(64))] {
+        service.token = grant.clone();
+        for op in [
+            "host.check",
+            "host.repo.setup",
+            "host.clean",
+            "host.terminal",
+        ] {
+            let response = sb.http(
+                &service,
+                op,
+                json!({"alias":"box","consent":true,"key":"example.invalid/acme/app"}),
+            );
+            assert_eq!(
+                response.json()["error"]["code"],
+                "not_allowed",
+                "{}",
+                response.body
+            );
+            let message = if grant == &token {
+                "Operation is not allowed by this work grant"
+            } else {
+                "Expired or revoked work grant"
+            };
+            assert_eq!(
+                response.json()["error"]["message"],
+                message,
+                "{}",
+                response.body
+            );
+        }
+    }
+    sb.0.set_env("PACER_WORK_GRANT", &token);
+    sb.0.set_env("PACER_TASK_ID", id);
+    let mut rpc = sb.stdio();
+    let hello = rpc.call("hello", json!({"protocol":3}));
+    assert!(hello.get("result").is_some(), "{hello}");
+    for op in [
+        "host.check",
+        "host.repo.setup",
+        "host.clean",
+        "host.terminal",
+    ] {
+        let result = rpc.call(op, json!({"alias":"box"}));
+        assert!(
+            result
+                .to_string()
+                .contains("Operation is not allowed by this work grant"),
+            "{result}"
+        );
+    }
+    assert_eq!(rpc.finish(), Some(0));
+    assert_eq!(calls(&sb).len(), before);
+}

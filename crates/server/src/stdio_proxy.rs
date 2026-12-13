@@ -277,6 +277,19 @@ async fn forward_input<
         }
         // Plugin ops decode with the JavaScript-compatible codec, which also
         // reads lines serde refuses (lone surrogates, nesting past 128).
+        // Scoped host calls refuse natively before the all-scoped forwarding registry.
+        if protocol == 3
+            && valid
+            && native_id
+            && method.is_some_and(pacer_config_ops::host_check_clean_setup_ops::needs_host_effects)
+            && let Err(error) =
+                pacer_config_ops::host_check_clean_setup_ops::authorize_host_caller(&ctx.at_now())
+        {
+            if let Some(id) = request.as_ref().and_then(|r| r.get("id")) {
+                write_line(out, &rpc_line(id, Err(error))?).await?;
+            }
+            continue;
+        }
         if let Some(plugin) =
             stdio_plugins::classify(&line, request.as_ref(), registry, natively_answered_id)
         {
@@ -1218,7 +1231,12 @@ async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::R
         eprintln!("pacer: PACER_FORWARD_OPS={forward}");
     }
     let registry = service_registry(if scoped_work { "*" } else { forward });
-    let forward_hello = scoped_work
+    // Protocol negotiation grants no operation authority. Work-grant host refusals must
+    // be reachable without starting Core; other scoped operations retain their routing.
+    let forward_hello = (scoped_work
+        && !env
+            .get("PACER_WORK_GRANT")
+            .is_some_and(|grant| !grant.is_empty()))
         || forward
             .split(',')
             .map(str::trim)
