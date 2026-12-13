@@ -27,3 +27,7 @@ if (mode === "unverifiable") {
   writeFileSync(file, JSON.stringify(saved));
 }
 if (mode === "child-mismatch") writeFileSync(join(dir, "started"), String(Date.now()/1000 + 3600));
+
+if (mode === "sibling-recorded") {
+  writeFileSync(join(dir, "child"), readFileSync(join(process.env.HOME!, "sibling")));
+}

@@ -13,6 +13,34 @@ pub(crate) fn child_group(dir: &Path, host: i32) -> io::Result<i32> {
     if child <= 1 {
         return Err(refused());
     }
+    // RUST-7 planner decision: the captured TS host launches exactly one agent.
+    // Birth bounds cannot distinguish siblings; any second direct group leader
+    // makes attribution ambiguous, even if it fails the other child checks.
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-axo", "pid=,ppid=,pgid="])
+        .output()?;
+    if !output.status.success() {
+        return Err(refused());
+    }
+    let mut leaders = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let fields = line
+            .split_whitespace()
+            .map(str::parse::<i32>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| refused())?;
+        if fields.len() != 3 {
+            return Err(refused());
+        }
+        if fields[1] == host && fields[0] == fields[2] {
+            leaders.push(fields[0]);
+        }
+    }
+    if leaders != [child] {
+        return Err(io::Error::other(
+            "Legacy child is not the sole direct child group leader; refusing escalation",
+        ));
+    }
     let saved = read_session_version(dir)
         .and_then(|v| v.identity)
         .ok_or_else(refused)?;

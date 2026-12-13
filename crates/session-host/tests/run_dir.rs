@@ -540,7 +540,13 @@ async fn ts_created_hosts_use_legacy_evidence_and_refuse_missing_identity() {
     let root = tempdir().unwrap();
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/fixtures/legacy-session/create.ts");
-    for mode in ["verified", "unverifiable", "late-child"] {
+    for mode in [
+        "verified",
+        "unverifiable",
+        "late-child",
+        "sibling-original",
+        "sibling-recorded",
+    ] {
         let home = root.path().join(mode);
         fs::create_dir_all(&home).unwrap();
         let dir = home.join("pacer/runs/t_legacy/1");
@@ -599,7 +605,15 @@ async fn ts_created_hosts_use_legacy_evidence_and_refuse_missing_identity() {
             assert!(tokio::time::Instant::now() < end);
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        if mode != "unverifiable" {
+        if mode.starts_with("sibling") {
+            assert!(result.is_err(), "ambiguous sibling accepted: {result:?}");
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("refusing escalation")
+            );
+        } else if mode != "unverifiable" {
             assert!(result.is_ok(), "verified TS host refused: {result:?}");
             assert!(result.unwrap().killed);
         } else {

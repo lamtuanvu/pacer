@@ -1243,6 +1243,8 @@ fn ts_created_conversations_end_or_show_truthful_stop_failure_after_upgrade() {
         ("unverifiable", "t-20261213-184601-abcd"),
         ("child-mismatch", "t-20261213-184602-abcd"),
         ("child-parent", "t-20261213-184603-abcd"),
+        ("sibling-original", "t-20261213-184604-abcd"),
+        ("sibling-recorded", "t-20261213-184605-abcd"),
     ] {
         let dir = sb.pacer_home().join("runs").join(id).join("1");
         struct Sentinel(std::process::Child);
@@ -1482,9 +1484,19 @@ fn pending_cleanup_settles_after_host_dies_without_receipt() {
             let _ = self.0.wait();
         }
     }
+    use std::os::unix::process::CommandExt;
     let mut child = Sentinel(
         std::process::Command::new("/bin/sleep")
             .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap(),
+    );
+    // A surviving member pins the saved child group after the leader dies.
+    let mut descendant = Sentinel(
+        std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .process_group(child.0.id() as i32)
             .spawn()
             .unwrap(),
     );
@@ -1511,6 +1523,20 @@ fn pending_cleanup_settles_after_host_dies_without_receipt() {
     assert!(child.0.try_wait().unwrap().is_none());
     child.0.kill().unwrap();
     child.0.wait().unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(dir.join("cleanup-pending.json").exists());
+    assert!(!dir.join("exit").exists());
+    let current = task(&sb, id);
+    let reply = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":current["rev"]}),
+    );
+    assert_eq!(reply.status, 409, "{}", reply.body);
+    assert!(reply.body.contains("cleanup is pending"), "{}", reply.body);
+    assert!(descendant.0.try_wait().unwrap().is_none());
+    descendant.0.kill().unwrap();
+    descendant.0.wait().unwrap();
     assert!(sb.wait_until(Duration::from_secs(8), || {
         !dir.join("cleanup-pending.json").exists()
     }));

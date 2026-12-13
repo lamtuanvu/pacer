@@ -20,7 +20,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
-- Session shutdown preserves TERM cleanup time. Legacy TypeScript sessions receive TERM only after host identity verification; escalation also requires the live host to parent the recorded child and matching child birth bounds and boot evidence. Failed checks retain a visible stop failure and refuse resume. Failed launches release their task lock, and pending cleanup settles as failed once host and child death are proven, including after reboot. Ungated noninteractive PTY callers retain an owned pipe fallback when allocation fails.
+- Session shutdown preserves TERM cleanup time. Legacy TypeScript sessions receive TERM only after host identity verification; escalation requires that host to have exactly one direct child that leads a process group, that it be the recorded child, and that all child parent, birth-bound and boot checks pass. Failed checks retain a visible stop failure and refuse resume. Failed launches release their task lock, and pending cleanup settles as failed on a verified boot change, or on the same boot only when probes of both leader PIDs and both saved process groups return ESRCH. Any other result, including reused IDs or missing group evidence, keeps cleanup pending and refuses resume. Descendants that escape by creating their own session remain an accepted residual. Ungated noninteractive PTY callers retain an owned pipe fallback when allocation fails.
 
 - A list item with code in it (a task id, a setup step) lost its bullet in the assistant and wherever pacer shows formatted text: the item clipped its own overflow, which hides an outside bullet. Long code still scrolls within the line.
 
