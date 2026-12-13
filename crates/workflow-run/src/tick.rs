@@ -302,6 +302,14 @@ pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
         eprintln!("workflow: orphan rows not reconciled: {}", error.message);
     }
     process_changes(ctx, &mut db, tasks, &mut report)?;
+    crate::needs_orchestrator::scan(&mut db)?;
+    let mut started = false;
+    for run in db::live_runs(&db)? {
+        started |= crate::turns::start(ctx, &mut db, &run.id)?.is_some();
+    }
+    if started {
+        crate::planner::reconcile(ctx, tasks)?;
+    }
     Ok(report)
 }
 
@@ -413,6 +421,7 @@ fn ended_run_leftovers(db: &Connection, now: f64) -> Result<Leftovers, CoreError
 /// The one start-up reconcile (spec W-3, B10).
 pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
     let mut db = db::open(ctx)?;
+    crate::turns::recover(&mut db, ctx.now)?;
     crate::grant::revoke_orphans(&db)?;
     let mut report = TickReport::default();
     let (stale, roots) = ended_run_leftovers(&db, ctx.now)?;

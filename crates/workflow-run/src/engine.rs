@@ -610,13 +610,12 @@ pub fn settle_task_tx(
     let Some(def) = def else {
         return Err(missing_definition(&run.id));
     };
-    if def
-        .steps
-        .get(&step.key.step_id)
-        .is_some_and(|s| unsupported_step(s).is_some())
-    {
-        // A row of a later piece's step type (a run the TypeScript service left): its
-        // settlement belongs to that piece.
+    if def.steps.get(&step.key.step_id).is_some_and(|s| {
+        unsupported_step(s).is_some()
+            && !matches!(s, StepDef::Agent(a) if a.role == Some(AgentRole::Orchestrator))
+    }) {
+        // W5 owns orchestrator-role task settlement; other later step types
+        // still belong to their engine pieces.
         return Ok(false);
     }
     let done = state == "done" && step.result.is_some();

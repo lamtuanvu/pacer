@@ -9,12 +9,13 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-pub const RUN_OPS: [&str; 8] = [
+pub const RUN_OPS: [&str; 9] = [
     "run.start",
     "run.get",
     "run.list",
     "run.answer",
     "run.stop",
+    "run.retry_orchestrator",
     "step.result",
     "step.skip",
     "step.retry",
@@ -352,7 +353,31 @@ fn retry(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     skip_or_retry(ctx, params, true)
 }
 
-pub const OPS: [NativeOp; 8] = [
+fn retry_orchestrator(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::STOP, &params)?;
+        person(ctx)?;
+        if set(ctx, "PACER_WORK_GRANT")
+            || set(ctx, "PACER_ENFORCEMENT_TOKEN")
+            || set(ctx, "PACER_ASSISTANT_GRANT")
+        {
+            return Err(refuse(WORKFLOW_OPS_REFUSAL));
+        }
+        let id = owned(&p, "id");
+        let rev = params::int(&p, "expect_rev").unwrap_or(0);
+        blocking(ctx, move |ctx| {
+            let mut conn = crate::db::open(&ctx)?;
+            Ok(crate::turns::retry(&mut conn, &id, rev, ctx.now)?.entity_value())
+        })
+        .await
+    })
+}
+
+pub const OPS: [NativeOp; 9] = [
+    NativeOp {
+        name: "run.retry_orchestrator",
+        call: retry_orchestrator,
+    },
     NativeOp {
         name: "run.start",
         call: start,

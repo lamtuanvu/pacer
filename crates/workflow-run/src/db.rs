@@ -370,20 +370,7 @@ pub fn enqueue_wakeup(
     reference: &str,
     now: f64,
 ) -> Result<(), CoreError> {
-    let inserted = db
-        .execute(
-            "INSERT OR IGNORE INTO workflow_wakeups(run_id, cause, ref, created_at, turn_id, done_at, by_person) VALUES (?, ?, ?, ?, NULL, NULL, 0)",
-            params![root_run_id, cause, reference, now],
-        )
-        .map_err(internal)?;
-    if inserted == 0 {
-        db.execute(
-            "UPDATE workflow_wakeups SET done_at = NULL, turn_id = NULL, created_at = ? WHERE run_id = ? AND cause = ? AND ref = ? AND done_at IS NOT NULL",
-            params![now, root_run_id, cause, reference],
-        )
-        .map_err(internal)?;
-    }
-    Ok(())
+    crate::wakeups::enqueue(db, root_run_id, cause, reference, false, now)
 }
 
 pub fn complete_wakeup(

@@ -206,16 +206,7 @@ pub fn launch(
 
 /// Settlement is atomic with grant revocation. Ended turns cannot retain a live bearer.
 pub fn settle(db: &mut Connection, turn: &str, status: &str, now: f64) -> Result<(), CoreError> {
-    if !["done", "failed", "stopped"].contains(&status) {
-        return Err(CoreError::new(
-            Code::InvalidInput,
-            "Invalid terminal turn status",
-        ));
-    }
-    db::immediate(db, |tx| {
-        tx.execute("UPDATE workflow_turns SET status = ?, ended_at = ? WHERE id = ? AND status IN ('starting', 'running')", params![status, now, turn]).map_err(internal)?;
-        grant::revoke_turn(tx, turn)
-    })
+    crate::turns::settle(db, turn, status, None, false, now)
 }
 
 /// The attempt runner is the sole issuer at launch, after its environment scrub.

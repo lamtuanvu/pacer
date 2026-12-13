@@ -257,6 +257,7 @@ fn planner_switch_and_typed_resume_refusal_launch_fresh_handover_once() {
         let log = install_launch_stub(&sb, service.port, false);
         let (run, _) = runs(&sb, &service);
         let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
         let definition = json!({"id":"handover-owner","version":1,"entry":"work","steps":{"work":{"type":"agent","role":"orchestrator","prompt":"Complete the owning step"},"pause":{"type":"human","decision":"must","question":{"text":"Wait?","kind":"yes_no"}}},"edges":[{"from":"work","to":"pause"}]});
         db.execute("INSERT INTO workflow_defs(id,version,source,def,added_at) VALUES ('handover-owner',1,'',?,1)", [definition.to_string()]).unwrap();
         db.execute(
@@ -274,6 +275,7 @@ fn planner_switch_and_typed_resume_refusal_launch_fresh_handover_once() {
         .unwrap();
         db.execute("INSERT INTO workflow_turns(id,run_id,planner,session_id,status,started_at,deadline) VALUES ('prior',?,?,'old-session','done',1,2)", rusqlite::params![run, if switching {"codex"} else {"claude-code"}]).unwrap();
         db.execute("INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline) VALUES ('launch-turn',?,'claude-code','starting',3,9e15)", [&run]).unwrap();
+        db.execute_batch("COMMIT").unwrap();
         assert!(
             sb.wait_until(Duration::from_secs(40), || db
                 .query_row(
@@ -440,6 +442,8 @@ fn legacy_plain_workflow_steps_launch_and_report_with_ambient_identity() {
             launch_logs(&sb),
             store.read(id).unwrap()
         );
+        // step.result commits before the stub appends its HTTP response to the log.
+        assert!(sb.wait_until(Duration::from_secs(5), || launch_rows(&log).len() == 1));
         let rows = launch_rows(&log);
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0]["credential"], "");
@@ -477,11 +481,13 @@ fn ordinary_first_and_successfully_resumed_turns_receive_current_inputs_and_repo
     for (n, resumed) in [(1, false), (2, true)] {
         let turn = format!("ordinary-{n}");
         let question = format!("q_answer{n}");
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
         db.execute("INSERT INTO workflow_questions(id,run_id,step_id,attempt,asker_kind,text,answer_type,blocks,answerer,status,rev,created_at,answer,chain) VALUES (?,?,'work',?,'orchestrator','Fresh question','text','step','person','answered',2,1,?,'[]')", rusqlite::params![question,run,n,format!("\"fresh-answer-{n}\"")]).unwrap();
-        db.execute("INSERT INTO workflow_wakeups(run_id,cause,ref,created_at,by_person) VALUES (?,'question',?,1,1)", rusqlite::params![run,question]).unwrap();
+        db.execute("INSERT INTO workflow_wakeups(run_id,cause,ref,created_at,by_person,turn_id) VALUES (?,'question',?,1,1,?)", rusqlite::params![run,question,turn]).unwrap();
         // Seed the W5-owned step/turn boundary (public turn creation is outside W6).
         db.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at) VALUES (?,'work',?,'','running',?)", rusqlite::params![run,n,n]).unwrap();
         db.execute("INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline) VALUES (?,?,'claude-code','starting',?,9e15)", rusqlite::params![turn,run,n]).unwrap();
+        db.execute_batch("COMMIT").unwrap();
         assert!(
             sb.wait_until(Duration::from_secs(40), || db
                 .query_row(
@@ -577,9 +583,11 @@ fn persisted_planner_admission_waits_when_drain_wins_recovery_order() {
         [&run],
     )
     .unwrap();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
     db.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at) VALUES (?,'work',1,'','running',1)", [&run]).unwrap();
     // Delay workflow replay, so the independent drain deterministically runs first.
     db.execute("INSERT INTO workflow_turns(id,run_id,planner,session_id,status,started_at,deadline) VALUES ('replay-turn',?,'claude-code','crash-session','running',1,9e15)", [&run]).unwrap();
+    db.execute_batch("COMMIT").unwrap();
     let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
     let rev = store.read(&task).unwrap().unwrap()["rev"].as_i64().unwrap();
     store
