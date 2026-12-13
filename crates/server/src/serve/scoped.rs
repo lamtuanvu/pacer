@@ -108,8 +108,17 @@ pub(super) async fn handle(
             Err(error) => native_error(error),
         };
     }
+    let params_id = params.get("id").and_then(Value::as_str).map(str::to_owned);
     match (op.call)(&scoped, params).await {
-        Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result": result})),
+        Ok(mut result) => {
+            if name == "dispatch.tree" {
+                pacer_lifecycle::work_reads::scope_tree_for_grant(
+                    &mut result,
+                    params_id.as_deref().unwrap_or_default(),
+                );
+            }
+            native_json(StatusCode::OK, serde_json::json!({"result": result}))
+        }
         Err(error) => native_error(error),
     }
 }

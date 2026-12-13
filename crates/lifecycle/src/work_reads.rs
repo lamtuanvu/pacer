@@ -1,7 +1,7 @@
 //! Read projections of the managed work graph: `workTree`/`scopedWorkTree`,
 //! `scopedWorkEvents` and `listWork` (`src/dispatch/work.ts`, `src/core/work.ts`).
-//! These are the projections for callers without a work grant; scoped grants
-//! stay on the TypeScript reference.
+//! Grant projections hide identifiers outside the requested subtree after the
+//! caller has passed the service authorization gate.
 use crate::js;
 use rusqlite::{Connection, OptionalExtension, Row, params, types::ValueRef};
 use serde_json::{Map, Value, json};
@@ -186,6 +186,28 @@ fn is_step(task: &Value, index: &StepIndex) -> bool {
         }
     }
     false
+}
+
+/// Apply TypeScript's grant-aware `scopedWorkTree` masking after authorization.
+/// Owner reads intentionally retain their original root and parent metadata.
+pub fn scope_tree_for_grant(tree: &mut Value, id: &str) {
+    let Some(nodes) = tree.get_mut("nodes").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let visible: HashSet<String> = nodes
+        .iter()
+        .filter_map(|node| node["taskId"].as_str().map(str::to_owned))
+        .collect();
+    for node in nodes {
+        node["rootId"] = json!(id);
+        if node["taskId"] == id {
+            node["parentId"] = Value::Null;
+        }
+        if let Some(dependencies) = node["dependencies"].as_array_mut() {
+            dependencies.retain(|dep| dep.as_str().is_some_and(|id| visible.contains(id)));
+        }
+    }
+    tree["rootId"] = json!(id);
 }
 
 impl WorkReads<'_> {

@@ -34,9 +34,11 @@ it does not authorize calls. Its backend must use the authenticated scoped
 service connection and preserve subtree/attempt authorization. Native grant reviews
 forward to `dispatch.review`. Scoped `task_status` forwards to native `task.get` and returns its detail document.
 `Mode::RunGrant` advertises the TypeScript orchestrator catalog captured in
-`run_catalog.json`; its calls use the run bearer over HTTP. Run operations remain
-unavailable until S6 supplies their native handlers. Service refusals are preserved,
-and environment grant values are removed from all MCP response fields.
+`run_catalog.json`; its calls use the run bearer over HTTP. With a Core-off
+service, run operations remain unavailable until S6 supplies their native
+handlers. A Core-enabled service forwards them to the TypeScript handlers under
+the TypeScript grant gate. Service refusals are preserved, and environment grant
+values are removed from all MCP response fields.
 
 JSON values at this boundary use a lossless encoding for JavaScript strings:
 `parse_json` accepts raw JSON, including lone UTF-16 surrogates; `from_value`
