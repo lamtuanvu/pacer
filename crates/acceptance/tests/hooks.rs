@@ -335,7 +335,8 @@ fn history_worker_recovers_after_crash_without_duplicate_usage() {
 
 #[test]
 fn planner_guard_enforces_each_mode_and_logs_verdicts() {
-    let sb = setup();
+    #[allow(unused_mut)] // Timing injection exists only with test-seams.
+    let mut sb = setup();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -352,6 +353,54 @@ fn planner_guard_enforces_each_mode_and_logs_verdicts() {
             .to_string(),
     );
     fs::create_dir_all(sb.pacer_home().join("state")).unwrap();
+    #[cfg(feature = "test-seams")]
+    {
+        use std::time::Duration;
+        fs::write(
+            sb.pacer_home().join("state/mode-hold.json"),
+            json!({"mode":"strict","until":now+600.0}).to_string(),
+        )
+        .unwrap();
+        sb.set_env("PACER_TEST_HOOK_STATUS_DELAY_MS", "800");
+        let out = sb.hook_with_deadline(&["guard", "--planner", "claude-code"], r#"{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","prompt":"implement"}}"#, Duration::from_millis(900), Duration::from_secs(4));
+        assert!(
+            out.stdout.contains("permissionDecision\":\"deny"),
+            "{}",
+            out.stdout
+        );
+        let late = sb.hook_with_deadline(
+            &["guard", "--planner", "claude-code"],
+            r#"{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose"}}"#,
+            Duration::from_millis(1100),
+            Duration::from_secs(4),
+        );
+        assert_eq!(late.stdout, "");
+        sb.set_env("PACER_TEST_HOOK_STATUS_DELAY_MS", "10050");
+        let timed_out = sb.hook_with_deadline(
+            &["guard", "--planner", "claude-code"],
+            r#"{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose"}}"#,
+            Duration::ZERO,
+            Duration::from_secs(12),
+        );
+        assert_eq!(
+            (
+                timed_out.code,
+                timed_out.stdout.as_str(),
+                timed_out.stderr.as_str()
+            ),
+            (0, "", "")
+        );
+        sb.set_env("PACER_TEST_HOOK_STATUS_DELAY_MS", "1600");
+        let out = sb.hook_with_deadline(
+            &["session-start", "--planner", "claude-code"],
+            "{}",
+            Duration::ZERO,
+            Duration::from_secs(4),
+        );
+        assert!(out.stdout.contains("# pacer delegation policy"));
+        assert!(out.stdout.contains("Subscription budget status"));
+        sb.unset_env("PACER_TEST_HOOK_STATUS_DELAY_MS");
+    }
     for mode in ["strict", "normal", "emergency", "relaxed"] {
         fs::write(
             sb.pacer_home().join("state/mode-hold.json"),
@@ -367,6 +416,15 @@ fn planner_guard_enforces_each_mode_and_logs_verdicts() {
             "{mode}: {}",
             out.stdout
         );
+        // Cursor's JSON object predicate must run before defaults are extracted.
+        fs::write(sb.pacer_home().join("strategy.yaml"), "planner: cursor\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  codex: {}\nrouting:\n  - default: [codex]\n").unwrap();
+        for input in ["null", "42", "\"text\"", "[]"] {
+            assert_eq!(
+                sb.hook(&["guard", "--planner", "cursor"], input).stdout,
+                "{\"permission\":\"allow\"}\n"
+            );
+        }
+        fs::write(sb.pacer_home().join("strategy.yaml"), "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  codex: {}\nrouting:\n  - default: [codex]\n").unwrap();
         let surrogate = sb.hook(&["guard", "--planner", "claude-code"], r#"{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","prompt":"\ud800"},"extra":1e400}"#);
         assert_eq!(
             surrogate.stdout.contains("permissionDecision\":\"deny"),
@@ -382,4 +440,110 @@ fn planner_guard_enforces_each_mode_and_logs_verdicts() {
     }
     let labels = fs::read_to_string(sb.pacer_home().join("labels.jsonl")).unwrap();
     assert!(labels.contains("\"blocked\":true"), "{labels}");
+}
+
+#[test]
+fn fifo_cache_and_fault_log_cannot_hold_the_hook_process() {
+    use std::time::Duration;
+    let sb = setup();
+    fs::create_dir_all(sb.pacer_home().join("cache")).unwrap();
+    fs::create_dir_all(sb.pacer_home().join("logs")).unwrap();
+    for path in ["cache/claude-rate-limits.json", "logs/hooks.log"] {
+        nix::unistd::mkfifo(
+            &sb.pacer_home().join(path),
+            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+        )
+        .unwrap();
+    }
+    let out = sb.hook_with_deadline(
+        &["statusline"],
+        "{}",
+        Duration::ZERO,
+        Duration::from_secs(3),
+    );
+    assert_eq!(
+        (out.code, out.stdout.as_str(), out.stderr.as_str()),
+        (0, "", "")
+    );
+}
+
+#[test]
+fn malformed_hook_forms_have_typescript_usage_errors() {
+    let sb = setup();
+    for args in [
+        vec!["msg", "hook"],
+        vec!["msg", "hook", "unknown", "--planner", "codex"],
+        vec!["msg", "hook", "prompt", "--planner", "cursor"],
+    ] {
+        let out = sb.hook(&args, "{}");
+        assert_eq!(
+            (out.code, out.stdout.as_str(), out.stderr.trim()),
+            (
+                2,
+                "",
+                "usage: pacer msg hook session|stop|prompt --planner <claude-code|codex>"
+            )
+        );
+    }
+    for args in [
+        vec!["status", "--hook"],
+        vec!["status", "--hook", "unknown"],
+    ] {
+        let out = sb.hook(&args, "{}");
+        assert_eq!(
+            (out.code, out.stdout.as_str(), out.stderr.trim()),
+            (
+                2,
+                "",
+                "pacer status: --hook needs a planner: claude-code, codex, cursor, opencode"
+            )
+        );
+    }
+}
+
+#[test]
+fn healthy_statusline_dispatch_matches_the_full_typescript_oracle() {
+    let bun = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join("bun"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let mut sb = setup();
+    let strategy = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  work: {kind: claude, home: ~/work-claude}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n";
+    fs::write(sb.pacer_home().join("strategy.yaml"), strategy).unwrap();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../cli/src/commands/hooks/tests/oracle.ts");
+    for (folder, percent) in [
+        (None, 37),
+        (Some("work-claude"), 81),
+        (Some("unknown"), 100),
+    ] {
+        sb.unset_env("CLAUDE_CONFIG_DIR");
+        if let Some(folder) = folder {
+            sb.set_env(
+                "CLAUDE_CONFIG_DIR",
+                sb.home().join(folder).to_str().unwrap(),
+            );
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        let out = sb.hook(&["statusline"], &json!({"rate_limits":{"seven_day":{"used_percentage":percent,"resets_at":now+259200.0}}}).to_string());
+        let cache = if folder == Some("work-claude") {
+            "cache/claude-rate-limits.work.json"
+        } else {
+            "cache/claude-rate-limits.json"
+        };
+        let cache: Value =
+            serde_json::from_slice(&fs::read(sb.pacer_home().join(cache)).unwrap()).unwrap();
+        sb.set_env(
+            "HOOK_ORACLE_INPUT",
+            &json!({"op":"statusline","now":cache["captured_at"]}).to_string(),
+        );
+        let ts = sb.run_on_path(bun.to_str().unwrap(), &[script.to_str().unwrap()]);
+        assert_eq!(ts.code, 0, "{}", ts.stderr);
+        assert_eq!(out.code, 0);
+        assert!(!out.stdout.trim().is_empty());
+        assert_eq!(out.stdout, ts.stdout, "{folder:?}");
+    }
 }

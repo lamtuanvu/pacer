@@ -30,6 +30,9 @@ fn render(planner: &str, reason: Option<&str>) -> String {
     reason.map_or_else(String::new, |r| json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":r}}).to_string())
 }
 pub(super) fn label(ctx: &Ctx, id: &str, blocked: bool) {
+    label_source(ctx, id, blocked, "rules");
+}
+fn label_source(ctx: &Ctx, id: &str, blocked: bool, source: &str) {
     let _ = std::fs::create_dir_all(&ctx.pacer_home);
     let path = ctx.pacer_home.join("labels.jsonl");
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -42,7 +45,7 @@ pub(super) fn label(ctx: &Ctx, id: &str, blocked: bool) {
         let _ = writeln!(
             file,
             "{}",
-            json!({"ts":ctx.now,"type":"guard_verdict","event_id":id,"blocked":blocked,"source":"rules"})
+            json!({"ts":ctx.now,"type":"guard_verdict","event_id":id,"blocked":blocked,"source":source})
         );
     }
 }
@@ -153,7 +156,33 @@ fn shell_launch(ctx: &Ctx, command: &str, strategy: &Value, depth: usize) -> Opt
     None
 }
 
+fn slice_field(input: &str, pointer: &str, limit: usize) -> String {
+    let raw = pacer_js_json::quoted::parse(input.as_bytes()).unwrap_or(Value::Null);
+    let units =
+        pacer_js_json::quoted::utf16(raw.pointer(pointer).and_then(Value::as_str).unwrap_or(""));
+    super::quoted_units(&units[..units.len().min(limit)])
+}
+
 pub(super) fn run(ctx: &Ctx, planner: &str, input: &str) -> String {
+    run_with_adapters(ctx, planner, input, &Adapters::new())
+}
+
+pub(super) fn run_with_adapters(
+    ctx: &Ctx,
+    planner: &str,
+    input: &str,
+    adapters: &Adapters,
+) -> String {
+    run_with(ctx, planner, input, adapters, || status::status(ctx, None))
+}
+
+pub(super) fn run_with(
+    ctx: &Ctx,
+    planner: &str,
+    input: &str,
+    adapters: &Adapters,
+    get_status: impl FnOnce() -> Result<Value, String>,
+) -> String {
     if !["claude-code", "codex", "cursor"].contains(&planner) {
         return String::new();
     }
@@ -161,6 +190,9 @@ pub(super) fn run(ctx: &Ctx, planner: &str, input: &str) -> String {
     let Some(raw) = super::input(input) else {
         return allow();
     };
+    if !raw.is_object() {
+        return allow();
+    }
     if !session::applies(ctx, planner, input)
         || ctx
             .env
@@ -171,7 +203,7 @@ pub(super) fn run(ctx: &Ctx, planner: &str, input: &str) -> String {
     }
     let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home).unwrap_or(json!({}));
     let shell = planner == "claude-code" && raw["tool_name"] == "Bash";
-    let (kind, prompt) = if planner == "cursor" {
+    let (kind, _prompt) = if planner == "cursor" {
         (
             raw["subagent_type"].as_str().unwrap_or("generalPurpose"),
             s(&raw["task"]),
@@ -209,25 +241,31 @@ pub(super) fn run(ctx: &Ctx, planner: &str, input: &str) -> String {
         return allow();
     }
     let state = if shell {
-        json!({"shell_cli":launch,"command":s(&raw["tool_input"]["command"]).chars().take(4000).collect::<String>()})
+        json!({"shell_cli":launch,"command":slice_field(input, "/tool_input/command", 4000)})
     } else {
-        let mut st =
-            json!({"subagent_type":kind,"prompt":prompt.chars().take(4000).collect::<String>()});
+        let mut st = json!({"subagent_type":super::quoted_units(&kind.encode_utf16().collect::<Vec<_>>()),"prompt":slice_field(input, if planner == "cursor" { "/task" } else if planner == "codex" { "/tool_input/message" } else { "/tool_input/prompt" }, 4000)});
         if planner == "cursor" && raw["subagent_model"].is_string() {
-            st["model"] = raw["subagent_model"].clone();
+            st["model"] = json!(slice_field(input, "/subagent_model", usize::MAX));
         }
         st
     };
-    let id = classify::state_hash(&state);
+    // Hash JSON.stringify bytes, including a split UTF-16 surrogate at the cutoff.
+    use sha2::{Digest, Sha256};
+    let state_json = pacer_js_json::quoted::stringify(&state);
+    let id: String = Sha256::digest(state_json.as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect();
     let verdict = |reason: Option<String>| {
         label(ctx, &id, reason.is_some());
         render(planner, reason.as_deref())
     };
     if !shell {
-        let _ = classify::decide(
+        let opinion = classify::decide(
             ctx,
             &Config::from_strategy(&strategy),
-            &Adapters::new(),
+            adapters,
             &Ask {
                 decision: Decision::Guard,
                 state: &state,
@@ -236,6 +274,10 @@ pub(super) fn run(ctx: &Ctx, planner: &str, input: &str) -> String {
                 use_adapter: None,
             },
         );
+        if opinion.is_ok_and(|d| d.adapter != "rules" && !d.fallback && d.answer.value == false) {
+            label_source(ctx, &id, false, "classifier");
+            return allow();
+        }
         if [
             "Explore",
             "Plan",
@@ -253,7 +295,7 @@ pub(super) fn run(ctx: &Ctx, planner: &str, input: &str) -> String {
             return verdict(None);
         }
     }
-    let Ok(st) = status::status(ctx, None) else {
+    let Ok(st) = get_status() else {
         return allow();
     };
     let providers = st["providers"].as_array().map(Vec::as_slice).unwrap_or(&[]);

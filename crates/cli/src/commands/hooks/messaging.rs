@@ -72,21 +72,22 @@ fn pending(ctx: &Ctx, me: &str, kind: &str) -> Result<Vec<Value>> {
     }
     Ok(found.into_values().collect())
 }
-fn render(pending: &[Value]) -> String {
+pub(super) fn render(pending: &[Value]) -> String {
     let mut lines = Vec::new();
     let mut bytes = 0;
     for m in pending.iter().take(20) {
-        let excerpt: String = s(&m["body"]).chars().take(400).collect();
+        let excerpt =
+            super::quoted_units(&s(&m["body"]).encode_utf16().take(400).collect::<Vec<_>>());
         let line = format!(
             "- {} ({}, {}): {excerpt}",
-            s(&m["from"]),
-            s(&m["kind"]),
-            s(&m["id"])
+            super::quoted_units(&s(&m["from"]).encode_utf16().collect::<Vec<_>>()),
+            super::quoted_units(&s(&m["kind"]).encode_utf16().collect::<Vec<_>>()),
+            super::quoted_units(&s(&m["id"]).encode_utf16().collect::<Vec<_>>())
         );
-        if bytes + line.encode_utf16().count() > 8192 {
+        if bytes + pacer_js_json::quoted::utf16(&line).len() > 8192 {
             break;
         }
-        bytes += line.encode_utf16().count() + 1;
+        bytes += pacer_js_json::quoted::utf16(&line).len() + 1;
         lines.push(line);
     }
     if lines.len() < pending.len() {
@@ -99,6 +100,7 @@ fn render(pending: &[Value]) -> String {
         .iter()
         .find_map(|m| m["taskId"].as_str())
         .unwrap_or("<task>");
+    let task = super::quoted_units(&task.encode_utf16().collect::<Vec<_>>());
     format!(
         "{}\nReply with `pacer msg send {task} \"…\"` (or `--answer <id>`); mark read with `pacer msg read <ids>`.",
         lines.join("\n")
@@ -173,9 +175,11 @@ pub(super) fn run(ctx: &Ctx, args: &[String], input: &str) -> Result<String> {
             render(&pending)
         );
         return Ok(if kind == "claude-code" {
-            json!({"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":text}}).to_string()
+            pacer_js_json::quoted::stringify(
+                &json!({"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":text}}),
+            )
         } else {
-            text
+            String::from_utf16_lossy(&pacer_js_json::quoted::utf16(&text))
         });
     }
     let mut store = TaskStore::open(&ctx.pacer_home)?;
@@ -211,7 +215,9 @@ pub(super) fn run(ctx: &Ctx, args: &[String], input: &str) -> Result<String> {
         db.execute("UPDATE msg_liveness SET reason=CASE WHEN reason='' THEN 'unread_external' ELSE reason END, stalled_at=COALESCE(stalled_at,?1),escalated_at=?1 WHERE node=?2 AND escalated_at IS NULL", params![ctx.now,me])?;
         return Ok(String::new());
     }
-    Ok(json!({"decision":"block","reason":format!("pacer: you have {} message(s) waiting before you stop:\n{}", pending.len(), render(&pending))}).to_string())
+    Ok(pacer_js_json::quoted::stringify(
+        &json!({"decision":"block","reason":format!("pacer: you have {} message(s) waiting before you stop:\n{}", pending.len(), render(&pending))}),
+    ))
 }
 
 #[cfg(test)]

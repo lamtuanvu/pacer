@@ -1,7 +1,4 @@
-use pacer_foundation::{
-    Ctx,
-    fsutil::{read_json, write_json_atomic},
-};
+use pacer_foundation::{Ctx, fsutil::write_json_atomic};
 use pacer_status::{
     activity::ActivityRebuilds,
     compute::{StatusOptions, StatusRuntime, compute_status},
@@ -73,6 +70,14 @@ fn capture_target(ctx: &Ctx, strategy: Option<&Value>) -> (Option<Value>, bool) 
 }
 
 pub(super) fn status(ctx: &Ctx, agent: Option<&str>) -> Result<Value, String> {
+    #[cfg(feature = "test-seams")]
+    if let Some(delay) = ctx
+        .env
+        .get("PACER_TEST_HOOK_STATUS_DELAY_MS")
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(delay.min(12000)));
+    }
     let mut strategy =
         pacer_config::strategy::load_strategy(&ctx.pacer_home).map_err(|e| e.to_string())?;
     let agent = agent
@@ -130,14 +135,10 @@ pub(super) fn status(ctx: &Ctx, agent: Option<&str>) -> Result<Value, String> {
         usage: NativeUsage::new(door.clone()),
         door,
         login: LoginPaths::new(),
-        activity: ActivityRebuilds::quiet(),
+        activity: ActivityRebuilds::new(),
     };
-    // Hooks consume the existing activity profile and never start its background rebuilder.
-    let opts = StatusOptions {
-        read_only: true,
-        profile: Some(read_json(&ctx.pacer_home.join("activity.json"))),
-        ..Default::default()
-    };
+    // Use the ordinary loader: it validates the cache and builds cold profiles.
+    let opts = StatusOptions::default();
     let mut status = rt
         .block_on(compute_status(ctx, &strategy, &opts, &runtime))
         .map_err(|e| e.to_string())?;
@@ -199,6 +200,7 @@ pub(super) fn statusline(ctx: &Ctx, input: &str) -> String {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use pacer_foundation::fsutil::read_json;
     #[test]
     fn corrupt_strategy_is_silent_but_capture_survives() {
         let temp = tempfile::tempdir().unwrap();

@@ -31,6 +31,19 @@ pub(crate) fn dispatch(args: &[String]) -> Option<i32> {
     {
         return None;
     }
+    if msg_hook
+        && (args.len() != 5
+            || !matches!(args[2].as_str(), "session" | "stop" | "prompt")
+            || args[3] != "--planner"
+            || !matches!(args[4].as_str(), "claude-code" | "codex"))
+    {
+        eprintln!("usage: pacer msg hook session|stop|prompt --planner <claude-code|codex>");
+        return Some(2);
+    }
+    if status_hook && let Some(error) = status_usage(&args[1..]) {
+        eprintln!("{error}");
+        return Some(2);
+    }
     let env = CliEnv::from_process();
     let (verb, rest) = router::find(VERBS, args)?;
     if roles::gate(&env, verb, &rest) != Gate::Allow {
@@ -78,15 +91,19 @@ pub(crate) fn dispatch(args: &[String]) -> Option<i32> {
             }
         });
     }
-    // A stuck producer, filesystem or status reader must never hold up the planner.
+    // The TS stdin window is separate from the guard's ten-second decision window.
+    let ctx = Ctx::from_env().at_now();
+    let input = stdin();
+    let guard = args[0] == "guard";
+    let cursor = planner(args) == "cursor";
+    let statusline = args[0] == "statusline";
+    // Only statusline has the cutover's bounded silent-cache contract.
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::panic::set_hook(Box::new(|_| {}));
     let args = args.to_vec();
     let _ = std::thread::Builder::new()
         .name("pacer-hook".into())
         .spawn(move || {
-            let ctx = Ctx::from_env().at_now();
-            let input = stdin();
             let output = match args[0].as_str() {
                 "statusline" => status::statusline(&ctx, &input),
                 "msg" => messaging::run(&ctx, &args, &input).unwrap_or_default(),
@@ -103,14 +120,84 @@ pub(crate) fn dispatch(args: &[String]) -> Option<i32> {
             };
             let _ = tx.send(output);
         });
-    match rx.recv_timeout(Duration::from_millis(1500)) {
+    let result = if guard {
+        rx.recv_timeout(Duration::from_secs(10))
+    } else if statusline {
+        rx.recv_timeout(Duration::from_millis(1500))
+    } else {
+        rx.recv()
+            .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
+    };
+    match result {
         Ok(output) if !output.is_empty() => println!("{output}"),
         Ok(_) => {}
         Err(error) => {
+            if guard && cursor {
+                println!("{{\"permission\":\"allow\"}}");
+            }
             let _ = crate::hooks::fault(verb, &env, &error.to_string());
         }
     }
     Some(0)
+}
+
+fn status_usage(args: &[String]) -> Option<String> {
+    let usage = "usage: pacer status [--line | --json | --hook <planner>]";
+    let mut modes = Vec::new();
+    let mut bad = Vec::new();
+    let mut selected = "";
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--line" | "--json" => modes.push(args[i].as_str()),
+            "--hook" => {
+                modes.push("--hook");
+                if let Some(v) = args.get(i + 1).filter(|v| !v.starts_with("--")) {
+                    selected = v;
+                    i += 1;
+                }
+            }
+            "--no-color" => {}
+            "--width" => {
+                let value = args.get(i + 1).filter(|v| !v.starts_with("--"));
+                if !value.is_some_and(|v| {
+                    !v.is_empty()
+                        && v.bytes().all(|c| c.is_ascii_digit())
+                        && v.parse::<f64>().is_ok_and(|n| n.is_finite() && n > 0.0)
+                }) {
+                    bad.push("--width needs a positive integer".to_owned());
+                }
+                if value.is_some() {
+                    i += 1;
+                }
+            }
+            arg => bad.push(arg.to_owned()),
+        }
+        i += 1;
+    }
+    if modes.contains(&"--line") {
+        return None;
+    }
+    if !bad.is_empty() {
+        return Some(format!(
+            "pacer status: unknown argument {}\n{usage}",
+            bad.iter()
+                .map(|v| format!("\"{v}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if modes.len() > 1 {
+        return Some(format!(
+            "pacer status: give only one of --line, --json, --hook <planner>\n{usage}"
+        ));
+    }
+    if !["claude-code", "codex", "cursor", "opencode"].contains(&selected) {
+        return Some(
+            "pacer status: --hook needs a planner: claude-code, codex, cursor, opencode".into(),
+        );
+    }
+    None
 }
 
 fn stdin() -> String {
@@ -141,4 +228,16 @@ fn input(text: &str) -> Option<serde_json::Value> {
     pacer_js_json::WireReply::parse(text)
         .ok()
         .map(|v| v.preview().clone())
+}
+
+#[cfg(test)]
+mod tests;
+
+// Quote code units through the shared JSON codec; a split surrogate stays exact.
+fn quoted_units(units: &[u16]) -> String {
+    serde_json::to_vec(&pacer_js_json::Utf16String::from_units(units.to_vec()))
+        .ok()
+        .and_then(|json| pacer_js_json::quoted::parse(&json).ok())
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
