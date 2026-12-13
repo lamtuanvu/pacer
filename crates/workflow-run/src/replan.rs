@@ -195,11 +195,20 @@ pub fn seed_tx(
         )?;
     } else {
         let mut started = HashSet::new();
+        let mut end_reachable = false;
         for row in frontiers {
+            end_reachable |=
+                engine::matched_edges(def, &child.brief, &row.key.step_id, row.result.as_ref())
+                    .iter()
+                    .any(|(_, edge)| matches!(def.steps.get(&edge.to), Some(StepDef::End {})));
             let mut current = def.clone();
             // Keep original edge indexes for durable trigger IDs and loop accounting.
             for edge in &mut current.edges {
-                if finished.contains(&edge.to) || started.contains(&edge.to) {
+                if matches!(def.steps.get(&edge.to), Some(StepDef::End {})) {
+                    // End settlement belongs to the whole seeding pass, never
+                    // an individual frontier: a later row may still start work.
+                    edge.when = Some("false".into());
+                } else if finished.contains(&edge.to) || started.contains(&edge.to) {
                     edge.when = Some("false".into());
                 }
             }
@@ -216,11 +225,10 @@ pub fn seed_tx(
                 continue;
             }
             engine::advance_tx(tx, &current, &row, row.result.as_ref(), now, fx)?;
-            started.extend(
-                targets
-                    .into_iter()
-                    .filter(|id| !matches!(def.steps.get(id), Some(StepDef::End {}))),
-            );
+            started.extend(targets);
+        }
+        if started.is_empty() && end_reachable {
+            engine::set_status(tx, &child.id, "done", None, None, now, fx)?;
         }
     }
     Ok(true)

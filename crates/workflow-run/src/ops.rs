@@ -378,23 +378,12 @@ fn submit_graph(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             &[
                 ("id", params::Field::RunId, true),
                 ("step", params::Field::Str(1, 128), true),
+                ("source", params::Field::Source, true),
             ],
             &params,
         )?;
         crate::grant::authorize(ctx, "run.submit_graph", &params)?;
-        let source = params
-            .get("source")
-            .cloned()
-            .ok_or_else(|| CoreError::new(Code::InvalidInput, "source is required"))?;
-        if (!source.is_string() && !source.is_object())
-            || source.to_string().len() > 256 * 1024
-            || source.as_str().is_some_and(str::is_empty)
-        {
-            return Err(CoreError::new(
-                Code::InvalidInput,
-                "invalid workflow source (maximum 262144 bytes)",
-            ));
-        }
+        let source = p.get("source").cloned().unwrap_or(Value::Null);
         let (id, step) = (owned(&p, "id"), owned(&p, "step"));
         blocking(ctx, move |ctx| {
             crate::generate::submit_and_start(
@@ -410,34 +399,46 @@ fn submit_graph(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 }
 fn decide(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        let p = checked(
+        let summary = params["kind"] == "summary";
+        let shape: Shape = if summary {
+            &[
+                ("id", params::Field::RunId, true),
+                ("kind", params::Field::Enum(&["summary"]), true),
+                ("summary", params::Field::Summary, true),
+                ("reason", params::Field::Str(1, 4000), false),
+            ]
+        } else {
             &[
                 ("id", params::Field::RunId, true),
                 ("step", params::Field::Str(1, 128), true),
                 ("choice", params::Field::Str(1, 4000), true),
                 ("reason", params::Field::Str(1, 4000), true),
-            ],
-            &params,
-        )?;
+                ("kind", params::Field::Enum(&["decide"]), false),
+            ]
+        };
+        let p = checked(shape, &params)?;
         crate::grant::authorize(ctx, "run.decide", &params)?;
-        let (id, step, choice, reason) = (
-            owned(&p, "id"),
-            owned(&p, "step"),
-            owned(&p, "choice"),
-            owned(&p, "reason"),
-        );
         blocking(ctx, move |ctx| {
-            let rev = crate::db::require_run(&crate::db::open(&ctx)?, &id)?.rev;
-            crate::generate::answer(
-                &ctx,
-                deps::step_tasks()?.as_ref(),
-                &id,
-                &step,
-                &choice,
-                Some(&reason),
-                rev,
-                true,
-            )
+            let tasks = deps::step_tasks()?;
+            let id = owned(&p, "id");
+            if summary {
+                crate::decide::summary(
+                    &ctx,
+                    tasks.as_ref(),
+                    &id,
+                    &owned(&p, "summary"),
+                    params::text(&p, "reason"),
+                )
+            } else {
+                crate::decide::step(
+                    &ctx,
+                    tasks.as_ref(),
+                    &id,
+                    &owned(&p, "step"),
+                    &owned(&p, "choice"),
+                    &owned(&p, "reason"),
+                )
+            }
         })
         .await
     })

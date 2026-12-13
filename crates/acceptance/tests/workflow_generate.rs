@@ -259,3 +259,143 @@ fn replan_auto_once_then_person_and_finished_step_cannot_be_dropped() {
     );
     assert!(!sb.marker_present());
 }
+
+#[test]
+fn native_decide_summary_matches_storage_and_decision_contract() {
+    let sb = setup();
+    let s = sb.serve();
+    let (id, token) = start(&sb, &s, Some("must"), None, limits());
+    let before = get(&sb, &s, &id)["run"].clone();
+    let p = json!({"id":id,"kind":"summary","summary":"\u{feff}  Progress made  \u{feff}"});
+    assert_eq!(sb.http(&s, "run.decide", p.clone()).status, 403);
+    let reply = sb.http_with_token(&s, &token, "run.decide", p);
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let run = &reply.json()["result"];
+    assert_eq!(run["summary"], "Progress made");
+    assert!(run["summaryAt"].is_number());
+    assert_eq!(
+        run["rev"].as_i64(),
+        Some(before["rev"].as_i64().unwrap() + 1)
+    );
+    assert_eq!(run["meaningfulAt"], before["meaningfulAt"]);
+    let got = get(&sb, &s, &id);
+    let decision = got["decisions"].as_array().unwrap().last().unwrap();
+    assert_eq!(decision["stepId"], "summary");
+    assert_eq!(decision["kind"], "summary");
+    assert_eq!(decision["choice"], "Progress made");
+    assert_eq!(decision["reason"], "since you last looked");
+    for (summary, message) in [
+        (" ".to_owned(), "Summary body is empty"),
+        (
+            "😀".repeat(1025),
+            "summary: Summary exceeds 4096 bytes UTF-8",
+        ),
+    ] {
+        let refused = sb.http_with_token(
+            &s,
+            &token,
+            "run.decide",
+            json!({"id":id,"kind":"summary","summary":summary}),
+        );
+        assert_eq!(refused.status, 400, "{}", refused.body);
+        assert_eq!(refused.json()["error"]["message"], message);
+    }
+}
+
+#[test]
+fn native_decide_auto_human_uses_root_policy_and_refuses_escalation() {
+    let sb = setup();
+    let s = sb.serve();
+    let (root, token) = start(&sb, &s, Some("must"), None, limits());
+    // A normal child workflow, so its auto human is not forced to must by generation.
+    let graph = human();
+    ok(&sb, &s, "workflow.add", json!({"source":graph.to_string()}));
+    let run = ok(
+        &sb,
+        &s,
+        "run.start",
+        json!({"workflow":"child","repo":sb.repo(),"brief":"auto decision"}),
+    );
+    let id = run["id"].as_str().unwrap();
+    conn(&sb)
+        .execute(
+            "UPDATE workflow_runs SET parent_run_id=?,parent_step='plan' WHERE id=?",
+            params![root, id],
+        )
+        .unwrap();
+    let p = json!({"id":id,"step":"q","choice":"yes","reason":"safe","kind":"decide"});
+    let refused = sb.http_with_token(&s, &token, "run.decide", p.clone());
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    conn(&sb)
+        .execute(
+            "UPDATE workflow_runs SET auto=1,strict_steps='[\"q\"]' WHERE id=?",
+            [&root],
+        )
+        .unwrap();
+    assert_eq!(
+        sb.http_with_token(&s, &token, "run.decide", p.clone())
+            .status,
+        403
+    );
+    conn(&sb)
+        .execute(
+            "UPDATE workflow_runs SET strict_steps='[]' WHERE id=?",
+            [&root],
+        )
+        .unwrap();
+    conn(&sb).execute("UPDATE workflow_questions SET answerer='person',chain='[\"orchestrator\"]' WHERE run_id=?", [id]).unwrap();
+    let refused = sb.http_with_token(&s, &token, "run.decide", p.clone());
+    assert_eq!(refused.status, 403);
+    assert_eq!(
+        refused.json()["error"]["message"],
+        "Only the person can answer this question"
+    );
+    conn(&sb)
+        .execute(
+            "UPDATE workflow_questions SET answerer='orchestrator',chain='[]' WHERE run_id=?",
+            [id],
+        )
+        .unwrap();
+    let reply = sb.http_with_token(&s, &token, "run.decide", p);
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let got = get(&sb, &s, id);
+    assert_eq!(row(&got, "q")["result"], json!({"answer":"yes"}));
+    let decisions = got["decisions"].as_array().unwrap();
+    assert_eq!(
+        decisions.iter().filter(|d| d["kind"] == "refused").count(),
+        3
+    );
+    assert_eq!(decisions.last().unwrap()["kind"], "decide");
+    assert_eq!(decisions.last().unwrap()["actor"], "orchestrator");
+}
+
+#[test]
+fn native_source_string_limits_count_utf16_and_report_schema_errors() {
+    let mut sb = setup();
+    let s = sb.serve();
+    let (id, token) = start(&sb, &s, Some("must"), None, limits());
+    // UTF-8 / serialized JSON exceeds 256 KiB; UTF-16 is exactly at the boundary.
+    let source = format!("#{}\n{}", "😀".repeat(100_000), " ".repeat(62_142));
+    assert_eq!(source.encode_utf16().count(), 262_144);
+    sb.set_env("PACER_RUN_GRANT", &token);
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol":3}));
+    let reply = rpc.call(
+        "run.submit_graph",
+        json!({"id":id,"step":"plan","source":source}),
+    );
+    assert_eq!(reply["result"]["ok"], false, "{reply}"); // accepted by op schema, then graph validation
+    for source in [String::new(), "😀".repeat(131_073)] {
+        let message = if source.is_empty() {
+            "source: Too small: expected string to have >=1 characters"
+        } else {
+            "source: Too big: expected string to have <=262144 characters"
+        };
+        let refused = rpc.call(
+            "run.submit_graph",
+            json!({"id":id,"step":"plan","source":source}),
+        );
+        assert_eq!(refused["error"]["message"], message);
+    }
+    assert_eq!(row(&get(&sb, &s, &id), "plan")["result"]["submitFails"], 1);
+}

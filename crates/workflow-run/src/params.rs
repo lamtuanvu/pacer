@@ -16,6 +16,8 @@ pub enum Field {
     PositiveInt,
     Record,
     Note,
+    Source,
+    Summary,
 }
 
 pub const PRIORITY: Field = Field::Enum(&PRIORITIES);
@@ -103,6 +105,29 @@ fn issues(name: &str, field: Field, value: Option<&Value>, out: &mut Vec<String>
             }
             other => out.push(expected(name, "string", other)),
         },
+        Field::Source => match value {
+            Some(Value::String(_)) => issues(name, Field::Str(1, 256 * 1024), value, out),
+            Some(v @ Value::Object(_)) => {
+                let bytes =
+                    pacer_workflow::definition_json(&pacer_config::yaml_value::Value::from(v))
+                        .len();
+                if bytes > 256 * 1024 {
+                    out.push(format!(
+                        "{name}: object-form source is {bytes} bytes; max is 262144"
+                    ));
+                }
+            }
+            _ => out.push(format!("{name}: Invalid input")),
+        },
+        Field::Summary => {
+            issues(name, Field::Str(1, usize::MAX), value, out);
+            if value
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.len() > 4096)
+            {
+                out.push(format!("{name}: Summary exceeds 4096 bytes UTF-8"));
+            }
+        }
         Field::RunId => match value {
             Some(Value::String(s)) if run_id(s) => {}
             Some(Value::String(_)) => out.push(format!(

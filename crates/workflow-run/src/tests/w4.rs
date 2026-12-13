@@ -250,3 +250,72 @@ fn recovery_winning_submission_handoff_is_idempotent_for_that_version() {
     .unwrap_err();
     assert_eq!(error.code, pacer_foundation::api::Code::Conflict);
 }
+
+#[test]
+fn replan_seeds_every_frontier_before_settling_an_end() {
+    use crate::generate;
+    use serde_json::json;
+    let fx = Fx::new();
+    fx.add(&PARENT.replace(
+        "version: 1",
+        "version: 1\npolicy: {replan: {auto: 1, then: ask}}",
+    ));
+    let id = run_id(&fx.start("gen").unwrap());
+    let graph = json!({"id":"child","version":1,"steps":{
+        "a":{"type":"agent","kind":"research","prompt":"a"},
+        "b":{"type":"agent","kind":"research","prompt":"b"},
+        "c":{"type":"agent","kind":"research","prompt":"c"},
+        "d":{"type":"agent","kind":"research","prompt":"d"},
+        "end":{"type":"end"}},"edges":[["a","b"],["a","c"],["b","end"],["c","d"],["d","end"]]});
+    generate::submit_and_start(&fx.ctx, &fx.tasks, &id, "plan", &graph).unwrap();
+    let child = fx.step(&id, "plan").result.unwrap()["childRunId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for step in ["a", "b", "c"] {
+        fx.complete(&child, step, json!({"kept":step}));
+    }
+    fx.finish(&fx.step(&child, "d").task_id.unwrap(), "failed");
+    fx.tick();
+    generate::submit_and_start(&fx.ctx, &fx.tasks, &id, "plan", &graph).unwrap();
+    let next = fx.step(&id, "plan").result.unwrap()["childRunId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!fx.run(&next).is_terminal());
+    assert!(!fx.run(&id).is_terminal());
+    assert_eq!(fx.step(&next, "d").status, "running");
+    assert!(fx.step(&next, "d").task_id.is_some());
+    for step in ["a", "b", "c"] {
+        assert_eq!(fx.step(&next, step).result.unwrap()["kept"], step);
+    }
+    fx.complete(&next, "d", json!({}));
+    assert_eq!(fx.run(&next).status, "done");
+    assert_eq!(fx.run(&id).status, "done");
+}
+
+#[test]
+fn malformed_graph_while_approval_pending_consumes_retries() {
+    use crate::generate;
+    use serde_json::json;
+    let fx = Fx::new();
+    fx.add(&PARENT.replace("    prompt: Plan", "    approval: must\n    prompt: Plan"));
+    let id = run_id(&fx.start("gen").unwrap());
+    let graph = json!({"id":"child","version":1,"steps":{"q":{"type":"human","question":{"text":"ok?","kind":"yes_no"}},"done":{"type":"end"}},"edges":[["q","done"]]});
+    generate::submit_and_start(&fx.ctx, &fx.tasks, &id, "plan", &graph).unwrap();
+    for count in 1..=3 {
+        assert_eq!(
+            generate::submit(&fx.ctx, &id, "plan", &json!("bad: [")).unwrap()["ok"],
+            false
+        );
+        assert_eq!(fx.step(&id, "plan").result.unwrap()["submitFails"], count);
+    }
+    assert_eq!(fx.step(&id, "plan").status, "failed");
+    assert!(
+        fx.step(&id, "plan")
+            .result
+            .unwrap()
+            .get("pendingApproval")
+            .is_none()
+    );
+}

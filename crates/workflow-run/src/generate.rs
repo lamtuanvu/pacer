@@ -168,15 +168,25 @@ pub fn submit(ctx: &Ctx, run: &str, step: &str, source: &Value) -> Result<Value,
     let parsed = pacer_workflow::parse::parse_workflow(&source);
     let mut db = db::open(ctx)?;
     db::immediate(&mut db, |tx| {
-        let (run, def, row) = available(tx, run, step)?;
+        // TS routes shape errors through noteGenerateSubmitErrors before the
+        // valid-submission guards (including pending approval and child ownership).
+        let run_row = db::require_run(tx, run)?;
+        let step_def = step_def(tx, &run_row, step)?;
+        let row = waiting(tx, run, step)?;
+        if result(&row).get("choosing") == Some(&json!(true)) {
+            return Err(engine::conflict(format!(
+                "conflict: step {step} is already starting a child"
+            )));
+        }
         let mut graph = match &parsed {
             Ok(p) if p.clean && p.errors.is_empty() => {
                 WorkflowDef::from_json(&pacer_workflow::definition_json(&p.def))
                     .map_err(internal)?
             }
-            Ok(p) => return note_errors(tx, &row, &def, &p.errors, ctx.now),
-            Err(errors) => return note_errors(tx, &row, &def, errors, ctx.now),
+            Ok(p) => return note_errors(tx, &row, &step_def, &p.errors, ctx.now),
+            Err(errors) => return note_errors(tx, &row, &step_def, errors, ctx.now),
         };
+        let (run, def, row) = available(tx, run, step)?;
         limits::force_human_must(&mut graph);
         let mut depth = 1;
         let mut parent = run.parent_run_id.clone();
