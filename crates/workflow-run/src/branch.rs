@@ -141,7 +141,10 @@ fn ensure_unlocked(ctx: &Ctx, db: &Connection, run: &RunRow) -> Result<RunRow, C
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         });
-    let base = configured.as_deref().unwrap_or(&head);
+    let base = configured
+        .as_deref()
+        .filter(|base| *base != "HEAD")
+        .unwrap_or(&head);
     let sha = checked(
         ctx,
         &top,
@@ -567,6 +570,46 @@ fn local_worktree(ctx: &Ctx, top: &str, task: &Value) -> Result<Option<String>, 
         }
     }
     Ok(None)
+}
+
+/// Accepted-task recovery skips validation once the branch is integrated (or has no work).
+/// Real acceptance still passes through `merge_task_under_lock` and its dirty checks.
+pub fn task_work_merged(
+    ctx: &Ctx,
+    db: &Connection,
+    run: &RunRow,
+    task: &Value,
+) -> Result<bool, CoreError> {
+    let Some(branch) = run.branch.as_deref() else {
+        return Ok(true);
+    };
+    let top = repo_top(ctx, &run.repo)?;
+    let code = crate::review::is_code_task(db, task["id"].as_str().unwrap_or(""))?;
+    let Some((source, base)) = work_branch(ctx, db, &top, task, run, code)? else {
+        return Ok(true);
+    };
+    if git(
+        ctx,
+        &top,
+        &["merge-base", "--is-ancestor", &source, branch],
+        10,
+    )?
+    .code
+        == 0
+    {
+        return Ok(true);
+    }
+    let count = git(
+        ctx,
+        &top,
+        &[
+            "rev-list",
+            "--count",
+            &format!("{}..{source}", base.as_deref().unwrap_or(branch)),
+        ],
+        10,
+    )?;
+    Ok(count.code == 0 && count.stdout.trim() == "0")
 }
 
 /// Called under the owner's lock; `Some(id)` means conflict and no verdict may land.

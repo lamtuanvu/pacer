@@ -106,9 +106,17 @@ pub fn settle_reviewed(
             }
             if task["review"]["accepted"] == true {
                 let owner = crate::branch::owner(db, &run)?;
-                let merged = crate::branch::with_merge_lock(ctx, &owner.id, || {
-                    crate::branch::merge_task_under_lock(ctx, db, &owner, &task)
-                });
+                let merged = crate::branch::with_merge_lock_timeout(
+                    ctx,
+                    &owner.id,
+                    std::time::Duration::ZERO,
+                    || {
+                        if crate::branch::task_work_merged(ctx, db, &owner, &task)? {
+                            return Ok(None);
+                        }
+                        crate::branch::merge_task_under_lock(ctx, db, &owner, &task)
+                    },
+                );
                 match merged {
                     Ok(None) => {}
                     Ok(Some(_)) => continue,

@@ -48,6 +48,9 @@ fn ctx(sb: &Sandbox) -> Ctx {
     )
 }
 fn setup() -> (Sandbox, Service, String) {
+    setup_base(None)
+}
+fn setup_base(base: Option<&str>) -> (Sandbox, Service, String) {
     let sb = Sandbox::new(Opts::core_off());
     for tool in [
         "launchctl",
@@ -59,6 +62,9 @@ fn setup() -> (Sandbox, Service, String) {
         "ssh",
     ] {
         sb.stub_script(tool, "#!/bin/sh\nexit 99\n");
+    }
+    if let Some(base) = base {
+        fs::write(sb.pacer_home().join("strategy.yaml"), format!("planner: claude-code\naccounts:\n  claude: {{kind: claude}}\nrunners:\n  claude-code: {{}}\nexecution:\n  base_branch: {base}\n")).unwrap();
     }
     let service = sb.serve();
     ok(&sb, &service, "workflow.add", json!({"source": DEF}));
@@ -186,7 +192,7 @@ fn conflicting_accept_has_no_verdict_reuses_record_and_aborts_merge() {
     assert_eq!(again["resolution_task"], resolution);
     let wt = branch::integration_path(&ctx(&sb), sb.repo().to_str().unwrap(), &run);
     assert!(git(&sb, &wt, &["status", "--porcelain"]).is_empty());
-    assert!(!wt.join(".git/MERGE_HEAD").exists());
+    assert_no_merge(&sb, &wt);
     // Resolve on the original task branch; accepting it closes the record.
     let bw = stored(&sb, &b)["worktree"].as_str().unwrap().to_owned();
     git(
@@ -472,5 +478,227 @@ fn base_conflict_is_deduplicated_and_a_resolution_must_contain_the_base_commit()
     assert!(live["run"]["conflict"].is_null(), "{live}");
     let integration = branch::integration_path(&ctx(&sb), sb.repo().to_str().unwrap(), &run);
     assert!(git(&sb, &integration, &["status", "--porcelain"]).is_empty());
+    drop(service);
+}
+
+#[test]
+fn head_base_stays_on_captured_branch_after_checkout_changes() {
+    let (sb, service, run) = setup_base(Some("HEAD"));
+    fs::write(sb.repo().join("base.txt"), "main tip").unwrap();
+    git(&sb, &sb.repo(), &["add", "base.txt"]);
+    git(&sb, &sb.repo(), &["commit", "-m", "main moved"]);
+    let main = git(&sb, &sb.repo(), &["rev-parse", "HEAD"]);
+    git(&sb, &sb.repo(), &["checkout", "-b", "other"]);
+    fs::write(sb.repo().join("other.txt"), "other tip").unwrap();
+    git(&sb, &sb.repo(), &["add", "other.txt"]);
+    git(&sb, &sb.repo(), &["commit", "-m", "other moved"]);
+    let rev = ok(&sb, &service, "run.get", json!({"id": run}))["run"]["rev"].clone();
+    let synced = ok(
+        &sb,
+        &service,
+        "run.sync_base",
+        json!({"id": run, "expect_rev": rev}),
+    );
+    assert_eq!(synced["ok"], true);
+    let live = db::require_run(&db::open(&ctx(&sb)).unwrap(), &run).unwrap();
+    assert_eq!(live.base_ref.as_deref(), Some("main"));
+    git(
+        &sb,
+        &sb.repo(),
+        &["merge-base", "--is-ancestor", &main, &run_branch(&sb, &run)],
+    );
+    assert!(
+        git(
+            &sb,
+            &sb.repo(),
+            &["ls-tree", "--name-only", &run_branch(&sb, &run)]
+        )
+        .lines()
+        .all(|name| name != "other.txt")
+    );
+}
+
+#[test]
+fn accepted_merged_work_advances_with_later_dirty_retained_worktree() {
+    let (mut sb, service, run) = setup();
+    let id = task(&sb, &run, "b", "aa07", "code.txt", "committed\n");
+    report_code_result(&mut sb, &run, &id, false);
+    wait_step(&sb, &service, &run, &id, "waiting");
+    drop(service);
+    // Complete acceptance with the service stopped, so the next scan cannot win the race.
+    let c = ctx(&sb);
+    let mut conn = db::open(&c).unwrap();
+    let row = db::require_run(&conn, &run).unwrap();
+    branch::with_merge_lock(&c, &run, || {
+        branch::merge_task_under_lock(&c, &mut conn, &row, &stored(&sb, &id))
+    })
+    .unwrap();
+    pacer_store::TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update_current(&id, c.now, |t| {
+            t["review"] = json!({"accepted": true, "at": c.now});
+            Ok(())
+        })
+        .unwrap();
+    let wt = stored(&sb, &id)["worktree"].as_str().unwrap().to_owned();
+    fs::write(Path::new(&wt).join("later-untracked"), "later edit").unwrap();
+    let service = sb.serve();
+    wait_step(&sb, &service, &run, &id, "done");
+    assert_eq!(
+        fs::read_to_string(Path::new(&wt).join("later-untracked")).unwrap(),
+        "later edit"
+    );
+}
+
+fn child_identity(pid: i32) -> String {
+    let out = Command::new("/bin/ps")
+        .args(["-o", "stat=,lstart=", "-p", &pid.to_string()])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC0")
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+struct MergeChild {
+    pid: i32,
+    identity: String,
+}
+impl MergeChild {
+    fn alive(&self) -> bool {
+        let now = child_identity(self.pid);
+        !now.is_empty()
+            && !now.starts_with('Z')
+            && now
+                .split_whitespace()
+                .skip(1)
+                .eq(self.identity.split_whitespace().skip(1))
+    }
+    fn signal(&self, signal: nix::sys::signal::Signal) {
+        if self.alive() {
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(self.pid), signal).unwrap();
+        }
+    }
+}
+impl Drop for MergeChild {
+    fn drop(&mut self) {
+        self.signal(nix::sys::signal::Signal::SIGKILL);
+    }
+}
+#[test]
+fn crash_during_merge_preserves_child_ownership_until_it_exits() {
+    let (mut sb, service, run) = setup();
+    let id = task(&sb, &run, "b", "aa08", "code.txt", "committed\n");
+    report_code_result(&mut sb, &run, &id, false);
+    wait_step(&sb, &service, &run, &id, "waiting");
+    drop(service);
+    let marker = sb.scratch("merge-child").join("pid");
+    sb.set_env("GIT_TEST_MERGE_PID", marker.to_str().unwrap());
+    sb.stub_script("git", "#!/bin/sh\nfor arg in \"$@\"; do\nif [ \"$arg\" = merge ] && [ ! -f \"$GIT_TEST_MERGE_PID\" ]; then\n echo $$ > \"$GIT_TEST_MERGE_PID\"\n kill -STOP $$\nfi\ndone\nexec /usr/bin/git \"$@\"\n");
+    let mut service = sb.serve();
+    let child = std::thread::scope(|scope| {
+        let (sb_ref, service_ref, id_ref) = (&sb, &service, &id);
+        let request = scope.spawn(move || {
+            sb_ref.http(
+                service_ref,
+                "task.review",
+                json!({"id": id_ref, "verdict": "accept"}),
+            )
+        });
+        assert!(sb.wait_until(Duration::from_secs(15), || marker.exists()));
+        let pid = fs::read_to_string(&marker).unwrap().trim().parse().unwrap();
+        let child = MergeChild {
+            pid,
+            identity: child_identity(pid),
+        };
+        // Kill only the service, retaining its stopped Git child on platforms without PDEATHSIG.
+        nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(service.pid as i32),
+            nix::sys::signal::Signal::SIGKILL,
+        )
+        .unwrap();
+        let _ = request.join();
+        child
+    });
+    service.child_mut().wait().unwrap();
+    drop(service);
+    let lock = sb.pacer_home().join(format!("orca/run-merge-{run}.lock"));
+    let record = fs::read_to_string(&lock).unwrap();
+    assert!(
+        record.contains(&format!("\nchild\t{}\t", child.pid)),
+        "child absent from lock: {record}"
+    );
+    let service = sb.serve();
+    #[cfg(target_os = "linux")]
+    assert!(sb.wait_until(Duration::from_secs(5), || !child.alive()));
+    if child.alive() {
+        let result =
+            branch::with_merge_lock_timeout(&ctx(&sb), &run, Duration::from_millis(30), || Ok(()));
+        assert!(
+            result.is_err(),
+            "reclaimed while previous Git child could write"
+        );
+        assert_eq!(
+            db::step_by_task(&db::open(&ctx(&sb)).unwrap(), &id)
+                .unwrap()
+                .unwrap()
+                .status,
+            "waiting"
+        );
+        child.signal(nix::sys::signal::Signal::SIGCONT);
+        assert!(sb.wait_until(Duration::from_secs(10), || !child.alive()));
+    }
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": id, "verdict": "accept"}),
+    );
+    wait_step(&sb, &service, &run, &id, "done");
+    git(
+        &sb,
+        &sb.repo(),
+        &[
+            "merge-base",
+            "--is-ancestor",
+            &format!("pacer/{id}"),
+            &run_branch(&sb, &run),
+        ],
+    );
+}
+
+fn assert_no_merge(sb: &Sandbox, wt: &Path) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(wt)
+        .args(["rev-parse", "--verify", "MERGE_HEAD"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", sb.home())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "unfinished merge: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+#[test]
+fn merge_head_oracle_detects_an_unfinished_linked_worktree_merge() {
+    let (sb, service, run) = setup();
+    let c = ctx(&sb);
+    let conn = db::open(&c).unwrap();
+    let row = db::require_run(&conn, &run).unwrap();
+    let wt = branch::with_merge_lock(&c, &run, || branch::integration_under_lock(&c, &conn, &row))
+        .unwrap();
+    let merge_head = git(&sb, &wt, &["rev-parse", "--git-path", "MERGE_HEAD"]);
+    let sha = git(&sb, &wt, &["rev-parse", "HEAD"]);
+    fs::write(&merge_head, format!("{sha}\n")).unwrap();
+    assert!(
+        std::panic::catch_unwind(|| assert_no_merge(&sb, &wt)).is_err(),
+        "oracle missed real MERGE_HEAD"
+    );
+    fs::remove_file(merge_head).unwrap();
+    assert_no_merge(&sb, &wt);
     drop(service);
 }

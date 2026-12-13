@@ -154,6 +154,42 @@ fn owner_is_gone(content: &str, probe_fn: &dyn Fn(u32) -> Probe) -> bool {
     }
 }
 
+/// Child records extend the original owner line; legacy single-line locks still work.
+/// Unknown identities remain owned: lack of a successful probe never permits takeover.
+fn children_gone(content: &str, probe_fn: &dyn Fn(u32) -> Probe) -> bool {
+    content.lines().skip(1).all(|line| {
+        line.strip_prefix("child\t")
+            .is_some_and(|record| owner_is_gone(record, probe_fn))
+    })
+}
+
+/// Atomically attach a gated child before allowing it to execute Git. The caller must
+/// hold this lock and must reap the child before returning or leave its record owned.
+pub fn record_child(ctx: &Ctx, name: &str, pid: u32) -> Result<(), LockError> {
+    let file = lock_path(ctx, name)?;
+    let content = fs::read_to_string(&file)?;
+    if !content.starts_with(own_record()) {
+        return Err(io::Error::other("child registration requires the owned lock").into());
+    }
+    let Probe::Alive(Some(start)) = probe(pid) else {
+        return Err(io::Error::other("cannot verify gated child start identity").into());
+    };
+    let mut record = own_record().to_owned();
+    // Finished children need no retained record; a crash always leaves every live child.
+    for line in content.lines().skip(1) {
+        if !line
+            .strip_prefix("child\t")
+            .is_some_and(|r| owner_is_gone(r, &probe))
+        {
+            record.push_str(line);
+            record.push('\n');
+        }
+    }
+    record.push_str(&format!("child\t{pid}\t{start}\n"));
+    crate::fsutil::write_private(&file, record.as_bytes())?;
+    Ok(())
+}
+
 /// A record whose pid cannot be read: only the age decides.
 fn owner_unreadable(content: &str) -> bool {
     content
@@ -179,7 +215,9 @@ struct Guard {
 }
 impl Drop for Guard {
     fn drop(&mut self) {
-        if fs::read(&self.path).is_ok_and(|now| now == self.written) {
+        if fs::read_to_string(&self.path).is_ok_and(|now| {
+            now.as_bytes().starts_with(&self.written) && children_gone(&now, &probe)
+        }) {
             let _ = fs::remove_file(&self.path);
         }
     }
@@ -240,12 +278,12 @@ fn take_over(
     };
     let by_age = content.trim().is_empty() || owner_unreadable(&content);
     let dead = if by_age {
-        aged(file, stale)
+        aged(file, stale) && children_gone(&content, &probe)
     } else {
         match cache {
             Some(c) if c.content == content && c.at.elapsed() < Duration::from_secs(1) => c.gone,
             _ => {
-                let gone = owner_is_gone(&content, &probe);
+                let gone = owner_is_gone(&content, &probe) && children_gone(&content, &probe);
                 *cache = Some(Cache {
                     content: content.clone(),
                     gone,
@@ -530,6 +568,73 @@ mod tests {
             0.0,
         )
     }
+    #[test]
+    fn dead_owner_retains_live_child_and_reclaims_after_child_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        let mut owner = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = owner.id();
+        owner.wait().unwrap();
+        let Probe::Alive(Some(start)) = probe(std::process::id()) else {
+            panic!("identity unavailable")
+        };
+        let f = lock_file(
+            &c,
+            "child",
+            &format!("{pid}\tdead\nchild\t{}\t{start}\n", std::process::id()),
+        );
+        assert!(matches!(
+            with_lock(&c, "child", quick(), || ()),
+            Err(LockError::Timeout(_))
+        ));
+        assert!(f.exists());
+        // PID reuse is positive proof that the recorded child has exited.
+        lock_file(
+            &c,
+            "child",
+            &format!(
+                "{pid}\tdead\nchild\t{}\tdifferent-start\n",
+                std::process::id()
+            ),
+        );
+        with_lock(&c, "child", quick(), || ()).unwrap();
+        assert!(!f.exists());
+    }
+
+    #[test]
+    fn child_registration_is_atomic_and_guard_retains_unfinished_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ctx(&dir);
+        let path = c.pacer_home.join("orca/registered.lock");
+        with_lock(&c, "registered", quick(), || {
+            record_child(&c, "registered", std::process::id()).unwrap();
+            let record = fs::read_to_string(&path).unwrap();
+            assert!(record.starts_with(own_record()));
+            assert!(record.contains(&format!("\nchild\t{}\t", std::process::id())));
+        })
+        .unwrap();
+        assert!(
+            path.exists(),
+            "returning must not release a child that may still write"
+        );
+    }
+
+    #[test]
+    fn child_probe_uncertainty_never_allows_takeover() {
+        let record = "1\towner\nchild\t2\tstart\n";
+        assert!(!children_gone(record, &|_| Probe::Alive(None)));
+        assert!(!children_gone(record, &|_| Probe::Alive(Some(
+            "start".into()
+        ))));
+        assert!(children_gone(record, &|_| Probe::Alive(Some(
+            "new start".into()
+        ))));
+        assert!(children_gone(record, &|_| Probe::Gone));
+        assert!(!children_gone("1\towner\nchild\tunknown\n", &|_| {
+            Probe::Gone
+        }));
+    }
+
     #[test]
     fn refuses_path_names() {
         let dir = tempfile::tempdir().unwrap();
