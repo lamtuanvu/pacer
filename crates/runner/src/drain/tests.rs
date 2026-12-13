@@ -996,6 +996,7 @@ fn r46_an_unverified_stop_with_a_live_process_keeps_its_lease_across_supervise_t
         crate::attempt::AttemptConfig {
             exe: "/nonexistent/pacer".into(),
             version: "0.0.0-test".into(),
+            hooks: pacer_hooks::Hooks::default(),
         },
         f.host.clone(),
         pacer_exec::login_env::LoginEnv::new(),
@@ -1047,6 +1048,7 @@ fn an_archived_run_is_closed_even_when_the_requeue_commit_fails() {
         crate::attempt::AttemptConfig {
             exe: "/nonexistent/pacer".into(),
             version: "0.0.0-test".into(),
+            hooks: pacer_hooks::Hooks::default(),
         },
         f.host.clone(),
         pacer_exec::login_env::LoginEnv::new(),

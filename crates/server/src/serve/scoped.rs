@@ -83,6 +83,17 @@ pub(super) async fn handle(
         "PACER_WORK_GRANT"
     };
     scoped.env.insert(slot.to_owned(), bearer);
+    // Only the HTTP front door's own cookie or session check may say how a caller authenticated.
+    scoped.env.remove(crate::native::msg_ops::CALLER_AUTH_ENV);
+    if crate::native::msg_writes::uses_bridge(name) {
+        let mut bridge = pacer_message_turns::NativeBridge {
+            ctx: scoped.clone(),
+        };
+        return match crate::native::msg_writes::call(&scoped, name, params, &mut bridge).await {
+            Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result": result})),
+            Err(error) => native_error(error),
+        };
+    }
     match (op.call)(&scoped, params).await {
         Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result": result})),
         Err(error) => native_error(error),

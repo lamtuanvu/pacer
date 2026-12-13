@@ -138,12 +138,13 @@ pub(super) fn runner_for(ctx: &Ctx, host: Arc<dyn DrainHost>) -> Option<AttemptR
         return None;
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| "pacer".into());
+    let mut cfg = pacer_runner::attempt::AttemptConfig::new(exe);
+    cfg.version = env!("PACER_BUILD_VERSION").to_owned();
+    // A run's end reports to its message thread and starts what waits (S5.6).
+    cfg.hooks.messages = Arc::new(pacer_message_turns::MessageTurns { ctx: ctx.clone() });
     Some(AttemptRunner::new(
         ctx.pacer_home.clone(),
-        pacer_runner::attempt::AttemptConfig {
-            exe,
-            version: env!("PACER_BUILD_VERSION").to_owned(),
-        },
+        cfg,
         host,
         pacer_exec::login_env::LoginEnv::new(),
     ))

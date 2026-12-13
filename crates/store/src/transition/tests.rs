@@ -57,6 +57,12 @@ fn refused_pairs_have_no_enabled_row() {
         ("needs_input", "partial"),
         // Only the named `owner_restart` revives stopped work.
         ("stopped", "queued"),
+        // Only the named `resume_turn` requeues settled work (S1.11).
+        ("done", "queued"),
+        ("failed", "queued"),
+        ("partial", "queued"),
+        ("limit", "queued"),
+        ("needs_input", "queued"),
         // Disabled S6 and S5 rows, refused until those slices enable them.
         ("needs_input", "done"),
         ("done", "partial"),

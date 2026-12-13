@@ -64,6 +64,7 @@ fn register(
                 parts.handle.clone(),
                 parts.ctx.clone(),
             )));
+            loops.push(Arc::new(super::broker_loop::BrokerLoop(parts.clone())));
             loops.push(Arc::new(UsageLoop(parts.clone())));
             loops.push(Arc::new(ObservationsLoop(parts.clone())));
             loops.push(Arc::new(ActivityLoop(parts)));

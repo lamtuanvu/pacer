@@ -332,6 +332,15 @@ async fn forward_input<
             && let Some(request) = request.as_ref()
         {
             let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+            if pacer_foundation::core_off::is_off() && crate::native::core_off_lifecycle(op.name) {
+                crate::native::msg_write_sync::trace(op.name, request.get("id"));
+                let result =
+                    crate::native::core_off_lifecycle_call(&ctx.at_now(), op.name, params).await;
+                if let Some(id) = request.get("id") {
+                    write_line(out, &rpc_line(id, result)?).await?;
+                }
+                continue;
+            }
             // The shared per-area forward decision: HTTP and stdio agree.
             if !crate::native::forward::stays_forwarded(&ctx.at_now(), op.name, &params) {
                 let request_ctx = ctx.at_now();
@@ -402,13 +411,22 @@ async fn forward_input<
                         }
                         continue;
                     }
-                    let mut bridge = msg_write_sync::StdioBridge {
-                        core: &mut core,
-                        prefix: sync.0,
-                        key: sync.1,
-                        replies: &mut *sync.2,
+                    let result = if pacer_foundation::core_off::is_off() {
+                        // With the core off a message's turn starts in process (S5.6).
+                        let mut bridge = pacer_message_turns::NativeBridge {
+                            ctx: request_ctx.clone(),
+                        };
+                        msg_writes::call(&request_ctx, op.name, params, &mut bridge).await
+                    } else {
+                        let mut bridge = msg_write_sync::StdioBridge {
+                            ctx: request_ctx.clone(),
+                            core: &mut core,
+                            prefix: sync.0,
+                            key: sync.1,
+                            replies: &mut *sync.2,
+                        };
+                        msg_writes::call(&request_ctx, op.name, params, &mut bridge).await
                     };
-                    let result = msg_writes::call(&request_ctx, op.name, params, &mut bridge).await;
                     if matches!(&result, Err(error) if error.message == msg_writes::FORWARD_DUPLICATE_ANSWER)
                     {
                         core.write_all(&line).await?;
@@ -786,7 +804,6 @@ async fn forward_input<
                                 None,
                                 None,
                                 None,
-                                None,
                                 Some(probe),
                                 Some(Box::pin(crate::native::task_review_sync::stdio_effects(
                                     &mut core,
@@ -878,7 +895,6 @@ async fn forward_input<
                                 None,
                                 None,
                                 None,
-                                None,
                                 Some(probe),
                                 Some(Box::pin(crate::native::task_stop_sync::stdio_effects(
                                     &mut core,
@@ -943,7 +959,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                     );
                     crate::native::status_runtime::pump_frames(
                         status_op,
@@ -952,34 +967,6 @@ async fn forward_input<
                     )
                     .await
                     .unwrap_or_else(pump_failed)
-                } else if crate::native::needs_task_clean_bridge(op.name) {
-                    match crate::native::task_dismiss_ops::ids_from_params(&params) {
-                        Ok(ids) => {
-                            call_native(
-                                &request_ctx,
-                                op,
-                                params,
-                                request.get("id"),
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                Some(Box::pin(crate::native::task_clean_sync::stdio(
-                                    &mut core, sync.0, sync.1, &ids, sync.2,
-                                ))
-                                    as pacer_foundation::api::OpFuture<'_>),
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                            )
-                            .await
-                        }
-                        Err(error) => Err(error),
-                    }
                 } else if crate::native::needs_snapshot_bridge(op.name) {
                     // Send the probe first so the reply future no longer borrows
                     // `core`: the native status computation makes plugin calls,
@@ -1009,7 +996,6 @@ async fn forward_input<
                             None,
                             None,
                             None,
-                            None,
                         )) as pacer_foundation::api::OpFuture<'_>,
                         Err(error) => Box::pin(async move { Err(error) })
                             as pacer_foundation::api::OpFuture<'_>,
@@ -1027,7 +1013,6 @@ async fn forward_input<
                         op,
                         params,
                         request.get("id"),
-                        None,
                         None,
                         None,
                         None,
@@ -1071,7 +1056,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                         Some(Box::pin(crate::native::host_read_sync::stdio(
                             &mut core, sync.0, sync.1, alias_ref, sync.2,
                         ))
@@ -1089,7 +1073,6 @@ async fn forward_input<
                         op,
                         params,
                         request.get("id"),
-                        None,
                         None,
                         None,
                         None,
@@ -1115,7 +1098,6 @@ async fn forward_input<
                                 op,
                                 params,
                                 request.get("id"),
-                                None,
                                 None,
                                 None,
                                 None,
@@ -1150,7 +1132,6 @@ async fn forward_input<
                             &mut core, sync.0, sync.1, op.name, sync.2,
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
-                        None,
                         None,
                         None,
                         None,
@@ -1305,7 +1286,8 @@ async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::R
     }
     let scoped_list = scoped_work.then(|| crate::native::scoped_forward(core_off));
     let registry = service_registry(scoped_list.as_deref().unwrap_or(forward));
-    let forward_hello = scoped_work
+    // With no core the door answers hello itself, scoped or not: nothing can take a forward.
+    let forward_hello = (scoped_work && !core_off)
         || forward
             .split(',')
             .map(str::trim)

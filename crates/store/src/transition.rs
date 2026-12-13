@@ -132,6 +132,7 @@ pub const TABLE: &[Row] = &[
     // api.ts:866: terminal with active agent sessions.
     row(Transition::StopForced, "stop_forced", F(SETTLED), T(&["stopped"]), "S1", true),
     // core/work.ts:265,299; messaging/turns.ts:131; api/ops-session.ts:145. Enabled by S1.14.
+    // Named-only (S1.11): a generic write from done/failed/partial/limit/needs_input to queued is refused.
     row(Transition::ResumeTurn, "resume_turn", F(&["done", "failed", "partial", "limit", "needs_input"]), T(&["queued"]), "S1", true),
     // core/work.ts:182-188: only the owner restarts stopped work. Named-only: never inferred for a generic write.
     row(Transition::OwnerRestart, "owner_restart", F(&["stopped"]), T(&["queued"]), "S1", true),
@@ -196,10 +197,15 @@ impl Transition {
         }
         TABLE
             .iter()
-            .filter(|row| row.enabled && row.transition != Transition::OwnerRestart)
+            .filter(|row| row.enabled && !row.transition.named_only())
             .map(|row| row.transition)
             .find(|t| t.allows(from, to))
             .ok_or_else(|| refused(None, from, to))
+    }
+    /// Rows a generic write never reaches: requeueing settled work is a decision the owner of
+    /// the operation names (`resume_turn`: an answer, send-back or restart; `owner_restart`).
+    pub fn named_only(self) -> bool {
+        matches!(self, Transition::OwnerRestart | Transition::ResumeTurn)
     }
     /// Create and every state change commit with `synchronous=FULL`.
     pub fn durable(self) -> bool {
