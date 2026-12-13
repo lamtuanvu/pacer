@@ -293,61 +293,47 @@ fn the_sandbox_has_a_repository_and_a_bare_origin() {
     assert_ne!(Some(sb.home().into_os_string()), std::env::var_os("HOME"));
 }
 
-/// The reviewer's case: a message to the human commits natively, but its notify effect needs the core.
+/// S5.6 moved the notify effect into the native owner: no Core skip is expected.
 #[test]
-fn core_off_msg_send_does_not_pass_silently_when_a_core_effect_is_skipped() {
-    let mut sb = off();
+fn core_off_msg_send_publishes_natively_without_a_skipped_effect() {
+    let sb = off();
     let service = sb.serve();
-    let reply = sb.http(&service, "msg.send", json!({"to": "human", "body": "hi"}));
+    let reply = sb.http(&service, "msg.send", json!({"to":"human","body":"hi"}));
     assert_eq!(reply.status, 200, "{}", reply.body);
-    // The write stands, and the result says which Core effect did not run.
-    assert_eq!(
-        reply.json()["result"]["coreEffectsSkipped"],
-        json!(["notify"]),
-        "{}",
-        reply.body
-    );
-    assert!(
-        sb.wait_until(Duration::from_secs(5), || { !sb.core_skips().is_empty() }),
-        "no skip line: {:?}",
-        sb.core_skips()
-    );
-    // One attempt, one line, named by the bridge that found no core.
-    assert_eq!(
-        sb.core_skips(),
-        vec!["bridge pacer_core_bridge::msg_write_sync".to_owned()]
-    );
-    sb.allow_core_reach("bridge pacer_core_bridge::msg_write_sync");
+    assert!(reply.json()["result"].get("coreEffectsSkipped").is_none());
+    assert!(sb.core_skips().is_empty());
+    let out = std::fs::read_to_string(sb.pacer_home().join("link/outbox.jsonl"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.contains("\"kind\":\"message\""));
 }
-
 #[test]
 fn an_unallowed_core_reach_fails_the_sandbox_on_drop() {
     let sb = off();
     let service = sb.serve();
-    let reply = sb.http(&service, "msg.send", json!({"to": "human", "body": "hi"}));
-    assert_eq!(reply.status, 200, "{}", reply.body);
+    // C4 is intentionally not native yet; keep testing the harness's skip tripwire.
+    let reply = sb.http(
+        &service,
+        "canvas.finding.list",
+        json!({"id":"cnv_aaaaaaaaaa"}),
+    );
+    assert_eq!(reply.status, 503, "{}", reply.body);
     assert!(sb.wait_until(Duration::from_secs(5), || !sb.core_skips().is_empty()));
     drop(service);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
     assert!(
         dropped.is_err(),
-        "the Drop check did not see the skipped effect"
+        "the Drop check did not see the skipped operation"
     );
 }
-
 #[test]
-fn core_off_stdio_msg_send_reports_the_skipped_effect_too() {
-    let mut sb = off();
+fn core_off_stdio_msg_send_publishes_natively_without_a_skipped_effect() {
+    let sb = off();
     let mut rpc = sb.stdio();
-    rpc.call("hello", json!({"protocol": 3}));
-    let reply = rpc.call("msg.send", json!({"to": "human", "body": "hi"}));
-    assert_eq!(
-        reply["result"]["coreEffectsSkipped"],
-        json!(["notify"]),
-        "{reply}"
-    );
-    drop(rpc);
-    sb.allow_core_reach("_internal.msg.effects");
+    rpc.call("hello", json!({"protocol":3}));
+    let reply = rpc.call("msg.send", json!({"to":"human","body":"hi"}));
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert!(reply["result"].get("coreEffectsSkipped").is_none());
+    assert!(sb.core_skips().is_empty());
 }
 
 #[test]

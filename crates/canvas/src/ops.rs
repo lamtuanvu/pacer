@@ -139,7 +139,13 @@ fn handle(ctx: &Ctx, op: &str, p: Value) -> Result<Value, CoreError> {
     match op {
         "canvas.project.get" => {
             let mut state = state;
-            state["attachments"] = json!([]);
+            state["attachments"] = json!(
+                crate::attach::list(&crate::comments::db(ctx)?, id)?
+                    .into_iter()
+                    .filter(|a| project::visible(task.as_deref(), text(a, "view")))
+                    .map(|a| crate::attach::public(ctx, a))
+                    .collect::<Result<Vec<_>, _>>()?
+            );
             state["preview_base"] = json!(format!(
                 "/canvas-preview/{}/",
                 state["project"]["token"].as_str().unwrap_or_default()

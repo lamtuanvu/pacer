@@ -246,13 +246,14 @@ pub(crate) fn export_prepared(
     }
     // C3 owns comment export. Existing sent comments are projected from the shared tables.
     let db = crate::store::db(ctx)?;
-    let comments = export_comments(&db, id, task, crate::project::person(ctx))?;
+    let comments = export_comments(ctx, &db, id, task, crate::project::person(ctx))?;
     let mut bytes = serde_json::to_vec_pretty(&comments).map_err(internal)?;
     bytes.push(b'\n');
     create(&out, &target, "comments.json", &bytes, 0o600)?;
     Ok(json!({"out":out,"files":paths.len()+1}))
 }
 fn export_comments(
+    ctx: &pacer_foundation::Ctx,
     db: &rusqlite::Connection,
     id: &str,
     task: Option<&str>,
@@ -284,14 +285,27 @@ fn export_comments(
     let mut threads = Vec::new();
     if exists {
         let mut st = db
-            .prepare("SELECT * FROM canvas_threads WHERE project_id=? ORDER BY created_at,id")
+            .prepare("SELECT * FROM canvas_threads WHERE project_id=? ORDER BY rowid")
             .map_err(internal)?;
         for raw in st.query_map([id], row).map_err(internal)? {
             let raw = raw.map_err(internal)?;
             let tid = raw["id"].as_str().unwrap_or_default();
             let anchor: Value = serde_json::from_str(raw["anchor"].as_str().unwrap_or_default())
                 .map_err(internal)?;
-            if !crate::project::visible(task, anchor["view"].as_str().unwrap_or_default()) {
+            let mut visible =
+                crate::project::visible(task, anchor["view"].as_str().unwrap_or_default());
+            if !visible {
+                let access = crate::comment_ops::Access {
+                    view: String::new(),
+                    task: task.map(str::to_owned),
+                };
+                visible =
+                    crate::comment_ops::sent_to(ctx, &access, &json!({"sentTo":raw["sent_to"]}))?;
+                if !visible && db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='canvas_attachments')",[],|r|r.get::<_,bool>(0)).map_err(internal)? {
+                    visible=db.query_row("SELECT EXISTS(SELECT 1 FROM canvas_attachments WHERE project_id=? AND view=? AND task_id=?)",rusqlite::params![id,anchor["view"].as_str(),task],|r|r.get(0)).map_err(internal)?;
+                }
+            }
+            if !visible {
                 continue;
             }
             let mut st = db

@@ -10,8 +10,12 @@ rust-version.workspace = true
 test-seams = ["pacer-foundation/test-seams"]
 
 [dependencies]
+tokio.workspace = true
 pacer-js-json = { path = "../js-json" }
 pacer-foundation = { path = "../foundation", features = ["async"] }
+pacer-message-turns = { path = "../message-turns" }
+pacer-task-ops = { path = "../task-ops" }
+pacer-messaging-ops = { path = "../messaging-ops" }
 pacer-store = { path = "../store" }
 pacer-canvas-protocol = { path = "../canvas-protocol" }
 pacer-repos = { path = "../repos" }
@@ -24,9 +28,10 @@ sha2 = "0.10"
 rand = "0.9"
 libc = "0.2"
 notify = "8"
-nix = { version = "0.31", features = ["dir", "fs"] }
+nix = { version = "0.31", features = ["dir", "fs", "signal"] }
 
 [dev-dependencies]
+pacer-read-model = { path = "../read-model" }
 tempfile = "3"
 tokio.workspace = true
 

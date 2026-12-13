@@ -1,5 +1,21 @@
 //! Canvas project and board ownership, jailed files, revisions and scan-driven events.
 #![allow(clippy::result_large_err)]
+pub mod attach;
+#[cfg(test)]
+#[path = "attach/tests.rs"]
+mod attach_tests;
+pub mod comment_events;
+pub mod comment_ops;
+#[cfg(test)]
+#[path = "comments/tests.rs"]
+mod comment_tests;
+pub mod comments;
+pub mod deliver;
+pub mod delivery_host;
+#[cfg(test)]
+#[path = "deliver/tests.rs"]
+mod delivery_tests;
+pub mod delivery_text;
 pub mod files;
 mod jail;
 pub mod ops;
@@ -11,6 +27,7 @@ pub mod store;
 #[cfg(test)]
 mod tests;
 pub mod views;
+pub mod wait;
 pub mod watch;
 use pacer_foundation::api::{Code, CoreError};
 pub(crate) fn err(code: Code, text: impl Into<String>) -> CoreError {

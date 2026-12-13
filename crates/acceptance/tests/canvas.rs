@@ -410,9 +410,10 @@ fn c7_export_refuses_bad_targets_copies_assets_and_omits_unsent_comments() {
     );
     fs::remove_file(out.join("occupied")).unwrap();
     let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
-    db.execute_batch("CREATE TABLE canvas_threads(id TEXT,project_id TEXT,anchor TEXT,state TEXT,delivery TEXT,rev INTEGER,created_at REAL,updated_at REAL);CREATE TABLE canvas_comments(id TEXT,thread_id TEXT,author TEXT,text TEXT,at REAL,revision TEXT,seq INTEGER,sent INTEGER);").unwrap();
+    db.execute_batch(include_str!("../../canvas/src/comments.sql"))
+        .unwrap();
     db.execute(
-        "INSERT INTO canvas_threads VALUES('thread',?1,?2,'open','queued',1,1,1)",
+        "INSERT INTO canvas_threads(id,project_id,view,file,board,anchor,state,delivery,rev,created_at,updated_at) VALUES('thread',?1,'base','one.html','one',?2,'open','queued',1,1,1)",
         rusqlite::params![
             id(&state),
             json!({"view":"base","board":"one","file":"one.html","boardX":0,"boardY":0})
@@ -420,7 +421,7 @@ fn c7_export_refuses_bad_targets_copies_assets_and_omits_unsent_comments() {
         ],
     )
     .unwrap();
-    db.execute_batch("INSERT INTO canvas_comments VALUES('sent','thread','human','public',1,NULL,1,1);INSERT INTO canvas_comments VALUES('unsent','thread','human','private draft',2,NULL,2,0);").unwrap();
+    db.execute_batch("INSERT INTO canvas_comments(id,thread_id,author,text,at,seq,sent) VALUES('sent','thread','human','public',1,1,1);INSERT INTO canvas_comments(id,thread_id,author,text,at,seq,sent) VALUES('unsent','thread','human','private draft',2,2,0);").unwrap();
     let result = ok(
         &sb,
         &s,

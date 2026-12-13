@@ -25,6 +25,10 @@ pub(super) fn start(
     let mut loops = loops;
     if core_off {
         loops.push(Arc::new(pacer_canvas::watch::CanvasLoop::new(ctx.clone())));
+        match pacer_canvas::delivery_host::DeliveryLoop::new(ctx.clone()) {
+            Ok(delivery) => loops.push(Arc::new(delivery)),
+            Err(e) => eprintln!("pacer: canvas delivery loop: {e}"),
+        }
     }
     register(&runtime, loops, status, core_off);
     if core_off {
