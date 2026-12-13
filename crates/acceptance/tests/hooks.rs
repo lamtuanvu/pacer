@@ -632,3 +632,99 @@ fn stale_activity_rebuild_survives_hook_exit_and_is_single_flight() {
         "native rebuild must not start Bun/core"
     );
 }
+
+#[test]
+#[cfg(feature = "test-seams")]
+fn activity_worker_failures_release_owned_lock_and_allow_the_next_hook() {
+    use std::time::{Duration, Instant};
+    for failure in [
+        "runtime-error",
+        "panic-init",
+        "rebuild-error",
+        "panic-rebuild",
+    ] {
+        let mut sb = setup();
+        sb.set_env("PACER_TEST_ACTIVITY_FAILURE", failure);
+        sb.set_env("PACER_ACTIVITY_LOCK_TOKEN", "fixture-token");
+        let lock = sb.pacer_home().join("activity.lock");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        fs::write(
+            &lock,
+            json!({"at":now,"pid":0,"token":"fixture-token"}).to_string(),
+        )
+        .unwrap();
+        let out = sb.hook(&["_activity"], "");
+        assert_ne!(out.code, 0, "{failure}: {out:?}");
+        assert!(out.stderr.contains("injected activity"), "{out:?}");
+        // Check immediately after exit: no age-based recovery or polling.
+        assert!(!lock.exists(), "{failure}: lock survived worker exit");
+
+        // A hook must actually spawn a replacement worker immediately, without
+        // waiting 600 seconds. Its inherited token supersedes the fixture token.
+        let started = sb.pacer_home().join("activity-started");
+        sb.set_env("PACER_TEST_ACTIVITY_STARTED", started.to_str().unwrap());
+        fs::write(
+            sb.pacer_home().join("activity.json"),
+            json!({
+                "builtAt":now-172800.0,"bins":vec![0;168],"active":[],"days":0
+            })
+            .to_string(),
+        )
+        .unwrap();
+        struct Cleanup(std::path::PathBuf, std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                if self.1.exists() {
+                    for pid in fs::read_to_string(&self.0).unwrap_or_default().lines() {
+                        if let Ok(pid) = pid.parse::<i32>() {
+                            let _ = nix::sys::signal::kill(
+                                nix::unistd::Pid::from_raw(pid),
+                                nix::sys::signal::Signal::SIGTERM,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let _cleanup = Cleanup(started.clone(), lock.clone());
+        let next = sb.hook(&["session-start", "--planner", "claude-code"], "{}");
+        assert_eq!(next.code, 0, "{next:?}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (!started.exists() || lock.exists()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            fs::read_to_string(started).unwrap().lines().count(),
+            1,
+            "{failure}"
+        );
+        assert!(
+            !lock.exists(),
+            "{failure}: replacement worker lock survived"
+        );
+        assert!(!sb.marker_present());
+    }
+}
+
+#[test]
+#[cfg(feature = "test-seams")]
+fn activity_worker_failure_preserves_another_token() {
+    for failure in [
+        "runtime-error",
+        "panic-init",
+        "rebuild-error",
+        "panic-rebuild",
+    ] {
+        let mut sb = setup();
+        sb.set_env("PACER_TEST_ACTIVITY_FAILURE", failure);
+        sb.set_env("PACER_ACTIVITY_LOCK_TOKEN", "old-worker");
+        let lock = sb.pacer_home().join("activity.lock");
+        let bytes = json!({"at":1,"pid":0,"token":"replacement-worker"}).to_string();
+        fs::write(&lock, &bytes).unwrap();
+        assert_ne!(sb.hook(&["_activity"], "").code, 0);
+        assert_eq!(fs::read_to_string(lock).unwrap(), bytes, "{failure}");
+    }
+}

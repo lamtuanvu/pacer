@@ -1,4 +1,5 @@
 //! Installed planner hooks: no client connection, core resolution or repair on this path.
+mod activity;
 mod guard;
 mod history;
 mod messaging;
@@ -73,28 +74,7 @@ pub(crate) fn dispatch(args: &[String]) -> Option<i32> {
         });
     }
     if args[0] == "_activity" {
-        #[cfg(feature = "test-seams")]
-        if let Ok(path) = std::env::var("PACER_TEST_ACTIVITY_STARTED") {
-            use std::io::Write;
-            if let Ok(mut file) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-            {
-                let _ = writeln!(file, "{}", std::process::id());
-            }
-            std::thread::sleep(Duration::from_millis(1500));
-        }
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())
-            .and_then(|rt| {
-                rt.block_on(pacer_status::activity::rebuild_activity(
-                    &Ctx::from_env().at_now(),
-                ))
-                .map_err(|e| e.to_string())
-            });
+        let result = activity::run(Ctx::from_env().at_now());
         return Some(match result {
             Ok(_) => 0,
             Err(error) => {

@@ -550,6 +550,21 @@ fn write_activity(ctx: &Ctx, profile: &Value) {
 /// `rebuildActivity` (activity.ts:195-203): rescan, write the cache, then
 /// release the lock this process holds.
 pub async fn rebuild_activity(ctx: &Ctx) -> Result<Value, CoreError> {
+    #[cfg(feature = "test-seams")]
+    match ctx
+        .env
+        .get("PACER_TEST_ACTIVITY_FAILURE")
+        .map(String::as_str)
+    {
+        Some("panic-rebuild") => panic!("injected activity rebuild panic"),
+        Some("rebuild-error") => {
+            return Err(CoreError::new(
+                pacer_foundation::api::Code::Internal,
+                "injected activity rebuild error",
+            ));
+        }
+        _ => {}
+    }
     let built = build_activity(ctx, 28.0, 0.2, false).await;
     if let Ok(p) = &built {
         write_activity(ctx, p);
