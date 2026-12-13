@@ -1608,6 +1608,7 @@ dependencies = [
  "pacer-server",
  "pacer-session-host",
  "pacer-setup",
+ "pacer-update",
  "serde_json",
  "sha2",
  "tempfile",
@@ -1615,6 +1616,7 @@ dependencies = [
  "tokio",
  "ureq",
  "url",
+ "uuid",
 ]
 
 [[package]]

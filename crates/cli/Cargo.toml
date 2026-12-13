@@ -36,6 +36,9 @@ pacer-agent-connect = { path = "../agent-connect" }
 pacer-planners = { path = "../planners" }
 pacer-agents = { path = "../agents" }
 
+pacer-update = { path = "../update" }
+uuid = { version = "1", features = ["v4"] }
+
 [build-dependencies]
 serde_json.workspace = true
 

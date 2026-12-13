@@ -301,7 +301,8 @@ fn without_a_verified_desktop_every_update_op_is_unavailable() {
 
 #[test]
 fn a_fixture_desktop_checks_downloads_and_an_unproven_install_is_refused_before_hand_off() {
-    let w = start();
+    let mut w = start();
+    w.sb.set_env("PACER_PORT", &w.service.port.to_string());
     let app = w.install_fixture();
     let feed = serve_feed(json!({
         "version": "1.1.0", "arch": arch(), "sha256": "a".repeat(64), "signature": "fixture",
@@ -336,6 +337,46 @@ fn a_fixture_desktop_checks_downloads_and_an_unproven_install_is_refused_before_
     assert_eq!(ready["downloadedBytes"], 10, "{ready}");
     assert_eq!(ready["totalBytes"], 10, "{ready}");
 
+    // C4: the real public CLI talks to this verified fixture, using the displayed CAS revision.
+    let cli_status =
+        w.sb.cli(&["desktop-update", "status", "--installation", &id, "--json"]);
+    assert_eq!(cli_status.code, 0, "{cli_status:?}");
+    let observed: Value = serde_json::from_str(&cli_status.stdout).unwrap();
+    assert_eq!(observed["phase"], "ready");
+    let configured = w.sb.cli(&[
+        "desktop-update",
+        "configure",
+        "--installation",
+        &id,
+        "--auto-download",
+        "off",
+        "--request-id",
+        "cli-configure",
+        "--json",
+    ]);
+    assert_eq!(configured.code, 0, "{configured:?}");
+    let ready: Value = serde_json::from_str(&configured.stdout).unwrap();
+    assert_eq!(ready["autoDownload"], false);
+    let stale = w.sb.cli(&[
+        "desktop-update",
+        "cancel",
+        "--installation",
+        &id,
+        "--revision",
+        &observed["revision"].to_string(),
+        "--request-id",
+        "cli-stale",
+    ]);
+    assert_eq!(stale.code, 2, "{stale:?}");
+    let text =
+        w.sb.cli(&["desktop-update", "status", "--installation", &id]);
+    assert_eq!(text.code, 0, "{text:?}");
+    assert!(
+        text.stdout
+            .starts_with("Desktop 1.0.0: ready → 1.1.0\nInstallation:"),
+        "{text:?}"
+    );
+
     // The stub helper prepares no journal: the service must refuse to authorise the install,
     // record the failure before any hand-off and release the reservation.
     let mut restart = request(&ready, &id, "restart-1");
@@ -351,6 +392,17 @@ fn a_fixture_desktop_checks_downloads_and_an_unproven_install_is_refused_before_
     // The admission reservation the install took is released.
     let db = rusqlite::Connection::open(w.sb.pacer_home().join("desktop-updates/admission.sqlite"))
         .unwrap();
+    // The error record is durable before the background job releases admission. Wait for
+    // that separate completion instead of racing the worker after observing `phase=error`.
+    assert!(
+        w.sb.wait_until(WAIT, || {
+            let state: String = db
+                .query_row("SELECT state FROM admission WHERE id=1", [], |r| r.get(0))
+                .unwrap();
+            serde_json::from_str::<Value>(&state).unwrap()["reservation"].is_null()
+        }),
+        "the failed install kept its admission reservation"
+    );
     let state: String = db
         .query_row("SELECT state FROM admission WHERE id=1", [], |r| r.get(0))
         .unwrap();

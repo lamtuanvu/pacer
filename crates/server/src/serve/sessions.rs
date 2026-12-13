@@ -97,3 +97,8 @@ pub fn check(ctx: &Ctx, value: &str) -> io::Result<bool> {
     }
     Ok(true)
 }
+
+/// Sign out every browser session, without invalidating unredeemed sign-in codes.
+pub fn clear(ctx: &Ctx) -> io::Result<()> {
+    write(ctx, &[])
+}

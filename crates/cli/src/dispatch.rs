@@ -95,6 +95,25 @@ pub fn main(argv: Vec<String>) -> i32 {
     {
         return crate::verbs::setup::run(&args[1..], &env);
     }
+    // S4 verbs share their native implementation with and without the companion core.
+    // Installation ownership must be checked before any fallback or self-repair.
+    if let Some(code) = pacer_install::cli::run(args, &env, &exe) {
+        return code;
+    }
+    if let Some(code) = crate::verbs::agents::run(args, &env) {
+        return code;
+    }
+    if args.first().is_some_and(|arg| arg == "doctor") {
+        return pacer_doctor::cli::run(&args[1..], &env);
+    }
+    if args.first().is_some_and(|arg| arg == "open") {
+        return crate::verbs::open::run(&args[1..], &env);
+    }
+    if args.first().is_some_and(|arg| arg == "desktop-update")
+        && let Some(code) = crate::verbs::desktop_update::run(&args[1..], &env)
+    {
+        return code;
+    }
     if mode == CoreMode::Off {
         return run_core_off(args, &env, &exe, version);
     }
@@ -218,16 +237,6 @@ fn run_core_off(
     exe: &std::path::Path,
     version: &str,
 ) -> i32 {
-    // The installation owner decides first: a desktop-owned install defers `update` and
-    // `service install|uninstall`, `--release-ownership` hands it back, `uninstall --all`
-    // removes what was recorded.
-    if let Some(code) = pacer_install::cli::run(args, env, exe) {
-        return code;
-    }
-    // Connect, disconnect and refresh the agent integrations (`uninstall --all` answered above).
-    if let Some(code) = crate::verbs::agents::run(args, env) {
-        return code;
-    }
     let env = child_env(env, exe);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words == ["api", "--stdio"] {

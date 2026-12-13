@@ -6,3 +6,7 @@ pub mod delegation;
 pub mod help;
 
 pub mod setup;
+
+pub mod open;
+
+pub mod desktop_update;
