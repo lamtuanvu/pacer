@@ -23,6 +23,7 @@ pub(super) fn start(
     );
     let runtime = Runtime::new(opts);
     register(&runtime, loops, status, core_off);
+    pacer_jobs::engine(ctx).set_daemon(true);
     if core_off {
         // Core-on, the TypeScript service owns the job files (and `update.apply`'s restart handover).
         let engine = pacer_jobs::engine(ctx);

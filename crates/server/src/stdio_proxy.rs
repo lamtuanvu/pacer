@@ -625,23 +625,6 @@ async fn forward_input<
                     }
                     continue;
                 }
-                if crate::native::needs_host_effects(op.name) {
-                    use pacer_config_ops::host_check_clean_setup_ops::{Admission, admit};
-                    crate::native::msg_write_sync::trace(op.name, request.get("id"));
-                    let result = match admit(&request_ctx, op.name, &params) {
-                        Ok(Admission::Core) => {
-                            core.write_all(&line).await?;
-                            core.flush().await?;
-                            continue;
-                        }
-                        Ok(Admission::Native(reply)) => Ok(reply),
-                        Err(error) => Err(error),
-                    };
-                    if let Some(id) = request.get("id") {
-                        write_line(out, &rpc_line(id, result)?).await?;
-                    }
-                    continue;
-                }
                 if op.name == "task.wait" {
                     let task_id = params
                         .get("id")
@@ -1003,49 +986,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                    )
-                    .await
-                } else if op.name == "host.set" {
-                    crate::native::host_mut_sync::call_stdio_set(
-                        &request_ctx,
-                        params,
-                        &mut core,
-                        sync.0,
-                        sync.1,
-                        sync.2,
-                    )
-                    .await
-                } else if crate::native::needs_host_read_bridge(op.name) {
-                    let alias = if op.name == "host.get" {
-                        params
-                            .get("alias")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                    } else {
-                        None
-                    };
-                    let alias_ref = alias.as_deref();
-                    call_native(
-                        &request_ctx,
-                        op,
-                        params,
-                        request.get("id"),
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        Some(Box::pin(crate::native::host_read_sync::stdio(
-                            &mut core, sync.0, sync.1, alias_ref, sync.2,
-                        ))
-                            as pacer_foundation::api::OpFuture<'_>),
                         None,
                         None,
                         None,

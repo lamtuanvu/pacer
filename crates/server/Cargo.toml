@@ -16,6 +16,7 @@ test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops"]
 test-seams = ["pacer-runtime/test-seams", "pacer-events/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams"]
 
 [dependencies]
+pacer-remote = { path = "../remote" }
 tokio.workspace = true
 serde_json.workspace = true
 serde.workspace = true

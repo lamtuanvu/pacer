@@ -2245,6 +2245,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-remote"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "pacer-config",
+ "pacer-config-ops",
+ "pacer-foundation",
+ "pacer-jobs",
+ "pacer-lifecycle",
+ "pacer-read-model",
+ "pacer-repos",
+ "pacer-ssh",
+ "pacer-store",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "pacer-repos"
 version = "0.1.0"
 dependencies = [
@@ -2343,6 +2362,7 @@ dependencies = [
  "pacer-plugin-runtime",
  "pacer-read-model",
  "pacer-redact",
+ "pacer-remote",
  "pacer-routing",
  "pacer-runtime",
  "pacer-session-ops",

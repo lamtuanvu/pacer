@@ -26,3 +26,5 @@ pub use error::SshError;
 pub use host::{CheckReport, HostCheckItem, RunResult, SshHost};
 pub use ops::Op;
 pub use target::HostTarget;
+
+pub mod management;

@@ -244,7 +244,7 @@ fn clean_preview(ctx: &Ctx, alias: &str, host: &Value) -> Option<Value> {
 
 /// `transferred` in `src/remote/transfer.ts`: the task's received head is still the local
 /// result branch.
-fn transferred(task: &Value) -> bool {
+pub fn transferred(task: &Value) -> bool {
     let run = &task["run"];
     if !truthy(&run["transferredHead"]) {
         return false;
