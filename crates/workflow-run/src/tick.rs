@@ -300,9 +300,53 @@ fn reconcile_orphans(
     Ok(())
 }
 
+/// Resume transitions that completed while paused, plus entries paused at start.
+fn resume_unpaused(
+    ctx: &Ctx,
+    db: &mut Connection,
+    tasks: &dyn StepTasks,
+    report: &mut TickReport,
+) -> Result<(), CoreError> {
+    for row in db::unadvanced_done_steps(db)? {
+        if busy_seam(&row.key.run_id).is_some() {
+            continue;
+        }
+        if db::require_run(db, &row.key.run_id)?.paused().is_some() {
+            continue;
+        }
+        let outcome = db::immediate(db, |tx| {
+            let mut fx = Effects::default();
+            if let Some(fresh) = db::get_step(tx, &row.key)?
+                && fresh.status == "done"
+                && fresh.advanced_at.is_none()
+            {
+                let run = db::require_run(tx, &row.key.run_id)?;
+                if let Some(def) = engine::load_def(tx, &run)? {
+                    engine::advance_tx(tx, &def, &fresh, fresh.result.as_ref(), ctx.now, &mut fx)?;
+                }
+            }
+            Ok(fx)
+        });
+        row_outcome(ctx, db, tasks, &row.key.run_id, outcome, report);
+    }
+    for run in db::live_runs(db)? {
+        if run.paused().is_none()
+            && engine::load_def(db, &run)?.is_some()
+            && db::steps_of_run(db, &run.id)?.is_empty()
+        {
+            let outcome = crate::service::start_missing_entry(ctx, db, &run);
+            row_outcome(ctx, db, tasks, &run.id, outcome, report);
+        }
+    }
+    Ok(())
+}
+
 /// One pass of the 1 s loop.
 pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
     let mut db = db::open(ctx)?;
+    if !db::live_runs(&db)?.is_empty() {
+        crate::pacing::apply(&mut db, &crate::pacing::mode(ctx), ctx.now)?;
+    }
     crate::turns::reap(ctx, &mut db, tasks)?;
     if let Err(error) = crate::planner::reconcile(ctx, tasks) {
         eprintln!("workflow: planner launch pending: {}", error.message);
@@ -314,6 +358,7 @@ pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
         eprintln!("workflow: orphan rows not reconciled: {}", error.message);
     }
     process_changes(ctx, &mut db, tasks, &mut report)?;
+    resume_unpaused(ctx, &mut db, tasks, &mut report)?;
     crate::needs_orchestrator::scan(&mut db)?;
     let mut started = false;
     for run in db::live_runs(&db)? {
@@ -433,6 +478,9 @@ fn ended_run_leftovers(db: &Connection, now: f64) -> Result<Leftovers, CoreError
 /// The one start-up reconcile (spec W-3, B10).
 pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
     let mut db = db::open(ctx)?;
+    if !db::live_runs(&db)?.is_empty() {
+        crate::pacing::apply(&mut db, &crate::pacing::mode(ctx), ctx.now)?;
+    }
     crate::turns::recover(&mut db, ctx.now)?;
     crate::grant::revoke_orphans(&db)?;
     let mut report = TickReport::default();

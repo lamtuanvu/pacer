@@ -339,6 +339,10 @@ pub fn reconcile(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<(), CoreError> {
                     .map_err(internal)?;
                     conn.execute("UPDATE workflow_runs SET session_id = ?, orchestrator_task_id = ? WHERE id = ?", params![task["harnessSession"].as_str(), task_id, run_id]).map_err(internal)?;
                 }
+                if task["state"] == "limit" || crate::planner_hold::budget_refusal(task) {
+                    crate::planner_hold::settle(ctx, &mut conn, &turn, &planner)?;
+                    continue;
+                }
                 if task["state"] == "done" {
                     conn.execute("UPDATE workflow_runs SET planner = ?, pending_planner = NULL WHERE id = ? AND pending_planner = ?", params![planner, run_id, planner]).map_err(internal)?;
                 }
@@ -476,11 +480,7 @@ fn retire(
 fn canonical_planner(ctx: &Ctx, planner: &str) -> String {
     pacer_config::strategy::load_strategy(&ctx.pacer_home)
         .ok()
-        .and_then(|config| {
-            pacer_lifecycle::resolve_runner(&config, planner)
-                .and_then(|r| r["id"].as_str())
-                .map(str::to_owned)
-        })
+        .map(|config| crate::planner_hold::runner_id(&config, planner))
         .unwrap_or_else(|| planner.to_owned())
 }
 

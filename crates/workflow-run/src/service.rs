@@ -151,11 +151,15 @@ pub fn start_run(
     }
     let project_key = resolve_project_key(ctx, &input.repo);
     let now = ctx.now;
+    let mode = crate::pacing::mode(ctx);
     let (run_id, fx) = db::immediate(&mut db, |tx| {
         let mut fx = Effects::default();
         let run_id = insert_run(tx, &def, input, &project_key, now)?;
         fx.publish(&run_id);
-        let run = db::require_run(tx, &run_id)?;
+        let run = crate::pacing::sync(tx, &db::require_run(tx, &run_id)?, &mode, now)?;
+        if run.paused().is_some() {
+            return Ok((run_id, fx));
+        }
         if matches!(def.steps.get(&def.entry), Some(StepDef::End {})) {
             tx.execute(
                 "UPDATE workflow_runs SET status = 'done', rev = rev + 1, updated_at = ?, meaningful_at = ? WHERE id = ?",

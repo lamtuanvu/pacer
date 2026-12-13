@@ -120,7 +120,7 @@ pub(crate) use task_stop_ops::task_stop_native;
 pub(crate) fn core_off_lifecycle(op: &str) -> bool {
     matches!(
         op,
-        "task.wait" | "task.review" | "attention.dismiss" | "attention.snooze"
+        "task.wait" | "task.review" | "attention.dismiss" | "attention.snooze" | "snapshot.get"
     )
 }
 
@@ -131,6 +131,9 @@ pub(crate) async fn core_off_lifecycle_call(
     params: Value,
 ) -> Result<Value, pacer_foundation::api::CoreError> {
     match op {
+        "snapshot.get" => {
+            snapshot_get_ops::snapshot_get(ctx, params, attention_ops::core_off_parts(ctx)).await
+        }
         "task.wait" => pacer_task_ops::task_wait_ops::task_wait_native(ctx, params).await,
         "task.review" => {
             pacer_task_ops::task_review_native::task_review_core_off(ctx, params).await
@@ -167,6 +170,9 @@ pub fn service_registry(forward: &str) -> Registry<'static> {
         ALL.get_or_init(|| {
             // The run operations of either door delegate step tasks through this process.
             workflow_steps::install();
+            snapshot_get_ops::install_workflow_attention(
+                pacer_workflow_run::budget_attention::derive,
+            );
             register::native_ops()
                 .iter()
                 .map(|op| NativeOp {

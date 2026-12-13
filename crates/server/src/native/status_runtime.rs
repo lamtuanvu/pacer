@@ -115,6 +115,25 @@ fn build(door: Arc<dyn pacer_status::usage::PluginDoor>) -> Arc<StatusRuntime> {
         activity: ActivityRebuilds::new(),
     });
     super::usage_jobs::set_status(&runtime);
+    let mode_rt = Arc::clone(&runtime);
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        pacer_workflow_run::pacing::install_mode_reader(Arc::new(move |ctx| {
+            let Ok(strategy) = pacer_config::strategy::load_strategy(&ctx.pacer_home) else {
+                return "normal".into();
+            };
+            let options = pacer_status::compute::StatusOptions {
+                cache_only: true,
+                ..Default::default()
+            };
+            handle
+                .block_on(pacer_status::compute::compute_status(
+                    ctx, &strategy, &options, &mode_rt,
+                ))
+                .ok()
+                .and_then(|s| s["mode"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| "normal".into())
+        }));
+    }
     runtime
 }
 

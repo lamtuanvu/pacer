@@ -13,6 +13,90 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+/// Higher-layer workflow attention, composed at the operation boundary to keep
+/// the task/read-model crates independent of the workflow engine.
+pub type WorkflowAttention = fn(&Ctx) -> Result<Vec<Value>, CoreError>;
+static WORKFLOW_ATTENTION: OnceLock<WorkflowAttention> = OnceLock::new();
+pub fn install_workflow_attention(derive: WorkflowAttention) {
+    let _ = WORKFLOW_ATTENTION.set(derive);
+}
+pub fn workflow_attention(ctx: &Ctx) -> Result<Vec<Value>, CoreError> {
+    if !pacer_foundation::core_off::is_off() {
+        return Ok(vec![]);
+    }
+    WORKFLOW_ATTENTION
+        .get()
+        .map_or_else(|| Ok(vec![]), |derive| derive(ctx))
+}
+/// Merge native workflow items into a fully composed snapshot. They use the
+/// same attention store and total ordering as ordinary items.
+pub fn with_workflow_attention(ctx: &Ctx, mut wire: Value) -> Result<Value, CoreError> {
+    if !pacer_foundation::core_off::is_off() || WORKFLOW_ATTENTION.get().is_none() {
+        return Ok(wire);
+    }
+    let visible = apply_workflow_store(ctx, workflow_attention(ctx)?)?;
+    if let Some(items) = wire["snapshot"]["attention"].as_array_mut() {
+        items.extend(visible);
+        pacer_read_model::attention::sort(items);
+        let total = items.len();
+        let problems = items.iter().filter(|a| a["severity"] != "decide").count();
+        wire["snapshot"]["counts"]["attention"] = serde_json::json!(total);
+        wire["snapshot"]["counts"]["problems"] = serde_json::json!(problems);
+    }
+    Ok(wire)
+}
+
+/// A full pass for budget ids only: prune resolved episodes so a dismissal
+/// cannot hide a later exhaustion, while leaving ordinary attention untouched.
+fn apply_workflow_store(ctx: &Ctx, extra: Vec<Value>) -> Result<Vec<Value>, CoreError> {
+    use pacer_foundation::{
+        fsutil::{read_json, write_private},
+        lock::{LockOptions, with_lock},
+    };
+    with_lock(ctx, "attention", LockOptions::default(), || {
+        let path = ctx.pacer_home.join("state/attention.json");
+        let mut store = read_json::<serde_json::Map<String, Value>>(&path).unwrap_or_default();
+        let before = store.clone();
+        let ids: HashSet<_> = extra.iter().filter_map(|i| i["id"].as_str()).collect();
+        store.retain(|id, _| !id.starts_with("budget_") || ids.contains(id.as_str()));
+        let mut visible = Vec::new();
+        for mut item in extra {
+            let id = item["id"].as_str().unwrap_or_default().to_owned();
+            let entry = store
+                .entry(id)
+                .or_insert_with(|| serde_json::json!({"since":ctx.now}));
+            let since = entry
+                .get("since")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!(ctx.now));
+            if entry.get("dismissedSince") == Some(&since)
+                || entry["snoozedUntil"]
+                    .as_f64()
+                    .is_some_and(|at| at > ctx.now)
+            {
+                continue;
+            }
+            item["since"] = since.clone();
+            item["raisedAt"] = since;
+            if let Some(until) = entry.get("snoozedUntil") {
+                item["snoozedUntil"] = until.clone();
+            }
+            visible.push(item);
+        }
+        if store != before {
+            write_private(
+                &path,
+                serde_json::to_string(&store)
+                    .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?
+                    .as_bytes(),
+            )
+            .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+        }
+        Ok(visible)
+    })
+    .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?
+}
+
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::InvalidInput, message)
 }
@@ -218,7 +302,7 @@ pub async fn snapshot_get(ctx: &Ctx, params: Value, parts: Value) -> Result<Valu
         .map_err(|_| CoreError::new(Code::Internal, "read model lock poisoned"))?
         .snapshot(ctx, input, local_zone(ctx), &alive)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-    Ok(result.wire())
+    with_workflow_attention(ctx, result.wire())
 }
 
 #[cfg(test)]
@@ -226,6 +310,41 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn resolved_budget_dismissal_does_not_hide_the_next_episode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctx = Ctx::with(
+            tmp.path().into(),
+            tmp.path().join("pacer"),
+            Default::default(),
+            100.0,
+        );
+        let item = serde_json::json!({"id":"budget_warn:run_a","kind":"question","since":80});
+        assert_eq!(
+            apply_workflow_store(&ctx, vec![item.clone()]).unwrap()[0]["since"],
+            100.0
+        );
+        let path = ctx.pacer_home.join("state/attention.json");
+        pacer_foundation::fsutil::write_private(
+            &path,
+            br#"{"budget_warn:run_a":{"since":100,"dismissedSince":100},"update:v1":{"since":1}}"#,
+        )
+        .unwrap();
+        assert!(
+            apply_workflow_store(&ctx, vec![item.clone()])
+                .unwrap()
+                .is_empty()
+        );
+        apply_workflow_store(&ctx, vec![]).unwrap();
+        ctx.now = 200.0;
+        assert_eq!(
+            apply_workflow_store(&ctx, vec![item]).unwrap()[0]["since"],
+            200.0
+        );
+        let store: Value = pacer_foundation::fsutil::read_json(&path).unwrap();
+        assert_eq!(store["update:v1"]["since"], 1);
+    }
 
     #[test]
     fn parse_snapshot_parts_builds_probes_and_alive_set() {

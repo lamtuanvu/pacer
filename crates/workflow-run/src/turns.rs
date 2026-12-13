@@ -37,6 +37,7 @@ pub fn live(db: &Connection, run: &str) -> Result<Option<Turn>, CoreError> {
 
 /// Claims only; planner admission runs after commit through W6's existing reconcile.
 pub fn start(ctx: &Ctx, conn: &mut Connection, run_id: &str) -> Result<Option<Turn>, CoreError> {
+    let mode = crate::pacing::mode(ctx);
     db::immediate(conn, |tx| {
         let run = db::require_run(tx, run_id)?;
         if run.parent_run_id.is_some()
@@ -47,16 +48,17 @@ pub fn start(ctx: &Ctx, conn: &mut Connection, run_id: &str) -> Result<Option<Tu
         {
             return Ok(None);
         }
-        let wakes = wakeups::open(tx, run_id)?;
-        if run.paused().is_some_and(|p| p != "budget") && !wakes.iter().any(|w| w.by_person) {
+        if !crate::budget::allows_turn(tx, &run)? {
             return Ok(None);
         }
-        if !wakeups::coalesced(ctx.now, &wakes) {
+        let wakes = wakeups::open(tx, run_id)?;
+        if wakes.is_empty() {
             return Ok(None);
         }
         let planner = run
             .pending_planner
-            .or(run.planner)
+            .clone()
+            .or(run.planner.clone())
             .or_else(|| {
                 pacer_config::strategy::load_strategy(&ctx.pacer_home)
                     .ok()
@@ -66,10 +68,17 @@ pub fn start(ctx: &Ctx, conn: &mut Connection, run_id: &str) -> Result<Option<Tu
         if planner.is_empty() {
             return Ok(None);
         }
+        if let Some(hold) = crate::planner_hold::check(ctx, &planner) {
+            crate::planner_hold::defer(tx, &run, &hold, ctx.now)?;
+            return Ok(None);
+        }
+        if !crate::pacing::wake_allows(ctx.now, &mode, run.priority(), &wakes, run.paused()) {
+            return Ok(None);
+        }
         let id = new_id("turn_");
         let failures: i64 = tx.query_row("SELECT failures FROM workflow_turns WHERE run_id=? AND status IN ('done','failed','stopped') AND ended_at IS NOT NULL ORDER BY ended_at DESC,seq DESC,id DESC LIMIT 1",[run_id],|r|r.get(0)).optional().map_err(internal)?.unwrap_or(0);
         tx.execute("INSERT INTO workflow_turns(id,run_id,planner,session_id,status,started_at,deadline,failures,seq) VALUES (?,?,?,?,'starting',?,?,?,(SELECT COALESCE(MAX(seq),0)+1 FROM workflow_turns))",params![id,run_id,planner,uuid::Uuid::new_v4().to_string(),ctx.now,ctx.now+1200.0,failures]).map_err(internal)?;
-        spend(tx, run_id, 1, ctx.now)?;
+        crate::budget::count(tx, run_id, 1, ctx.now)?;
         wakeups::claim(tx, run_id, &id)?;
         tx.execute("UPDATE workflow_runs SET orchestrator_state='turn',next_wake_at=NULL,reason=NULL,rev=rev+1,updated_at=? WHERE id=?",params![ctx.now,run_id]).map_err(internal)?;
         get(tx, &id)
@@ -124,7 +133,7 @@ pub fn settle(
             wakeups::release(tx, id)?
         }
         if refund {
-            spend(tx, &run.id, -1, now)?;
+            crate::budget::count(tx, &run.id, -1, now)?;
         }
         let (state, reason, next) = if status == "failed" {
             if failures >= 3 {
@@ -140,49 +149,15 @@ pub fn settle(
             ("idle", None, None)
         };
         tx.execute("UPDATE workflow_runs SET orchestrator_state=?,reason=?,next_wake_at=?,rev=rev+1,updated_at=? WHERE id=?",params![state,reason,next,now,run.id]).map_err(internal)?;
+        if status == "done" {
+            crate::budget::block_after_done(tx, &run.id, now)?;
+        }
         Ok(())
     })
 }
 
-/// Only the count hook belongs to part 1; budget limits and attention land in part 2.
-fn spend(conn: &Connection, run: &str, delta: i64, now: f64) -> Result<(), CoreError> {
-    let row = db::require_run(conn, run)?;
-    let mut spent = spent_value(row.spent.as_deref());
-    let count = spent["orchestrator_turns"].as_i64().unwrap_or(0);
-    spent["orchestrator_turns"] = serde_json::json!((count + delta).max(0));
-    conn.execute(
-        "UPDATE workflow_runs SET spent=?,rev=rev+1,updated_at=? WHERE id=?",
-        params![spent.to_string(), now, run],
-    )
-    .map_err(internal)?;
-    Ok(())
-}
 fn spent_value(text: Option<&str>) -> serde_json::Value {
-    let mut spent = text
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-        .filter(serde_json::Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({}));
-    for (wire, legacy) in [
-        ("orchestrator_turns", "orchestratorTurns"),
-        ("message_turns", "messageTurns"),
-        ("attention_at", "attentionAt"),
-        ("attention_at_by_kind", "attentionAtByKind"),
-        ("blocked_by", "blockedBy"),
-        ("unresolved_wakes", "unresolvedWakes"),
-    ] {
-        if spent.get(wire).is_none()
-            && let Some(v) = spent.get(legacy).cloned()
-        {
-            spent[wire] = v;
-        }
-        if let Some(obj) = spent.as_object_mut() {
-            obj.remove(legacy);
-        }
-    }
-    if spent.get("message_turns").is_none() {
-        spent["message_turns"] = serde_json::json!(0);
-    }
-    spent
+    crate::budget::parse(text, 0.0, 0.0)
 }
 
 /// Person-only boundary is enforced by the operation; revision validation precedes reset.

@@ -3475,6 +3475,28 @@
       "representative": true
     }
   },
+  "run.decide": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
   "run.get": {
     "base": {
       "empty": true,
@@ -3519,7 +3541,161 @@
       "representative": true
     }
   },
+  "run.pause": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "run.resume": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
   "run.retry_orchestrator": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "run.seen": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "run.set_auto": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "run.set_budget": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "run.set_planner": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "run.set_priority": {
     "base": {
       "empty": true,
       "representative": true

@@ -2699,14 +2699,19 @@ dependencies = [
 name = "pacer-workflow-run"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "pacer-config",
+ "pacer-engine",
  "pacer-foundation",
  "pacer-hooks",
+ "pacer-js-json",
  "pacer-lifecycle",
  "pacer-plugin-ops",
  "pacer-plugin-registry",
+ "pacer-read-model",
  "pacer-repos",
  "pacer-runner",
+ "pacer-status",
  "pacer-store",
  "pacer-workflow",
  "rand 0.9.5",

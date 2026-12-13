@@ -870,7 +870,11 @@ pub fn delegate_row(
     let Some(row) = db::get_step(db, key)? else {
         return Ok(fx);
     };
-    if run.is_terminal() || row.status != "running" || row.task_id.is_some() {
+    if run.is_terminal()
+        || run.paused().is_some()
+        || row.status != "running"
+        || row.task_id.is_some()
+    {
         return Ok(fx);
     }
     let request_id = step_request_id(key);

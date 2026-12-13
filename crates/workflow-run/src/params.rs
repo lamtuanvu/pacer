@@ -15,6 +15,8 @@ pub enum Field {
     Draft,
     PositiveInt,
     Record,
+    Bool,
+    Steps,
     Note,
 }
 
@@ -43,6 +45,34 @@ pub const ANSWER: Shape = &[
 ];
 pub const STOP: Shape = &[
     ("id", Field::RunId, true),
+    ("expect_rev", Field::PositiveInt, true),
+];
+pub const SET_PRIORITY: Shape = &[
+    ("id", Field::RunId, true),
+    ("priority", PRIORITY, true),
+    ("expect_rev", Field::PositiveInt, true),
+];
+pub const SET_PLANNER: Shape = &[
+    ("id", Field::RunId, true),
+    ("planner", Field::Str(1, 64), true),
+    ("expect_rev", Field::PositiveInt, true),
+];
+pub const SET_AUTO: Shape = &[
+    ("id", Field::RunId, true),
+    ("auto", Field::Bool, false),
+    ("strict_steps", Field::Steps, false),
+    ("expect_rev", Field::PositiveInt, true),
+];
+pub const SUMMARY: Shape = &[
+    ("id", Field::RunId, true),
+    ("kind", Field::Enum(&["summary"]), true),
+    ("summary", Field::Str(1, usize::MAX), true),
+    ("reason", Field::Str(1, 4000), false),
+];
+pub const SET_BUDGET: Shape = &[
+    ("id", Field::RunId, true),
+    ("orchestrator_turns", Field::PositiveInt, false),
+    ("message_turns", Field::PositiveInt, false),
     ("expect_rev", Field::PositiveInt, true),
 ];
 pub const RESULT: Shape = &[("result", Field::Record, true)];
@@ -135,6 +165,19 @@ fn issues(name: &str, field: Field, value: Option<&Value>, out: &mut Vec<String>
         Field::Record => match value {
             Some(Value::Object(_)) => {}
             other => out.push(expected(name, "record", other)),
+        },
+        Field::Bool => {
+            if !value.is_some_and(Value::is_boolean) {
+                out.push(expected(name, "boolean", value));
+            }
+        }
+        Field::Steps => match value {
+            Some(Value::Array(items)) => {
+                for (i, item) in items.iter().enumerate() {
+                    issues(&format!("{name}.{i}"), Field::Str(1, 128), Some(item), out);
+                }
+            }
+            other => out.push(expected(name, "array", other)),
         },
         Field::Note => match value {
             Some(Value::String(s)) if s.encode_utf16().count() > 4000 => {

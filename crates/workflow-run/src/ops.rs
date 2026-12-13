@@ -9,7 +9,15 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-pub const RUN_OPS: [&str; 9] = [
+pub const RUN_OPS: [&str; 17] = [
+    "run.set_priority",
+    "run.set_planner",
+    "run.set_auto",
+    "run.seen",
+    "run.decide",
+    "run.pause",
+    "run.resume",
+    "run.set_budget",
     "run.start",
     "run.get",
     "run.list",
@@ -373,7 +381,239 @@ fn retry_orchestrator(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     })
 }
 
-pub const OPS: [NativeOp; 9] = [
+fn set_budget(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::SET_BUDGET, &params)?;
+        if !p.contains_key("orchestrator_turns") && !p.contains_key("message_turns") {
+            return Err(CoreError::new(
+                Code::InvalidInput,
+                "params: orchestrator_turns or message_turns is required",
+            ));
+        }
+        person(ctx)?;
+        let id = owned(&p, "id");
+        let rev = params::int(&p, "expect_rev").unwrap_or(0);
+        let planning = params::int(&p, "orchestrator_turns");
+        let messages = params::int(&p, "message_turns");
+        blocking(ctx, move |ctx| {
+            let mut conn = crate::db::open(&ctx)?;
+            Ok(
+                crate::budget::set(&mut conn, &id, rev, planning, messages, ctx.now)?
+                    .entity_value(),
+            )
+        })
+        .await
+    })
+}
+
+fn published_entity(ctx: &Ctx, run: &crate::model::RunRow) -> Value {
+    let value = run.entity_value();
+    let _ = pacer_store::publish(
+        ctx,
+        &[serde_json::json!({"type":"entity","data":{"kind":"run","id":run.id,"value":value}})],
+    );
+    value
+}
+
+fn pause_or_resume(ctx: &Ctx, params: Value, pause: bool) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::STOP, &params)?;
+        person(ctx)?;
+        let id = owned(&p, "id");
+        let rev = params::int(&p, "expect_rev").unwrap_or(0);
+        blocking(ctx, move |ctx| {
+            let mode = crate::pacing::mode(&ctx);
+            let mut conn = crate::db::open(&ctx)?;
+            crate::pacing::person(&mut conn, &id, rev, pause, &mode, ctx.now)?;
+            if !pause {
+                let mut queue = std::collections::VecDeque::from([id.clone()]);
+                let mut visited = std::collections::HashSet::new();
+                while let Some(owner) = queue.pop_front() {
+                    if !visited.insert(owner.clone()) {
+                        continue;
+                    }
+                    let run = crate::db::require_run(&conn, &owner)?;
+                    if !run.is_terminal()
+                        && run.paused().is_none()
+                        && crate::db::steps_of_run(&conn, &owner)?.is_empty()
+                    {
+                        let tasks = deps::step_tasks()?;
+                        let fx = service::start_missing_entry(&ctx, &mut conn, &run)?;
+                        crate::engine::apply(&ctx, &mut conn, tasks.as_ref(), fx);
+                    }
+                    queue.extend(
+                        crate::db::live_runs(&conn)?
+                            .into_iter()
+                            .filter(|r| r.parent_run_id.as_deref() == Some(&owner))
+                            .map(|r| r.id),
+                    );
+                }
+            }
+            Ok(published_entity(&ctx, &crate::db::require_run(&conn, &id)?))
+        })
+        .await
+    })
+}
+fn pause(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    pause_or_resume(ctx, params, true)
+}
+fn resume(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    pause_or_resume(ctx, params, false)
+}
+
+fn setting<'a>(ctx: &'a Ctx, params: Value, which: &'static str) -> OpFuture<'a> {
+    Box::pin(async move {
+        let shape = match which {
+            "priority" => params::SET_PRIORITY,
+            "planner" => params::SET_PLANNER,
+            _ => params::SET_AUTO,
+        };
+        let p = checked(shape, &params)?;
+        if which == "auto" && !p.contains_key("auto") && !p.contains_key("strict_steps") {
+            return Err(CoreError::new(
+                Code::InvalidInput,
+                "params: auto or strict_steps is required",
+            ));
+        }
+        person(ctx)?;
+        let id = owned(&p, "id");
+        let rev = params::int(&p, "expect_rev").unwrap_or(0);
+        blocking(ctx, move |ctx| {
+            let mode = if which == "priority" {
+                crate::pacing::mode(&ctx)
+            } else {
+                String::new()
+            };
+            let mut conn = crate::db::open(&ctx)?;
+            let run = match which {
+                "priority" => crate::controls::priority(
+                    &mut conn,
+                    &id,
+                    rev,
+                    &owned(&p, "priority"),
+                    &mode,
+                    ctx.now,
+                )?,
+                "planner" => {
+                    crate::controls::planner(&mut conn, &id, rev, &owned(&p, "planner"), ctx.now)?
+                }
+                _ => crate::controls::auto(
+                    &mut conn,
+                    &id,
+                    rev,
+                    p.get("auto").and_then(Value::as_bool),
+                    p.get("strict_steps").and_then(Value::as_array).map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    }),
+                    ctx.now,
+                )?,
+            };
+            let value=run.entity_value();
+            if which != "auto" {
+                let mut events=vec![serde_json::json!({"type":"entity","data":{"kind":"run","id":run.id,"value":value}})];
+                if which=="planner" {
+                    let decision=serde_json::json!({"id":format!("dec_planner_{id}"),"runId":id,"planner":owned(&p,"planner"),"at":ctx.now});
+                    events.push(serde_json::json!({"type":"entity","data":{"kind":"decision","id":decision["id"],"value":decision}}));
+                }
+                let _=pacer_store::publish(&ctx,&events);
+            }
+            Ok(value)
+        })
+        .await
+    })
+}
+fn set_priority(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    setting(ctx, params, "priority")
+}
+fn set_planner(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    setting(ctx, params, "planner")
+}
+fn set_auto(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    setting(ctx, params, "auto")
+}
+fn seen(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::GET, &params)?;
+        person(ctx)?;
+        let id = owned(&p, "id");
+        blocking(ctx, move |ctx| {
+            let mut conn = crate::db::open(&ctx)?;
+            let run = crate::summary::seen(&mut conn, &id, ctx.now)?;
+            Ok(published_entity(&ctx, &run))
+        })
+        .await
+    })
+}
+fn decide(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        if params["kind"] != "summary" {
+            return Err(CoreError::new(
+                Code::Unavailable,
+                "run.decide step decisions are not available in this build yet",
+            ));
+        }
+        let p = checked(params::SUMMARY, &params)?;
+        let text = owned(&p, "summary");
+        if text.len() > crate::summary::MAX_BYTES {
+            return Err(CoreError::new(
+                Code::InvalidInput,
+                "summary: Summary exceeds 4096 bytes UTF-8",
+            ));
+        }
+        let id = owned(&p, "id");
+        let reason = params::text(&p, "reason")
+            .unwrap_or("since you last looked")
+            .to_owned();
+        blocking(ctx, move |ctx| {
+            crate::grant::authorize(
+                &ctx,
+                "run.decide",
+                &serde_json::json!({"id":id,"kind":"summary"}),
+            )?;
+            let mut conn = crate::db::open(&ctx)?;
+            let run = crate::summary::store(&mut conn, &id, &text, &reason, ctx.now)?;
+            Ok(published_entity(&ctx, &run))
+        })
+        .await
+    })
+}
+
+pub const OPS: [NativeOp; 17] = [
+    NativeOp {
+        name: "run.set_priority",
+        call: set_priority,
+    },
+    NativeOp {
+        name: "run.set_planner",
+        call: set_planner,
+    },
+    NativeOp {
+        name: "run.set_auto",
+        call: set_auto,
+    },
+    NativeOp {
+        name: "run.seen",
+        call: seen,
+    },
+    NativeOp {
+        name: "run.decide",
+        call: decide,
+    },
+    NativeOp {
+        name: "run.pause",
+        call: pause,
+    },
+    NativeOp {
+        name: "run.resume",
+        call: resume,
+    },
+    NativeOp {
+        name: "run.set_budget",
+        call: set_budget,
+    },
     NativeOp {
         name: "run.retry_orchestrator",
         call: retry_orchestrator,
