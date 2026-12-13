@@ -1,0 +1,177 @@
+{
+  "sql": [
+    "INSERT INTO workflow_runs(\"id\",\"workflow\",\"version\",\"repo\",\"brief\",\"title\",\"status\",\"loops\",\"rev\",\"created_at\",\"updated_at\",\"branch\",\"origin\",\"letter\",\"priority\") VALUES('run_testxxxx','test',1,'/tmp/fixture','B','Ship','running','{}',3,10,20,'pacer/run_testxxxx','human','A','normal');",
+    "INSERT INTO workflow_defs(\"id\",\"version\",\"source\",\"def\",\"added_at\") VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);",
+    "INSERT INTO workflow_steps(\"run_id\",\"step_id\",\"attempt\",\"branch\",\"status\",\"started_at\",\"ended_at\",\"error\") VALUES('run_testxxxx','build',1,'','failed',15,30,'build failed');",
+    "INSERT INTO workflow_runs(\"id\",\"workflow\",\"version\",\"repo\",\"brief\",\"title\",\"status\",\"loops\",\"rev\",\"created_at\",\"updated_at\",\"branch\",\"origin\",\"letter\",\"priority\",\"parent_run_id\") VALUES('run_childxxx','test',1,'/tmp/fixture','B','Child','running','{}',3,10,20,'pacer/run_testxxxx','human','B','normal','run_testxxxx');",
+    "UPDATE workflow_steps SET result='{\"childRunId\":\"run_childxxx\"}' WHERE run_id='run_testxxxx';",
+    "INSERT INTO workflow_steps(\"run_id\",\"step_id\",\"attempt\",\"branch\",\"status\",\"started_at\",\"ended_at\",\"error\") VALUES('run_childxxx','build',1,'','failed',15,30,'child failed');",
+    "INSERT INTO workflow_decisions(\"id\",\"run_id\",\"step_id\",\"attempt\",\"actor\",\"kind\",\"choice\",\"reason\",\"at\") VALUES('dec_z','run_childxxx','approve',1,'person','publish_approved','yes','approved',14);",
+    "INSERT INTO workflow_decisions(\"id\",\"run_id\",\"step_id\",\"attempt\",\"actor\",\"kind\",\"choice\",\"reason\",\"at\") VALUES('dec_a','run_childxxx','approve',1,'system','published','yes','published',14);"
+  ],
+  "tasks": [],
+  "expected": [
+    {
+      "id": "step_failed:run_childxxx:build#1",
+      "kind": "orchestrator_failed",
+      "severity": "blocked",
+      "repo": null,
+      "title": "Step \"build\" failed",
+      "detail": "Ship. Child failed. Retry it, or skip it to continue.",
+      "raisedAt": 30,
+      "since": 30,
+      "notify": "important",
+      "actions": [
+        {
+          "label": "Retry step",
+          "op": "step.retry",
+          "params": {
+            "id": "run_childxxx",
+            "step": "build",
+            "expect_rev": 3
+          },
+          "style": "primary"
+        },
+        {
+          "label": "Skip step",
+          "op": "step.skip",
+          "params": {
+            "id": "run_childxxx",
+            "step": "build",
+            "expect_rev": 3
+          },
+          "confirm": "Skip step \"build\" of Ship? The run continues as if it had finished."
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      }
+    },
+    {
+      "id": "step_failed:run_testxxxx:build#1",
+      "kind": "orchestrator_failed",
+      "severity": "blocked",
+      "repo": null,
+      "title": "Step \"build\" failed",
+      "detail": "Ship. Build failed. Retry it, or skip it to continue.",
+      "raisedAt": 30,
+      "since": 30,
+      "notify": "important",
+      "actions": [
+        {
+          "label": "Retry step",
+          "op": "step.retry",
+          "params": {
+            "id": "run_testxxxx",
+            "step": "build",
+            "expect_rev": 3
+          },
+          "style": "primary"
+        },
+        {
+          "label": "Skip step",
+          "op": "step.skip",
+          "params": {
+            "id": "run_testxxxx",
+            "step": "build",
+            "expect_rev": 3
+          },
+          "confirm": "Skip step \"build\" of Ship? The run continues as if it had finished."
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      }
+    }
+  ],
+  "expectedTick": [
+    {
+      "id": "step_failed:run_childxxx:build#1",
+      "kind": "orchestrator_failed",
+      "severity": "blocked",
+      "repo": null,
+      "title": "Step \"build\" failed",
+      "detail": "Ship. Child failed. Retry it, or skip it to continue.",
+      "raisedAt": 1000,
+      "since": 1000,
+      "notify": "important",
+      "actions": [
+        {
+          "label": "Retry step",
+          "op": "step.retry",
+          "params": {
+            "id": "run_childxxx",
+            "step": "build",
+            "expect_rev": 3
+          },
+          "style": "primary"
+        },
+        {
+          "label": "Skip step",
+          "op": "step.skip",
+          "params": {
+            "id": "run_childxxx",
+            "step": "build",
+            "expect_rev": 3
+          },
+          "confirm": "Skip step \"build\" of Ship? The run continues as if it had finished."
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      }
+    },
+    {
+      "id": "step_failed:run_testxxxx:build#1",
+      "kind": "orchestrator_failed",
+      "severity": "blocked",
+      "repo": null,
+      "title": "Step \"build\" failed",
+      "detail": "Ship. Build failed. Retry it, or skip it to continue.",
+      "raisedAt": 1000,
+      "since": 1000,
+      "notify": "important",
+      "actions": [
+        {
+          "label": "Retry step",
+          "op": "step.retry",
+          "params": {
+            "id": "run_testxxxx",
+            "step": "build",
+            "expect_rev": 3
+          },
+          "style": "primary"
+        },
+        {
+          "label": "Skip step",
+          "op": "step.skip",
+          "params": {
+            "id": "run_testxxxx",
+            "step": "build",
+            "expect_rev": 3
+          },
+          "confirm": "Skip step \"build\" of Ship? The run continues as if it had finished."
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      }
+    }
+  ]
+}

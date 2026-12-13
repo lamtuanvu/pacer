@@ -71,10 +71,10 @@ fn rows(db: &Connection, table: &str) -> Result<Vec<Value>, crate::Error> {
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(crate::Error::from)
 }
-pub(super) fn items(ctx: &Ctx) -> Result<Vec<Value>, crate::Error> {
+pub(super) fn items(ctx: &Ctx) -> Result<(HashSet<String>, Vec<Value>), crate::Error> {
     let path = ctx.pacer_home.join("state/tasks.db");
     match std::fs::metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(e) => return Err(e.into()),
         Ok(_) => {}
     }
@@ -111,7 +111,24 @@ pub(super) fn items(ctx: &Ctx) -> Result<Vec<Value>, crate::Error> {
         decisions: rows(&db, "workflow_decisions")?,
         questions: rows(&db, "workflow_questions")?,
     };
-    Ok(derive(&facts, ctx.now))
+    let askers = facts
+        .questions
+        .iter()
+        .filter(|q| {
+            q["status"] == "open"
+                && q["answerer"] == "person"
+                && matches!(text(&q["blocks"]), "step" | "branch")
+        })
+        .filter_map(|q| {
+            q["asker_task_id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .collect();
+    let mut items = derive(&facts, ctx.now);
+    items.extend(question_items(&facts, ctx.now));
+    Ok((askers, items))
 }
 fn live(run: &Value) -> bool {
     matches!(text(&run["status"]), "running" | "waiting")
@@ -275,9 +292,8 @@ impl WorkflowFacts {
             .filter(|d| d["run_id"] == run["id"])
             .collect();
         decisions.sort_by(|a, b| {
-            num(&a["at"])
-                .total_cmp(&num(&b["at"]))
-                .then_with(|| text(&a["id"]).cmp(text(&b["id"])))
+            // Stable sort preserves the adapter's rowid order for equal timestamps.
+            num(&a["at"]).total_cmp(&num(&b["at"]))
         });
         let Some(at) = decisions
             .iter()
@@ -1198,6 +1214,191 @@ fn publish_items(
     }
 }
 
+fn question_items(f: &WorkflowFacts, now: f64) -> Vec<Value> {
+    let letters = crate::runs::resolve_run_letters(
+        &f.runs
+            .iter()
+            .filter(|r| live(r))
+            .map(|r| {
+                (
+                    text(&r["id"]).to_owned(),
+                    num(&r["created_at"]),
+                    r["letter"].as_str().map(str::to_owned),
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    let mut items = Vec::new();
+    for q in &f.questions {
+        if q["status"] != "open" || q["answerer"] != "person" {
+            continue;
+        }
+        let Some(run) = f.run(text(&q["run_id"])).filter(|r| live(r)) else {
+            continue;
+        };
+        let id = text(&q["id"]).to_owned();
+        let run_id = text(&q["run_id"]).to_owned();
+        let step_id = text(&q["step_id"]).to_owned();
+        let asker_kind = text(&q["asker_kind"]).to_owned();
+        let answer_type = text(&q["answer_type"]).to_owned();
+        let blocks = text(&q["blocks"]).to_owned();
+        let text_body = text(&q["text"]).to_owned();
+        let attempt = num(&q["attempt"]);
+        let rev = num(&q["rev"]) as i64;
+        let created_at = num(&q["created_at"]);
+        let branch = q["branch"].as_str().map(str::to_owned);
+        let asker_task_id = q["asker_task_id"].as_str().map(str::to_owned);
+        let recommended = q["recommended"].as_str().map(str::to_owned);
+        let artifact = q["artifact"].as_str().map(str::to_owned);
+        let suggested = q["suggested"].as_str().map(str::to_owned);
+        let title = text(&run["title"]).to_owned();
+        let workflow = text(&run["workflow"]).to_owned();
+        let priority = run["priority"].as_str().map(str::to_owned);
+        let letter = run["letter"].as_str().map(str::to_owned);
+        let origin = run["origin"].as_str().map(str::to_owned);
+        let unblocks = match blocks.as_str() {
+            "branch" => "branch",
+            "nothing" => "nothing",
+            _ => "run",
+        };
+        let severity = if unblocks == "nothing" {
+            "decide"
+        } else {
+            "blocked"
+        };
+        // Item `run.title` keeps the stored value (or workflow when empty) — matches
+        // TS `run.title || run.workflow`. Detail subject is separately normalised (I-2).
+        let run_title = if title.is_empty() {
+            workflow.clone()
+        } else {
+            title.clone()
+        };
+        let detail_subject = run_detail_subject(&title, &workflow);
+        let at = if created_at > 0.0 { created_at } else { now };
+        // Mirrors TS notifyLevelForRun("question", run, now, {since, unblocks}).
+        // Children inherit the root's origin, so origin alone answers ownership.
+        // A NULL origin is a pre-upgrade run: blocking items were always
+        // important before origin existed, so it stays human-owned. New runs
+        // always record an origin; `unknown:<id>` is not human-owned.
+        let human_owned = matches!(origin.as_deref(), None | Some("human"));
+        let waiting_on = origin.as_deref().filter(|o| o.starts_with("external:"));
+        let notify = if unblocks == "nothing" {
+            "all"
+        } else if human_owned || now - at >= CALLER_GONE_AFTER_S {
+            "important"
+        } else {
+            "all"
+        };
+        let parsed_options = q["options"].as_array().cloned();
+        let recommended_val = recommended.filter(|s| !s.is_empty());
+        let mut actions = run_question_actions(
+            &id,
+            rev,
+            &answer_type,
+            parsed_options.as_deref(),
+            recommended_val.as_deref(),
+        );
+        if asker_kind == "human_step" {
+            confirm_human_answers(&mut actions, &text_body);
+        }
+        let item_title = run_question_title(&text_body);
+        let detail = run_question_detail(
+            &asker_kind,
+            &answer_type,
+            parsed_options.as_deref(),
+            recommended_val.as_deref(),
+            &detail_subject,
+            &text_body,
+        );
+        let mut question = Map::new();
+        question.insert("id".into(), json!(id));
+        question.insert("text".into(), json!(text_body));
+        question.insert("answerType".into(), json!(answer_type));
+        question.insert("blocks".into(), json!(blocks));
+        question.insert("rev".into(), number(rev as f64));
+        question.insert("askerKind".into(), json!(asker_kind));
+        if let Some(opts) = &parsed_options {
+            question.insert("options".into(), Value::Array(opts.clone()));
+        }
+        if let Some(v) = &recommended_val {
+            question.insert("recommended".into(), json!(v));
+        }
+        if let Some(v) = artifact.filter(|s| !s.is_empty()) {
+            question.insert("artifact".into(), json!(v));
+        }
+        if let Some(v) = suggested.filter(|s| !s.is_empty()) {
+            question.insert("suggested".into(), json!(v));
+        }
+        if let Some(v) = asker_task_id.filter(|s| !s.is_empty()) {
+            question.insert("askerTaskId".into(), json!(v));
+        }
+        if let Some(v) = branch.filter(|s| !s.is_empty()) {
+            question.insert("branch".into(), json!(v));
+        }
+        // Key order matches TS `runQuestionItem` for byte-identical stringify.
+        let mut obj = Map::new();
+        obj.insert("id".into(), json!(format!("question:{id}")));
+        obj.insert("kind".into(), json!("question"));
+        obj.insert("severity".into(), json!(severity));
+        obj.insert("repo".into(), Value::Null);
+        obj.insert("title".into(), json!(item_title));
+        obj.insert("detail".into(), json!(detail));
+        obj.insert("raisedAt".into(), number(at));
+        obj.insert("since".into(), number(at));
+        obj.insert("notify".into(), json!(notify));
+        if let Some(caller) = waiting_on {
+            obj.insert("waitingOn".into(), json!(caller));
+        }
+        // A run held for a publication that did not happen can also be stopped.
+        // Stop the root of the choose chain (mirrors TS): stopping only the held
+        // child would leave the parent waiting with no attention item.
+        let mut actions = actions;
+        if asker_kind == "human_step"
+            && f.steps.iter().any(|s| {
+                s["run_id"] == run_id
+                    && s["step_id"] == step_id
+                    && num(&s["attempt"]) == attempt
+                    && text(&s["trigger"]).starts_with("publish-hold:")
+            })
+            && let Some(list) = actions.as_array_mut()
+        {
+            let root = f.root(run);
+            list.push(stop(root, (root["id"] != run["id"]).then_some(run)));
+        }
+        obj.insert("actions".into(), actions);
+        obj.insert("unblocks".into(), json!(unblocks));
+        let prio = match priority.as_deref() {
+            Some("urgent") => "urgent",
+            Some("background") => "background",
+            _ => "normal",
+        };
+        let letter_val = letters
+            .get(&run_id)
+            .cloned()
+            .or_else(|| {
+                letter
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_else(|| run_attention_letter(&run_id));
+        obj.insert(
+            "run".into(),
+            json!({
+                "id":run_id,
+                "letter":letter_val,
+                "title":run_title,
+                "priority":prio
+            }),
+        );
+        obj.insert("question".into(), Value::Object(question));
+        items.push(Value::Object(obj));
+    }
+    sort(&mut items);
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1220,7 +1421,7 @@ mod tests {
             "a locked store must abort facts, not prune workflow state"
         );
         db.execute_batch("ROLLBACK")?;
-        assert!(items(&ctx)?.is_empty());
+        assert!(items(&ctx)?.1.is_empty());
         Ok(())
     }
 }

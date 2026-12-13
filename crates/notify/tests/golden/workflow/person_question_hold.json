@@ -1,0 +1,157 @@
+{
+  "sql": [
+    "INSERT INTO workflow_runs(\"id\",\"workflow\",\"version\",\"repo\",\"brief\",\"title\",\"status\",\"loops\",\"rev\",\"created_at\",\"updated_at\",\"branch\",\"origin\",\"letter\",\"priority\") VALUES('run_testxxxx','test',1,'/tmp/fixture','B','Ship','running','{}',3,10,20,'pacer/run_testxxxx','human','A','normal');",
+    "INSERT INTO workflow_defs(\"id\",\"version\",\"source\",\"def\",\"added_at\") VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);",
+    "INSERT INTO workflow_steps(\"run_id\",\"step_id\",\"attempt\",\"branch\",\"status\",\"trigger\",\"started_at\") VALUES('run_testxxxx','ask',1,'','waiting','publish-hold:fixture',15);",
+    "INSERT INTO workflow_questions(\"id\",\"run_id\",\"step_id\",\"attempt\",\"asker_kind\",\"text\",\"answer_type\",\"options\",\"recommended\",\"artifact\",\"suggested\",\"blocks\",\"answerer\",\"chain\",\"status\",\"rev\",\"created_at\") VALUES('q_fixture','run_testxxxx','ask',1,'human_step','Should we ship?','approve_revise','[{\"value\":\"ship\",\"label\":\"Ship\"},{\"value\":\"wait\",\"label\":\"Wait\"}]','ship','release.md','ship','step','person','[]','open',2,30);"
+  ],
+  "tasks": [],
+  "expected": [
+    {
+      "id": "question:q_fixture",
+      "kind": "question",
+      "severity": "blocked",
+      "repo": null,
+      "title": "Should we ship?",
+      "detail": "Ship. Needs your approval. Options: ship / wait. Recommended: ship.",
+      "raisedAt": 30,
+      "since": 30,
+      "notify": "important",
+      "actions": [
+        {
+          "label": "ship",
+          "op": "question.answer",
+          "params": {
+            "id": "q_fixture",
+            "expect_rev": 2,
+            "answer": "ship"
+          },
+          "style": "primary",
+          "confirm": "Answer \"ship\" to: Should we ship?"
+        },
+        {
+          "label": "wait",
+          "op": "question.answer",
+          "params": {
+            "id": "q_fixture",
+            "expect_rev": 2,
+            "answer": "wait"
+          },
+          "confirm": "Answer \"wait\" to: Should we ship?"
+        },
+        {
+          "label": "Stop run",
+          "op": "run.stop",
+          "params": {
+            "id": "run_testxxxx",
+            "expect_rev": 3
+          },
+          "style": "danger",
+          "confirm": "Stop run \"Ship\"?"
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      },
+      "question": {
+        "id": "q_fixture",
+        "text": "Should we ship?",
+        "answerType": "approve_revise",
+        "blocks": "step",
+        "rev": 2,
+        "askerKind": "human_step",
+        "options": [
+          {
+            "value": "ship",
+            "label": "Ship"
+          },
+          {
+            "value": "wait",
+            "label": "Wait"
+          }
+        ],
+        "recommended": "ship",
+        "artifact": "release.md",
+        "suggested": "ship"
+      }
+    }
+  ],
+  "expectedTick": [
+    {
+      "id": "question:q_fixture",
+      "kind": "question",
+      "severity": "blocked",
+      "repo": null,
+      "title": "Should we ship?",
+      "detail": "Ship. Needs your approval. Options: ship / wait. Recommended: ship.",
+      "raisedAt": 1000,
+      "since": 1000,
+      "notify": "important",
+      "actions": [
+        {
+          "label": "ship",
+          "op": "question.answer",
+          "params": {
+            "id": "q_fixture",
+            "expect_rev": 2,
+            "answer": "ship"
+          },
+          "style": "primary",
+          "confirm": "Answer \"ship\" to: Should we ship?"
+        },
+        {
+          "label": "wait",
+          "op": "question.answer",
+          "params": {
+            "id": "q_fixture",
+            "expect_rev": 2,
+            "answer": "wait"
+          },
+          "confirm": "Answer \"wait\" to: Should we ship?"
+        },
+        {
+          "label": "Stop run",
+          "op": "run.stop",
+          "params": {
+            "id": "run_testxxxx",
+            "expect_rev": 3
+          },
+          "style": "danger",
+          "confirm": "Stop run \"Ship\"?"
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      },
+      "question": {
+        "id": "q_fixture",
+        "text": "Should we ship?",
+        "answerType": "approve_revise",
+        "blocks": "step",
+        "rev": 2,
+        "askerKind": "human_step",
+        "options": [
+          {
+            "value": "ship",
+            "label": "Ship"
+          },
+          {
+            "value": "wait",
+            "label": "Wait"
+          }
+        ],
+        "recommended": "ship",
+        "artifact": "release.md",
+        "suggested": "ship"
+      }
+    }
+  ]
+}

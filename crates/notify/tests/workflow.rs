@@ -22,6 +22,7 @@ fn check(raw: &str) {
         CREATE TABLE workflow_steps(run_id TEXT,step_id TEXT,attempt INTEGER,branch TEXT,task_id TEXT,status TEXT,result TEXT,error TEXT,started_at REAL,ended_at REAL,advanced_at REAL,trigger TEXT);
         CREATE TABLE workflow_defs(id TEXT,version INTEGER,source TEXT,def TEXT,added_at REAL);
         CREATE TABLE workflow_decisions(id TEXT,run_id TEXT,step_id TEXT,attempt INTEGER,actor TEXT,kind TEXT,choice TEXT,reason TEXT,at REAL);
+        CREATE TABLE workflow_questions(id TEXT,run_id TEXT,step_id TEXT,attempt INTEGER,branch TEXT,asker_task_id TEXT,asker_kind TEXT,text TEXT,answer_type TEXT,options TEXT,recommended TEXT,blocks TEXT,artifact TEXT,answerer TEXT,chain TEXT,suggested TEXT,status TEXT,rev INTEGER,created_at REAL);
         CREATE TABLE workflow_turns(id TEXT,run_id TEXT,status TEXT,planner TEXT,started_at REAL,deadline REAL);
         CREATE TABLE workflow_wakeups(run_id TEXT,cause TEXT,ref TEXT,turn_id TEXT,done_at REAL,created_at REAL);").unwrap();
     for sql in fixture["sql"].as_array().unwrap() {
@@ -54,6 +55,18 @@ fn check(raw: &str) {
     let facts = model
         .attention_facts(&ctx, &json!({}), false, &Value::Null, &|_| false)
         .unwrap();
+    let visible = pacer_notify::apply_attention(&ctx, &facts.derive(ctx.now)).unwrap();
+    if let Some(expected) = fixture["expectedTick"].as_array() {
+        let workflow_visible: Vec<_> = visible
+            .into_iter()
+            .filter(|i| i.get("run").is_some())
+            .collect();
+        // Compare JSON wire values: serde distinguishes 1000.0 from 1000,
+        // while the JS-compatible serializer emits the same number for both.
+        let actual: Value =
+            serde_json::from_str(&pacer_js_json::stringify(&json!(workflow_visible))).unwrap();
+        assert_eq!(actual, json!(expected), "TS applyStore tick parity");
+    }
     pacer_notify::decide_and_notify(&ctx, &facts, &[], &notifier).unwrap();
     for expected in fixture["expected"].as_array().unwrap() {
         assert!(
@@ -137,3 +150,13 @@ scenario!(failed_branch);
 scenario!(failed_dismissed);
 
 scenario!(budget_blocked_zero);
+
+scenario!(equal_approval_publication);
+scenario!(equal_publication_approval);
+scenario!(child_skip_approval_publication);
+scenario!(child_skip_publication_approval);
+scenario!(replacement_approval_publication);
+scenario!(replacement_publication_approval);
+scenario!(person_question);
+scenario!(person_question_nothing);
+scenario!(person_question_hold);

@@ -181,7 +181,7 @@ fn run_question_notify_follows_origin_and_caller_gone_window() {
         "nothing",
     );
 
-    let items = attention::run_question_items(&ctx);
+    let items = attention::run_question_items(&ctx).unwrap();
     let by_q = |id: &str| {
         items
             .iter()
@@ -212,7 +212,7 @@ fn run_question_notify_follows_origin_and_caller_gone_window() {
 #[test]
 fn missing_tables_yield_no_run_question_items() {
     let (_dir, ctx) = ctx();
-    assert!(attention::run_question_items(&ctx).is_empty());
+    assert!(attention::run_question_items(&ctx).unwrap().is_empty());
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn run_question_item_shape_matches_typescript() {
         1_700_000_000.0 - 10.0,
         "Ship?",
     );
-    let items = attention::run_question_items(&ctx);
+    let items = attention::run_question_items(&ctx).unwrap();
     assert_eq!(items.len(), 1);
     let item = &items[0];
     assert_eq!(text(&item["id"]), "question:q_abcdefghij");
@@ -287,6 +287,7 @@ fn ranking_prefers_run_over_branch_over_nothing_then_age() {
         "Older",
     );
     let ids: Vec<String> = attention::run_question_items(&ctx)
+        .unwrap()
         .into_iter()
         .map(|i| text(&i["id"]).to_string())
         .collect();
@@ -318,7 +319,7 @@ fn wire_json_is_stable() {
         1_699_999_990.0,
         "Ship?",
     );
-    let item = &attention::run_question_items(&ctx)[0];
+    let item = &attention::run_question_items(&ctx).unwrap()[0];
     let wire = stringify(item);
     let parsed: Value = serde_json::from_str(&wire).expect("parse");
     assert_eq!(&parsed, item);
@@ -483,7 +484,7 @@ fn a_publish_hold_question_also_offers_stop_run() {
          INSERT INTO workflow_steps VALUES ('run_plainxxxx', 'ask', 1, NULL);",
     )
     .expect("steps");
-    let items = attention::run_question_items(&ctx);
+    let items = attention::run_question_items(&ctx).unwrap();
     let actions = |q: &str| {
         items
             .iter()
@@ -526,7 +527,7 @@ fn a_publish_hold_on_a_chosen_child_stops_the_root() {
          INSERT INTO workflow_steps VALUES ('run_childxxxxx', 'ask', 1, 'publish-hold:run_childxxxxx/ask#1');",
     )
     .expect("child hold");
-    let items = attention::run_question_items(&ctx);
+    let items = attention::run_question_items(&ctx).unwrap();
     let held = items
         .iter()
         .find(|i| i["question"]["id"] == json!("q_childxxxxx"))
