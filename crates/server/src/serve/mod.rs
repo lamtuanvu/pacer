@@ -275,13 +275,38 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         return capture_routes::handle(req, &ctx).await;
     }
     // The core remains authoritative for task grants and scoped work sessions.
+    // A work grant calls plugin tools through the front door itself when the TypeScript core
+    // is off: the registry that checks the grant lives here. Every other scoped credential
+    // stays with the core.
+    let plugin_grant_call = auth == auth::AuthKind::Task
+        && pacer_foundation::core_off::is_off()
+        && req
+            .uri()
+            .path()
+            .strip_prefix("/v3/ops/")
+            .is_some_and(crate::native::plugins::is_tool_op);
     if !state.scoped_work
-        && auth != auth::AuthKind::Task
+        && (auth != auth::AuthKind::Task || plugin_grant_call)
         && req.method() == axum::http::Method::POST
         && let Some(name) = req.uri().path().strip_prefix("/v3/ops/")
         && let Some(op) = state.registry.get(name)
     {
-        let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name) {
+        let mut ctx = ctx;
+        if crate::native::plugins::is_tool_op(op.name) {
+            // Who calls is decided here, from the transport, never from the request body or
+            // the service's own environment.
+            ctx.env.remove(pacer_plugin_registry::BEARER_ENV);
+            if auth == auth::AuthKind::Task
+                && let Some(bearer) = header_value(req.headers(), "authorization")
+                    .and_then(|v| v.strip_prefix("Bearer ").map(str::to_owned))
+            {
+                ctx.env
+                    .insert(pacer_plugin_registry::BEARER_ENV.into(), bearer);
+            }
+        }
+        let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name)
+            || crate::native::plugins::is_tool_op(op.name)
+        {
             let human_session = auth == auth::AuthKind::Bearer
                 && header_value(req.headers(), "x-pacer-session").is_some_and(|session| {
                     session.len() == 64
@@ -1258,9 +1283,31 @@ pub async fn run_serve(
     // spawn so the child inherits PACER_HOST_SOCKET and HTTP plugin RPC can use
     // the same owner. Default (flags unset) is a no-op.
     let native_host = native_host::maybe_start(&ctx.pacer_home, &mut env).await?;
-    let plugins = match &native_host {
-        Some(host) => crate::native::plugins::Service::with_native_owner(host.owner()),
-        None => crate::native::plugins::Service::default(),
+    let plugin_registry = core_off.then(|| {
+        let gate = crate::native::plugin_gate_exe();
+        if gate.is_none() {
+            // Fail closed: without the S1.4 start gate no plugin is started.
+            eprintln!(
+                "pacer: plugins will not start: this binary is not named pacer, so the start gate (_attempt-exec) is unavailable"
+            );
+        }
+        let mut cfg = pacer_plugin_registry::HostConfig::from_ctx(&ctx, gate, true);
+        cfg.require_gate = true;
+        // A test-seams build lets scenarios issue a call's resources through a file.
+        #[cfg(feature = "test-seams")]
+        let host = pacer_plugin_registry::Host::with_seams(
+            cfg,
+            std::sync::Arc::new(pacer_plugin_registry::FileSealer::new(&ctx.pacer_home)),
+            std::sync::Arc::new(pacer_plugin_registry::Silent),
+        );
+        #[cfg(not(feature = "test-seams"))]
+        let host = pacer_plugin_registry::Host::serving(cfg);
+        host
+    });
+    let plugins = match (&plugin_registry, &native_host) {
+        (Some(registry), _) => crate::native::plugins::Service::with_registry(registry.clone()),
+        (None, Some(host)) => crate::native::plugins::Service::with_native_owner(host.owner()),
+        (None, None) => crate::native::plugins::Service::default(),
     };
     // Native operations and the core must observe the same configuration environment.
     ctx.env = env.clone();
@@ -1422,6 +1469,9 @@ pub async fn run_serve(
         radio.stop().await;
     }
     state.core.shutdown().await;
+    if let Some(registry) = &plugin_registry {
+        registry.shutdown().await;
+    }
     if let Some(native_host) = native_host {
         native_host.shutdown().await;
     }

@@ -501,6 +501,16 @@ impl CapabilityBroker {
                 }) {
                     return Err(BrokerError::Invalid("HTTP request field"));
                 }
+                // The host sets these; a plugin that sets them could aim a bearer at another
+                // virtual host or smuggle a request. (TS passes them to fetch unfiltered.)
+                if p.get("headers")
+                    .and_then(Value::as_object)
+                    .is_some_and(|h| h.keys().any(|name| forbidden_http_header(name)))
+                {
+                    return Err(
+                        AuthorityError::Denied("HTTP header is set by the host".into()).into(),
+                    );
+                }
                 if p.get("headers").is_some_and(|headers| {
                     headers.as_object().is_none_or(|entries| {
                         entries.iter().any(|(name, value)| {
@@ -1300,6 +1310,24 @@ fn valid_http_secret_ref(value: &str) -> bool {
         && name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
+}
+
+fn forbidden_http_header(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("proxy-")
+        || matches!(
+            name.as_str(),
+            "host"
+                | "authorization"
+                | "cookie"
+                | "connection"
+                | "keep-alive"
+                | "te"
+                | "trailer"
+                | "transfer-encoding"
+                | "upgrade"
+                | "content-length"
+        )
 }
 
 fn valid_http_header_name(name: &str) -> bool {

@@ -298,3 +298,23 @@ fn answers_with_reply_targets_forward_before_native_effects() {
         &json!({"kind": "answer", "reply_to": "q"})
     ));
 }
+
+#[test]
+fn only_the_person_is_human_and_an_orchestrator_turn_never_is() {
+    let human = |pairs: &[(&str, &str)]| is_human_caller(&ctx(pairs));
+    assert!(human(&[(CALLER_AUTH_ENV, "app")]));
+    assert!(human(&[(CALLER_AUTH_ENV, "session")]));
+    assert!(!human(&[]));
+    assert!(!human(&[
+        (CALLER_AUTH_ENV, "app"),
+        ("PACER_RUN_GRANT", "prg_x")
+    ]));
+    assert!(!human(&[
+        (CALLER_AUTH_ENV, "app"),
+        ("PACER_ROLE", "orchestrator")
+    ]));
+    assert!(!human(&[
+        (CALLER_AUTH_ENV, "session"),
+        ("PACER_ROLE", "executor")
+    ]));
+}
