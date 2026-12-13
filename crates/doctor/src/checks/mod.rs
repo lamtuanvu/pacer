@@ -33,3 +33,12 @@ pub fn standard() -> Registry {
 }
 
 pub use strategy::planner_target;
+
+/// Cheap setup readiness: the Claude configuration check, without running diagnostics.
+pub fn hook_configuration(ctx: &pacer_foundation::Ctx) -> Option<crate::Check> {
+    use crate::registry::DoctorCheck;
+    hooks::HookChecks
+        .run(&crate::DoctorEnv::system(ctx.clone()))
+        .into_iter()
+        .find(|check| check.name == "Claude hook configuration")
+}

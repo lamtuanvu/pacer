@@ -48,3 +48,5 @@ fn which(name: &str, path: &str) -> Option<String> {
                 .then(|| candidate.to_string_lossy().into_owned())
         })
 }
+
+pub mod setup_health_store;

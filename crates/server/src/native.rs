@@ -13,7 +13,6 @@ pub(crate) mod account_list_sync;
 pub(crate) use account_list_ops::needs_account_list_bridge;
 use pacer_account_ops::account_list_ops;
 use pacer_config_ops::config_writes;
-use pacer_config_ops::doctor_ops;
 pub(crate) use pacer_core_bridge::config_sync;
 pub(crate) use pacer_core_bridge::core_bridge_sync;
 pub(crate) use pacer_core_bridge::dispatch_parts_sync;
@@ -21,6 +20,7 @@ use pacer_dispatch_ops::dependency_writes;
 use pacer_dispatch_ops::insights_ops;
 use pacer_dispatch_ops::planning_ops;
 pub(crate) use pacer_dispatch_ops::preview_ops;
+use pacer_setup::doctor_ops;
 pub(crate) mod dispatch_preview_sync;
 pub use dispatch_preview_sync::dispatch_preview_stays_forwarded;
 pub(crate) mod dispatch_enforcement_sync;
@@ -37,7 +37,6 @@ pub(crate) use pacer_core_bridge::host_read_sync;
 use pacer_task_ops::attention_ops;
 pub(crate) mod handover_sync;
 pub(crate) mod install_apply_sync;
-pub(crate) mod onboarding_sync;
 pub(crate) use pacer_machine_ops::client_ops;
 use pacer_machine_ops::machine_identity;
 pub(crate) use pacer_task_ops::session_lifecycle_ops;
@@ -79,7 +78,9 @@ pub use machine_identity::set_identity_platform_for_tests;
 pub(crate) use msg_ops::{msg_answer_stays_forwarded, msg_stays_forwarded};
 #[doc(hidden)]
 pub use p8_bridge_ops::bridge_params as core_bridge_params;
-pub(crate) use p8_bridge_ops::needs_core_bridge;
+pub(crate) fn needs_core_bridge(op: &str) -> bool {
+    !matches!(op, "setup.check" | "setup.health") && p8_bridge_ops::needs_core_bridge(op)
+}
 pub use pacer_account_ops::account_stays_forwarded;
 use pacer_config_ops::strategy_preview_ops;
 #[doc(hidden)]

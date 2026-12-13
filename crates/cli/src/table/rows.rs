@@ -111,9 +111,11 @@ pub static VERBS: &[Verb] = &[
         .text("<planner> | --all [--yes] [--binary]"),
     Verb::new(&["init"], Install, "set up strategy, service, agents and Orca live panel", P)
         .text("[--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]")
+        .answered_elsewhere()
         .exit(&[exit("failure during the run", 1)]),
     Verb::new(&["setup"], Install, "connect detected agent CLIs", P)
         .text("[--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]")
+        .answered_elsewhere()
         .exit(&[exit("failure during the run", 1)]),
     Verb::new(&["doctor"], Install, "check strategy, CLIs, usage and installed integrations", P)
         .text("[--json]")

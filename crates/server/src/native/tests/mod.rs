@@ -355,10 +355,9 @@ fn service_handover_and_work_are_native_with_a_core_effects_bridge() {
 }
 
 #[test]
-fn onboarding_try_is_native_with_a_core_effects_bridge() {
-    // onboarding.try answers executor refusals natively and runs the whole
-    // tryDelegation through the onboarding effects bridge. There is no work-grant
-    // scope for Core to check, so no caller forwards.
+#[allow(clippy::unwrap_used)]
+fn onboarding_try_is_native_without_an_effects_bridge() {
+    // Onboarding queues through native admission; no effects bridge remains.
     assert!(
         registry("").get("onboarding.try").is_some(),
         "onboarding.try"
@@ -371,30 +370,22 @@ fn onboarding_try_is_native_with_a_core_effects_bridge() {
         registry("onboarding.try").get("onboarding.try").is_none(),
         "onboarding.try"
     );
-    assert!(
-        super::onboarding_sync::uses_effects("onboarding.try"),
-        "onboarding.try"
+    let executor = pacer_foundation::Ctx::with(
+        "/nonexistent".into(),
+        "/nonexistent".into(),
+        [("PACER_ROLE".into(), "executor".into())].into(),
+        1.0,
     );
-    assert!(!super::onboarding_sync::uses_effects("onboarding.skip"));
-    let ctx = |env: &[(&str, &str)]| {
-        let env = env
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        pacer_foundation::Ctx::with("/nonexistent".into(), "/nonexistent".into(), env, 1.0)
-    };
-    let params = serde_json::json!({});
-    let executor = ctx(&[("PACER_ROLE", "executor")]);
-    let refused = super::onboarding_sync::admit(&executor, "onboarding.try", &params);
-    assert!(
-        matches!(
-            &refused,
-            Err(e) if e.code == pacer_foundation::api::Code::NotAllowed
-        ),
-        "onboarding.try must refuse executor sessions"
-    );
-    // Work-grant callers have no scope for Core to check.
-    assert!(super::onboarding_sync::admit(&ctx(&[]), "onboarding.try", &params).is_ok());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let registry = registry("");
+    let op = registry.get("onboarding.try").unwrap();
+    let error = runtime
+        .block_on((op.call)(&executor, serde_json::json!({})))
+        .unwrap_err();
+    assert_eq!(error.code, pacer_foundation::api::Code::NotAllowed);
 }
 
 #[test]

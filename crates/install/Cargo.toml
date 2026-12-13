@@ -12,6 +12,8 @@ default = []
 test-seams = []
 
 [dependencies]
+pacer-js-json = { path = "../js-json" }
+rand = "0.9"
 hex = "0.4"
 pacer-foundation = { path = "../foundation" }
 rusqlite = { version = "0.41", features = ["bundled"] }

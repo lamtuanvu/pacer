@@ -1,0 +1,30 @@
+[package]
+name = "pacer-setup"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+test-seams = ["pacer-doctor/test-seams"]
+
+[dependencies]
+pacer-foundation = { path = "../foundation", features = ["async"] }
+pacer-config = { path = "../config" }
+pacer-engine = { path = "../engine" }
+pacer-store = { path = "../store" }
+pacer-status = { path = "../status" }
+pacer-agent-connect = { path = "../agent-connect" }
+pacer-doctor = { path = "../doctor" }
+pacer-install = { path = "../install" }
+pacer-js-json = { path = "../js-json" }
+serde_json.workspace = true
+tokio.workspace = true
+rand = "0.9"
+hex = "0.4"
+regex = "1"
+tempfile = "3"
+
+[lints]
+workspace = true

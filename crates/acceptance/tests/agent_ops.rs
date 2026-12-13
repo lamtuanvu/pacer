@@ -253,7 +253,7 @@ fn s4_5_4_preview_then_connect_carries_the_undo_offer() {
 /// TypeScript version left connected.
 #[test]
 fn s4_5_5_disconnect_removes_the_record_of_an_account() {
-    let mut sb = sandbox();
+    let sb = sandbox();
     let home = sb.home().to_string_lossy().into_owned();
     fs::write(
         sb.pacer_home().join("strategy.yaml"),
@@ -283,9 +283,6 @@ fn s4_5_5_disconnect_removes_the_record_of_an_account() {
     let manifest =
         fs::read_to_string(sb.pacer_home().join("install-manifest.json")).unwrap_or_default();
     assert!(!manifest.contains("codex#work"), "{manifest}");
-    // A loadable strategy makes the status timer try the plugin readers once (S1.5 removes this).
-    assert!(sb.wait_until(std::time::Duration::from_secs(90), || {
-        !sb.core_skips().is_empty()
-    }));
-    sb.allow_core_reach("plugin core link");
+    // S1.5 computes status natively; no plugin core link is reached.
+    assert!(sb.core_skips().is_empty());
 }

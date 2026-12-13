@@ -178,6 +178,14 @@ fn state(ctx: &Ctx) -> Result<AdmissionState, CoreError> {
 }
 
 pub(super) fn delegate(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
+    delegate_with_source(ctx, p, None)
+}
+
+pub(super) fn delegate_with_source(
+    ctx: &Ctx,
+    p: &Object,
+    source: Option<&str>,
+) -> Result<Value, CoreError> {
     let host = Host { ctx };
     let projects = read_project_strategies(&ctx.pacer_home).map_err(policy_error)?;
     let repo_input = p["repo"].as_str().unwrap_or_default();
@@ -189,8 +197,8 @@ pub(super) fn delegate(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
     let mut request = DelegateRequest::new(raw, path);
     request.repo_ref = Some(repo);
     request.source = Some(
-        p.get("source")
-            .and_then(Value::as_str)
+        source
+            .or_else(|| p.get("source").and_then(Value::as_str))
             .unwrap_or("planner")
             .into(),
     );

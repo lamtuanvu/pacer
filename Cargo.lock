@@ -1580,6 +1580,7 @@ dependencies = [
  "nix 0.31.4",
  "pacer-agent-connect",
  "pacer-config",
+ "pacer-config-ops",
  "pacer-doctor",
  "pacer-exec",
  "pacer-foundation",
@@ -1588,6 +1589,7 @@ dependencies = [
  "pacer-planners",
  "pacer-server",
  "pacer-session-host",
+ "pacer-setup",
  "serde_json",
  "sha2",
  "tempfile",
@@ -1864,6 +1866,8 @@ dependencies = [
  "hex",
  "nix 0.31.4",
  "pacer-foundation",
+ "pacer-js-json",
+ "rand 0.9.5",
  "rusqlite",
  "serde_json",
  "sha2",
@@ -2327,6 +2331,7 @@ dependencies = [
  "pacer-runtime",
  "pacer-session-ops",
  "pacer-sessions",
+ "pacer-setup",
  "pacer-status",
  "pacer-store",
  "pacer-task-ops",
@@ -2415,6 +2420,27 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "pacer-setup"
+version = "0.0.0"
+dependencies = [
+ "hex",
+ "pacer-agent-connect",
+ "pacer-config",
+ "pacer-doctor",
+ "pacer-engine",
+ "pacer-foundation",
+ "pacer-install",
+ "pacer-js-json",
+ "pacer-status",
+ "pacer-store",
+ "rand 0.9.5",
+ "regex",
+ "serde_json",
+ "tempfile",
  "tokio",
 ]
 

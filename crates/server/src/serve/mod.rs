@@ -492,6 +492,18 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 Err(error) => native_error(error),
             };
         }
+        if op.name == "setup.health" {
+            return match pacer_setup::doctor_ops::native_health(&ctx, params, true).await {
+                Ok(value) => native_json(StatusCode::OK, serde_json::json!({"result": value})),
+                Err(error) => native_error(error),
+            };
+        }
+        if op.name == "setup.check" {
+            return match pacer_setup::facts::check(&ctx, params, true).await {
+                Ok(value) => native_json(StatusCode::OK, serde_json::json!({"result": value})),
+                Err(error) => native_error(error),
+            };
+        }
         if pacer_config_ops::setup_effects::uses_effects(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
             let mut effects = crate::native::setup_effects_sync::HttpEffects {
@@ -523,17 +535,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 target: state.core.target().await,
             };
             let result = crate::native::handover_sync::call(&ctx, op.name, params, &mut effects);
-            return match result.await {
-                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                Err(error) => native_error(error),
-            };
-        }
-        if crate::native::onboarding_sync::uses_effects(op.name) {
-            crate::native::msg_write_sync::trace(op.name, None);
-            let mut effects = crate::native::onboarding_sync::HttpEffects {
-                target: state.core.target().await,
-            };
-            let result = crate::native::onboarding_sync::call(&ctx, op.name, params, &mut effects);
             return match result.await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error) => native_error(error),

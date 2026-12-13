@@ -4,7 +4,7 @@ use pacer_foundation::{
 };
 use pacer_install::{agent_ops as agent_ops_mod, install_ops};
 use pacer_planners::detect::agent_detect;
-use pacer_update::{apply, handover, onboarding, service_status, update_check};
+use pacer_update::{apply, handover, service_status, update_check};
 
 pub(crate) fn ops() -> &'static [NativeOp] {
     &[
@@ -38,7 +38,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "onboarding.try",
-            call: onboarding::onboarding_effect_stub,
+            call: super::setup::onboarding_try,
         },
         NativeOp {
             name: "agent.preview",

@@ -234,3 +234,6 @@ forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 [crates.pacer-runtime]
 layer = 8
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-setup]
+layer = 8

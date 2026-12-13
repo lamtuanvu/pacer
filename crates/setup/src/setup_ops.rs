@@ -8,7 +8,7 @@ use pacer_store::publish_config_change;
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path};
 
-use super::executor_setup_ops::{invalid, type_name};
+use crate::{invalid, type_name};
 
 fn empty_object(params: &Value) -> Result<(), CoreError> {
     let map = params.as_object().ok_or_else(|| {
@@ -75,6 +75,37 @@ pub const fn ops() -> &'static [pacer_foundation::api::NativeOp] {
         name: "onboarding.skip",
         call: onboarding_skip,
     }]
+}
+
+/// Notification opt-out retains every unrelated settings key under the config lock.
+pub fn setup_skip(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        crate::params_object(&params)?;
+        if pacer_doctor::ops::executor_session(ctx) {
+            return Err(CoreError::new(
+                Code::NotAllowed,
+                "PACER_ROLE=executor: notification prompts and the setup skip are for people, not executor sessions.",
+            ));
+        }
+        pacer_foundation::lock::with_lock(ctx, "config", Default::default(), || {
+            let path = ctx.pacer_home.join("settings.json");
+            let mut settings: Value =
+                pacer_foundation::fsutil::read_json(&path).unwrap_or_else(|| json!({}));
+            if !settings.is_object() {
+                settings = json!({});
+            }
+            if !settings["setup"].is_object() {
+                settings["setup"] = json!({});
+            }
+            settings["setup"]["notifications_skipped"] = json!(true);
+            let text = pacer_js_json::stringify(&settings);
+            pacer_install::setup_health_store::write_install_file(&path, &text, Some(0o600))
+        })
+        .map_err(|e| CoreError::new(Code::Internal, e.to_string()))??;
+        publish_config_change(ctx, "config")
+            .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+        Ok(json!({"skipped": true}))
+    })
 }
 
 #[cfg(test)]

@@ -13,6 +13,8 @@ test-seams = ["pacer-server/test-seams", "pacer-exec/test-seams", "pacer-install
 test-ops = ["pacer-server/test-ops"]
 
 [dependencies]
+pacer-config-ops = { path = "../config-ops" }
+pacer-setup = { path = "../setup" }
 serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 pacer-foundation = { path = "../foundation" }

@@ -63,6 +63,11 @@ pub fn main(argv: Vec<String>) -> i32 {
     {
         return pacer_exec::wrapper::main(cmd, &args[1..], &pacer_exec::driver::Drivers::builtin());
     }
+    // The installer's detached helper is private plumbing, outside the public command table.
+    // Its install gate still checks roots, identity and executor refusals before any effect.
+    if args.first().is_some_and(|arg| arg == "_service-reload") {
+        return pacer_install::cli::run(args, &env, &exe).unwrap_or(2);
+    }
     let mode = match core_mode(&env) {
         Ok(mode) => mode,
         Err(error) => {
@@ -83,6 +88,12 @@ pub fn main(argv: Vec<String>) -> i32 {
         if let Outcome::Done(code) = route(VERBS, args, &cli_env, unknown) {
             return code;
         }
+    }
+    if args
+        .first()
+        .is_some_and(|a| matches!(a.as_str(), "setup" | "init"))
+    {
+        return crate::verbs::setup::run(&args[1..], &env);
     }
     if mode == CoreMode::Off {
         return run_core_off(args, &env, &exe, version);

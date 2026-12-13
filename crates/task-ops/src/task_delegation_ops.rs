@@ -513,3 +513,20 @@ pub fn task_delegation_stub<'a>(_: &'a Ctx, _: Value) -> OpFuture<'a> {
 #[cfg(test)]
 #[path = "task_delegation_ops/tests.rs"]
 mod tests;
+
+/// Internal submission of the fixed onboarding exercise, using ordinary admission and policy.
+/// The caller has already created the scratch repository; the source is fixed here.
+pub fn submit_onboarding(ctx: &Ctx, mut params: Value) -> Result<Value, CoreError> {
+    authorize(ctx)?;
+    if is_executor(ctx) || env_set(ctx, "PACER_WORK_GRANT") || env_set(ctx, "PACER_ASSISTANT_GRANT")
+    {
+        return Err(not_allowed(EXECUTOR_DELEGATE_ERROR));
+    }
+    if let Some(map) = params.as_object_mut() {
+        map.remove("source");
+    }
+    let map = params
+        .as_object()
+        .ok_or_else(|| invalid("params must be an object"))?;
+    native::delegate_with_source(ctx, map, Some("onboarding"))
+}

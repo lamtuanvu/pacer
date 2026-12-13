@@ -707,7 +707,7 @@ fn raw(port: u16, head: &str, body: &[&[u8]]) -> String {
 }
 
 /// 9: a work or task grant is refused every capture operation and the image route, over stdio and
-/// HTTP, never forwarded; a scoped listener refuses them to the service token too.
+/// HTTP, never forwarded; S1.8 refuses starting a scoped listener at all.
 #[test]
 fn c9_scoped_sessions_are_refused_never_forwarded() {
     const OPS: [&str; 6] = [
@@ -732,34 +732,28 @@ fn c9_scoped_sessions_are_refused_never_forwarded() {
         );
     }
     assert_eq!(rpc.finish(), Some(0));
-    // A scoped listener: the grant as bearer, and the service's own token.
-    let service = sb.serve();
+    // S1.8 refuses starting a service from a scoped session before binding a port.
+    let refused = sb.cli(&["serve", "--port", "0"]);
+    assert_ne!(refused.code, 0, "{refused:?}");
+    // An operator listener authenticates the bearer before capture authorization.
+    // An unknown grant has no authority and is 401, consistent with the client tests.
+    let operator = off();
+    let service = operator.serve();
     let grant = format!("pwg_{}", "b".repeat(64));
     for op in OPS {
-        let head = format!(
-            "POST /v3/ops/{op} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {grant}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n",
-            service.port
-        );
-        let text = raw(service.port, &head, &[b"{}"]);
-        assert!(text.starts_with("HTTP/1.1 403"), "{op}: {text}");
-        assert!(text.contains("not_allowed"), "{op}: {text}");
-        let reply = sb.http(&service, op, json!({}));
-        assert_eq!(reply.status, 403, "{op}: {}", reply.body);
-        assert_eq!(reply.json()["error"]["code"], "not_allowed", "{op}");
+        let reply = operator.http_with_token(&service, &grant, op, json!({}));
+        assert_eq!(reply.status, 401, "{op}: {}", reply.body);
     }
     for method in ["GET", "POST"] {
         let head = format!(
-            "{method} {image} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {grant}\r\nX-Pacer-Capture-Worker: {}\r\nX-Pacer-Capture-Method: window\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            service.port,
-            "0".repeat(64)
+            "{method} {image} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {grant}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            service.port
         );
         let text = raw(service.port, &head, &[]);
-        // The front door's own guard turns a grant away before the route (plain 403).
+        // The image route rejects the grant credential class before route authentication.
         assert!(text.starts_with("HTTP/1.1 403"), "{method}: {text}");
-        let reply = sb.http_request(&service, method, image, &[], None);
-        assert_eq!(reply.status, 403, "{method}: {}", reply.body);
-        assert_eq!(reply.json()["error"]["code"], "not_allowed", "{method}");
     }
+    assert_untouched(&operator);
     assert_untouched(&sb);
 }
 

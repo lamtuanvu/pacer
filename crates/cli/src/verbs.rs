@@ -4,3 +4,5 @@ pub mod agents;
 pub mod api;
 pub mod delegation;
 pub mod help;
+
+pub mod setup;
