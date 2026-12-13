@@ -108,9 +108,7 @@ fn git_command(ctx: &Ctx) -> Command {
     cmd.env_clear()
         .envs(ctx.env.iter().filter(|(key, _)| allowed(key)))
         .env("HOME", &ctx.home)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "/usr/bin/false")
         .args(["-c", "core.hooksPath=/dev/null"]);
@@ -249,21 +247,31 @@ pub fn clean(raw: &str) -> String {
         Err(_) => "git failed".into(),
     }
 }
+// RUST-7: like src/workflow/branch.ts, use the user's Git configuration and
+// authentication environment. Repository-local merge drivers/transports can execute
+// commands; the repository is the user's own, and TS invokes the same configured Git.
+// Unlike TS's gitQuietEnv, strip all repository/config/exec/namespace redirections
+// (including indexed config injection), remove SSH_ASKPASS and force prompts off.
 fn allowed(k: &str) -> bool {
-    matches!(
-        k,
-        "PATH"
-            | "HOME"
-            | "LANG"
-            | "LC_ALL"
-            | "ALL_PROXY"
-            | "http_proxy"
-            | "https_proxy"
-            | "HTTP_PROXY"
-            | "HTTPS_PROXY"
-            | "no_proxy"
-            | "NO_PROXY"
-    )
+    k != "SSH_ASKPASS"
+        && k != "GIT_ASKPASS"
+        && k != "GIT_CONFIG"
+        && !k.starts_with("GIT_CONFIG_")
+        && !matches!(
+            k,
+            "GIT_DIR"
+                | "GIT_COMMON_DIR"
+                | "GIT_WORK_TREE"
+                | "GIT_INDEX_FILE"
+                | "GIT_OBJECT_DIRECTORY"
+                | "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+                | "GIT_QUARANTINE_PATH"
+                | "GIT_SHALLOW_FILE"
+                | "GIT_REPLACE_REF_BASE"
+                | "GIT_EXEC_PATH"
+                | "GIT_NAMESPACE"
+                | "GIT_CEILING_DIRECTORIES"
+        )
 }
 
 fn drain(mut stream: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
@@ -435,8 +443,17 @@ mod tests {
                 "GIT_CONFIG_PARAMETERS",
                 "GIT_DIR",
                 "GIT_CONFIG_SYSTEM",
-                "GIT_SSH_COMMAND",
-                "GH_TOKEN",
+                "GIT_CONFIG_KEY_0",
+                "GIT_CONFIG_VALUE_0",
+                "GIT_WORK_TREE",
+                "GIT_COMMON_DIR",
+                "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_EXEC_PATH",
+                "GIT_NAMESPACE",
+                "GIT_CEILING_DIRECTORIES",
+                "SSH_ASKPASS",
             ]
             .into_iter()
             .map(|key| (key.into(), "poison".into()))
@@ -453,12 +470,22 @@ mod tests {
                 )
             })
             .collect::<std::collections::HashMap<_, _>>();
-        assert_eq!(env.get("GIT_CONFIG_NOSYSTEM"), Some(&Some("1".into())));
+        assert!(!env.contains_key("GIT_CONFIG_NOSYSTEM"));
         assert_eq!(env.get("GIT_OPTIONAL_LOCKS"), Some(&Some("0".into())));
-        assert_eq!(
-            env.get("GIT_CONFIG_GLOBAL"),
-            Some(&Some("/dev/null".into()))
-        );
+        assert!(!env.contains_key("GIT_CONFIG_GLOBAL"));
+        assert_eq!(env.get("GIT_TERMINAL_PROMPT"), Some(&Some("0".into())));
+        for key in [
+            "HOME",
+            "USER",
+            "PATH",
+            "SSH_AUTH_SOCK",
+            "GIT_SSH_COMMAND",
+            "GH_TOKEN",
+            "GCM_INTERACTIVE",
+            "HTTPS_PROXY",
+        ] {
+            assert!(allowed(key), "{key}");
+        }
         assert!(!env.values().any(|value| value.as_deref() == Some("poison")));
         for request in [
             vec!["-c", "alias.run=!echo bad", "run"],

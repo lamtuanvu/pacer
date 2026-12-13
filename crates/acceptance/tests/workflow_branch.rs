@@ -821,3 +821,164 @@ fn registered_git_helper_accepts_only_operations_and_clears_git_overrides() {
     let top = git(&sb, &sb.repo(), &["rev-parse", "--show-toplevel"]);
     assert!(branch::integration_path(&c, &top, &run).exists());
 }
+
+// Both transports terminate in upload-pack on the sandbox's bare origin: no network.
+fn authenticated_base_fetch(https: bool) {
+    let (sb, service, run) = setup();
+    drop(service);
+    let marker = sb.scratch("auth-fetch").join("authenticated");
+    let errors = sb.scratch("auth-fetch").join("errors");
+    let transports = sb.scratch("git-transports");
+    std::os::unix::fs::symlink(
+        sb.stubs_dir().join("git-remote-https"),
+        transports.join("git-remote-https"),
+    )
+    .unwrap();
+    let mut c = ctx(&sb);
+    c.env.insert(
+        "PATH".into(),
+        format!("{}:/usr/bin:/bin", sb.stubs_dir().display()),
+    );
+    c.env.insert("USER".into(), "fixture-user".into());
+    c.env
+        .insert("SSH_AUTH_SOCK".into(), "fixture-agent-socket".into());
+    for (key, value) in [
+        ("GIT_DIR", "/invalid"),
+        ("GIT_CONFIG_PARAMETERS", "invalid"),
+        ("GIT_CONFIG_GLOBAL", "/invalid"),
+        ("GIT_EXEC_PATH", "/invalid"),
+        ("SSH_ASKPASS", "/invalid"),
+        ("GIT_ASKPASS", "/invalid"),
+    ] {
+        c.env.insert(key.into(), value.into());
+    }
+    // A private Git wrapper supplies only the local HTTPS transport implementation.
+    // It also observes the environment after BOTH service/helper boundaries.
+    sb.stub_script(
+        "git",
+        &format!(
+            r#"#!/bin/sh
+set -eu
+[ -z "${{GIT_DIR+x}}" ] && [ -z "${{GIT_CONFIG_PARAMETERS+x}}" ]
+[ "${{GIT_CONFIG_GLOBAL-}}" != /invalid ] && [ -z "${{GIT_EXEC_PATH+x}}" ]
+[ -z "${{SSH_ASKPASS+x}}" ] && [ "$GIT_TERMINAL_PROMPT" = 0 ]
+PATH=/usr/bin:/bin GIT_SSH='{}' exec /usr/bin/git --exec-path='{}' "$@" 2>>'{}'
+"#,
+            sb.stubs_dir().join("ssh").display(),
+            transports.display(),
+            errors.display()
+        ),
+    );
+    if https {
+        sb.stub_script(
+            "git-credential-fixture",
+            &format!(
+                r#"#!/bin/sh
+set -eu
+[ "$1" = get ] || exit 0
+cat >/dev/null
+printf 'username=fixture\npassword=fixture-secret\n'
+echo credential >> '{}'
+"#,
+                marker.display()
+            ),
+        );
+        fs::write(
+            sb.home().join(".gitconfig"),
+            format!(
+                "[credential]\n\thelper = {}\n",
+                sb.stubs_dir().join("git-credential-fixture").display()
+            ),
+        )
+        .unwrap();
+        sb.stub_script(
+            "git-remote-https",
+            &format!(
+                r#"#!/bin/sh
+set -eu
+while IFS= read -r command; do
+  case "$command" in
+    capabilities) printf 'connect\n\n' ;;
+    'connect git-upload-pack')
+      credential=$(printf 'protocol=https\nhost=fixture.invalid\n\n' | /usr/bin/git credential fill)
+      case "$credential" in *'password=fixture-secret'*) ;; *) exit 92 ;; esac
+      printf '\n'
+      exec /usr/bin/git-upload-pack '{}'
+      ;;
+    *) exit 93 ;;
+  esac
+done
+"#,
+                sb.origin().display()
+            ),
+        );
+        git(
+            &sb,
+            &sb.repo(),
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://fixture.invalid/repo.git",
+            ],
+        );
+    } else {
+        sb.stub_script(
+            "ssh",
+            &format!(
+                r#"#!/bin/sh
+set -eu
+[ "${{SSH_AUTH_SOCK-}}" = fixture-agent-socket ]
+[ "$USER" = fixture-user ]
+case "$*" in *git-upload-pack*) ;; *) exit 94 ;; esac
+echo ssh >> '{}'
+exec /usr/bin/git-upload-pack '{}'
+"#,
+                marker.display(),
+                sb.origin().display()
+            ),
+        );
+        git(
+            &sb,
+            &sb.repo(),
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "fixture@fixture.invalid:repo.git",
+            ],
+        );
+        // Avoid Git's ssh variant probe; this setting must survive sanitization.
+        c.env.insert("GIT_SSH_VARIANT".into(), "ssh".into());
+    }
+    let conn = db::open(&c).unwrap();
+    conn.execute(
+        "UPDATE workflow_runs SET base_ref = 'origin/main' WHERE id = ?",
+        [&run],
+    )
+    .unwrap();
+    let rev = db::require_run(&conn, &run).unwrap().rev;
+    git(
+        &sb,
+        &sb.repo(),
+        &["update-ref", "-d", "refs/remotes/origin/main"],
+    );
+    let result = branch::sync_base(&c, &run, rev)
+        .unwrap_or_else(|e| panic!("{e:?}: {}", fs::read_to_string(&errors).unwrap_or_default()));
+    assert_eq!(result["ok"], true, "{result}");
+    assert!(marker.exists(), "authentication path was not exercised");
+    assert_eq!(
+        git(&sb, &sb.repo(), &["rev-parse", "origin/main"]),
+        git(&sb, &sb.repo(), &["rev-parse", "main"])
+    );
+}
+
+#[test]
+fn base_fetch_preserves_ssh_agent_and_rejects_inherited_git_redirection() {
+    authenticated_base_fetch(false);
+}
+
+#[test]
+fn base_fetch_preserves_global_https_credential_helper() {
+    authenticated_base_fetch(true);
+}
