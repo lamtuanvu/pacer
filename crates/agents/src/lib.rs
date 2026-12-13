@@ -7,6 +7,7 @@
 
 pub mod acp;
 pub mod claude;
+pub mod codex;
 pub mod program;
 
 use pacer_exec::driver::Drivers;
@@ -18,6 +19,7 @@ pub fn registry() -> Drivers {
     let mut drivers = Drivers::builtin();
     drivers.register(Arc::new(claude::ClaudeDriver::default()));
     drivers.register(Arc::new(acp::AcpDriver::default()));
+    drivers.register(Arc::new(codex::CodexDriver::default()));
     drivers
 }
 
@@ -26,5 +28,10 @@ mod tests {
     #[test]
     fn the_registry_carries_the_claude_driver() {
         assert!(super::registry().get(super::claude::DRIVER_ID).is_some());
+    }
+
+    #[test]
+    fn the_registry_carries_the_codex_driver() {
+        assert!(super::registry().get(super::codex::DRIVER_ID).is_some());
     }
 }

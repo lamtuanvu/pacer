@@ -1,0 +1,518 @@
+{
+ "note": "Wire shapes of src/assistant/codex-turn.ts and test/fixtures/codex-app-server.mjs (codex-cli 0.167.2 and 0.173.0 recordings), ported as Out frames (what the app-server writes) for the Rust fold. Ids are placeholders. The thread/tokenUsage/updated, user-input and error shapes follow the app-server docs and are UNVERIFIED against the installed Codex.",
+ "initialize_response": {
+  "id": "w-1",
+  "result": {
+   "userAgent": "codex_cli_rs/0.173.0 (Mac OS 15.5.0; arm64) pacer"
+  }
+ },
+ "thread_start_autonomous": {
+  "thread": {
+   "id": "th_new_a1b2c3"
+  },
+  "model": "gpt-6.2-sol",
+  "approvalPolicy": "never",
+  "sandbox": {
+   "type": "dangerFullAccess"
+  }
+ },
+ "thread_start_autonomous_kebab": {
+  "thread": {
+   "id": "th_new_a1b2c3",
+   "approvalPolicy": "never",
+   "sandbox": "danger-full-access"
+  }
+ },
+ "thread_start_ask_gates": {
+  "thread": {
+   "id": "th_new_a1b2c3"
+  },
+  "approvalPolicy": "on-request",
+  "sandbox": {
+   "type": "readOnly",
+   "networkAccess": false
+  }
+ },
+ "thread_start_widened": [
+  {
+   "thread": {
+    "id": "th_new_a1b2c3"
+   },
+   "approvalPolicy": "on-request",
+   "sandbox": {
+    "type": "dangerFullAccess"
+   }
+  },
+  {
+   "thread": {
+    "id": "th_new_a1b2c3"
+   },
+   "approvalPolicy": "untrusted",
+   "sandbox": "danger-full-access"
+  },
+  {
+   "thread": {
+    "id": "th_new_a1b2c3"
+   },
+   "approvalPolicy": {
+    "granular": {
+     "sandbox_approval": true
+    }
+   },
+   "sandbox": "danger-full-access"
+  },
+  {
+   "thread": {
+    "id": "th_new_a1b2c3"
+   },
+   "approvalPolicy": "never",
+   "sandbox": {
+    "type": "workspaceWrite",
+    "networkAccess": true
+   }
+  },
+  {
+   "thread": {
+    "id": "th_new_a1b2c3"
+   },
+   "approvalPolicy": "never",
+   "sandbox": "read-only"
+  },
+  {
+   "thread": {
+    "id": "th_new_a1b2c3"
+   },
+   "approvalPolicy": "never"
+  },
+  {
+   "thread": {
+    "id": "th_new_a1b2c3"
+   },
+   "sandbox": "danger-full-access"
+  },
+  {
+   "thread": {
+    "id": "th_new_a1b2c3"
+   }
+  }
+ ],
+ "turn_start_response": {
+  "id": "s-1",
+  "result": {
+   "turn": {
+    "id": "turn_x1",
+    "status": "inProgress",
+    "items": []
+   }
+  }
+ },
+ "deny_turn": [
+  {
+   "id": "appr_shell",
+   "method": "item/commandExecution/requestApproval",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "itemId": "i_shell",
+    "command": "echo x"
+   }
+  },
+  {
+   "id": "appr_write",
+   "method": "item/fileChange/requestApproval",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "itemId": "i_write",
+    "changes": []
+   }
+  },
+  {
+   "id": "appr_pacer",
+   "method": "mcpServer/elicitation/request",
+   "params": {
+    "serverName": "pacer",
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "mode": "form",
+    "message": "Allow pacer_snapshot?",
+    "requestedSchema": {
+     "type": "object",
+     "properties": {}
+    },
+    "_meta": {
+     "codex_approval_kind": "mcp_tool_call"
+    }
+   }
+  },
+  {
+   "method": "item/started",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "item": {
+     "id": "i_pacer",
+     "type": "mcpToolCall",
+     "server": "pacer",
+     "tool": "snapshot",
+     "status": "inProgress"
+    }
+   }
+  },
+  {
+   "method": "item/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "item": {
+     "id": "i_pacer",
+     "type": "mcpToolCall",
+     "server": "pacer",
+     "tool": "snapshot",
+     "status": "completed"
+    }
+   }
+  },
+  {
+   "method": "item/agentMessage/delta",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "itemId": "i_msg",
+    "delta": "answer t"
+   }
+  },
+  {
+   "method": "item/agentMessage/delta",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "itemId": "i_msg",
+    "delta": "o: q"
+   }
+  },
+  {
+   "method": "turn/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turn": {
+     "id": "turn_x1",
+     "status": "completed",
+     "items": [],
+     "tokenUsage": {
+      "inputTokens": 110,
+      "outputTokens": 6
+     }
+    }
+   }
+  }
+ ],
+ "leak_turn": [
+  {
+   "method": "item/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "item": {
+     "id": "i_exec",
+     "type": "commandExecution",
+     "status": "completed"
+    }
+   }
+  },
+  {
+   "method": "item/agentMessage/delta",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "itemId": "i_msg",
+    "delta": "done"
+   }
+  },
+  {
+   "method": "turn/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turn": {
+     "id": "turn_x1",
+     "status": "completed",
+     "items": []
+    }
+   }
+  }
+ ],
+ "interrupted_turn": [
+  {
+   "method": "item/agentMessage/delta",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "itemId": "i_msg",
+    "delta": "working"
+   }
+  },
+  {
+   "method": "turn/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turn": {
+     "id": "turn_x1",
+     "status": "interrupted",
+     "items": []
+    }
+   }
+  }
+ ],
+ "other_turn_then_own": [
+  {
+   "method": "turn/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turn": {
+     "id": "turn_stale",
+     "status": "failed",
+     "items": []
+    }
+   }
+  },
+  {
+   "method": "item/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "item": {
+     "id": "i_m1",
+     "type": "agentMessage",
+     "text": "first message"
+    }
+   }
+  },
+  {
+   "method": "item/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "item": {
+     "id": "i_m2",
+     "type": "agentMessage",
+     "text": "final message"
+    }
+   }
+  },
+  {
+   "method": "turn/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turn": {
+     "id": "turn_x1",
+     "status": "completed",
+     "items": []
+    }
+   }
+  }
+ ],
+ "failed_usage_limit": [
+  {
+   "method": "item/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "item": {
+     "id": "i_m",
+     "type": "agentMessage",
+     "text": "half the work done"
+    }
+   }
+  },
+  {
+   "method": "error",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "willRetry": true,
+    "error": {
+     "message": "stream disconnected",
+     "codexErrorInfo": "responseStreamDisconnected"
+    }
+   }
+  },
+  {
+   "method": "turn/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turn": {
+     "id": "turn_x1",
+     "status": "failed",
+     "items": [],
+     "error": {
+      "message": "You've hit your usage limit. Try again in 2 hours.",
+      "codexErrorInfo": "usageLimitExceeded",
+      "additionalDetails": null
+     }
+    }
+   }
+  }
+ ],
+ "failed_http": [
+  {
+   "method": "error",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "willRetry": false,
+    "error": {
+     "message": "502 Bad Gateway",
+     "codexErrorInfo": {
+      "httpConnectionFailed": {
+       "httpStatusCode": 502
+      }
+     }
+    }
+   }
+  },
+  {
+   "method": "turn/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turn": {
+     "id": "turn_x1",
+     "status": "failed",
+     "items": []
+    }
+   }
+  }
+ ],
+ "thread_usage_turn": [
+  {
+   "method": "thread/tokenUsage/updated",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "tokenUsage": {
+     "total": {
+      "totalTokens": 1300,
+      "inputTokens": 1000,
+      "cachedInputTokens": 400,
+      "outputTokens": 300,
+      "reasoningOutputTokens": 120
+     },
+     "last": {
+      "totalTokens": 1300,
+      "inputTokens": 1000,
+      "cachedInputTokens": 400,
+      "outputTokens": 300,
+      "reasoningOutputTokens": 120
+     },
+     "modelContextWindow": 272000
+    }
+   }
+  },
+  {
+   "method": "turn/plan/updated",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "plan": [
+     {
+      "step": "look",
+      "status": "completed"
+     }
+    ]
+   }
+  },
+  {
+   "method": "item/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "item": {
+     "id": "i_m",
+     "type": "agentMessage",
+     "text": "ok"
+    }
+   }
+  },
+  {
+   "method": "turn/completed",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turn": {
+     "id": "turn_x1",
+     "status": "completed",
+     "items": []
+    }
+   }
+  }
+ ],
+ "user_input_both_methods": [
+  {
+   "id": 7,
+   "method": "item/tool/requestUserInput",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "itemId": "i_q1",
+    "questions": [
+     {
+      "id": "db",
+      "header": "DB",
+      "question": "Which database?",
+      "isOther": true,
+      "isSecret": false,
+      "options": [
+       {
+        "label": "SQLite",
+        "description": "embedded"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "q-legacy",
+   "method": "tool/requestUserInput",
+   "params": {
+    "threadId": "th_new_a1b2c3",
+    "turnId": "turn_x1",
+    "questions": [
+     {
+      "id": "go",
+      "header": "Go",
+      "question": "Go on?"
+     }
+    ]
+   }
+  }
+ ],
+ "drift_request": {
+  "id": "srv-9",
+  "method": "item/tool/call",
+  "params": {
+   "threadId": "th_new_a1b2c3",
+   "turnId": "turn_x1",
+   "tool": "x",
+   "arguments": {}
+  }
+ },
+ "server_resolved": {
+  "method": "serverRequest/resolved",
+  "params": {
+   "threadId": "th_new_a1b2c3",
+   "requestId": "q-legacy"
+  }
+ },
+ "malformed": [
+  {
+   "_raw": "not-json"
+  },
+  {
+   "_oversize": 9000000
+  },
+  [
+   1,
+   2
+  ],
+  "text"
+ ]
+}

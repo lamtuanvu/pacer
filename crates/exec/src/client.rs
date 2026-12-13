@@ -59,8 +59,7 @@ impl AttemptClient {
     }
 
     fn frame(&mut self, frame: &ToWrapper) -> std::io::Result<()> {
-        self.stream
-            .set_write_timeout(Some(Duration::from_secs(5)))?;
+        tolerate_closed_peer(self.stream.set_write_timeout(Some(Duration::from_secs(5))))?;
         write_frame(&mut self.stream, frame)
     }
 
@@ -88,7 +87,9 @@ impl AttemptClient {
             if left.is_zero() {
                 return Ok(None);
             }
-            self.stream.set_read_timeout(Some(left))?;
+            // A closed peer's frames stay buffered; the read below returns
+            // them without blocking, then end-of-file.
+            tolerate_closed_peer(self.stream.set_read_timeout(Some(left)))?;
             let mut chunk = [0u8; 64 * 1024];
             match self.stream.read(&mut chunk) {
                 Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
@@ -105,6 +106,18 @@ impl AttemptClient {
                 Err(e) => return Err(e),
             }
         }
+    }
+}
+
+/// On macOS, setting a socket timeout fails with `EINVAL` once the peer has
+/// closed, even while its last frames (such as `exit`) are still buffered.
+/// That error is not a failure: with the peer gone, a read never blocks (it
+/// returns the buffered bytes, then end-of-file) and a write fails with
+/// `EPIPE`. Any other error stands.
+fn tolerate_closed_peer(set: std::io::Result<()>) -> std::io::Result<()> {
+    match set {
+        Err(e) if e.raw_os_error() == Some(nix::libc::EINVAL) => Ok(()),
+        other => other,
     }
 }
 
@@ -142,5 +155,58 @@ impl Channel for AttemptClient {
 impl Drop for AttemptClient {
     fn drop(&mut self) {
         let _ = self.stream.flush();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn client(stream: UnixStream) -> AttemptClient {
+        AttemptClient {
+            stream,
+            buf: Vec::new(),
+            live_seq: 0,
+            next_id: 0,
+        }
+    }
+
+    // F1 (S1.20 review): the wrapper writes `exit` and closes before the
+    // service reads. The frame must still arrive, then end-of-file.
+    #[test]
+    fn a_frame_written_before_the_peer_closed_is_still_read() {
+        for _ in 0..50 {
+            let (ours, mut theirs) = UnixStream::pair().unwrap();
+            let mut c = client(ours);
+            write_frame(
+                &mut theirs,
+                &FromWrapper::Exit {
+                    code: 7,
+                    failure: None,
+                },
+            )
+            .unwrap();
+            drop(theirs);
+            match c.next(Duration::from_millis(200)).unwrap() {
+                Some(FromWrapper::Exit { code, .. }) => assert_eq!(code, 7),
+                other => panic!("{other:?}"),
+            }
+            let end = c.next(Duration::from_millis(200)).unwrap_err();
+            assert_eq!(end.kind(), std::io::ErrorKind::UnexpectedEof);
+            // Writing to the gone peer is an error, not a hang or a panic.
+            assert!(c.stop(1).is_err());
+        }
+    }
+
+    #[test]
+    fn a_live_quiet_socket_still_times_out() {
+        let (ours, _theirs) = UnixStream::pair().unwrap();
+        let mut c = client(ours);
+        let start = Instant::now();
+        assert!(c.next(Duration::from_millis(100)).unwrap().is_none());
+        let took = start.elapsed();
+        assert!(took >= Duration::from_millis(90), "{took:?}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
     }
 }
