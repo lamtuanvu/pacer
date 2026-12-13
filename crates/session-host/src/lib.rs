@@ -11,3 +11,5 @@ pub mod run_dir;
 pub mod socket;
 
 mod stop_control;
+
+mod pipe_host;

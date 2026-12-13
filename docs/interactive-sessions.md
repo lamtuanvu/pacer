@@ -18,6 +18,9 @@ A session you start yourself, or a `pacer delegate --interactive` you run yourse
 
 End session stops the process while retaining its changes and output. If the agent reported done or failed during the current turn, the task keeps that outcome so you can review and accept it; otherwise it is recorded as stopped. It does not accept or merge the work. Resume conversation is available when the agent supplied a native session identity and its adapter supports resuming; it keeps the same agent/account and worktree.
 
+Stopping allows the agent's TERM cleanup to finish within the requested grace period (five seconds by default). Sessions from the TypeScript service can still be ended after an upgrade when their saved host identity verifies. If verification or stopping fails, the API reports `stop-failed` with a reason, and resume is refused until the previous process is confirmed stopped. A failed launch can report cleanup pending while recovery retries; its task remains available to other operations.
+
+
 If a session fails, the working screen shows its recorded failure reason. For a
 full disk, free space on this machine before resuming. Resume keeps the native
 conversation identity when available and waits until the previous agent process

@@ -32,7 +32,7 @@ finish() {\n\
   fi\n\
   exit \"$1\"\n\
 }\n\
-on_term() { if [ -n \"$child\" ]; then kill -TERM \"$child\" 2>/dev/null; kill -KILL \"$child\" 2>/dev/null; wait \"$child\" 2>/dev/null; fi; finish 143; }\n\
+on_term() { if [ -n \"$child\" ]; then kill -TERM \"$child\" 2>/dev/null; wait \"$child\" 2>/dev/null; fi; finish 143; }\n\
 trap on_term TERM INT HUP\n\
 if [ -f \"$D/stdin\" ]; then (umask \"$pacer_umask\"; exec \"$@\") < \"$D/stdin\" > \"$D/stdout\" 2> \"$D/stderr\" & else (umask \"$pacer_umask\"; exec \"$@\") < /dev/null > \"$D/stdout\" 2> \"$D/stderr\" & fi\n\
 child=$!\n\
@@ -163,7 +163,6 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
     let blocker_id = sha256_path(&spec.dir);
     let lease = WorkLease::begin(&pacer_home, &blocker_id, "Executor session")
         .map_err(|e| e.to_string())?;
-    let mut attempted = false;
 
     let result = (|| -> Result<u32, String> {
         fs::create_dir_all(&spec.dir).map_err(|e| e.to_string())?;
@@ -214,14 +213,7 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
                 .or(strategy_session)
                 .is_some_and(|mode| mode == SessionMode::Pty);
         let argv = with_umask(&spec.argv, spec.umask.as_deref());
-        let mut command = vec![
-            "/bin/sh".to_owned(),
-            script.to_string_lossy().into_owned(),
-            spec.dir.to_string_lossy().into_owned(),
-        ];
-        command.extend(argv.clone());
-
-        if pty {
+        let command = {
             set_mode(&spec.dir, 0o700).map_err(|e| e.to_string())?;
             if task_run && let Some(parent) = spec.dir.parent() {
                 set_mode(parent, 0o700).map_err(|e| e.to_string())?;
@@ -233,6 +225,7 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
                 .saturating_mul(1024 * 1024);
             let mut session_json = json!({
                 "interactive": interactive,
+                "pipe": !pty,
                 "argv": argv,
                 "cwd": spec.cwd.to_string_lossy(),
                 "pacerHome": pacer_home.to_string_lossy(),
@@ -273,8 +266,8 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
             };
             host_cmd.push("_session".into());
             host_cmd.push(spec.dir.to_string_lossy().into_owned());
-            command = host_cmd;
-        }
+            host_cmd
+        };
 
         lease
             .attach_run_evidence(&spec.dir)
@@ -287,7 +280,7 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
         let (prog, rest) = command
             .split_first()
             .ok_or_else(|| "empty launch command".to_owned())?;
-        let gated = pty && spec.session_command.is_none();
+        let gated = spec.session_command.is_none();
         let mut cmd = Command::new(prog);
         cmd.args(rest)
             .current_dir(&spec.cwd)
@@ -312,7 +305,6 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
             cmd.process_group(0);
         }
 
-        attempted = true;
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
         let pid = child.id();
         #[cfg(feature = "test-seams")]
@@ -370,7 +362,10 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
         })();
         if let Err(error) = settled {
             settle_failed_launch(&mut child, &spec.dir);
-            let _ = lease.finish();
+            retain_failed_host(child, spec.dir.clone());
+            lease
+                .finish_failed_launch(&spec.dir, pid)
+                .map_err(|release| format!("{error}; failed-launch lease release: {release}"))?;
             return Err(error.to_string());
         }
         let owned = std::sync::Arc::new(std::sync::Mutex::new(child));
@@ -379,57 +374,77 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
             .name("pacer-run-reaper".into())
             .spawn(move || {
                 if let Ok(mut child) = reaper.lock() {
-                    let _ = child.wait();
+                    loop {
+                        if matches!(child.try_wait(), Ok(Some(_))) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
                 }
             })
         {
             if let Ok(mut child) = owned.lock() {
                 settle_failed_launch(&mut child, &spec.dir);
             }
-            let _ = lease.finish();
+            lease
+                .finish_failed_launch(&spec.dir, pid)
+                .map_err(|release| format!("{error}; failed-launch lease release: {release}"))?;
             return Err(error.to_string());
         }
         Ok(pid)
     })();
 
-    if result.is_err() && !attempted {
+    if result.is_err() {
         let _ = lease.finish();
     }
     result
 }
 
-// The parent retains the Child handle through this cleanup; no recovered PID is used.
+// The foreground owns the Child until this bounded attempt returns. A pending
+// host keeps its child ownership; reconciliation retries the authenticated request.
 fn settle_failed_launch(child: &mut std::process::Child, dir: &Path) {
     if matches!(child.try_wait(), Ok(Some(_))) {
         return;
     }
     if crate::stop_control::request(dir, 0).is_err() {
-        // The spawn handle pins this host PID until we reap it. A pipe wrapper
-        // owns its child's stop trap; a gated PTY host has no child yet.
         #[cfg(unix)]
         let _ = nix::sys::signal::kill(
             nix::unistd::Pid::from_raw(child.id() as i32),
             nix::sys::signal::Signal::SIGTERM,
         );
     }
-    if dir.join("host.launch.commit").exists() {
-        // Once released, only the host may stop/reap its PTY. Do not kill the
-        // host out from under escalation, including when storage rejects the
-        // stop request and the signal handler must supply the default grace.
-        let _ = child.wait();
-    } else {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while std::time::Instant::now() < deadline {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
         }
-        let _ = child.kill();
-        let _ = child.wait();
+        std::thread::sleep(Duration::from_millis(10));
     }
-    // A settled failure is terminal even if storage cannot currently accept a receipt.
-    let _ = write_private(&dir.join("exit"), b"137", 0o600);
+    let pending = json!({"pid":child.id(),"reason":"Host did not confirm failed-launch cleanup; authenticated stop will be retried"});
+    let _ = write_private(
+        &dir.join("cleanup-pending.json"),
+        pending.to_string().as_bytes(),
+        0o600,
+    );
+}
+
+fn retain_failed_host(mut child: std::process::Child, dir: PathBuf) {
+    // This detached owner never signals a saved numeric child/group. It polls its
+    // own host handle and retries only the capability request until the host exits.
+    let _ = std::thread::Builder::new()
+        .name("pacer-failed-host-reaper".into())
+        .spawn(move || {
+            loop {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    if dir.join("exit").exists() {
+                        let _ = fs::remove_file(dir.join("cleanup-pending.json"));
+                    }
+                    break;
+                }
+                let _ = crate::stop_control::request(&dir, 0);
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
 }
 
 /// The version this binary's session host reports (`build.rs`: `PACER_BUILD_VERSION`, else the
@@ -516,8 +531,15 @@ async fn stop_run_inner(
     }
 
     let now = Instant::now();
+    // Legacy hosts receive TERM rather than a configurable request, so allow
+    // their own TS five-second escalation even for terminal.close's 2s request.
+    let host_grace = if dir.join("session.json").exists() && !dir.join("host.stop.token").exists() {
+        options.grace_ms.max(5000)
+    } else {
+        options.grace_ms
+    };
     let deadline = now
-        .checked_add(Duration::from_millis(options.grace_ms))
+        .checked_add(Duration::from_millis(host_grace))
         .unwrap_or_else(|| now + Duration::from_secs(86_400));
     let no_receipt =
         || -> io::Result<StopResult> { Err(io::Error::other("run stop has no confirmed exit")) };
@@ -542,6 +564,11 @@ async fn stop_run_inner(
         };
     }
 
+    // Failed-launch recovery cannot wait for child readiness from a stalled host.
+    if dir.join("cleanup-pending.json").exists() && dir.join("host.stop.token").exists() {
+        verify_stop_target(dir, pid)?;
+        crate::stop_control::request(dir, options.grace_ms)?;
+    }
     while !dir.join("child").exists() && Instant::now() < deadline {
         let now = read();
         if let Some(exit) = now.exit {
@@ -580,7 +607,7 @@ async fn stop_run_inner(
     }
 
     verify_stop_target(dir, pid)?;
-    if dir.join("session.json").exists() {
+    if dir.join("host.stop.token").exists() {
         // Authenticated request: the host alone owns and signals the unreaped PTY child.
         crate::stop_control::request(dir, options.grace_ms)?;
     } else {
@@ -661,6 +688,25 @@ fn verify_stop_target(dir: &Path, pid: i32) -> io::Result<()> {
         return Err(io::Error::other(
             "host identity unavailable; refusing to signal",
         ));
+    }
+    if !dir.join("host.identity").exists() {
+        let saved = pacer_sessions::version::read_session_version(dir)
+            .and_then(|v| v.identity)
+            .ok_or_else(|| {
+                io::Error::other(
+                    "Legacy host has no verifiable session.version identity; refusing stop",
+                )
+            })?;
+        let current = WorkLease::process_identity(pid as u32)
+            .ok_or_else(|| io::Error::other("Legacy host identity unavailable; refusing stop"))?;
+        if saved.pid != current.0 || saved.boot_id != current.1 || saved.birth != current.2 {
+            return Err(io::Error::other(
+                "Legacy host session.version identity changed; refusing stop",
+            ));
+        }
+        // Same boot, birth, PID and run command checks as TS. Signal the host
+        // alone; it retains responsibility for stopping and reaping its child.
+        return Ok(());
     }
     let saved = Evidence::load(&dir.join("host.identity"))?;
     let current = Evidence::read(pid)?;
@@ -797,4 +843,48 @@ fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     #[cfg(not(unix))]
     let _ = (path, mode);
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod cleanup_tests {
+    use super::*;
+    #[test]
+    fn unresponsive_committed_host_returns_with_recoverable_cleanup_pending() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().to_owned();
+        fs::write(dir.join("host.launch.commit"), "1").unwrap();
+        let _channel = crate::stop_control::HostStop::create(&dir).unwrap();
+        let child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "trap '' TERM; while [ ! -f \"$1/release\" ]; do /bin/sleep 0.05; done",
+                "stub",
+            ])
+            .arg(&dir)
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let (send, recv) = std::sync::mpsc::channel();
+        let worker_dir = dir.clone();
+        let worker = std::thread::spawn(move || {
+            let mut child = child;
+            settle_failed_launch(&mut child, &worker_dir);
+            let _ = send.send(());
+            let _ = child.wait();
+        });
+        let result = recv.recv_timeout(Duration::from_secs(3));
+        let pending = dir.join("cleanup-pending.json").exists();
+        let request = dir.join("host.stop.request").exists();
+        // The stub exits by its own control file. No post-reap PID cleanup.
+        fs::write(dir.join("release"), "1").unwrap();
+        worker.join().unwrap();
+        assert!(result.is_ok(), "service wait was unbounded for host {pid}");
+        assert!(pending, "missing recoverable cleanup state");
+        assert!(request, "missing authenticated stop request");
+        assert!(
+            !dir.join("exit").exists(),
+            "unresponsive host was falsely settled"
+        );
+    }
 }

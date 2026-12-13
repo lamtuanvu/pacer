@@ -425,12 +425,13 @@ async fn launch_record(
             let rev = running["rev"].as_i64().unwrap_or(0);
             match pacer_session_host::run_dir::start_run(&launch.spec) {
                 Ok(pid) => locked.update(rev, ctx.now, |t| { t["runnerPid"] = json!(pid); }),
-                Err(_) => locked.update(rev, ctx.now, |t| {
-                    // start_run retains ownership and settles any partial launch before returning.
+                Err(error) => locked.update(rev, ctx.now, |t| {
+                    // A failed launch may retain a host awaiting authenticated cleanup.
+                    t["conversation"]["cleanupPending"] = json!(dir.join("cleanup-pending.json").exists());
                     t["state"] = json!("failed");
                     t["conversation"]["activity"] = json!("ended");
                     t["conversation"]["endReason"] = json!("failure");
-                    t["result"] = json!({"status":"failed","report":"Could not launch interactive session","executor":record["requestedExecutor"],"model":null,"files":"","backend":"direct"});
+                    t["result"] = json!({"status":"failed","report":format!("Could not launch interactive session: {error}"),"executor":record["requestedExecutor"],"model":null,"files":"","backend":"direct"});
                 }),
             }
         }).map_err(store_error)?,
@@ -453,37 +454,63 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     // Commit the revision check and stop intent before signalling any process.
     // A stale caller cannot stop a session whose revision changed after read.
-    let stopped = store
+    let stopping = store
         .update(id, record["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
             if t["state"] == "queued" || t["state"] == "running" {
                 t["state"] = json!("stopped");
             }
-            t["conversation"]["activity"] = json!("ended");
+            t["conversation"]["activity"] = json!("stopping");
             t["conversation"]["endReason"] = json!("user");
+            t["conversation"]["stopPending"] = json!(true);
         })
         .map_err(store_error)?;
-    if let Some(dir) = session_directory(ctx, id)? {
-        use super::conversation_liveness::{Liveness, observe};
-        match observe(
-            ctx,
-            &dir,
-            read_run(&dir).pid.or_else(|| record["runnerPid"].as_i64()),
-        )? {
-            Liveness::Alive(pid) => {
-                pacer_session_host::run_dir::stop_run_recovered(&dir, pid, 5000)
-                    .await
-                    .map_err(internal)?;
-            }
-            Liveness::Dead => {}
-            Liveness::Unknown => {
-                return Err(CoreError::new(
-                    Code::Conflict,
-                    "Session stop identity is unknown; retry to finish stopping",
-                ));
+    let outcome = async {
+        if let Some(dir) = session_directory(ctx, id)? {
+            use super::conversation_liveness::{Liveness, observe};
+            match observe(
+                ctx,
+                &dir,
+                read_run(&dir).pid.or_else(|| record["runnerPid"].as_i64()),
+            )? {
+                Liveness::Alive(pid) => {
+                    pacer_session_host::run_dir::stop_run_recovered(&dir, pid, 5000)
+                        .await
+                        .map_err(internal)?;
+                }
+                Liveness::Dead => {}
+                Liveness::Unknown => {
+                    return Err(CoreError::new(
+                        Code::Conflict,
+                        "Session stop identity is unknown; retry to finish stopping",
+                    ));
+                }
             }
         }
+        Ok::<(), CoreError>(())
     }
-    Ok(stopped)
+    .await;
+    let updated = store
+        .update(
+            id,
+            stopping["rev"].as_i64().unwrap_or(0),
+            ctx.now,
+            |t| match &outcome {
+                Ok(()) => {
+                    t["conversation"]["activity"] = json!("ended");
+                    t["conversation"]["stopPending"] = json!(false);
+                    if let Some(c) = t["conversation"].as_object_mut() {
+                        c.remove("stopError");
+                    }
+                }
+                Err(error) => {
+                    t["conversation"]["activity"] = json!("stop-failed");
+                    t["conversation"]["stopError"] = json!(error.message);
+                }
+            },
+        )
+        .map_err(store_error)?;
+    outcome?;
+    Ok(updated)
 }
 
 async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
@@ -507,6 +534,14 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             state = observe(ctx, &dir, saved_pid)?;
         }
         if state != Liveness::Dead {
+            if let Some(reason) = record["conversation"]["stopError"].as_str() {
+                return Err(CoreError::new(
+                    Code::Conflict,
+                    format!(
+                        "Previous session stop failed: {reason}; resume refused until its exit is confirmed"
+                    ),
+                ));
+            }
             let message = if matches!(state, Liveness::Alive(_)) {
                 "The previous session is still stopping; wait and try again"
             } else {
@@ -514,6 +549,14 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             };
             return Err(CoreError::new(Code::Conflict, message));
         }
+    }
+    if let Some(dir) = session_directory(ctx, id)?
+        && dir.join("cleanup-pending.json").exists()
+    {
+        return Err(CoreError::new(
+            Code::Conflict,
+            "Previous session cleanup is pending; retry after reconciliation confirms its exit",
+        ));
     }
     let identity = record
         .pointer("/conversation/agentSessionId")
@@ -649,7 +692,7 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     for record in store
         .list(&pacer_store::TaskFilter {
-            states: Some(&["running", "stopped"]),
+            states: Some(&["running", "stopped", "failed"]),
             ..Default::default()
         })
         .map_err(internal)?
@@ -660,6 +703,40 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
         let Some(dir) = record.pointer("/run/dir").and_then(Value::as_str) else {
             continue;
         };
+        if record["state"] == "failed" {
+            let path = Path::new(dir).join("cleanup-pending.json");
+            if let Ok(raw) = std::fs::read(&path)
+                && let Ok(pending) = serde_json::from_slice::<Value>(&raw)
+                && let Some(pid) = pending["pid"].as_i64()
+            {
+                let dir = Path::new(dir).to_owned();
+                std::thread::spawn(move || {
+                    if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        && runtime
+                            .block_on(pacer_session_host::run_dir::stop_run_recovered(
+                                &dir, pid, 0,
+                            ))
+                            .is_ok()
+                    {
+                        let _ = std::fs::remove_file(path);
+                    }
+                });
+            } else if record["conversation"]["cleanupPending"] == true && !path.exists() {
+                store
+                    .update(
+                        text(&record, "id"),
+                        record["rev"].as_i64().unwrap_or(0),
+                        ctx.now,
+                        |t| {
+                            t["conversation"]["cleanupPending"] = json!(false);
+                        },
+                    )
+                    .map_err(store_error)?;
+            }
+            continue;
+        }
         let run = read_run(Path::new(dir));
         let liveness = super::conversation_liveness::observe(
             ctx,
@@ -667,6 +744,25 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
             run.pid.or_else(|| record["runnerPid"].as_i64()),
         )?;
         if record["state"] == "stopped" {
+            if liveness == super::conversation_liveness::Liveness::Dead
+                && record["conversation"]["stopPending"] == true
+            {
+                store
+                    .update(
+                        text(&record, "id"),
+                        record["rev"].as_i64().unwrap_or(0),
+                        ctx.now,
+                        |t| {
+                            t["conversation"]["activity"] = json!("ended");
+                            t["conversation"]["stopPending"] = json!(false);
+                            if let Some(c) = t["conversation"].as_object_mut() {
+                                c.remove("stopError");
+                            }
+                        },
+                    )
+                    .map_err(store_error)?;
+                continue;
+            }
             if (record["conversation"]["endReason"] == "user"
                 || record["conversation"]["stopPending"] == true)
                 && let super::conversation_liveness::Liveness::Alive(pid) = liveness

@@ -1146,22 +1146,6 @@ async fn authenticated_stop_owns_child_group_despite_stale_child_files() {
         (home.join("ready").exists() && dir.join("host.stop.token").exists()).then_some(())
     })
     .await;
-    let owned: i32 = fs::read_to_string(dir.join("child"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    // Emergency cleanup uses only the PTY created by this test, never the forged files.
-    struct Group(i32);
-    impl Drop for Group {
-        fn drop(&mut self) {
-            let _ = nix::sys::signal::killpg(
-                nix::unistd::Pid::from_raw(self.0),
-                nix::sys::signal::Signal::SIGKILL,
-            );
-        }
-    }
-    let _group = Group(owned);
     let descendant: i32 = fs::read_to_string(home.join("descendant"))
         .unwrap()
         .trim()

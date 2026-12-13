@@ -93,6 +93,7 @@ pub fn begin_blocker(home: &Path, blocker: Blocker) -> Result<WorkLease, Admissi
         home: home.into(),
         id: lease,
         owner,
+        created_here: true,
     })
 }
 
@@ -102,6 +103,7 @@ pub struct WorkLease {
     home: PathBuf,
     id: String,
     owner: String,
+    created_here: bool,
 }
 
 impl WorkLease {
@@ -123,6 +125,7 @@ impl WorkLease {
             home: home.into(),
             id: id.into(),
             owner: process_owner(),
+            created_here: false,
         }
     }
 
@@ -211,7 +214,12 @@ impl WorkLease {
     }
 
     pub fn current_process_identity() -> Option<(u64, String, String)> {
-        own_process_identity().map(|id| {
+        Self::process_identity(std::process::id())
+    }
+
+    /// Public birth/boot metadata, identical to the TS session.version identity.
+    pub fn process_identity(pid: u32) -> Option<(u64, String, String)> {
+        crate::identity::process_identity(pid).map(|id| {
             (
                 id.pid,
                 String::from_utf16_lossy(&id.boot_id),
@@ -279,6 +287,30 @@ impl WorkLease {
                 host: alias.encode_utf16().collect(),
                 dir: remote.encode_utf16().collect(),
             });
+            Ok(())
+        })
+    }
+
+    /// Release the exact lease this launcher created after a bounded failed launch.
+    /// The host may have claimed it; cleanup remains recorded in the run directory.
+    /// A resumed handle cannot release another launcher's live work this way.
+    pub fn finish_failed_launch(&self, dir: &Path, host_pid: u32) -> Result<(), AdmissionError> {
+        if !self.created_here {
+            return Err(denied());
+        }
+        mutate(&self.home, |s, _| {
+            if let Some(lease) = s.leases.iter().find(|lease| lease.id == self.id)
+                && (lease.blocker.kind != BlockerKind::Session
+                    || lease.run_dir_path().as_deref() != Some(dir)
+                    || (lease.owner != self.owner
+                        && lease
+                            .process
+                            .as_ref()
+                            .is_none_or(|id| id.pid != u64::from(host_pid))))
+            {
+                return Err(denied());
+            }
+            s.leases.retain(|lease| lease.id != self.id);
             Ok(())
         })
     }

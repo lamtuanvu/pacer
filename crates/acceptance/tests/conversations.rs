@@ -1230,3 +1230,172 @@ fn stale_present_pid_end_and_reconcile_stop_authenticated_real_host() {
         );
     }
 }
+
+#[test]
+fn ts_created_conversations_end_or_show_truthful_stop_failure_after_upgrade() {
+    use std::process::Command;
+    let sb = sandbox();
+    let service = sb.serve();
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/fixtures/legacy-session/create.ts");
+    for (mode, id) in [
+        ("verified", "t-20261213-184600-abcd"),
+        ("unverifiable", "t-20261213-184601-abcd"),
+    ] {
+        let dir = sb.pacer_home().join("runs").join(id).join("1");
+        struct Release(PathBuf);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                let _ = fs::write(self.0.join("release"), "1");
+                let end = std::time::Instant::now() + Duration::from_secs(5);
+                while !self.0.join("exit").exists() && std::time::Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+        let _guard = Release(dir.clone());
+        let output = Command::new("bun")
+            .arg(&source)
+            .arg(&dir)
+            .arg(mode)
+            .env("HOME", sb.home())
+            .env("PACER_HOME", sb.pacer_home())
+            .env("PACER_LOGIN_ENV", "off")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(sb.wait_until(Duration::from_secs(5), || {
+            fs::read_to_string(dir.join("stdout"))
+                .unwrap_or_default()
+                .contains("ready")
+        }));
+        let pid: u32 = String::from_utf8(output.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let mut store = TaskStore::open(sb.pacer_home()).unwrap();
+        store
+            .insert(
+                &json!({"id":id,"rev":1,"state":"running","createdAt":1_800_000_000.0,"attempts":[],
+            "interactionMode":"conversation","conversation":{"activity":"working"},"runnerPid":pid,
+            "brief":{"goal":"legacy upgrade","repo":sb.repo()},"run":{"dir":dir,"attempt":1}}),
+                1_800_000_000.0,
+            )
+            .unwrap();
+        let current = task(&sb, id);
+        let reply = sb.http(
+            &service,
+            "session.end",
+            json!({"id":id,"expect_rev":current["rev"]}),
+        );
+        let current = task(&sb, id);
+        if mode == "verified" {
+            assert_eq!(reply.status, 200, "{}", reply.body);
+            assert_eq!(current["conversation"]["activity"], "ended");
+            assert!(
+                fs::read_to_string(dir.join("stdout"))
+                    .unwrap()
+                    .contains("legacy-cleanup")
+            );
+        } else {
+            assert_ne!(reply.status, 200, "{}", reply.body);
+            assert_eq!(current["conversation"]["activity"], "stop-failed");
+            assert!(
+                current["conversation"]["stopError"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Legacy host")
+            );
+            assert!(
+                !dir.join("exit").exists(),
+                "unverified live host was falsely ended"
+            );
+            let reply = sb.http(
+                &service,
+                "session.resume",
+                json!({"id":id,"expect_rev":current["rev"]}),
+            );
+            assert_eq!(reply.status, 409, "{}", reply.body);
+            assert!(reply.body.contains("stop failed"), "{}", reply.body);
+        }
+    }
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn unresponsive_launch_releases_task_lock_and_reconciles_pending_cleanup() {
+    let mut sb = sandbox();
+    sb.set_env("PACER_TEST_SESSION_HOST_STALL", "1");
+    let mut service = sb.serve();
+    struct Release(PathBuf);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            if let Ok(tasks) = fs::read_dir(self.0.join("runs")) {
+                for task in tasks.flatten() {
+                    if let Ok(runs) = fs::read_dir(task.path()) {
+                        for run in runs.flatten() {
+                            let _ = fs::write(run.path().join("test.host.release"), "1");
+                            if let Ok(token) =
+                                fs::read_to_string(run.path().join("host.stop.token"))
+                            {
+                                let _ = pacer_foundation::fsutil::write_private(
+                                    &run.path().join("host.stop.request"),
+                                    &serde_json::to_vec(&(token, 0_u64)).unwrap(),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+    let _release = Release(sb.pacer_home());
+    let leases_before = pacer_admission::lease_count(&sb.pacer_home()).unwrap();
+    let started = std::time::Instant::now();
+    let created = create(&sb, &service, "unresponsive host");
+    assert!(started.elapsed() < Duration::from_secs(16));
+    assert_eq!(created["state"], "failed");
+    assert_eq!(
+        pacer_admission::lease_count(&sb.pacer_home()).unwrap(),
+        leases_before,
+        "failed launch retained its lease"
+    );
+    let id = created["task_id"].as_str().unwrap();
+    let current = task(&sb, id);
+    let dir = PathBuf::from(current["run"]["dir"].as_str().unwrap());
+    assert!(dir.join("cleanup-pending.json").exists());
+    assert!(dir.join("host.stop.request").exists());
+    assert!(!dir.join("exit").exists());
+    assert_eq!(current["conversation"]["cleanupPending"], true);
+    // The same-task lock is available, although the previous host remains live.
+    let before = std::time::Instant::now();
+    let reply = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":current["rev"]}),
+    );
+    assert_eq!(reply.status, 409);
+    assert!(before.elapsed() < Duration::from_secs(3));
+    // Lose the foreground owner. Recovery must retry the persisted request.
+    assert!(service.kill_hard(Duration::from_secs(5)).is_some());
+    drop(service);
+    fs::remove_file(dir.join("host.stop.request")).unwrap();
+    let _service = sb.serve();
+    assert!(sb.wait_until(Duration::from_secs(5), || {
+        dir.join("host.stop.request").exists()
+    }));
+    fs::write(dir.join("test.host.release"), "1").unwrap();
+    assert!(sb.wait_until(Duration::from_secs(5), || {
+        !dir.join("cleanup-pending.json").exists()
+    }));
+    assert!(sb.wait_until(
+        Duration::from_secs(5),
+        || task(&sb, id)["conversation"]["cleanupPending"] == false
+    ));
+}

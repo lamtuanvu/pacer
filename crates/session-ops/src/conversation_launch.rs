@@ -178,6 +178,11 @@ pub(crate) async fn prepare(
     e.env
         .insert("PACER_RUN_DIR".into(), dir.display().to_string());
     #[cfg(feature = "test-seams")]
+    if let Some(value) = ctx.env.get("PACER_TEST_SESSION_HOST_STALL") {
+        e.env
+            .insert("PACER_TEST_SESSION_HOST_STALL".into(), value.clone());
+    }
+    #[cfg(feature = "test-seams")]
     if let Some(value) = ctx.env.get("PACER_TEST_SESSION_IDENTITY") {
         e.env
             .insert("PACER_TEST_SESSION_IDENTITY".into(), value.clone());

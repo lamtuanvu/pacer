@@ -18,6 +18,7 @@ tempfile = "3"
 nix = { version = "0.31", features = ["signal", "fs"] }
 
 [dev-dependencies]
+pacer-admission = { path = "../admission" }
 # Builds a tasks.db as a TypeScript release leaves it (F1).
 pacer-store = { path = "../store" }
 
