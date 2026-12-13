@@ -602,6 +602,30 @@ impl Sandbox {
         }
     }
 
+    /// Runs a planner hook with its payload on stdin, in the sandbox's cleared environment.
+    pub fn hook(&self, args: &[&str], input: &str) -> Output {
+        use std::io::Write;
+        let mut child = self
+            .command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot start hook: {e}"));
+        self.track(&child);
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(input.as_bytes());
+        }
+        let output = child
+            .wait_with_output()
+            .unwrap_or_else(|e| panic!("cannot wait for hook: {e}"));
+        Output {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
     /// Runs `program` (found on the sandbox `PATH`, so a stub agent) in the repository.
     pub fn run_on_path(&self, program: &str, args: &[&str]) -> Output {
         let output = Command::new(program)

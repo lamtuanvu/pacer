@@ -147,7 +147,7 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["watch"], Sessions, "stream output until settled (default 600, max 3000)", P)
         .text("<task-id> [--timeout <seconds>] [--json]"),
     Verb::new(&["msg", "hook"], Sessions, "planner message hook", P)
-        .text("session|stop|prompt --planner <planner>")
+        .answered_elsewhere().text("session|stop|prompt --planner <planner>")
         .hook(HookKind::UserPlanner),
     Verb::new(&["msg"], Sessions, "message other agents", P).text("send|inbox|log|read|confirm|close|policy"),
     Verb::new(&["tree"], Sessions, "turn state of a task tree", P).text("<task>"),
@@ -225,17 +225,17 @@ pub static VERBS: &[Verb] = &[
     // Hooks. They run in the planner's event path and fail open.
     Verb::new(&["statusline"], Meta, "capture Claude rate limits and print budget status", P)
         .hook(HookKind::UserPlanner)
-        .text(""),
+        .text("").answered_elsewhere(),
     Verb::new(&["session-start"], Meta, "print planner policy and budget context", P)
-        .text("--planner <p>"),
+        .hook(HookKind::UserPlanner).text("--planner <p>").answered_elsewhere(),
     Verb::new(&["guard"], Meta, "guard planner subagent execution", P.or(E))
         .hook(HookKind::Guard)
-        .text("--planner <p>")
+        .text("--planner <p>").answered_elsewhere()
         .exit(&[exit("denied", 2)]),
     // Internal. Never listed.
-    Verb::new(&["_activity"], Meta, "rebuild the activity profile", P).hook(HookKind::Worker).hidden(),
+    Verb::new(&["_activity"], Meta, "rebuild the activity profile", P).hook(HookKind::Worker).hidden().answered_elsewhere(),
     Verb::new(&["_task-history"], Meta, "maintenance worker", P)
-        .hook(HookKind::Worker)
+        .answered_elsewhere().hook(HookKind::Worker)
         .hidden()
         .exit(&[exit("maintenance failure", 1)]),
     Verb::new(&["_session"], Meta, "interactive session host", P).text("<run-dir>").hidden().answered_elsewhere(),

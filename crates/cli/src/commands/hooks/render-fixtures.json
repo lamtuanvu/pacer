@@ -1,0 +1,191 @@
+{
+  "cases": [
+    {
+      "status": {
+        "generatedAt": 1800000000,
+        "planner": "claude-code",
+        "mode": "strict",
+        "providers": [
+          {
+            "id": "claude-code",
+            "agent": "claude-code",
+            "account": "claude",
+            "usage": "quota",
+            "verdict": "AHEAD",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 74.5,
+                "pace": 50.5,
+                "activeHoursLeft": 12.5,
+                "verdict": "AHEAD",
+                "rolled": true
+              }
+            ],
+            "binding": {
+              "usedPct": 74.5
+            }
+          }
+        ],
+        "calendarPace": true,
+        "executors": {
+          "ranked": [],
+          "excluded": []
+        }
+      },
+      "text": "Account claude\n- Claude: weekly 75% (pace 51%, 13 active-h left) [reset since last reading] AHEAD\npolicy: unknown\nMode: STRICT - Claude is AHEAD of its weekly pace. Delegate ALL implementation, test runs, refactors, searches and bulk edits to executors. Claude only plans, decides and reviews; keep turns short.\nNo executor available. Claude does the work; keep it lean.\nPace clock: calendar (not enough activity history yet)",
+      "hook": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Subscription budget status (pacer):\\nAccount claude\\n- Claude: weekly 75% (pace 51%, 13 active-h left) [reset since last reading] AHEAD\\npolicy: unknown\\nMode: STRICT - Claude is AHEAD of its weekly pace. Delegate ALL implementation, test runs, refactors, searches and bulk edits to executors. Claude only plans, decides and reviews; keep turns short.\\nNo executor available. Claude does the work; keep it lean.\\nPace clock: calendar (not enough activity history yet)\"}}"
+    },
+    {
+      "status": {
+        "generatedAt": 1800000000,
+        "planner": "claude-code",
+        "mode": "normal",
+        "providers": [
+          {
+            "id": "claude-code",
+            "agent": "claude-code",
+            "account": "claude",
+            "usage": "quota",
+            "verdict": "AHEAD",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 74.5,
+                "pace": 50.5,
+                "activeHoursLeft": 12.5,
+                "verdict": "AHEAD",
+                "rolled": true
+              }
+            ],
+            "binding": {
+              "usedPct": 74.5
+            }
+          }
+        ],
+        "calendarPace": true,
+        "executors": {
+          "ranked": [],
+          "excluded": []
+        },
+        "policy": {
+          "mode": "closed",
+          "plugins": 1
+        },
+        "paused": {
+          "until": 1800000300
+        }
+      },
+      "text": "Account claude\n- Claude: weekly 75% (pace 51%, 13 active-h left) [reset since last reading] AHEAD\nDelegation paused until 08:05 — do the work yourself or wait.\npolicy: closed (1 plugin)\nMode: NORMAL - Claude is on pace. Delegate execution (multi-file edits, test/fix loops, boilerplate, migrations). Claude may do tiny edits (about 20 lines, one file) itself.\nNo executor available. Claude does the work; keep it lean.\nPace clock: calendar (not enough activity history yet)",
+      "hook": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Subscription budget status (pacer):\\nAccount claude\\n- Claude: weekly 75% (pace 51%, 13 active-h left) [reset since last reading] AHEAD\\nDelegation paused until 08:05 — do the work yourself or wait.\\npolicy: closed (1 plugin)\\nMode: NORMAL - Claude is on pace. Delegate execution (multi-file edits, test/fix loops, boilerplate, migrations). Claude may do tiny edits (about 20 lines, one file) itself.\\nNo executor available. Claude does the work; keep it lean.\\nPace clock: calendar (not enough activity history yet)\"}}"
+    },
+    {
+      "status": {
+        "generatedAt": 1800000000,
+        "planner": "claude-code",
+        "mode": "relaxed",
+        "providers": [
+          {
+            "id": "claude-code",
+            "agent": "claude-code",
+            "account": "claude",
+            "usage": "quota",
+            "verdict": "UNKNOWN",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 74.5,
+                "pace": 50.5,
+                "activeHoursLeft": 12.5,
+                "verdict": "AHEAD",
+                "rolled": true
+              }
+            ],
+            "binding": {
+              "usedPct": 74.5
+            }
+          }
+        ],
+        "calendarPace": true,
+        "executors": {
+          "ranked": [],
+          "excluded": []
+        },
+        "disabled": true,
+        "warnings": [
+          "one",
+          "two"
+        ]
+      },
+      "text": "Account claude\n- Claude: weekly 75% (pace 51%, 13 active-h left) [reset since last reading] AHEAD\npolicy: unknown\nMode: RELAXED - Claude usage not measured yet (waiting for the first status-line update).\nNo executor available. Claude does the work; keep it lean.\nPace clock: calendar (not enough activity history yet)",
+      "hook": "{\"warnings\":[\"one\",\"two\"],\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"pacer delegation policy is OFF for this session (PACER=off). Do the work directly.\\nWarning: one; two\"}}"
+    },
+    {
+      "status": {
+        "generatedAt": 1800000000,
+        "planner": "claude-code",
+        "mode": "emergency",
+        "providers": [
+          {
+            "id": "claude-code",
+            "agent": "claude-code",
+            "account": "claude",
+            "usage": "quota",
+            "verdict": "AHEAD",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 74.5,
+                "pace": 50.5,
+                "activeHoursLeft": 12.5,
+                "verdict": "AHEAD",
+                "rolled": true
+              }
+            ],
+            "binding": {
+              "usedPct": 74.5
+            },
+            "eligibility": {
+              "state": "ineligible",
+              "budget": "exhausted",
+              "evaluatedAt": 1800000000,
+              "reasons": [
+                {
+                  "code": "budget_exhausted"
+                }
+              ],
+              "evidenceAgeS": 65
+            }
+          }
+        ],
+        "calendarPace": true,
+        "executors": {
+          "ranked": [
+            {
+              "id": "codex",
+              "fallback": true
+            }
+          ],
+          "excluded": [
+            {
+              "id": "other",
+              "reason": "disabled"
+            }
+          ],
+          "tierFallback": {
+            "runner": "codex",
+            "targetTier": "capable"
+          }
+        }
+      },
+      "text": "Account claude\n- Claude: Unavailable · Budget exhausted; paid overflow is off (allow_paid: false) · observed 1m ago · weekly 75% (pace 51%, 13 active-h left) [reset since last reading] AHEAD\npolicy: unknown\nMode: EMERGENCY - Claude's quota is EXHAUSTED or nearly so. Delegate everything possible; keep Claude to one-line decisions.\nExecutor preference: codex (uncertain fallback) (excluded: other: disabled)\nTier fallback: complex tasks route to codex (no other capable executor available).\nPace clock: calendar (not enough activity history yet)",
+      "hook": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Subscription budget status (pacer):\\nAccount claude\\n- Claude: Unavailable · Budget exhausted; paid overflow is off (allow_paid: false) · observed 1m ago · weekly 75% (pace 51%, 13 active-h left) [reset since last reading] AHEAD\\npolicy: unknown\\nMode: EMERGENCY - Claude's quota is EXHAUSTED or nearly so. Delegate everything possible; keep Claude to one-line decisions.\\nExecutor preference: codex (uncertain fallback) (excluded: other: disabled)\\nTier fallback: complex tasks route to codex (no other capable executor available).\\nPace clock: calendar (not enough activity history yet)\"}}"
+    }
+  ],
+  "policies": {
+    "claude-code": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Claude Code is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nThe budget block arrives at session start. Read it before choosing work or an executor.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Claude-model subagents (general-purpose, Sonnet, Haiku, …) count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+    "codex": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Codex is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nThe budget block arrives at session start. Read it before choosing work or an executor.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Codex subagents count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+    "cursor": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Cursor is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nAt the start of every session, run `pacer status --json` and read its budget, mode and executor recommendations.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Cursor subagents count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+    "opencode": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (OpenCode is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nAt the start of every session, run `pacer status --json` and read its budget, mode and executor recommendations.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**OpenCode subagents count as you doing the work**.\nDo not use them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n"
+  }
+}

@@ -29,6 +29,14 @@ pacer-session-host = { path = "../session-host" }
 pacer-exec = { path = "../exec" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-config = { path = "../config" }
+pacer-cleanup = { path = "../cleanup" }
+pacer-js-json = { path = "../js-json" }
+pacer-store = { path = "../store" }
+pacer-messaging-ops = { path = "../messaging-ops" }
+rusqlite = { version = "0.41", features = ["bundled"] }
+regex = "1"
+pacer-routing = { path = "../routing" }
+pacer-status = { path = "../status" }
 pacer-agents = { path = "../agents" }
 
 [build-dependencies]
