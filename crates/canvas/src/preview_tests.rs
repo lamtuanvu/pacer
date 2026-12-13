@@ -44,6 +44,9 @@ fn refusals_are_identical_and_close_revokes() {
         "/canvas-preview/short/base/a.html".into(),
         format!("/canvas-preview/{token}/unknown/a.html"),
         format!("/canvas-preview/{token}/base/%2f"),
+        format!("/canvas-preview/{token}/base/a%00.html"),
+        format!("/canvas-preview/{token}/base/system%5cicon.svg"),
+        format!("/canvas-preview/{token}/base/system\\icon.svg"),
         format!("/canvas-preview/{token}/base/%2e%2e/a.html"),
         format!("/canvas-preview/{token}/base/%252e%252e/a.html"),
     ] {
@@ -152,4 +155,115 @@ fn head_limits_assets_revisions_and_jail() {
     fs::remove_file(root.join("a.html")).unwrap();
     symlink(ctx.home.join("outside.html"), root.join("a.html")).unwrap();
     assert_eq!(handle(&ctx, "GET", &path, "", usize::MAX).status, 404);
+}
+
+#[test]
+fn all_asset_headers_equal_ts_get_and_head() {
+    let (_dir, ctx, token) = fixture();
+    let root = ctx.home.join("design");
+    fs::create_dir(root.join("system")).unwrap();
+    let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../test/fixtures/canvas-preview/assets.headers.json"
+    ))
+    .unwrap();
+    for (ext, fixture) in fixtures.as_object().unwrap() {
+        fs::write(
+            root.join(format!("system/asset.{ext}")),
+            fixture["input"].as_str().unwrap(),
+        )
+        .unwrap();
+        for (method, key) in [("GET", "headers"), ("HEAD", "headHeaders")] {
+            let reply = handle(
+                &ctx,
+                method,
+                &format!("/canvas-preview/{token}/base/system/asset.{ext}"),
+                "",
+                usize::MAX,
+            );
+            assert_eq!(reply.status, 200);
+            let expected: std::collections::BTreeMap<String, String> =
+                serde_json::from_value(fixture[key].clone()).unwrap();
+            assert_eq!(
+                reply
+                    .headers
+                    .into_iter()
+                    .collect::<std::collections::BTreeMap<_, _>>(),
+                expected,
+                "{method} {ext}"
+            );
+        }
+    }
+}
+
+#[test]
+fn malformed_head_comments_and_bom_keep_guard_first() {
+    let (_dir, ctx, token) = fixture();
+    let guard = format!(
+        "<script>{}</script><script>{}</script>",
+        include_str!("../assets/guard.js"),
+        include_str!("../assets/bridge.js")
+    );
+    for (input, prefix) in [
+        ("<head data-x='><script>evil()</script>'><body>x", ""),
+        ("<head<!--><script>evil()</script>", ""),
+        ("<!--unterminated <script>evil()</script>", ""),
+        (
+            "<!--><!doctype html><head><script>evil()</script>",
+            "<!--><!doctype html>",
+        ),
+        (
+            "<!---><!doctype html><script>evil()</script>",
+            "<!---><!doctype html>",
+        ),
+        (
+            "<!--lead--!><!doctype html><head>",
+            "<!--lead--!><!doctype html>",
+        ),
+        ("\u{feff}<head><script>evil()</script>", "\u{feff}"),
+        (
+            "\u{feff} <!--lead--><!DOCTYPE html><head>",
+            "\u{feff} <!--lead--><!DOCTYPE html>",
+        ),
+        (
+            "<!doctype html PUBLIC \"> <script>evil()</script>\"><head>",
+            "<!doctype html PUBLIC \">",
+        ),
+    ] {
+        fs::write(ctx.home.join("design/a.html"), input).unwrap();
+        let reply = handle(
+            &ctx,
+            "GET",
+            &format!("/canvas-preview/{token}/base/a.html"),
+            "",
+            usize::MAX,
+        );
+        assert_eq!(reply.status, 200);
+        let body = String::from_utf8(reply.body).unwrap();
+        assert!(body.starts_with(&format!("{prefix}{guard}")), "{input:?}");
+        assert_eq!(body.find("<script>"), Some(prefix.len()), "{input:?}");
+    }
+}
+
+#[test]
+fn token_lookup_uses_constant_time_comparison() {
+    // Functional refusal tests cannot distinguish ordinary equality from ct_eq.
+    // Pin the route's call to subtle and exercise all secret-byte mismatch positions.
+    let source = include_str!("preview.rs");
+    let lookup = source
+        .split("fn project_by_token(")
+        .nth(1)
+        .unwrap()
+        .split("fn segment(")
+        .next()
+        .unwrap();
+    assert!(source.contains("use subtle::ConstantTimeEq;"));
+    assert!(lookup.contains("candidate.as_bytes().ct_eq(token.as_bytes())"));
+    let token = [b'a'; 64];
+    assert!(bool::from(token.ct_eq(&token)));
+    for at in 0..token.len() {
+        let mut other = token;
+        other[at] = b'b';
+        assert!(!bool::from(token.ct_eq(&other)), "{at}");
+    }
+    assert!(!bool::from(token.as_slice().ct_eq(&token[..63])));
 }

@@ -15,13 +15,16 @@ fn op(sb: &Sandbox, s: &Service, name: &str, p: Value) -> Value {
     r.json()["result"].clone()
 }
 fn raw(s: &Service, method: &str, path: &str, host: &str) -> Vec<u8> {
+    raw_with_headers(s, method, path, host, "")
+}
+fn raw_with_headers(s: &Service, method: &str, path: &str, host: &str, headers: &str) -> Vec<u8> {
     let mut stream = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(10)))
         .unwrap();
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n"
     )
     .unwrap();
     let mut bytes = Vec::new();
@@ -83,11 +86,28 @@ fn core_off_golden_and_hostile_refusals() {
         format!("{base}%252e%252e/doctype.html"),
         format!("{base}system/%252fsecret.html"),
         format!("{base}system/bad%zz.svg"),
+        format!("{base}a%00.html"),
+        format!("{base}system%5cicon.svg"),
+        format!("{base}system\\icon.svg"),
     ] {
         assert_eq!(
             without_date(raw(&s, "GET", &path, &host)),
             missing,
             "{path}"
+        );
+    }
+    let credentials = format!(
+        "Authorization: Bearer {}\r\nCookie: pacer_session=deadbeef\r\n",
+        s.token
+    );
+    for path in [
+        format!("{base}links.html"),
+        format!("/canvas-preview/{}/base/links.html", "00".repeat(32)),
+    ] {
+        assert_eq!(
+            without_date(raw_with_headers(&s, "GET", &path, &host, &credentials)),
+            without_date(raw(&s, "GET", &path, &host)),
+            "credentials must not change preview authorization"
         );
     }
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/fixtures/canvas-preview");
@@ -99,7 +119,7 @@ fn core_off_golden_and_hostile_refusals() {
             &[],
             None,
         );
-        assert_eq!(r.status, 200);
+        assert_eq!(r.status, 200, "golden board {name}: {r:?}");
         assert_eq!(
             r.bytes,
             fs::read(data.join(format!("{name}.body.html"))).unwrap(),
@@ -118,16 +138,21 @@ fn core_off_golden_and_hostile_refusals() {
     }
     let svg = sb.http_request(&s, "GET", &format!("{base}system/icon.svg"), &[], None);
     assert_eq!(svg.status, 200);
-    assert!(
-        svg.header("content-security-policy")
-            .unwrap()
-            .starts_with("sandbox;")
-    );
-    assert!(
-        svg.header("content-security-policy")
-            .unwrap()
-            .contains("script-src 'none'")
-    );
+    let asset_fixtures: Value = serde_json::from_str(include_str!(
+        "../../../test/fixtures/canvas-preview/assets.headers.json"
+    ))
+    .unwrap();
+    let expected: std::collections::BTreeMap<String, String> =
+        serde_json::from_value(asset_fixtures["svg"]["headers"].clone()).unwrap();
+    let actual = svg
+        .headers
+        .iter()
+        .filter(|(key, _)| {
+            !["date", "content-length", "connection", "transfer-encoding"].contains(&key.as_str())
+        })
+        .cloned()
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(actual, expected);
     assert_eq!(svg.body, "<svg><script>alert(1)</script></svg>");
     fs::write(sb.home().join("secret.html"), "secret").unwrap();
     fs::remove_file(sb.repo().join("design/doctype.html")).unwrap();
