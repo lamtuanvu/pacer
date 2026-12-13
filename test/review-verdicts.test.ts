@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { callV2Op } from "../src/api/v2-compat";
 import { callOp, OPS } from "../src/api/ops";
 import { toApiError } from "../src/api/protocol";
 import * as tasks from "../src/core/tasks";
@@ -44,11 +43,6 @@ test("retry verdict records rejection and requests the specified executor", asyn
   const result = await tasks.review(ctx, task.id, { verdict: "retry", executor: "cursor#cursor" }, { delegate });
   expect(result.task.review).toMatchObject({ accepted: false });
   expect(result.retry).toMatchObject({ executor: null, rev: 2 });
-});
-
-test("legacy accepted works through task.review and returns the reviewed task", async () => {
-  const { ctx, task } = fixture();
-  expect(await callV2Op(ctx, "task.review", { id: task.id, accepted: true })).toMatchObject({ task: { id: task.id, rev: 3, review: { accepted: true } } });
 });
 
 for (const state of ["running", "queued"] as const) test(`reviewing ${state} conflicts without side effects`, async () => {

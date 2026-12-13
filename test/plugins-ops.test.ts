@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { installFixture } from "../conformance/install";
 import { callOp, opNames } from "../src/api/ops";
 import { helloBody, toApiError } from "../src/api/protocol";
-import { renderProtocolDoc } from "../scripts/protocol-doc";
 import { BLOCKED_OPS } from "../scripts/live/proxy";
 import { shutdownPlugins } from "../src/plugins";
 import { fakeCtx, tmpDir } from "./helpers";
+const protocolDoc = (): string => readFileSync(join(import.meta.dir, "..", "docs", "protocol.md"), "utf8");
 
 const contexts: ReturnType<typeof fakeCtx>[] = [];
 afterEach(async () => {
@@ -26,7 +26,7 @@ function home() {
 const codeOf = async (p: Promise<unknown>) => { try { await p; return "no error"; } catch (e) { return toApiError(e).code; } };
 
 test("the registry, hello and docs name the plugin operations and event", () => {
-  for (const op of ["plugin.list", "plugin.enable", "plugin.disable", "plugin.remove", "plugin.doctor"]) { expect(opNames()).toContain(op); expect(renderProtocolDoc()).toContain(`### \`${op}\``); }
+  for (const op of ["plugin.list", "plugin.enable", "plugin.disable", "plugin.remove", "plugin.doctor"]) { expect(opNames()).toContain(op); expect(protocolDoc()).toContain(`### \`${op}\``); }
   expect(helloBody().events).toContain("plugin");
   expect(BLOCKED_OPS["plugin.remove"]).toBeDefined();
 });

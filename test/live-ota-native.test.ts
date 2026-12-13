@@ -60,6 +60,8 @@ test("fixtures model a user who already consented to first-run setup", async () 
   expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ path: false, keep: false });
   expect((await import("node:fs")).readlinkSync(join(home, ".local/bin/pacer"))).toBe("/fixture/ota/current.app/Contents/Resources/pacer");
   expect(statSync(file).mode & 0o777).toBe(0o600);
+  // A fixture home also has LAN discovery off, so a service started under it opens no radio.
+  expect(JSON.parse(readFileSync(join(home, "discovery/state.json"), "utf8"))).toMatchObject({ enabled: false });
   writeFileSync(file, JSON.stringify({ at: "x", path: false, keep: true }));
   seedFixtureConsent({ pacerHome: home, currentApp: "/fixture/ota/current.app" });
   expect(JSON.parse(readFileSync(file, "utf8")).keep).toBe(true);

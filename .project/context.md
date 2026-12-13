@@ -11,7 +11,7 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | Path | Component |
 |------|-----------|
 | `src/cli.ts`, `src/commands/` | CLI dispatcher and subcommands. Compiled into the bun CLI `dist/pacer-core`; the Rust front door `dist/pacer` execs it when a command is not yet native. |
-| `src/api/` | Versioned protocol (`protocol.ts`, now 3.0.0), operation registry (`ops.ts`), HTTP and stdio JSON-RPC transports, `v2-compat` adapter, read model |
+| `src/api/` | Versioned protocol (`protocol.ts`, now 3.0.0), operation registry (`ops.ts`), HTTP and stdio JSON-RPC transports, read model |
 | `src/serve/`, `src/service/` | The local service: HTTP/SSE/WebSocket, app auth and panel. Installed under launchd or as a systemd user unit. |
 | `src/core/`, `src/engine/`, `src/tasks/`, `src/strategy/`, `src/config/` | Domain core: ranking, slots, verdicts, tasks, strategy and config. `CoreError` lives in `packages/protocol-schema/src/errors.ts` (re-exported from `src/core/errors.ts`). |
 | `src/usage/` | Usage broker: cache, aggregation, auth/exhausted marks and remote merge; quota and metered readers live in `plugins/pacer-usage/` |
@@ -30,13 +30,15 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `app/src/screens/canvas/` | The canvas screen (proposed, ADR 0033): live boards, pinned comments, findings and revisions. First-party app code. |
 | `desktop/` | Tauri v2 macOS shell that loads the service's `/app/` |
 | `npm/launcher/` | npm launcher that picks the platform package |
-| `scripts/` | Release, protocol-doc, e2e, QA, brand and design-system sync scripts |
+| `scripts/` | Release, e2e, QA, brand and design-system sync scripts |
 | `test/` | Flat `bun:test` suite (`<area>-<topic>.test.ts`), `fixtures/`, `__snapshots__/`; `test/setup.ts` isolates `HOME`/`PACER_HOME` |
 | `crates/foundation` | `pacer-foundation`: ctx, file rules, lock, `CoreError`, op registry types |
 | `crates/js-json` | `pacer-js-json`: JavaScript JSON semantics: `JSON.parse` acceptance (exact `WireReply` documents and the quoted serde Value form), `JSON.stringify` bytes and JS value helpers; layer 1 |
 | `crates/screen` | `pacer-screen`: the native terminal screen (xterm.js 6 compatible parser, buffers, reflow, UnicodeV6 widths, replay serializer), measured by `scripts/replay-gate`; no dependencies; layer 2, target ≤ 5,000 LOC ([ADR 0032](../docs/decisions/0032-native-terminal-screen.md)) |
 | `crates/models` | `pacer-models`: runner model listings and the `runner.set` model check (OpenCode listing cache, endpoint connection models, closest-model suggestions); OpenCode discovery lands here in M2 wave 4; layer 4 |
 | `crates/dispatch` | `pacer-dispatch`: the dispatch decision library (model inventory, candidates, decision hash, tier choice, ladder engine, read-only task store view, status-cache observations, learned fit, reason codes and the route explanation builders); library only, used by `pacer-dispatch-ops`; layer 6 |
+| `crates/routing` | `pacer-routing`: routing (rules classifier and `Classifier` seam, tool needs, machine guard and capacity, project policy errors, host-runner and driver exclusions, enforcement exclusions, typed ranking and `route`); library only, used by `pacer-dispatch-ops` and `pacer-task-ops`; layer 6 |
+| `crates/runner` | `pacer-runner`: queue drain and reservation (route admission, policy hook, slot reservation, `DrainHost` and `Launcher` seams); library only, used by `pacer-server`; layer 7 |
 | `crates/status` | `pacer-status`: live status for the native cutover (evidence reconcile/merge, freshness, usage reads and refresh, the usage store, activity profile and service status cache); library only; layer 6 |
 | `crates/client-control-protocol` | `pacer-client-control-protocol`: generated agent discovery and connected-page control types, split under CRATE-3 |
 | `crates/desktop-protocol` | `pacer-desktop-protocol`: generated desktop capture and update operation types, split under CRATE-3 |
@@ -50,7 +52,7 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `crates/assistant-protocol` | `pacer-assistant-protocol`: generated assistant operation types, split from the client schema under CRATE-3 |
 | `crates/mdns` | `pacer-mdns`: the LAN discovery radio's mDNS responder and browser for `_pacer._udp.local.`, IPv4 on one interface, on-link traffic only (SEC-11) |
 | `crates/runtime` | `pacer-runtime`: the service's one supervised scheduler for background loops (single-flight ticks on the blocking pool with deadlines, restart backoff, per-loop health in `/health`, `service.status` and `state/background-worker.json`, phased shutdown, the `run/runtime.lock` lease); only `pacer serve` builds one; layer 8 |
-| `crates/read-model` | `pacer-read-model`: snapshot composition, task/message/discovery reads, v2 compatibility, status/context caches and SSE replay semantics; library only until native cutover |
+| `crates/read-model` | `pacer-read-model`: snapshot composition, task/message/discovery reads, status/context caches and SSE replay semantics; library only until native cutover |
 | `crates/cli` | `pacer-cli`: argv dispatch, core exec, status line, self-repair |
 | `crates/pacer` | `pacer`: the binary, start-up and dispatch only |
 | `crates/plugin-ops` | `pacer-plugin-ops`: native plugin list/diagnostic/UI-list/settings reads over the `pacer-js-json` codec; layer 5, target ≤ 5,000 LOC ([ADR 0020](../docs/decisions/0020-native-plugin-read-operations-crate.md)) |
@@ -75,8 +77,8 @@ Dependency direction: clients → `src/api` → core → adapters. Source: [ADR 
 - Contribution, DCO and release: [CONTRIBUTING.md](../CONTRIBUTING.md), [.github/pull_request_template.md](../.github/pull_request_template.md), [docs/distribution.md](../docs/distribution.md).
 - Agent working documents: [AGENTS.md](../AGENTS.md).
 - ADRs: [docs/decisions/](../docs/decisions/). Design specs: [docs/specs/](../docs/specs/).
-- Protocol: [docs/protocol.md](../docs/protocol.md) (v3) and [docs/protocol-v2.md](../docs/protocol-v2.md) (compat). Both are generated by `scripts/protocol-doc.ts`.
-- Plugin protocol: [docs/plugin-protocol.md](../docs/plugin-protocol.md), generated by `scripts/plugin-protocol-doc.ts`.
+- Protocol: [docs/protocol.md](../docs/protocol.md) (v3, the only protocol served). Generated by `cargo xtask docs` from `docs/templates/` and `crates/server/src/op_catalog.json`.
+- Plugin protocol: [docs/plugin-protocol.md](../docs/plugin-protocol.md), generated by `cargo xtask docs` from `docs/templates/` and `docs/plugin-protocol.schema.json`.
 - Security: [SECURITY.md](../SECURITY.md), [docs/accounts.md](../docs/accounts.md). Manual testing: [docs/testing/](../docs/testing/).
 
 ## Portable skills and completion review
@@ -107,8 +109,8 @@ These come from the configuration listed in Source. None were run while this ind
 | UI policy and PR evidence | `bun run ui:check` | scripts/ui-check.ts; ci.yml |
 | Local PR evidence preflight | `bun run ui:ready --pr <number> --ready` (or `--event <path>`) | [UI readiness procedure](rules/ui.md#ui-review-readiness-procedure); scripts/ui-ready.ts |
 | Build binary | `bun run build` | package.json |
-| Rebuild generated assets | `bun run app:build`, `bun run protocol:doc` | package.json, CONTRIBUTING.md |
-| Plugin protocol docs | `bun run plugin:protocol` | package.json |
+| Rebuild generated assets | `bun run app:build`, `cargo xtask gen`, `cargo xtask docs`, `cargo xtask ts-types --out packages/view-model/src/wire/protocol.generated.ts` | package.json, CONTRIBUTING.md |
+| Plugin protocol docs | `cargo xtask docs` | CONTRIBUTING.md |
 | Release | `bun run release:prepare <x.y.z>` → PR `chore: release x.y.z` → dry-run dispatch → tag `v<x.y.z>` | CONTRIBUTING.md |
 | Desktop | `cargo test --offline`; `bunx tauri build --no-sign` (in `desktop/`) | desktop/README.md |
 | Rust build | `cargo build --workspace` | ci.yml, CONTRIBUTING.md |

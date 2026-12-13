@@ -1,15 +1,12 @@
 import { expect, test } from "bun:test";
 import { callOp } from "../src/api/ops";
-import { callV2Op, v2Hello } from "../src/api/v2-compat";
 import { helloBody } from "../src/api/protocol";
 import { fakeCtx } from "./helpers";
 
 const request = { candidateId: "opaque", expectRevision: 0, requestId: "request" };
 test("reconciliation is advertised only to current peers and reports bounded unavailable status", async () => {
   expect(helloBody().ops).toContain("desktop.reconcile.status");
-  expect(v2Hello().ops).not.toContain("desktop.reconcile.status");
   expect(await callOp(fakeCtx(), "desktop.reconcile.status", {})).toEqual({ status: "unknown", reason: "peer-data-unavailable", capability: "unavailable", revision: 0 });
-  await expect(callV2Op(fakeCtx(), "desktop.reconcile.status", {})).rejects.toMatchObject({ code: "unknown_op" });
 });
 test("requests and cancellation fail closed and reject authority fields", async () => {
   for (const name of ["desktop.reconcile.request", "desktop.reconcile.cancel"]) {

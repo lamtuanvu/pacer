@@ -99,6 +99,8 @@ export class StdioClient implements ApiClient {
     };
     lines(child.stdout, (line) => this.receive(line));
     lines(child.stderr, (line) => this.o.log?.(line));
+    // A fresh child serves nothing until hello negotiates protocol 3.
+    void this.request("hello", { protocol: 3 }).catch((e) => this.o.log?.(String(e)));
     this.resubscribe();
   }
 
@@ -148,7 +150,7 @@ export class StdioClient implements ApiClient {
     });
   }
 
-  hello(): Promise<Hello> { return this.request("hello"); }
+  hello(): Promise<Hello> { return this.request("hello", { protocol: 3 }); }
   snapshot(): ReturnType<ApiClient["snapshot"]> { return this.request("snapshot"); }
   call<T = unknown>(op: string, params?: unknown): Promise<T> { return this.request(op, params ?? {}); }
 

@@ -706,305 +706,6 @@
       ]
     }
   },
-  "v2": {
-    "protocol": "2.8.0",
-    "seq": 7,
-    "snapshot": {
-      "seq": 7,
-      "at": 1791633580,
-      "mode": {
-        "mode": "paused",
-        "strategy": "old-release",
-        "at": 1791633580,
-        "previous": "normal"
-      },
-      "policy": {
-        "mode": "open",
-        "plugins": 0
-      },
-      "machine": {
-        "agentSessionsRevision": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-        "os": "PLATFORM",
-        "arch": "ARCH",
-        "used": 0,
-        "max": 1,
-        "hardCap": null,
-        "unlimited": true,
-        "memoryPressure": "normal",
-        "memoryPressureLimit": "critical",
-        "loadPerCore": 0,
-        "loadLimit": null,
-        "open": true
-      },
-      "pause": null,
-      "attention": [
-        {
-          "id": "message:TASK_1",
-          "kind": "message",
-          "severity": "blocked",
-          "repo": {
-            "key": "local:FIXTURE",
-            "label": "FIXTURE_HOME",
-            "path": "$HOME",
-            "identityUnverified": true
-          },
-          "title": "Review the read model",
-          "detail": "Which path?",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
-          "actions": [
-            {
-              "label": "Answer",
-              "op": "ui.open",
-              "params": {
-                "view": "task",
-                "id": "TASK_1",
-                "tab": "answer"
-              },
-              "style": "primary"
-            }
-          ],
-          "notify": "important",
-          "taskId": "TASK_1"
-        },
-        {
-          "id": "setup:service",
-          "kind": "setup",
-          "severity": "problem",
-          "repo": null,
-          "title": "Login service",
-          "detail": "Setup required",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
-          "actions": [
-            {
-              "label": "Open settings",
-              "op": "ui.open",
-              "params": {
-                "view": "settings",
-                "section": "service"
-              }
-            }
-          ],
-          "notify": "all"
-        }
-      ],
-      "service": {
-        "version": "PACER_VERSION",
-        "protocol": "2.8.0",
-        "pid": 0,
-        "startedAt": 0,
-        "notifiers": {
-          "os": null,
-          "terminal": null,
-          "browser": null
-        },
-        "notifier": null
-      },
-      "planner": {
-        "runner": "codex",
-        "agent": "codex",
-        "usedPct": null,
-        "pacePct": null,
-        "deltaPts": null,
-        "verdict": "unknown",
-        "activeHoursLeft": null,
-        "resetsAt": null,
-        "window": null,
-        "stale": false,
-        "advice": "No usage reading for the planner yet.",
-        "mode": "normal"
-      },
-      "executors": [
-        {
-          "id": "codex",
-          "agent": "codex",
-          "account": "",
-          "host": null,
-          "model": null,
-          "rank": "planner",
-          "enabled": true,
-          "state": "ready",
-          "tone": "good",
-          "sub": "Usage unknown · this Mac",
-          "usedPct": null,
-          "pacePct": null,
-          "paceReason": "no limit reported",
-          "slots": {
-            "used": 0,
-            "max": 1
-          },
-          "lastCheck": null,
-          "recentFailures": 0,
-          "next": false
-        }
-      ],
-      "accounts": [],
-      "hosts": [],
-      "repos": [
-        {
-          "key": "local:FIXTURE",
-          "label": "FIXTURE_HOME",
-          "path": "$HOME",
-          "identityUnverified": true
-        }
-      ],
-      "setup": {
-        "complete": false,
-        "open": 1,
-        "items": [
-          {
-            "id": "binary",
-            "title": "Binary",
-            "status": "done",
-            "required": true
-          },
-          {
-            "id": "strategy",
-            "title": "Strategy",
-            "status": "done",
-            "required": true
-          },
-          {
-            "id": "service",
-            "title": "Login service",
-            "status": "pending",
-            "required": true
-          },
-          {
-            "id": "link",
-            "title": "Link",
-            "status": "done",
-            "required": true
-          },
-          {
-            "id": "live",
-            "title": "Live plugin",
-            "status": "pending",
-            "required": false
-          },
-          {
-            "id": "agent:claude-code",
-            "title": "Claude Code",
-            "status": "pending",
-            "required": false
-          },
-          {
-            "id": "agent:codex",
-            "title": "Codex",
-            "status": "pending",
-            "required": false
-          },
-          {
-            "id": "agent:cursor",
-            "title": "Cursor",
-            "status": "pending",
-            "required": false
-          },
-          {
-            "id": "agent:opencode",
-            "title": "OpenCode",
-            "status": "pending",
-            "required": false
-          }
-        ]
-      },
-      "counts": {
-        "attention": 2,
-        "problems": 2,
-        "review": 0,
-        "running": 0,
-        "queued": 1,
-        "ready": 0,
-        "executors": 0,
-        "setupOpen": 1,
-        "hostsWithProblems": 0,
-        "byRepo": {
-          "local:FIXTURE": {
-            "review": 0,
-            "running": 0,
-            "attention": 1
-          }
-        }
-      },
-      "today": {
-        "since": 1791565200,
-        "done": 0,
-        "accepted": 0,
-        "rejected": 0,
-        "failed": 0,
-        "byRepo": {}
-      },
-      "tasks": [
-        {
-          "id": "TASK_1",
-          "title": "Review the read model",
-          "state": "queued",
-          "goal": "Review the read model. Then reply",
-          "executor": null,
-          "backend": null,
-          "worktree": null,
-          "updatedAt": 1791633600,
-          "acceptanceState": "none",
-          "runnerAlive": false,
-          "fullTitle": "Review the read model",
-          "rev": 2,
-          "queue": {
-            "reason": "paused",
-            "since": 1791633600,
-            "position": 1
-          },
-          "repo": {
-            "key": "local:FIXTURE",
-            "label": "FIXTURE_HOME",
-            "path": "$HOME",
-            "identityUnverified": true
-          },
-          "kind": "feature",
-          "host": null,
-          "account": null,
-          "model": null,
-          "messages": {
-            "unreadForHuman": 1,
-            "question": {
-              "id": "MESSAGE_ID",
-              "text": "Which path?",
-              "at": 1791633600
-            }
-          }
-        }
-      ],
-      "strategies": [
-        {
-          "name": "default",
-          "active": false,
-          "summary": "Invalid or missing strategy",
-          "description": ""
-        }
-      ],
-      "v": 1,
-      "budget": {
-        "generatedAt": 1791633600,
-        "strategy": "default",
-        "planner": "codex",
-        "mode": "normal",
-        "providers": [],
-        "ranked": []
-      },
-      "alerts": [
-        {
-          "key": "legacy",
-          "level": "warn",
-          "title": "Old release",
-          "body": "upgrade",
-          "at": 1791633580
-        }
-      ],
-      "console": null,
-      "consoles": [],
-      "serviceInstalled": false
-    }
-  },
   "eventCases": [
     {
       "events": [
@@ -1139,110 +840,6 @@
       ],
       "last": 3000000000018,
       "reset": false
-    },
-    {
-      "events": [
-        {
-          "seq": 8,
-          "at": 1791633600,
-          "type": "budget",
-          "data": {
-            "generatedAt": 1791633600,
-            "strategy": "old-release",
-            "planner": "codex",
-            "mode": "normal",
-            "providers": [],
-            "ranked": []
-          }
-        },
-        {
-          "seq": 9,
-          "at": 1791633600,
-          "type": "task",
-          "data": {
-            "id": "TASK_1",
-            "state": "queued",
-            "updatedAt": 1791633600,
-            "title": "Review the read model",
-            "goal": "Review the read model. Then reply",
-            "executor": null,
-            "backend": null,
-            "worktree": null,
-            "acceptanceState": "none",
-            "runnerAlive": false,
-            "repo": {
-              "key": "local:FIXTURE",
-              "label": "FIXTURE_HOME",
-              "path": "$HOME",
-              "identityUnverified": true
-            },
-            "kind": "feature",
-            "host": null,
-            "fullTitle": "Review the read model",
-            "messages": {
-              "unreadForHuman": 1,
-              "question": {
-                "id": "MESSAGE_ID",
-                "text": "Which path?",
-                "at": 1791633600
-              }
-            }
-          }
-        },
-        {
-          "seq": 10,
-          "at": 1791633600,
-          "type": "config",
-          "data": {
-            "area": "strategy",
-            "at": 1791633600
-          }
-        },
-        {
-          "seq": 13,
-          "at": 1791633600,
-          "type": "counts",
-          "data": {
-            "attention": 1,
-            "running": 0
-          }
-        },
-        {
-          "seq": 14,
-          "at": 1791633600,
-          "type": "alert",
-          "data": {
-            "key": "upgrade",
-            "level": "info",
-            "title": "Upgrade",
-            "body": "",
-            "at": 1791633600
-          }
-        },
-        {
-          "seq": 15,
-          "at": 1791633600,
-          "type": "executor",
-          "data": {
-            "id": "gone",
-            "removed": true
-          }
-        },
-        {
-          "seq": 18,
-          "at": 1791633600,
-          "type": "counts",
-          "data": {
-            "attention": 1,
-            "running": 0
-          }
-        }
-      ],
-      "last": 18,
-      "reset": false,
-      "discoveryOpen": {},
-      "workflowOpen": {},
-      "workflowProblemsOpen": {}
     },
     {
       "events": [
@@ -1389,20 +986,34 @@
     {
       "events": [
         {
-          "seq": 8,
+          "seq": 3000000000000,
           "at": 1791633600,
-          "type": "budget",
+          "type": "reset",
           "data": {
-            "generatedAt": 1791633600,
-            "strategy": "old-release",
-            "planner": "codex",
-            "mode": "normal",
-            "providers": [],
-            "ranked": []
+            "reason": "protocol changed; fetch the snapshot again"
           }
         },
         {
-          "seq": 9,
+          "seq": 3000000000008,
+          "at": 1791633600,
+          "type": "planner",
+          "data": {
+            "runner": "codex",
+            "agent": "codex",
+            "usedPct": null,
+            "pacePct": null,
+            "deltaPts": null,
+            "verdict": "unknown",
+            "activeHoursLeft": null,
+            "resetsAt": null,
+            "window": null,
+            "stale": false,
+            "advice": "No usage reading for the planner yet.",
+            "mode": "normal"
+          }
+        },
+        {
+          "seq": 3000000000009,
           "at": 1791633600,
           "type": "task",
           "data": {
@@ -1436,7 +1047,7 @@
           }
         },
         {
-          "seq": 10,
+          "seq": 3000000000010,
           "at": 1791633600,
           "type": "config",
           "data": {
@@ -1445,28 +1056,37 @@
           }
         },
         {
-          "seq": 13,
+          "seq": 3000000000012,
+          "at": 1791633600,
+          "type": "attention",
+          "data": {
+            "id": "discovery:AAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "kind": "discovery"
+          }
+        },
+        {
+          "seq": 3000000000013,
           "at": 1791633600,
           "type": "counts",
           "data": {
-            "attention": 1,
+            "attention": 2,
             "running": 0
           }
         },
         {
-          "seq": 14,
+          "seq": 3000000000014,
           "at": 1791633600,
-          "type": "alert",
+          "type": "notify",
           "data": {
-            "key": "upgrade",
-            "level": "info",
+            "key": "upgrade:1791633600",
             "title": "Upgrade",
             "body": "",
-            "at": 1791633600
+            "actions": [],
+            "url": "/app/#/"
           }
         },
         {
-          "seq": 15,
+          "seq": 3000000000015,
           "at": 1791633600,
           "type": "executor",
           "data": {
@@ -1475,7 +1095,25 @@
           }
         },
         {
-          "seq": 18,
+          "seq": 3000000000016,
+          "at": 1791633600,
+          "type": "config",
+          "data": {
+            "area": "discovery",
+            "at": 1791633600
+          }
+        },
+        {
+          "seq": 3000000000017,
+          "at": 1791633600,
+          "type": "attention",
+          "data": {
+            "id": "discovery:AAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "removed": true
+          }
+        },
+        {
+          "seq": 3000000000018,
           "at": 1791633600,
           "type": "counts",
           "data": {
@@ -1484,11 +1122,8 @@
           }
         }
       ],
-      "last": 18,
-      "reset": false,
-      "discoveryOpen": {},
-      "workflowOpen": {},
-      "workflowProblemsOpen": {}
+      "last": 3000000000018,
+      "reset": true
     },
     {
       "events": [],
@@ -2019,466 +1654,6 @@
       ]
     }
   },
-  "populatedV2": {
-    "protocol": "2.8.0",
-    "seq": 0,
-    "snapshot": {
-      "seq": 0,
-      "at": 1791633600,
-      "mode": null,
-      "policy": {
-        "mode": "open",
-        "plugins": 0
-      },
-      "machine": {
-        "agentSessionsRevision": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-        "os": "PLATFORM",
-        "arch": "ARCH",
-        "used": 1,
-        "max": 1,
-        "hardCap": null,
-        "unlimited": true,
-        "memoryPressure": "normal",
-        "memoryPressureLimit": "critical",
-        "loadPerCore": 0,
-        "loadLimit": null,
-        "open": true
-      },
-      "pause": {
-        "until": 1791633690,
-        "reason": "fixture pause",
-        "by": "human"
-      },
-      "attention": [
-        {
-          "id": "failed:TASK_3",
-          "kind": "failed",
-          "severity": "problem",
-          "repo": {
-            "key": "local:FIXTURE",
-            "label": "FIXTURE_HOME",
-            "path": "$HOME",
-            "identityUnverified": true
-          },
-          "title": "Fixture failed",
-          "detail": "No other executor available",
-          "raisedAt": 1791633598,
-          "since": 1791633600,
-          "actions": [
-            {
-              "label": "Retry",
-              "op": "task.retry",
-              "params": {
-                "id": "TASK_3"
-              }
-            },
-            {
-              "label": "See error",
-              "op": "ui.open",
-              "params": {
-                "view": "task",
-                "id": "TASK_3"
-              }
-            }
-          ],
-          "notify": "all",
-          "taskId": "TASK_3",
-          "executor": "codex"
-        },
-        {
-          "id": "setup:service",
-          "kind": "setup",
-          "severity": "problem",
-          "repo": null,
-          "title": "Login service",
-          "detail": "Setup required",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
-          "actions": [
-            {
-              "label": "Open settings",
-              "op": "ui.open",
-              "params": {
-                "view": "settings",
-                "section": "service"
-              }
-            }
-          ],
-          "notify": "all"
-        }
-      ],
-      "service": {
-        "version": "PACER_VERSION",
-        "protocol": "2.8.0",
-        "pid": 0,
-        "startedAt": 0,
-        "notifiers": {
-          "os": null,
-          "terminal": null,
-          "browser": null
-        },
-        "notifier": null
-      },
-      "planner": {
-        "runner": "claude-code",
-        "agent": "claude-code",
-        "usedPct": 63,
-        "pacePct": 77,
-        "deltaPts": -14,
-        "verdict": "behind",
-        "activeHoursLeft": 24,
-        "resetsAt": 200000,
-        "window": "week",
-        "stale": false,
-        "advice": "14 pts under pace — spend it.",
-        "mode": "strict",
-        "modeHeldUntil": 1791633630
-      },
-      "executors": [
-        {
-          "id": "claude-code",
-          "agent": "claude-code",
-          "account": "claude-code",
-          "host": null,
-          "model": null,
-          "rank": "planner",
-          "enabled": true,
-          "state": "ready",
-          "tone": "good",
-          "sub": "Behind pace · this Mac",
-          "usedPct": 63,
-          "pacePct": 77,
-          "slots": {
-            "used": 0,
-            "max": 1
-          },
-          "lastCheck": null,
-          "recentFailures": 0,
-          "next": false
-        },
-        {
-          "id": "codex",
-          "agent": "codex",
-          "account": "codex",
-          "host": null,
-          "model": null,
-          "rank": 1,
-          "enabled": true,
-          "state": "full",
-          "tone": "info",
-          "sub": "Codex busy (1/1)",
-          "reason": "Codex busy (1/1)",
-          "usedPct": 63,
-          "pacePct": 77,
-          "slots": {
-            "used": 1,
-            "max": 1
-          },
-          "lastCheck": null,
-          "recentFailures": 1,
-          "next": false
-        }
-      ],
-      "accounts": [
-        {
-          "stale": false,
-          "capturedAt": null,
-          "name": "claude-code",
-          "agent": "claude-code",
-          "source": "default",
-          "usedPct": 63,
-          "pacePct": 77,
-          "window": "week",
-          "resetsAt": 200000,
-          "verdict": "BEHIND",
-          "signedIn": null,
-          "executors": [
-            "claude-code"
-          ],
-          "spendUsdWeek": null,
-          "capUsdWeek": null
-        },
-        {
-          "stale": false,
-          "capturedAt": null,
-          "name": "codex",
-          "agent": "codex",
-          "source": "default",
-          "usedPct": 63,
-          "pacePct": 77,
-          "window": "week",
-          "resetsAt": 200000,
-          "verdict": "BEHIND",
-          "signedIn": true,
-          "executors": [
-            "codex"
-          ],
-          "spendUsdWeek": null,
-          "capUsdWeek": null
-        }
-      ],
-      "hosts": [
-        {
-          "alias": "devbox",
-          "ssh": "build-host",
-          "state": "ready",
-          "running": 0,
-          "maxTasks": 2,
-          "executors": [],
-          "repos": 0
-        }
-      ],
-      "repos": [
-        {
-          "key": "local:FIXTURE",
-          "label": "FIXTURE_HOME",
-          "path": "$HOME",
-          "identityUnverified": true
-        }
-      ],
-      "setup": {
-        "complete": false,
-        "open": 1,
-        "items": [
-          {
-            "id": "binary",
-            "title": "Binary",
-            "status": "done",
-            "required": true
-          },
-          {
-            "id": "strategy",
-            "title": "Strategy",
-            "status": "done",
-            "required": true
-          },
-          {
-            "id": "service",
-            "title": "Login service",
-            "status": "pending",
-            "required": true
-          },
-          {
-            "id": "link",
-            "title": "Link",
-            "status": "done",
-            "required": true
-          },
-          {
-            "id": "live",
-            "title": "Live plugin",
-            "status": "pending",
-            "required": false
-          },
-          {
-            "id": "agent:claude-code",
-            "title": "Claude Code",
-            "status": "pending",
-            "required": false
-          },
-          {
-            "id": "agent:codex",
-            "title": "Codex",
-            "status": "pending",
-            "required": false
-          },
-          {
-            "id": "agent:cursor",
-            "title": "Cursor",
-            "status": "pending",
-            "required": false
-          },
-          {
-            "id": "agent:opencode",
-            "title": "OpenCode",
-            "status": "pending",
-            "required": false
-          }
-        ]
-      },
-      "counts": {
-        "attention": 2,
-        "problems": 2,
-        "review": 0,
-        "running": 1,
-        "queued": 0,
-        "ready": 0,
-        "executors": 1,
-        "setupOpen": 1,
-        "hostsWithProblems": 0,
-        "byRepo": {
-          "local:FIXTURE": {
-            "review": 0,
-            "running": 1,
-            "attention": 1
-          }
-        }
-      },
-      "today": {
-        "since": 1791565200,
-        "done": 2,
-        "accepted": 1,
-        "rejected": 0,
-        "failed": 1,
-        "byRepo": {
-          "local:FIXTURE": 2
-        }
-      },
-      "tasks": [
-        {
-          "id": "TASK_1",
-          "title": "Fixture running",
-          "state": "running",
-          "goal": "Fixture running",
-          "executor": "codex",
-          "backend": null,
-          "worktree": null,
-          "updatedAt": 1791633600,
-          "acceptanceState": "none",
-          "runnerAlive": false,
-          "fullTitle": "Fixture running",
-          "rev": 2,
-          "queue": null,
-          "repo": {
-            "key": "local:FIXTURE",
-            "label": "FIXTURE_HOME",
-            "path": "$HOME",
-            "identityUnverified": true
-          },
-          "kind": "feature",
-          "host": null,
-          "account": null,
-          "model": null
-        },
-        {
-          "id": "TASK_2",
-          "title": "Fixture done",
-          "state": "done",
-          "goal": "Fixture done",
-          "executor": "codex",
-          "backend": null,
-          "worktree": null,
-          "updatedAt": 1791633599,
-          "acceptanceState": "none",
-          "review": {
-            "accepted": true,
-            "kind": "feature",
-            "note": null,
-            "at": 1791633600
-          },
-          "fullTitle": "Fixture done",
-          "rev": 2,
-          "queue": null,
-          "repo": {
-            "key": "local:FIXTURE",
-            "label": "FIXTURE_HOME",
-            "path": "$HOME",
-            "identityUnverified": true
-          },
-          "kind": "feature",
-          "host": null,
-          "account": null,
-          "model": null
-        },
-        {
-          "id": "TASK_3",
-          "title": "Fixture failed",
-          "state": "failed",
-          "goal": "Fixture failed",
-          "executor": "codex",
-          "backend": null,
-          "worktree": null,
-          "updatedAt": 1791633598,
-          "acceptanceState": "none",
-          "fullTitle": "Fixture failed",
-          "rev": 2,
-          "queue": null,
-          "repo": {
-            "key": "local:FIXTURE",
-            "label": "FIXTURE_HOME",
-            "path": "$HOME",
-            "identityUnverified": true
-          },
-          "kind": "feature",
-          "host": null,
-          "account": null,
-          "model": null
-        }
-      ],
-      "strategies": [
-        {
-          "name": "default",
-          "active": true,
-          "summary": "Codex first, Claude keeps 15%",
-          "description": ""
-        }
-      ],
-      "v": 1,
-      "budget": {
-        "generatedAt": 100000,
-        "strategy": "test",
-        "planner": "claude-code",
-        "mode": "strict",
-        "providers": [
-          {
-            "id": "claude-code",
-            "verdict": "BEHIND",
-            "usedPct": 63,
-            "pacePct": 77,
-            "resetsAt": 200000,
-            "window": "week",
-            "stale": false
-          },
-          {
-            "id": "codex",
-            "verdict": "BEHIND",
-            "usedPct": 63,
-            "pacePct": 77,
-            "resetsAt": 200000,
-            "window": "week",
-            "stale": false
-          },
-          {
-            "id": "cursor",
-            "verdict": "BEHIND",
-            "usedPct": 63,
-            "pacePct": 77,
-            "resetsAt": 200000,
-            "window": "week",
-            "stale": false
-          },
-          {
-            "id": "opencode#opencode",
-            "verdict": "BEHIND",
-            "usedPct": 63,
-            "pacePct": 77,
-            "resetsAt": 200000,
-            "window": "week",
-            "stale": false
-          },
-          {
-            "id": "codex@devbox",
-            "verdict": "BEHIND",
-            "usedPct": 63,
-            "pacePct": 77,
-            "resetsAt": 200000,
-            "window": "week",
-            "stale": false
-          }
-        ],
-        "ranked": [
-          {
-            "id": "codex",
-            "verdict": "BEHIND"
-          }
-        ]
-      },
-      "alerts": [],
-      "console": null,
-      "consoles": [],
-      "serviceInstalled": false
-    }
-  },
   "warming": {
     "protocol": "3.0.0",
     "seq": 3000000000000,
@@ -2524,7 +1699,7 @@
           "title": "Fixture failed",
           "detail": "No other executor available",
           "raisedAt": 1791633598,
-          "since": 1791633600,
+          "since": 1791633601,
           "actions": [
             {
               "label": "Retry",
@@ -2553,8 +1728,8 @@
           "repo": null,
           "title": "Connect planner",
           "detail": "Setup required",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
+          "raisedAt": 1791633601,
+          "since": 1791633601,
           "actions": [
             {
               "label": "Open settings",
@@ -2574,8 +1749,8 @@
           "repo": null,
           "title": "Planner",
           "detail": "Setup required",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
+          "raisedAt": 1791633601,
+          "since": 1791633601,
           "actions": [
             {
               "label": "Open settings",
@@ -2595,8 +1770,8 @@
           "repo": null,
           "title": "Background service",
           "detail": "Setup required",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
+          "raisedAt": 1791633601,
+          "since": 1791633601,
           "actions": [
             {
               "label": "Open settings",
@@ -3014,7 +2189,7 @@
           "title": "Fixture failed",
           "detail": "No other executor available",
           "raisedAt": 1791633598,
-          "since": 1791633600,
+          "since": 1791633602,
           "actions": [
             {
               "label": "Retry",
@@ -3043,8 +2218,8 @@
           "repo": null,
           "title": "Connect planner",
           "detail": "Setup required",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
+          "raisedAt": 1791633602,
+          "since": 1791633602,
           "actions": [
             {
               "label": "Open settings",
@@ -3064,8 +2239,8 @@
           "repo": null,
           "title": "Planner",
           "detail": "Setup required",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
+          "raisedAt": 1791633602,
+          "since": 1791633602,
           "actions": [
             {
               "label": "Open settings",
@@ -3085,8 +2260,8 @@
           "repo": null,
           "title": "Background service",
           "detail": "Setup required",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
+          "raisedAt": 1791633602,
+          "since": 1791633602,
           "actions": [
             {
               "label": "Open settings",
@@ -3503,7 +2678,7 @@
           "title": "Fixture failed",
           "detail": "No other executor available",
           "raisedAt": 1791633598,
-          "since": 1791633600,
+          "since": 1791633603,
           "actions": [
             {
               "label": "Retry",
@@ -3532,8 +2707,8 @@
           "repo": null,
           "title": "Connect planner",
           "detail": "Setup required",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
+          "raisedAt": 1791633603,
+          "since": 1791633603,
           "actions": [
             {
               "label": "Open settings",
@@ -3553,8 +2728,8 @@
           "repo": null,
           "title": "Planner",
           "detail": "Setup required",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
+          "raisedAt": 1791633603,
+          "since": 1791633603,
           "actions": [
             {
               "label": "Open settings",
@@ -3574,8 +2749,8 @@
           "repo": null,
           "title": "Background service",
           "detail": "Setup required",
-          "raisedAt": 1791633600,
-          "since": 1791633600,
+          "raisedAt": 1791633603,
+          "since": 1791633603,
           "actions": [
             {
               "label": "Open settings",
@@ -3943,10 +3118,6 @@
       ]
     }
   },
-  "budgetAge": {
-    "stale": 100000,
-    "refreshed": 1791633662
-  },
   "taskWindow": {
     "states": [
       "queued",
@@ -3956,13 +3127,6 @@
     "count": 200,
     "first": "cap-000",
     "last": "cap-199"
-  },
-  "legacyConsole": {
-    "pid": 0,
-    "startedAt": 1791633580,
-    "heartbeatAt": 1791633600,
-    "handle": "fixture",
-    "paneKey": "pane"
   },
   "retention": {
     "size": 97992,
@@ -4024,650 +3188,6 @@
           "message": "since must be a non-negative integer"
         }
       }
-    }
-  ],
-  "v2Exclusions": [
-    {
-      "type": "discovery.found",
-      "id": "discovery:sample",
-      "area": "discovery",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "discovery.found",
-      "id": "discovery:sample",
-      "area": "strategy",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "discovery.found",
-      "id": "discovery:sample",
-      "area": "machine",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "discovery.found",
-      "id": "review:sample",
-      "area": "discovery",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "discovery.found",
-      "id": "review:sample",
-      "area": "strategy",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "discovery.found",
-      "id": "review:sample",
-      "area": "machine",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "config",
-      "id": "discovery:sample",
-      "area": "discovery",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "config",
-      "id": "discovery:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "config",
-        "data": {
-          "area": "strategy",
-          "id": "discovery:sample",
-          "key": "discovery:sample"
-        }
-      }
-    },
-    {
-      "type": "config",
-      "id": "discovery:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "config",
-      "id": "review:sample",
-      "area": "discovery",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "config",
-      "id": "review:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "config",
-        "data": {
-          "area": "strategy",
-          "id": "review:sample",
-          "key": "review:sample"
-        }
-      }
-    },
-    {
-      "type": "config",
-      "id": "review:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "attention",
-      "id": "discovery:sample",
-      "area": "discovery",
-      "discovery": true,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "attention",
-        "data": {
-          "area": "discovery",
-          "id": "discovery:sample",
-          "key": "discovery:sample"
-        }
-      }
-    },
-    {
-      "type": "attention",
-      "id": "discovery:sample",
-      "area": "strategy",
-      "discovery": true,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "attention",
-        "data": {
-          "area": "strategy",
-          "id": "discovery:sample",
-          "key": "discovery:sample"
-        }
-      }
-    },
-    {
-      "type": "attention",
-      "id": "discovery:sample",
-      "area": "machine",
-      "discovery": true,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "attention",
-        "data": {
-          "area": "machine",
-          "id": "discovery:sample",
-          "key": "discovery:sample"
-        }
-      }
-    },
-    {
-      "type": "attention",
-      "id": "review:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "attention",
-        "data": {
-          "area": "discovery",
-          "id": "review:sample",
-          "key": "review:sample"
-        }
-      }
-    },
-    {
-      "type": "attention",
-      "id": "review:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "attention",
-        "data": {
-          "area": "strategy",
-          "id": "review:sample",
-          "key": "review:sample"
-        }
-      }
-    },
-    {
-      "type": "attention",
-      "id": "review:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "attention",
-        "data": {
-          "area": "machine",
-          "id": "review:sample",
-          "key": "review:sample"
-        }
-      }
-    },
-    {
-      "type": "notify",
-      "id": "discovery:sample",
-      "area": "discovery",
-      "discovery": true,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "notify",
-        "data": {
-          "area": "discovery",
-          "id": "discovery:sample",
-          "key": "discovery:sample"
-        }
-      }
-    },
-    {
-      "type": "notify",
-      "id": "discovery:sample",
-      "area": "strategy",
-      "discovery": true,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "notify",
-        "data": {
-          "area": "strategy",
-          "id": "discovery:sample",
-          "key": "discovery:sample"
-        }
-      }
-    },
-    {
-      "type": "notify",
-      "id": "discovery:sample",
-      "area": "machine",
-      "discovery": true,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "notify",
-        "data": {
-          "area": "machine",
-          "id": "discovery:sample",
-          "key": "discovery:sample"
-        }
-      }
-    },
-    {
-      "type": "notify",
-      "id": "review:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "notify",
-        "data": {
-          "area": "discovery",
-          "id": "review:sample",
-          "key": "review:sample"
-        }
-      }
-    },
-    {
-      "type": "notify",
-      "id": "review:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "notify",
-        "data": {
-          "area": "strategy",
-          "id": "review:sample",
-          "key": "review:sample"
-        }
-      }
-    },
-    {
-      "type": "notify",
-      "id": "review:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "notify",
-        "data": {
-          "area": "machine",
-          "id": "review:sample",
-          "key": "review:sample"
-        }
-      }
-    },
-    {
-      "type": "desktop.update",
-      "id": "discovery:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "desktop.update",
-      "id": "discovery:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "desktop.update",
-      "id": "discovery:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "desktop.update",
-      "id": "review:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "desktop.update",
-      "id": "review:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "desktop.update",
-      "id": "review:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "message",
-      "id": "discovery:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "message",
-      "id": "discovery:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "message",
-      "id": "discovery:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "message",
-      "id": "review:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "message",
-      "id": "review:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "message",
-      "id": "review:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "assistant",
-      "id": "discovery:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "assistant",
-      "id": "discovery:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "assistant",
-      "id": "discovery:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "assistant",
-      "id": "review:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "assistant",
-      "id": "review:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "assistant",
-      "id": "review:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "machine",
-      "id": "discovery:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "machine",
-      "id": "discovery:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "machine",
-      "id": "discovery:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "machine",
-      "id": "review:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "machine",
-      "id": "review:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "machine",
-      "id": "review:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "planner",
-      "id": "discovery:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "planner",
-      "id": "discovery:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "planner",
-      "id": "discovery:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "planner",
-      "id": "review:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "planner",
-      "id": "review:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "planner",
-      "id": "review:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": null
-    },
-    {
-      "type": "task",
-      "id": "discovery:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "task",
-        "data": {
-          "area": "discovery",
-          "id": "discovery:sample",
-          "key": "discovery:sample"
-        }
-      }
-    },
-    {
-      "type": "task",
-      "id": "discovery:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "task",
-        "data": {
-          "area": "strategy",
-          "id": "discovery:sample",
-          "key": "discovery:sample"
-        }
-      }
-    },
-    {
-      "type": "task",
-      "id": "discovery:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "task",
-        "data": {
-          "area": "machine",
-          "id": "discovery:sample",
-          "key": "discovery:sample"
-        }
-      }
-    },
-    {
-      "type": "task",
-      "id": "review:sample",
-      "area": "discovery",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "task",
-        "data": {
-          "area": "discovery",
-          "id": "review:sample",
-          "key": "review:sample"
-        }
-      }
-    },
-    {
-      "type": "task",
-      "id": "review:sample",
-      "area": "strategy",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "task",
-        "data": {
-          "area": "strategy",
-          "id": "review:sample",
-          "key": "review:sample"
-        }
-      }
-    },
-    {
-      "type": "task",
-      "id": "review:sample",
-      "area": "machine",
-      "discovery": false,
-      "v2": {
-        "seq": 1,
-        "at": 1791633600,
-        "type": "task",
-        "data": {
-          "area": "machine",
-          "id": "review:sample",
-          "key": "review:sample"
-        }
-      }
-    },
-    {
-      "type": "control",
-      "id": "discovery:sample",
-      "area": "discovery",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "control",
-      "id": "discovery:sample",
-      "area": "strategy",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "control",
-      "id": "discovery:sample",
-      "area": "machine",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "control",
-      "id": "review:sample",
-      "area": "discovery",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "control",
-      "id": "review:sample",
-      "area": "strategy",
-      "discovery": true,
-      "v2": null
-    },
-    {
-      "type": "control",
-      "id": "review:sample",
-      "area": "machine",
-      "discovery": true,
-      "v2": null
     }
   ]
 }

@@ -4,7 +4,7 @@ import {expect, spyOn, test} from "bun:test";
 import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {startServer} from "../src/serve/http";
-import {handleV2} from "../src/api/http";
+import {handleV3} from "../src/api/http";
 import type {OpDeps} from "../src/api/ops";
 import {loadStrategy} from "../src/config/strategy";
 import {eventsSince} from "../src/api/events";
@@ -26,7 +26,7 @@ function assertSafe(text: string) {
   expect(text).not.toContain(externalSecret);
 }
 
-for (const transport of ["http", "memory"]) test(`endpoint v2 operations never return, log or publish keys (${transport})`, async () => {
+for (const transport of ["http", "memory"]) test(`endpoint operations never return, log or publish keys (${transport})`, async () => {
   const ctx = configured(), launches: ExecSpec[] = [];
   let discoveries = 0, failTest = false;
   const discover = (req: Request) => {
@@ -50,8 +50,8 @@ for (const transport of ["http", "memory"]) test(`endpoint v2 operations never r
   })}};
   const server = transport === "http" ? startServer(() => ctx, {port: 0, pumpMs: 0, opDeps}) : {port: 0, token: "test-token", stop() {}};
   async function op(name: string, params: unknown, status = 200) {
-    const request = new Request(`http://127.0.0.1:${server.port}/v2/ops/${name}`, {method: 'POST', headers: {authorization: `Bearer ${server.token}`, 'content-type': 'application/json'}, body: JSON.stringify(params)});
-    const response = await (transport === 'http' ? fetch(request) : handleV2(request, {getCtx: () => ctx, opDeps}));
+    const request = new Request(`http://127.0.0.1:${server.port}/v3/ops/${name}`, {method: 'POST', headers: {authorization: `Bearer ${server.token}`, 'content-type': 'application/json'}, body: JSON.stringify(params)});
+    const response = await (transport === 'http' ? fetch(request) : handleV3(request, {getCtx: () => ctx, opDeps}));
     const text = await response.text();
     assertSafe(text); expect(response.status).toBe(status);
     return JSON.parse(text).result;

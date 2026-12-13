@@ -57,7 +57,7 @@ fn forwards_items_and_stores_typescript_owns() {
     assert!(!forwarded("attention.dismiss", "setup:usage"));
     assert!(!forwarded("attention.snooze", "failed:t-1"));
     assert!(forwarded("attention.dismiss", "failed:t-1"));
-    assert!(forwarded("attention.snooze", "discovery-network:abc"));
+    assert!(!forwarded("attention.snooze", "discovery-network:abc"));
     assert!(!forwarded("task.get", "failed:t-1"));
     fs::create_dir_all(dir.path().join("state")).unwrap();
     fs::write(

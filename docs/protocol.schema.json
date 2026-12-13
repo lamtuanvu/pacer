@@ -8548,9 +8548,6 @@
         "protocol": {
           "type": "string"
         },
-        "previous": {
-          "type": "string"
-        },
         "pacer": {
           "type": "string"
         }

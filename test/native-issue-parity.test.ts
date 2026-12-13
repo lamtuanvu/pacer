@@ -145,12 +145,23 @@ test("native issue.search matches TypeScript filtering, validation and caching",
   await compare([search({query: "delegate"})], home => join(home, "no-bin"));
 }, 600_000);
 
-test("registries that only TypeScript reads keep issue ops forwarded", () => {
+test("registries only TypeScript reads are answered natively for issue ops (S6.1: no forward)", () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "native-issue-")));
   mkdirSync(join(home, "state"));
   writeFileSync(join(home, "state/repos.json"), JSON.stringify({"relative/path": {key: "github.com/a/b", path: "relative/path", lastUsed: 1}}));
-  const input = ["issue.import", "issue.search"].map(op => JSON.stringify({op, params: {repo: "github.com/a/b", issue: "1", query: "q"}, home})).join("\n") + "\n";
+  const input = [
+    {op: "issue.import", params: {repo: "github.com/a/b", issue: "1"}},
+    {op: "issue.search", params: {repo: "github.com/a/b", query: "q"}},
+  ].map(request => JSON.stringify({...request, home})).join("\n") + "\n";
   const lines = execFileSync(driver(), [], {input}).toString().trim().split("\n");
-  expect(lines).toEqual(['{"forwarded":true}', '{"forwarded":true}']);
+  // Native, not forwarded: the registry is one only TypeScript reads, so the refusal is the same
+  // one repo.list gives (invalid_input naming the file, with a repair hint), not unknown_repo.
+  const file = join(home, "state", "repos.json");
+  for (const line of lines) {
+    const error = JSON.parse(line).error;
+    expect(error.code).toBe("invalid_input");
+    expect(error.message).toBe(`Cannot use the repository registry ${file}`);
+    expect(error.hint).toBe("Repair or move the file aside; pacer will start a new registry.");
+  }
   rmSync(home, {recursive: true, force: true});
 }, 600_000);

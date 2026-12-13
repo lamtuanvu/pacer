@@ -40,6 +40,36 @@ pub type Readings = Mutex<HashMap<String, Value>>;
 /// Endpoint rows the computation probed, reused by `account.list`.
 pub type Endpoints = Mutex<HashMap<String, Value>>;
 
+/// Marks the provider rows this build cannot run. `pacer-routing` owns the rules and sits in
+/// the same layer, so the serving binary installs them once at start-up.
+pub type ProviderExclusions = fn(&Value, &mut [Value]);
+static EXCLUSIONS: std::sync::OnceLock<ProviderExclusions> = std::sync::OnceLock::new();
+
+/// Installs the build's runner exclusions (the first call wins).
+pub fn set_provider_exclusions(exclusions: ProviderExclusions) {
+    let _ = EXCLUSIONS.set(exclusions);
+}
+
+/// Whether the build's exclusions have been installed.
+pub fn exclusions_installed() -> bool {
+    EXCLUSIONS.get().is_some()
+}
+
+/// Applies the installed exclusions to status provider rows. Before installation (the status
+/// crate's own tests and probes) the rows are left alone; a serving process that gets here
+/// without them would offer runners the build refuses, so that is logged loudly, once.
+pub fn exclude_unsupported(strategy: &Value, providers: &mut [Value]) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    match EXCLUSIONS.get() {
+        Some(exclusions) => exclusions(strategy, providers),
+        None => WARNED.call_once(|| {
+            eprintln!(
+                "pacer: status provider exclusions are not installed; the status may offer runners this build cannot run"
+            );
+        }),
+    }
+}
+
 /// One per door process: what `computeStatus` needs from its process.
 pub struct StatusRuntime {
     pub usage: Arc<NativeUsage>,
@@ -640,6 +670,9 @@ pub async fn compute_status(
     let policy_value = crate::policy::policy_summary(ctx, &fetch_entries(ctx, rt).await?)?;
 
     let accounts = account_records(ctx, &budgets);
+    // The ranking must not offer a runner this build refuses to run (R11, R23, R38).
+    let mut providers = providers;
+    exclude_unsupported(strategy, &mut providers);
     let mut input = json!({
         "now": ctx.now,
         "strategy": strategy,

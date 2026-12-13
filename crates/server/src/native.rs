@@ -1,6 +1,7 @@
 pub(crate) mod agent_apply_sync;
 pub(crate) mod extension_calls;
 pub(crate) mod forward;
+pub(crate) mod pairing;
 pub(crate) mod register;
 use pacer_assistant_ops::assistant_ops;
 use pacer_foundation::{
@@ -13,22 +14,19 @@ pub(crate) use account_list_ops::needs_account_list_bridge;
 use pacer_account_ops::account_list_ops;
 use pacer_config_ops::config_writes;
 use pacer_config_ops::doctor_ops;
-pub(crate) use pacer_core_bridge::client_control_sync;
 pub(crate) use pacer_core_bridge::config_sync;
 pub(crate) use pacer_core_bridge::core_bridge_sync;
 pub(crate) use pacer_core_bridge::dispatch_parts_sync;
-use pacer_discovery_ops::discovery_ops;
 use pacer_dispatch_ops::dependency_writes;
 use pacer_dispatch_ops::insights_ops;
 use pacer_dispatch_ops::planning_ops;
 pub(crate) use pacer_dispatch_ops::preview_ops;
-pub(crate) mod dispatch_preview_sync;
-pub use dispatch_preview_sync::dispatch_preview_stays_forwarded;
+pub(crate) mod preview_bridge;
+pub use preview_bridge::dispatch_preview_stays_forwarded;
 pub(crate) mod dispatch_enforcement_sync;
 pub use dispatch_enforcement_sync::dispatch_enforcement_stays_forwarded;
 pub(crate) use pacer_dispatch_ops::enforcement_ops;
 pub use pacer_task_ops::session_lifecycle_ops::session_lifecycle_stays_forwarded;
-use pacer_update::desktop_reconcile_ops;
 pub(crate) mod dispatch_lifecycle_sync;
 use pacer_config_ops::engine_ops;
 use pacer_config_ops::host_check_clean_setup_ops;
@@ -41,7 +39,6 @@ pub(crate) mod handover_sync;
 pub(crate) mod install_apply_sync;
 pub(crate) mod onboarding_sync;
 pub(crate) use pacer_machine_ops::client_ops;
-pub use pacer_machine_ops::client_ops::client_stays_forwarded;
 use pacer_machine_ops::machine_identity;
 pub(crate) use pacer_task_ops::session_lifecycle_ops;
 mod meta_ops;
@@ -51,15 +48,15 @@ pub(crate) use pacer_core_bridge::msg_write_sync;
 pub(crate) use pacer_messaging_ops::msg_ops;
 pub(crate) use pacer_messaging_ops::msg_writes;
 pub mod plugins;
-use pacer_config_ops::project_messaging_ops;
-use pacer_config_ops::repo_ops;
 use pacer_config_ops::runner_ops;
 pub(crate) use pacer_core_bridge::setup_effects_sync;
 pub(crate) use pacer_task_ops::session_ops;
 pub(crate) mod setup_doctor_sync;
 pub(crate) use pacer_core_bridge::snapshot_sync;
+pub(crate) mod doctor_fix;
+pub(crate) mod enforcement_jobs;
 pub(crate) mod status_runtime;
-pub(crate) use pacer_core_bridge::task_clean_sync;
+pub(crate) mod usage_jobs;
 pub(crate) use pacer_core_bridge::task_review_sync;
 use pacer_task_ops::snapshot_get_ops;
 pub(crate) use pacer_task_ops::status_ops;
@@ -75,8 +72,6 @@ use pacer_task_ops::task_stop_ops;
 
 pub use assistant_ops::assistant_stays_forwarded;
 pub use dependency_writes::dependencies_waive_stays_forwarded;
-pub use desktop_reconcile_ops::desktop_reconcile_stays_forwarded;
-pub use discovery_ops::discovery_stays_forwarded;
 pub(crate) use dispatch_lifecycle_sync::dispatch_lifecycle_stays_forwarded;
 pub(crate) use host_check_clean_setup_ops::{host_stays_forwarded, needs_host_effects};
 pub(crate) use host_read_ops::{needs_host_read_bridge, needs_host_read_injection};
@@ -92,14 +87,11 @@ use pacer_config_ops::strategy_preview_ops;
 #[doc(hidden)]
 pub use pacer_discovery_ops::network::set_probe_outputs_for_tests;
 pub use planning_ops::planning_stays_forwarded;
-pub(crate) use project_messaging_ops::project_messaging_stays_forwarded;
-pub(crate) use repo_ops::repo_remove_stays_forwarded;
 
 /// Re-exports that preserve the forward names for the per-area modules in [`forward`]
 /// (the M3 gate counts the `*_stays_forwarded` names, and `config_ops_diff`
 /// uses them as public API). The HTTP and stdio doors call [`forward::stays_forwarded`].
 pub use forward::job::stays_forwarded as job_strategy_setup_stays_forwarded;
-pub use forward::repo::repo_registry_stays_forwarded;
 pub use forward::runner::stays_forwarded as runner_attention_stays_forwarded;
 pub use forward::service::stays_forwarded as service_agent_stays_forwarded;
 pub use forward::strategy::stays_forwarded as strategy_settings_stays_forwarded;
@@ -117,9 +109,34 @@ pub(crate) fn usage_broker_params(op: &str, params: &Value) -> Value {
 
 /// `mode.hold`, `routing.route` and `task.retry_options` inputs only TypeScript answers.
 pub use forward::status::stays_forwarded as status_residue_stays_forwarded;
-pub(crate) use task_dismiss_ops::{needs_task_clean_bridge, workflow_hold_stays_forwarded};
+pub(crate) use task_dismiss_ops::workflow_hold_stays_forwarded;
 pub(crate) use task_review_ops::needs_task_review_bridge;
 pub(crate) use task_stop_ops::needs_task_stop_bridge;
+pub(crate) use task_stop_ops::task_stop_native;
+
+/// Operations whose core-off answer is native on every door (S1.11): wait and review, and the
+/// attention actions (answer, dismiss and request-review take their own routes).
+pub(crate) fn core_off_lifecycle(op: &str) -> bool {
+    matches!(
+        op,
+        "task.wait" | "task.review" | "attention.dismiss" | "attention.snooze"
+    )
+}
+
+#[allow(clippy::result_large_err)]
+pub(crate) async fn core_off_lifecycle_call(
+    ctx: &Ctx,
+    op: &str,
+    params: Value,
+) -> Result<Value, pacer_foundation::api::CoreError> {
+    match op {
+        "task.wait" => pacer_task_ops::task_wait_ops::task_wait_native(ctx, params).await,
+        "task.review" => {
+            pacer_task_ops::task_review_native::task_review_core_off(ctx, params).await
+        }
+        _ => pacer_task_ops::attention_ops::attention_core_off(ctx, op, params).await,
+    }
+}
 
 /// Operations a front door answers without a Core plugin channel (examples, parity tools).
 pub fn registry(forward: &str) -> Registry<'static> {
@@ -146,6 +163,30 @@ pub fn service_registry(forward: &str) -> Registry<'static> {
     )
 }
 
+/// The ops a scoped caller (work grant or enforcement identity) answers natively with the core
+/// off: the managed-dispatch lifecycle and the strict attempt's denial report (S1.14).
+pub(crate) fn scoped_native(name: &str) -> bool {
+    pacer_dispatch_ops::lifecycle_ops::LIFECYCLE_OPS.contains(&name)
+        || name == "dispatch.enforcement.denied"
+        // S5.6: a work grant's messages; its identity is the task the grant is bound to.
+        || msg_ops::is_msg_caller_op(name)
+        || matches!(name, "msg.policy" | "tree.status")
+}
+
+/// The forward list of a scoped session: everything except [`scoped_native`] while the core is
+/// off, everything otherwise (the core alone authorizes a scoped session when it runs).
+pub fn scoped_forward(core_off: bool) -> String {
+    if !core_off {
+        return "*".into();
+    }
+    service_registry("")
+        .names()
+        .into_iter()
+        .filter(|name| !scoped_native(name))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 #[allow(clippy::result_large_err, clippy::too_many_arguments)]
 pub async fn call_native(
     ctx: &Ctx,
@@ -157,7 +198,6 @@ pub async fn call_native(
     session_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     task_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     snapshot_sync: Option<pacer_foundation::api::OpFuture<'_>>,
-    task_clean_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     host_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     core_bridge_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     task_stop_probe: Option<Value>,
@@ -181,12 +221,6 @@ pub async fn call_native(
         return Err(CoreError::new(
             pacer_foundation::api::Code::Unavailable,
             "endpoint synchronization bridge unavailable",
-        ));
-    }
-    if needs_task_clean_bridge(op.name) && task_clean_sync.is_none() {
-        return Err(CoreError::new(
-            pacer_foundation::api::Code::Unavailable,
-            "task clean bridge unavailable",
         ));
     }
     if needs_task_stop_bridge(op.name) && (task_stop_probe.is_none() || task_stop_effects.is_none())
@@ -268,17 +302,6 @@ pub async fn call_native(
             "host.list" => host_read_ops::host_list(ctx, params, parts).await?,
             "host.get" => host_read_ops::host_get(ctx, params, parts).await?,
             _ => unreachable!("needs_host_read_bridge"),
-        }
-    } else if needs_task_clean_bridge(op.name) {
-        let clean = task_clean_sync.ok_or_else(|| {
-            CoreError::new(
-                pacer_foundation::api::Code::Unavailable,
-                "task clean bridge unavailable",
-            )
-        })?;
-        match op.name {
-            "task.dismiss" => task_dismiss_ops::task_dismiss(ctx, params, clean).await?,
-            _ => unreachable!("needs_task_clean_bridge"),
         }
     } else if needs_task_stop_bridge(op.name) {
         let probe = task_stop_probe.ok_or_else(|| {

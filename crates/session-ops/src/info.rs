@@ -228,7 +228,7 @@ pub async fn session_info(
         "active": Value::Null,
         "viewers": 0,
         "targets": <Vec<&str>>::new(),
-        "attach": {"cli": attach_cli, "ws": format!("/v2/tasks/{id}/session")},
+        "attach": {"cli": attach_cli, "ws": format!("/v3/tasks/{id}/session")},
     });
     let worker = load_orca_workers(ctx)
         .into_iter()

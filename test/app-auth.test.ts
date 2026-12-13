@@ -27,7 +27,7 @@ async function serve() {
 
 test("Host is checked first, including health and OPTIONS", async () => {
   const { url, s } = await serve();
-  for (const path of ["/health", "/v2/hello", "/app/auth?code=x"]) {
+  for (const path of ["/health", "/v3/hello", "/app/auth?code=x"]) {
     expect((await fetch(url + path, { headers: { host: `evil.example:${s.port}` } })).status).toBe(421);
     expect((await fetch(url + path, { headers: { host: "127.0.0.1:1" } })).status).toBe(421);
   }
@@ -53,14 +53,14 @@ test("open prints a working single-use URL and serves the protected app and hell
   expect(page.headers.get("x-content-type-options")).toBe("nosniff");
   expect(page.headers.get("referrer-policy")).toBe("no-referrer");
   expect(page.headers.get("cache-control")).toBe("no-store");
-  expect((await fetch(url + "/v2/hello", { headers })).status).toBe(200);
+  expect((await fetch(url + "/v3/hello", { headers })).status).toBe(200);
   expect((await fetch(url + "/app/tasks/one", { headers })).status).toBe(200);
   expect((await fetch(url + "/app/missing.js", { headers })).status).toBe(404);
   // The protected app (entry plus the chunks it imports) still calls hello.
   const appJs = await (await fetch(url + "/app/app.js", { headers })).text();
   const chunks = [...appJs.matchAll(/from"\.\/(chunk-[\w-]+\.js)"/g)].map(m => m[1]);
   const served = [appJs, ...await Promise.all(chunks.map(async c => (await fetch(url + "/app/" + c, { headers })).text()))].join("\n");
-  expect(served).toContain("/v2/hello");
+  expect(served).toContain("/v3/hello");
   expect((await fetch(url + "/state", { headers })).status).toBe(401);
   const reused = await fetch(link, { redirect: "manual" });
   expect(reused.status).toBe(403);
@@ -87,19 +87,19 @@ test("codes expire at 60 seconds", async () => {
 test("cookie mutations require Origin and app header; fetch metadata rejects other sites", async () => {
   const { url, login, s } = await serve();
   const cookie = await login();
-  const post = (headers: Record<string, string>) => fetch(url + "/v2/ops/task.list", { method: "POST", headers: { cookie, "content-type": "application/json", ...headers }, body: "{}" });
+  const post = (headers: Record<string, string>) => fetch(url + "/v3/ops/task.list", { method: "POST", headers: { cookie, "content-type": "application/json", ...headers }, body: "{}" });
   expect((await post({})).status).toBe(403);
   expect((await post({ origin: "http://evil.example", "x-pacer-client": "app" })).status).toBe(403);
   expect((await post({ origin: url })).status).toBe(403);
   expect((await post({ origin: url, "x-pacer-client": "app" })).status).toBe(200);
   expect((await post({ origin: `http://localhost:${s.port}`, "x-pacer-client": "app" })).status).toBe(200);
   for (const value of ["cross-site", "same-site", "unexpected"]) {
-    expect((await fetch(url + "/v2/hello", { headers: { cookie, "sec-fetch-site": value } })).status).toBe(403);
+    expect((await fetch(url + "/v3/hello", { headers: { cookie, "sec-fetch-site": value } })).status).toBe(403);
   }
-  expect((await fetch(url + "/v2/hello", { headers: { cookie, "sec-fetch-site": "same-origin" } })).status).toBe(200);
+  expect((await fetch(url + "/v3/hello", { headers: { cookie, "sec-fetch-site": "same-origin" } })).status).toBe(200);
   expect((await post({ authorization: `Bearer ${s.token}` })).status).toBe(200);
-  expect((await fetch(url + "/v2/hello", { headers: { authorization: "Bearer wrong" } })).status).toBe(401);
-  const options = await fetch(url + "/v2/hello", { method: "OPTIONS" });
+  expect((await fetch(url + "/v3/hello", { headers: { authorization: "Bearer wrong" } })).status).toBe(401);
+  const options = await fetch(url + "/v3/hello", { method: "OPTIONS" });
   expect(options.status).toBe(405);
   expect([...options.headers.keys()].some(k => k.startsWith("access-control-"))).toBe(false);
 });
@@ -108,14 +108,14 @@ test("sessions slide for 30 days, expire, and logout clears them", async () => {
   const { ctx, url, login } = await serve();
   const cookie = await login();
   ctx.now += 29 * 86400;
-  expect((await fetch(url + "/v2/hello", { headers: { cookie } })).status).toBe(200);
+  expect((await fetch(url + "/v3/hello", { headers: { cookie } })).status).toBe(200);
   ctx.now += 29 * 86400;
-  expect((await fetch(url + "/v2/hello", { headers: { cookie } })).status).toBe(200);
+  expect((await fetch(url + "/v3/hello", { headers: { cookie } })).status).toBe(200);
   ctx.now += 30 * 86400;
-  expect((await fetch(url + "/v2/hello", { headers: { cookie } })).status).toBe(401);
+  expect((await fetch(url + "/v3/hello", { headers: { cookie } })).status).toBe(401);
   const fresh = await login();
   expect((await main(["open", "--logout"], ctx)).code).toBe(0);
-  expect((await fetch(url + "/v2/hello", { headers: { cookie: fresh } })).status).toBe(401);
+  expect((await fetch(url + "/v3/hello", { headers: { cookie: fresh } })).status).toBe(401);
 });
 
 test("open uses the injected opener, keeps screen in the fragment, and reports a stopped daemon", async () => {
@@ -225,7 +225,7 @@ test("HTTP browser access and open work through the server handler without a lis
   expect((await request("/health", { headers: { host: "localhost:1" } })).status).toBe(421);
   expect((await request("/health", { headers: { host: "localhost:4317" } })).status).toBe(200);
   expect((await request("/app/")).status).toBe(401);
-  const options = await request("/v2/hello", { method: "OPTIONS" });
+  const options = await request("/v3/hello", { method: "OPTIONS" });
   expect(options.status).toBe(405);
   expect([...options.headers.keys()].some(k => k.startsWith("access-control-"))).toBe(false);
   const appOptions = await request("/app/", { method: "OPTIONS" });
@@ -237,18 +237,18 @@ test("HTTP browser access and open work through the server handler without a lis
   expect((await request(path)).status).toBe(403);
   const cookie = auth.headers.get("set-cookie")!.split(";")[0]!;
   expect((await request("/app/", { headers: { cookie } })).status).toBe(200);
-  expect((await request("/v2/hello", { headers: { cookie } })).status).toBe(200);
+  expect((await request("/v3/hello", { headers: { cookie } })).status).toBe(200);
   expect((await request("/state", { headers: { cookie } })).status).toBe(401);
   for (const site of ["cross-site", "same-site"]) {
-    expect((await request("/v2/hello", { headers: { cookie, "sec-fetch-site": site } })).status).toBe(403);
+    expect((await request("/v3/hello", { headers: { cookie, "sec-fetch-site": site } })).status).toBe(403);
   }
-  const post = (headers: Record<string, string>) => request("/v2/ops/task.list", { method: "POST", headers: { cookie, "content-type": "application/json", ...headers }, body: "{}" });
+  const post = (headers: Record<string, string>) => request("/v3/ops/task.list", { method: "POST", headers: { cookie, "content-type": "application/json", ...headers }, body: "{}" });
   expect((await post({})).status).toBe(403);
   expect((await post({ origin: "http://evil.example", "x-pacer-client": "app" })).status).toBe(403);
   expect((await post({ origin: url })).status).toBe(403);
   expect((await post({ origin: url, "x-pacer-client": "app" })).status).toBe(200);
   expect((await post({ authorization: `Bearer ${s!.token}` })).status).toBe(200);
-  expect((await request("/v2/hello", { headers: { authorization: "Bearer bad" } })).status).toBe(401);
+  expect((await request("/v3/hello", { headers: { authorization: "Bearer bad" } })).status).toBe(401);
 
   const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (input: string | URL | Request, init?: RequestInit) => {
     const target = new URL(input instanceof Request ? input.url : String(input));
@@ -263,7 +263,7 @@ test("HTTP browser access and open work through the server handler without a lis
     expect((await openCmd([], ctx, { opener: async value => { opened.push(value); } })).code).toBe(0);
     expect(new URL(opened[0]!).pathname).toBe("/app/auth");
     expect((await main(["open", "--logout"], ctx)).code).toBe(0);
-    expect((await request("/v2/hello", { headers: { cookie } })).status).toBe(401);
+    expect((await request("/v3/hello", { headers: { cookie } })).status).toBe(401);
     fetchSpy.mockImplementation((async () => { throw Error("offline"); }) as unknown as typeof fetch);
     const down = await main(["open"], ctx);
     expect(down.code).toBe(1);
@@ -306,7 +306,7 @@ test("desktop exchanges a bearer for an app cookie; cookie-only exchange is forb
     return handler(new Request(target, { ...init, headers }), { port: 4317 });
   };
   const login = async () => `pacer_session=${createSession(ctx)}`;
-  const path = url + "/v2/session/exchange";
+  const path = url + "/v3/session/exchange";
   const headers = { authorization: `Bearer ${s.token}` };
   const res = await fetch(path, { method: "POST", headers });
   expect(res.status).toBe(204);
@@ -340,8 +340,8 @@ test("desktop exchanges a bearer for an app cookie; cookie-only exchange is forb
   expect(terminal.headers.get("set-cookie")).toContain("Max-Age=120");
   const own = terminal.headers.get("set-cookie")!.split(";")[0]!.slice("pacer_session=".length);
   expect(checkSession(ctx, own)).toBe(true);
-  expect((await fetch(url + "/v2/session/exchange?for=terminal", { method: "POST", headers })).headers.get("set-cookie")).toContain("Max-Age=2592000");
-  expect((await fetch(url + "/v2/session/end", { method: "POST", headers: { ...headers, "x-pacer-session": own } })).status).not.toBe(204);
+  expect((await fetch(url + "/v3/session/exchange?for=terminal", { method: "POST", headers })).headers.get("set-cookie")).toContain("Max-Age=2592000");
+  expect((await fetch(url + "/v3/session/end", { method: "POST", headers: { ...headers, "x-pacer-session": own } })).status).not.toBe(204);
   expect(checkSession(ctx, own)).toBe(true);
   expect((await fetch(url + "/v3/session/end", { method: "POST", headers: { ...headers, "x-pacer-session": own } })).status).toBe(204);
   expect(checkSession(ctx, own)).toBe(false);

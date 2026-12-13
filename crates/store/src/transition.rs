@@ -9,8 +9,7 @@
 //! defined here and refuse until those slices enable them, including the
 //! S6 `wfconflict` accept (needs_input to done) and the S5 agent-check
 //! failure (done to partial). `resume_turn` is
-//! owned by S1 but stays disabled until S1.11 (answer delivery) or S1.14
-//! (managed dispatch) enables it.
+//! owned by S1 and enabled by S1.14 (managed dispatch retry and answer).
 use crate::StoreError;
 
 /// Every stored task state.
@@ -47,6 +46,7 @@ pub enum Transition {
     Stop,
     StopForced,
     ResumeTurn,
+    OwnerRestart,
     Reattach,
     SessionFail,
     StepStart,
@@ -131,8 +131,11 @@ pub const TABLE: &[Row] = &[
     row(Transition::Stop, "stop", F(&["queued", "running", "needs_input"]), T(&["stopped"]), "S1", true),
     // api.ts:866: terminal with active agent sessions.
     row(Transition::StopForced, "stop_forced", F(SETTLED), T(&["stopped"]), "S1", true),
-    // core/work.ts:265,299; messaging/turns.ts:131; api/ops-session.ts:145. Enabled by S1.11/S1.14.
-    row(Transition::ResumeTurn, "resume_turn", F(&["done", "failed", "partial", "limit", "needs_input"]), T(&["queued"]), "S1.11/S1.14", false),
+    // core/work.ts:265,299; messaging/turns.ts:131; api/ops-session.ts:145. Enabled by S1.14.
+    // Named-only (S1.11): a generic write from done/failed/partial/limit/needs_input to queued is refused.
+    row(Transition::ResumeTurn, "resume_turn", F(&["done", "failed", "partial", "limit", "needs_input"]), T(&["queued"]), "S1", true),
+    // core/work.ts:182-188: only the owner restarts stopped work. Named-only: never inferred for a generic write.
+    row(Transition::OwnerRestart, "owner_restart", F(&["stopped"]), T(&["queued"]), "S1", true),
     // runner.ts:267: cutover adoption of a handed-over task.
     row(Transition::Reattach, "reattach", F(&["stopped"]), T(&["running"]), "S1", true),
     // session/create.ts:210; ops-session.ts:157
@@ -194,10 +197,15 @@ impl Transition {
         }
         TABLE
             .iter()
-            .filter(|row| row.enabled)
+            .filter(|row| row.enabled && !row.transition.named_only())
             .map(|row| row.transition)
             .find(|t| t.allows(from, to))
             .ok_or_else(|| refused(None, from, to))
+    }
+    /// Rows a generic write never reaches: requeueing settled work is a decision the owner of
+    /// the operation names (`resume_turn`: an answer, send-back or restart; `owner_restart`).
+    pub fn named_only(self) -> bool {
+        matches!(self, Transition::OwnerRestart | Transition::ResumeTurn)
     }
     /// Create and every state change commit with `synchronous=FULL`.
     pub fn durable(self) -> bool {

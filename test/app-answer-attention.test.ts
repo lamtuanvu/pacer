@@ -21,14 +21,14 @@ async function asked() {
   const q = store.insertMessage(ctx, { taskId: t.id, rootId: `task:${t.id}`, from: `task:${t.id}`, to: "human", kind: "question", body: "Which provider?", replyTo: null, requestId: null }).message;
   await notifyMessage(ctx, q);
   const item = taskMessageEvents(ctx, t.id).flatMap(e => e.type === "entity" && e.data.value ? [e.data.value] : [])[0];
-  const seq = eventsSince(ctx, 0, 3).last;
+  const seq = eventsSince(ctx, 0).last;
   const snapshot = { ...emptySnapshot(), seq, tasks: apiTasks(ctx, [readTask(ctx, t.id)!]), attention: [item] } as unknown as ClientSnapshot;
   let state: StoreState = reduceStore(initialState(), { type: "hello", hello: { protocol: "3.0.0", pacer: "0", ops: [], events: ["task", "attention"] } as never });
   state = reduceStore(state, { type: "snapshot", snapshot });
   return { ctx, t, q, state, seq };
 }
 const apply = (state: StoreState, ctx: ReturnType<typeof fakeCtx>, since: number) =>
-  eventsSince(ctx, since, 3).events.reduce((s, event) => reduceStore(s, { type: "event", event: event as never }), state);
+  eventsSince(ctx, since).events.reduce((s, event) => reduceStore(s, { type: "event", event: event as never }), state);
 /** Publication runs after the op returns; wait for the outbox to settle. */
 async function settled(ctx: ReturnType<typeof fakeCtx>) {
   for (let i = 0, n = -1; i < 40; i++) { const now = readOutboxSince(ctx, 0).length; if (now === n) return; n = now; await Bun.sleep(50); }

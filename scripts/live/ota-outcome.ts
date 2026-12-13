@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { readinessProofSchema } from "../../src/update/desktop/native-record";
-import { sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
+import { readinessProofSchema } from "../lib/native-record";
+import { sameProcess, type ProcessIdentity } from "../lib/process-identity";
 import { MANAGED_SCENARIOS, managedExpectedPhase } from "./ota-exercise-record";
 /** Cross-checks evidence; the public terminal phase alone never establishes success. */
 export function verifyExerciseOutcome(scenario: string, installationId: string, transactionId: string, phase: string | undefined, manifestBytes: Buffer, journal: any): void {

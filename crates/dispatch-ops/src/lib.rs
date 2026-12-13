@@ -1,7 +1,10 @@
 //! Native dispatch work-graph operation handlers that `pacer-server` assembles into its registry.
+pub mod certify;
+pub mod child_progress;
 pub mod dependency_writes;
 pub mod dispatch_ops;
 pub mod enforcement_ops;
+pub mod guards;
 pub mod insights_ops;
 pub mod learning_ops;
 pub mod lifecycle_ops;

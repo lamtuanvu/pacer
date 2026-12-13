@@ -136,7 +136,7 @@ async function run(mode: Mode): Promise<Recording> {
     // types, in order, as the registry writes it.
     const outbox: ApiEvent[] = [];
     for (let cursor = 0, more = true; more;) {
-      const batch = eventsSince(ctxOf(h), cursor, 3);
+      const batch = eventsSince(ctxOf(h), cursor);
       outbox.push(...batch.events);
       more = batch.last > cursor && batch.events.length > 0;
       cursor = batch.last;

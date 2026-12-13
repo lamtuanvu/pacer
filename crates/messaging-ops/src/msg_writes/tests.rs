@@ -128,9 +128,10 @@ async fn send_stores_in_milliseconds_and_delivers_through_the_bridge() {
     .await
     .unwrap();
     assert_eq!(to_root["delivery"], "queued");
+    // The bridge is told which message asks for the turn.
     assert_eq!(
         bridge.requests[1],
-        json!({"kind":"deliver","to":format!("task:{ROOT}")})
+        json!({"kind":"deliver","to":format!("task:{ROOT}"),"message":to_root["message"]["id"]})
     );
     let again = run(
         &ctx,

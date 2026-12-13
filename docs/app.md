@@ -2,8 +2,8 @@
 
 The pacer app is a browser interface for budgets, delegated work and configuration.
 It is served by `pacer serve` at `http://127.0.0.1:4317/app/`, with its files
-embedded in the pacer binary. It uses the same [2.x compatibility API](protocol-v2.md) as other
-pacer clients. Protocol [3.0](protocol.md) is current; `/v2` remains available for one pacer minor release. The app consumes the read model during this overlap.
+embedded in the pacer binary. It uses the same [client protocol](protocol.md) (3.0) as other
+pacer clients and consumes the read model.
 
 ## Workspace reads
 
@@ -313,7 +313,7 @@ port.
 Console commands and TUI actions use v3 operations. The TUI hides actions
 missing from `hello.ops`. Task sessions use the session API. `/state`,
 `/console/*`, `/link` and the unversioned `/events` route are removed.
-Internal probes and the app use `/v3/snapshot`; `/v2/snapshot` remains only for protocol 2 clients during the one-minor overlap.
+Internal probes and the app use `/v3/snapshot`.
 
 
 `pacer status --line` adds `▸<running> ⚑<attention>` from the service counts.

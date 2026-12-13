@@ -1,5 +1,5 @@
 import {expect,test} from "bun:test";
-import {existsSync,mkdirSync,writeFileSync,readFileSync,statSync} from "node:fs";
+import {existsSync,mkdirSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {fakeCtx} from "./helpers";
 import {createTask,readTask,updateTask,listTasksWhere} from "../src/tasks/store";
@@ -23,19 +23,6 @@ test.skipIf(!enabled)("Rust and Bun child admission contend on one descendant bu
  expect(listTasksWhere(ctx)).toHaveLength(2);
  const child=listTasksWhere(ctx).find(t=>t.id!==root.id)!;expect(getWork(ctx,child.id)?.rootId).toBe(root.id);
  expect(await rust("work",ctx.pacerHome,child.id)).toEqual(getWork(ctx,child.id));
-});
-// The Rust store never writes task JSON (design 3.3, A5): the copies TS wrote stay byte-for-byte.
-test.skipIf(!enabled)("competing Rust drains reserve a single slot, never rewrite task JSON, reads never drain",async()=>{
- const ctx=fixture();for(let i=0;i<4;i++){const t=createTask(ctx,{brief:{goal:"queued",repo:ctx.home},kind:null,requestedExecutor:null,timeoutS:60});updateTask(ctx,t.id,t=>{t.queue={reason:"no_slot",since:1,position:1};});}
- const tasks=listTasksWhere(ctx);const before=new Map(tasks.map(t=>[t.id,readFileSync(join(ctx.pacerHome,"tasks",`${t.id}.json`),"utf8")]));
- for(const t of tasks){expect((await rust("read",ctx.pacerHome,t.id)).state).toBe("queued");}
- const results=await Promise.all([rust("drain",ctx.pacerHome),rust("drain",ctx.pacerHome)]);expect(results.flat()).toHaveLength(1);
- // Checked before any TS read: the TS store may refresh its own copies when it reads.
- for(const t of tasks)expect(readFileSync(join(ctx.pacerHome,"tasks",`${t.id}.json`),"utf8")).toBe(before.get(t.id)!);
- expect(listTasksWhere(ctx).filter(t=>t.state==="running")).toHaveLength(1);
- for(const t of listTasksWhere(ctx)){
-  expect(statSync(join(ctx.pacerHome,"tasks",`${t.id}.json`)).mode&0o777).toBe(0o600);
- }
 });
 test.skipIf(!enabled)("Bun and Rust admission check the same revision before recording one review verdict",async()=>{
  const {readLabels}=await import("../src/tasks/labels");

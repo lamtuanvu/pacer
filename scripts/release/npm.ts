@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { assetFile, parseManifest, parseSha256Sums, sha256Hex, TARGETS } from "../../src/update/manifest";
+import { assetFile, parseManifest, parseSha256Sums, sha256Hex, TARGETS } from "../lib/release-manifest";
 
 export const NPM_USAGE = "usage: bun run release:npm --release-dir <dir> --out <dir>";
 export function generateNpm(releaseDir: string, out: string, root = resolve(import.meta.dir, "../..")): void {

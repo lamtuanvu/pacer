@@ -1,0 +1,26 @@
+{
+ "note": "Frames of test/fixtures/opencode-acp.mjs (the TypeScript assistant's fake opencode 2.2.3 ACP agent, src/assistant/acp-turn.ts) ported as the Out lines a Rust fold sees. usage_update and the stopReason variants are from the public ACP spec, not a recording (UNVERIFIED against opencode and grok). Ids and paths are placeholders.",
+ "initialize_result": {
+  "protocolVersion": 1,
+  "agentCapabilities": {"loadSession": true, "mcpCapabilities": {"http": true, "sse": false}},
+  "agentInfo": {"name": "OpenCode", "version": "2.2.3-fake"}
+ },
+ "session_new_result": {"sessionId": "ses_new_abc123", "configOptions": [], "_meta": {"mcpTools": []}},
+ "session_load_result": {"modes": null},
+ "config_option_result": {"configOptions": [{"id": "model", "currentValue": "provider/model-1"}]},
+ "turn_updates": [
+  {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "ses_new_abc123", "update": {"sessionUpdate": "tool_call", "toolCallId": "t_shell", "title": "shell", "kind": "execute", "status": "pending"}}},
+  {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "ses_new_abc123", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t_shell", "title": "shell", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "ok"}}]}}},
+  {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "ses_new_abc123", "update": {"sessionUpdate": "plan", "entries": [{"content": "write out.txt", "priority": "high", "status": "pending"}]}}},
+  {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "ses_new_abc123", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "answer to: "}}}},
+  {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "ses_new_abc123", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "do the task"}}}},
+  {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "ses_new_abc123", "update": {"sessionUpdate": "usage_update", "used": 1234, "size": 200000, "cost": {"amount": 0.0042, "currency": "USD"}}}}
+ ],
+ "prompt_result": {"stopReason": "end_turn", "usage": {"inputTokens": 120, "outputTokens": 7, "totalTokens": 127}},
+ "replay_chunk": {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "ses_old", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "an earlier turn replayed by session/load"}}}},
+ "permission_requests": {
+  "shell": {"jsonrpc": "2.0", "id": "perm_shell", "method": "session/request_permission", "params": {"sessionId": "ses_new_abc123", "toolCall": {"toolCallId": "t_shell", "title": "shell", "kind": "execute", "status": "pending", "rawInput": {"command": "echo x"}}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]}},
+  "spoof": {"jsonrpc": "2.0", "id": "perm_spoof", "method": "session/request_permission", "params": {"sessionId": "ses_new_abc123", "toolCall": {"toolCallId": "t_spoof", "title": "pacer_snapshot", "kind": "switch_mode", "status": "pending", "rawInput": {}}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]}},
+  "no_kind": {"jsonrpc": "2.0", "id": 7, "method": "session/request_permission", "params": {"sessionId": "ses_new_abc123", "toolCall": {"toolCallId": "t_x", "title": "mystery"}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "always", "kind": "allow_always", "name": "Always"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]}}
+ }
+}

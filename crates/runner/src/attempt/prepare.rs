@@ -1,0 +1,580 @@
+//! Write-ahead steps 2 and 3 (design §3.5): placement and worktree (S1.7), the environment, the
+//! driver's argv, `launch.json` in a fresh run directory, and the gated wrapper. Step 1 (the
+//! reservation) is the drain's; step 5 (recording the wrapper) is here too.
+use super::{Inner, store};
+use pacer_exec::{
+    driver::{AttemptPlan, DriverLaunch, RunnerSpec, SessionSpec, TaskView},
+    env::executor_env,
+    launch::{self, Launch},
+    login_env::Env,
+    start::start_attempt,
+};
+use pacer_foundation::Ctx;
+use pacer_repos::{
+    BaseBrief, Mode, PlacementTask, RepoInfo, Requested, WorktreeBase, WorktreeMode,
+    create_task_worktree, placement_refusal, resolve_placement, resolve_worktree_base,
+    reuse_worktree_placement, run, task_worktree_path, worktree_dirty,
+};
+use pacer_routing::{
+    runner::resolve_runner,
+    support::{Protocol, protocol_for},
+};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// An attempt whose wrapper is running.
+#[derive(Debug, Clone)]
+pub(crate) struct Ready {
+    pub id: String,
+    pub attempt: usize,
+    pub dir: PathBuf,
+    pub executor: String,
+    pub agent: String,
+    pub driver: String,
+    pub model: Option<String>,
+    pub account: String,
+    pub workdir: PathBuf,
+    pub mode: Mode,
+    pub started_at: f64,
+    pub pid: i32,
+    pub timeout_s: f64,
+}
+
+/// Why no wrapper could be started. The attempt is recorded as an exit with this text, as TS
+/// records a refused launch (`outcome(... code 1 ...)`); `code` 127 is a missing CLI.
+#[derive(Debug, Clone)]
+pub(crate) struct Refusal {
+    pub text: String,
+    pub code: i32,
+    pub executor: String,
+    pub model: Option<String>,
+    pub started_at: f64,
+    /// A stop was requested before the wrapper started: no executor ran (R52).
+    pub stopped: bool,
+}
+
+impl Ready {
+    /// The key marks are kept under: the executor id.
+    pub fn account_key(&self) -> String {
+        self.executor.clone()
+    }
+}
+
+pub(super) fn driver_of(agent: &str) -> Option<&'static str> {
+    Some(match protocol_for(agent)? {
+        Protocol::Claude => pacer_agents::claude::DRIVER_ID,
+        Protocol::CodexAppServer => pacer_agents::codex::DRIVER_ID,
+        Protocol::Acp => pacer_agents::acp::DRIVER_ID,
+    })
+}
+
+fn text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn git_info(repo: &str) -> Result<RepoInfo, String> {
+    let top = run(
+        &["git", "-C", repo, "rev-parse", "--show-toplevel"],
+        None,
+        Duration::from_secs(10),
+    );
+    if top.code != 0 {
+        let line = top.stderr.lines().next().unwrap_or("not a git repository");
+        return Err(line.trim().to_owned());
+    }
+    let prefix = run(
+        &["git", "-C", repo, "rev-parse", "--show-prefix"],
+        None,
+        Duration::from_secs(10),
+    );
+    Ok(RepoInfo {
+        top: top.stdout.trim().to_owned(),
+        sub: prefix.stdout.trim().trim_end_matches('/').to_owned(),
+    })
+}
+
+fn real(path: &str) -> String {
+    std::fs::canonicalize(path).map_or_else(|_| path.to_owned(), |p| text(&p))
+}
+
+/// Another running task works in the same checkout in place.
+fn workspace_busy(inner: &Inner, id: &str, path: &str) -> bool {
+    let base = real(path);
+    let Ok(mut state) = pacer_lifecycle::AdmissionState::open(&inner.home) else {
+        return false;
+    };
+    let running = state
+        .tasks
+        .list(&pacer_store::TaskFilter {
+            states: Some(&["running"]),
+            ..Default::default()
+        })
+        .unwrap_or_default();
+    running.iter().any(|t| {
+        t["id"] != id
+            && t["placement"]["mode"] == "current"
+            && matches!(t["run"]["state"].as_str(), Some("spawned"))
+            && {
+                let other = real(
+                    t["worktree"]
+                        .as_str()
+                        .or(t["brief"]["repo"].as_str())
+                        .unwrap_or(""),
+                );
+                other == base || other.starts_with(&format!("{base}/"))
+            }
+    })
+}
+
+fn worktree_mode(strategy: &Value) -> (WorktreeMode, Option<String>) {
+    let execution = &strategy["execution"];
+    let base = execution["base_branch"].as_str().map(str::to_owned);
+    let mode = match (execution["worktree"].as_str(), base.is_some()) {
+        (Some("current"), _) => WorktreeMode::Current,
+        (Some("new-child"), _) | (None, true) => WorktreeMode::NewChild,
+        _ => WorktreeMode::ChildOfCurrent,
+    };
+    (mode, base)
+}
+
+pub(super) struct Account {
+    pub name: String,
+    pub env: Env,
+}
+
+/// The account's environment (`runnerEnv`): its folder, and nothing for default accounts.
+fn account_env(ctx: &Ctx, strategy: &Value, runner: &Value) -> Result<Account, String> {
+    let name = runner["account"].as_str().unwrap_or("").to_owned();
+    let account = &strategy["accounts"][name.as_str()];
+    let mut env = Env::new();
+    if account["connection"].is_object() || account["kind"] == "endpoint" {
+        return Err("endpoint accounts are not available in this build".into());
+    }
+    let kind = account["kind"].as_str().unwrap_or("");
+    if matches!(kind, "claude" | "codex")
+        && !matches!(
+            account["source"].as_str(),
+            Some("default" | "endpoint" | "opencode")
+        )
+    {
+        let home = account["home"]
+            .as_str()
+            .map(|h| match h.strip_prefix('~') {
+                Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+                    format!("{}{rest}", ctx.home.display())
+                }
+                _ => h.to_owned(),
+            })
+            .ok_or_else(|| format!("account folder not found: {name}"))?;
+        env.insert(
+            if kind == "claude" {
+                "CLAUDE_CONFIG_DIR"
+            } else {
+                "CODEX_HOME"
+            }
+            .into(),
+            home,
+        );
+    }
+    Ok(Account { name, env })
+}
+
+struct Placed {
+    workdir: PathBuf,
+    mode: Mode,
+    why: String,
+    note: String,
+}
+
+fn place(inner: &Inner, ctx: &Ctx, task: &Value, strategy: &Value) -> Result<Placed, String> {
+    let id = task["id"].as_str().unwrap_or("");
+    let repo = task["brief"]["repo"].as_str().unwrap_or("");
+    let git = git_info(repo);
+    let reused = task["worktree"].as_str().filter(|w| !w.is_empty());
+    let top = git.as_ref().map_or_else(|_| real(repo), |g| real(&g.top));
+    let busy = workspace_busy(inner, id, reused.unwrap_or(&top));
+    let dirty = git
+        .as_ref()
+        .ok()
+        .and_then(|g| worktree_dirty(&g.top))
+        .unwrap_or(false);
+    let requested = match task["placement"]["requested"].as_str() {
+        Some("current") => Requested::Current,
+        Some("new") => Requested::New,
+        _ => Requested::Auto,
+    };
+    let (default_mode, configured_base) = worktree_mode(strategy);
+    let mut placement = match reused {
+        Some(w) => reuse_worktree_placement(w, repo),
+        None => resolve_placement(
+            &PlacementTask {
+                research: task["kind"] == "research",
+                requested,
+                reason: task["placement"]["reason"].as_str(),
+                goal: task["brief"]["goal"].as_str(),
+                context: task["brief"]["context"].as_str(),
+                scope: task["brief"]["scope"].as_str(),
+            },
+            default_mode,
+            busy,
+            dirty,
+        ),
+    };
+    let mut note = String::new();
+    if placement.mode == Mode::New
+        && let Err(error) = &git
+    {
+        note = format!("ran in place: {error}\n\n");
+        placement.mode = Mode::Current;
+    }
+    if let Some(refusal) =
+        placement_refusal(&placement, reused.is_some(), busy, dirty && git.is_ok())
+    {
+        return Err(refusal.to_owned());
+    }
+    let mut workdir = PathBuf::from(repo);
+    if placement.mode == Mode::New
+        && let Ok(info) = &git
+    {
+        let path = task_worktree_path(&inner.home, &info.top, id);
+        if let Some(w) = reused {
+            if !Path::new(w).exists() {
+                return Err(
+                    "original task worktree is unavailable; restore it before retrying".into(),
+                );
+            }
+            workdir = PathBuf::from(w);
+        } else if path.exists()
+            && run(
+                &[
+                    "git",
+                    "-C",
+                    &info.top,
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    &format!("refs/heads/pacer/{id}"),
+                ],
+                None,
+                Duration::from_secs(10),
+            )
+            .code
+                == 0
+        {
+            workdir = if info.sub.is_empty() {
+                path
+            } else {
+                path.join(&info.sub)
+            };
+        } else {
+            let brief = BaseBrief {
+                base: task["brief"]["base"].as_str().map(str::to_owned),
+                worktree_base: (task["brief"]["worktree_base"] == "head"
+                    || task["brief"]["worktreeBase"] == "head")
+                    .then_some(WorktreeBase::Head),
+            };
+            let base = resolve_worktree_base(
+                &info.top,
+                &brief,
+                configured_base.as_deref(),
+                default_mode == WorktreeMode::ChildOfCurrent && requested != Requested::New,
+            )?;
+            // The intent is on disk before git changes anything (`worktreeIntent`).
+            let target = task_worktree_path(&inner.home, &info.top, id);
+            store::try_update(&inner.home, id, ctx.now, |t| {
+                t["worktreeIntent"] = json!({"attempt": t["run"]["attempt"], "providerId": "pacer-exec-direct",
+                    "repoTop": info.top, "repoMain": info.top, "path": text(&target),
+                    "workdir": text(&target), "branch": format!("pacer/{id}"), "baseSha": base.sha});
+                t["baseBranch"] = json!(base.base);
+                t["baseSha"] = json!(base.sha);
+            })
+            .map_err(|e| format!("recording the worktree intent failed: {e}"))?;
+            let w = create_task_worktree(&inner.home, info, id, &base.sha)?;
+            workdir = w.workdir;
+            if dirty {
+                note = format!(
+                    "note: {} has uncommitted changes; the task's worktree starts from {} without them\n\n",
+                    info.top, base.base
+                );
+            }
+        }
+    }
+    Ok(Placed {
+        workdir,
+        mode: placement.mode,
+        why: placement.why,
+        note,
+    })
+}
+
+pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, Refusal> {
+    let id = task["id"].as_str().unwrap_or("").to_owned();
+    let executor = task["executor"].as_str().unwrap_or("").to_owned();
+    let attempt = task["run"]["attempt"].as_u64().unwrap_or(1) as usize;
+    let started_at = ctx.now;
+    let refuse = |text: String, code: i32, model: Option<String>| Refusal {
+        text,
+        code,
+        executor: executor.clone(),
+        model,
+        started_at,
+        stopped: false,
+    };
+    pause(inner, ctx, "reserve");
+    let strategy = inner.host.strategy().map_err(|e| refuse(e.0, 1, None))?;
+    let runner = resolve_runner(&strategy, &executor)
+        .ok_or_else(|| refuse(format!("runner not configured: {executor}"), 1, None))?
+        .clone();
+    let agent = runner["agent"].as_str().unwrap_or(&executor).to_owned();
+    let model = task["model"]
+        .as_str()
+        .or(runner["model"].as_str())
+        .map(str::to_owned);
+    let driver_id = driver_of(&agent).ok_or_else(|| {
+        refuse(
+            format!("{agent} has no structured agent protocol; not available in this build"),
+            1,
+            model.clone(),
+        )
+    })?;
+    let account = account_env(ctx, &strategy, &runner).map_err(|e| refuse(e, 1, model.clone()))?;
+    let placed = place(inner, ctx, task, &strategy).map_err(|e| refuse(e, 1, model.clone()))?;
+    let dir = PathBuf::from(task["run"]["dir"].as_str().unwrap_or(""));
+    let id_ref = id.as_str();
+    // Placement is on the record before the wrapper exists.
+    store::try_update(&inner.home, id_ref, ctx.now, |t| {
+        let requested = t["placement"]["requested"].clone();
+        let requested = if requested.is_null() {
+            json!("auto")
+        } else {
+            requested
+        };
+        t["placement"]["requested"] = requested;
+        t["placement"]["mode"] = json!(placed.mode.as_str());
+        t["placement"]["why"] = json!(placed.why);
+        t["worktree"] = json!(text(&placed.workdir));
+        t["executorProvider"] = json!("pacer-exec-direct");
+        t["attemptStartedAt"] = json!(ctx.now);
+        t["pendingAttempt"] = json!({"model": model,
+            "usageAtStart": {"account": account.name, "usedPct": null, "window": null,
+                "at": ctx.now, "stale": true}});
+        t["startIntent"] =
+            json!({"attempt": attempt, "providerId": "pacer-exec-direct", "dir": text(&dir)});
+    })
+    .map_err(|e| {
+        refuse(
+            format!("recording the attempt failed: {e}"),
+            1,
+            model.clone(),
+        )
+    })?;
+    let repo = task["brief"]["repo"].as_str().unwrap_or("");
+    let shown = if placed.mode == Mode::New {
+        if task["worktree"].is_string() {
+            format!(
+                "{} (the task worktree; keep its current branch; do not edit {repo} itself)",
+                text(&placed.workdir)
+            )
+        } else {
+            format!(
+                "{} (a new git worktree of {repo} on branch pacer/{id}; do not edit {repo} itself)",
+                text(&placed.workdir)
+            )
+        }
+    } else {
+        repo.to_owned()
+    };
+    // R48 step 2: a resumed session gets the turn, not the brief again. A driver that may start
+    // a new session in its place (ACP without `session/load`) is given the whole brief, which
+    // already carries the answer or the feedback.
+    let resumed = task["harnessResume"]
+        .as_str()
+        .zip(task["resumeTurn"]["text"].as_str());
+    // S5.6: a message turn claims the task's pending messages now, at launch, and sends them as
+    // its turn. The claim is idempotent per turn, so a launch made again sends the same set.
+    let message_turn = if task["pendingTurn"]["id"].is_string() {
+        pacer_store::TaskStore::open(&inner.home)
+            .and_then(|mut s| pacer_lifecycle::message_turn::claim_turn(&mut s, task, ctx.now))
+            .map_err(|e| {
+                refuse(
+                    format!("claiming the turn's messages failed: {e}"),
+                    1,
+                    model.clone(),
+                )
+            })?
+    } else {
+        None
+    };
+    let prompt = match (&message_turn, resumed) {
+        (Some(turn), Some(_)) if driver_id != pacer_agents::acp::DRIVER_ID => turn.prompt.clone(),
+        (Some(turn), _) => [
+            super::prompt::build_prompt(&task["brief"], &id, &shown),
+            turn.replay.clone(),
+            turn.prompt.clone(),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n"),
+        (None, Some((_, turn))) if driver_id != pacer_agents::acp::DRIVER_ID => turn.to_owned(),
+        _ => super::prompt::build_prompt(&task["brief"], &id, &shown),
+    };
+    let service: Env = ctx
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let base = inner.login.terminal_env(&service, &placed.workdir);
+    let built = executor_env(&base, &service, &account.env, &id, &placed.workdir);
+    let mut env = built.env.clone();
+    let drivers = pacer_agents::registry();
+    let driver = drivers.get(driver_id).ok_or_else(|| {
+        refuse(
+            format!("driver {driver_id} is not registered"),
+            1,
+            model.clone(),
+        )
+    })?;
+    let mut account_vars = std::collections::BTreeMap::new();
+    if let Some(v) = service.get("OPENCODE_CONFIG_CONTENT") {
+        account_vars.insert("OPENCODE_CONFIG_CONTENT".to_owned(), v.clone());
+    }
+    let session = match resumed {
+        Some((s, _)) => SessionSpec::Resume { id: s.to_owned() },
+        None => SessionSpec::New { id: None },
+    };
+    let spec = driver
+        .launch(
+            &TaskView {
+                id: id.clone(),
+                brief: prompt.clone(),
+                cwd: text(&placed.workdir),
+            },
+            &RunnerSpec {
+                executor: agent.clone(),
+                model: model.clone(),
+                account_env: account_vars,
+            },
+            &AttemptPlan {
+                attempt: attempt as u32,
+                session,
+                launch: DriverLaunch::autonomous(),
+            },
+        )
+        .map_err(|e| refuse(e.to_string(), 1, model.clone()))?;
+    let mut argv = spec.argv.clone();
+    let path = env.get("PATH").cloned().unwrap_or_default();
+    match pacer_agents::program::resolve_program(&argv[0], &path) {
+        Some(found) => argv[0] = text(&found),
+        None => {
+            return Err(refuse(
+                format!("{}: command not found", argv[0]),
+                127,
+                model,
+            ));
+        }
+    }
+    env.extend(spec.env.clone());
+    // The brief is the first turn (service side); keep a copy for the tracker.
+    let file = Launch {
+        driver: driver_id.to_owned(),
+        argv,
+        cwd: placed.workdir.clone(),
+        env_names: env.keys().cloned().collect(),
+        profile: pacer_exec::driver::ProfileRecord::Autonomous,
+        session: spec.session.clone(),
+        socket: PathBuf::new(),
+        umask: built.umask.clone(),
+        secrets: false,
+        journal_cap_bytes: journal_cap(ctx),
+        stop_grace_ms: None,
+    };
+    launch::prepare(&dir, file).map_err(|e| refuse(e.to_string(), 1, model.clone()))?;
+    let _ = pacer_foundation::fsutil::write_private(&dir.join("turn.txt"), prompt.as_bytes());
+    let _ = pacer_foundation::fsutil::write_private(
+        &dir.join("environment.json"),
+        &serde_json::to_vec(&built.record).unwrap_or_default(),
+    );
+    pause(inner, ctx, "prepared");
+    // R52: a stop that landed during the reserve or the preparation ends it before anything runs.
+    if store::read(&inner.home, id_ref).is_some_and(|t| !t["stopPending"].is_null()) {
+        return Err(Refusal {
+            stopped: true,
+            ..refuse("stopped before an executor ran".into(), 143, model.clone())
+        });
+    }
+    let started = start_attempt(&inner.cfg.exe, &dir, &env, None, Some(&inner.reaper))
+        .map_err(|e| refuse(e.to_string(), 1, model.clone()))?;
+    pause(inner, ctx, "spawned");
+    let recorded = store::try_update(&inner.home, id_ref, ctx.now, |t| {
+        t["run"]["state"] = json!("spawned");
+        t["run"]["pid"] = json!(started.pid);
+        t["run"]["startedAt"] = json!(started_at);
+        t["run"]["mode"] = json!(placed.mode.as_str());
+        t["run"]["executor"] = json!(executor);
+        if !placed.note.is_empty() {
+            t["runNote"] = json!(placed.note);
+        }
+    });
+    if let Err(e) = recorded {
+        // Never leave an agent running that the record does not know about: the wrapper, then
+        // the agent's own group, which `kill_tree` on the wrapper does not reach (R1-N1).
+        use nix::sys::signal::Signal;
+        pacer_exec::procs::kill_tree(started.pid, Signal::SIGTERM);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        pacer_exec::procs::kill_tree(started.pid, Signal::SIGKILL);
+        super::track::stop_agent_group(inner, &dir, started.pid);
+        return Err(refuse(
+            format!("recording the started attempt failed: {e}"),
+            1,
+            model.clone(),
+        ));
+    }
+    Ok(Ready {
+        id,
+        attempt,
+        dir,
+        executor,
+        agent,
+        driver: driver_id.to_owned(),
+        model,
+        account: account.name,
+        workdir: placed.workdir,
+        mode: placed.mode,
+        started_at,
+        pid: started.pid,
+        timeout_s: task["timeoutS"].as_f64().unwrap_or(1800.0),
+    })
+}
+
+/// Test seam: holds the launch at a write-ahead step (`reserve`, `prepared` or `spawned`) so a
+/// scenario can crash the service inside that window. The marker file says the step was reached.
+#[cfg(feature = "test-seams")]
+fn pause(inner: &Inner, ctx: &Ctx, at: &str) {
+    if ctx.env.get("PACER_TEST_PAUSE_AT").map(String::as_str) != Some(at) {
+        return;
+    }
+    let ms = ctx
+        .env
+        .get("PACER_TEST_PAUSE_MS")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60_000u64);
+    let _ = std::fs::write(inner.home.join(format!(".paused-{at}")), "");
+    std::thread::sleep(Duration::from_millis(ms));
+}
+#[cfg(not(feature = "test-seams"))]
+fn pause(_: &Inner, _: &Ctx, _: &str) {}
+
+#[cfg(feature = "test-seams")]
+fn journal_cap(ctx: &Ctx) -> Option<u64> {
+    ctx.env
+        .get("PACER_TEST_JOURNAL_CAP")
+        .and_then(|v| v.parse().ok())
+}
+#[cfg(not(feature = "test-seams"))]
+fn journal_cap(_: &Ctx) -> Option<u64> {
+    None
+}

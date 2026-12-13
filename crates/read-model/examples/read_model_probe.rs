@@ -45,7 +45,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "events" => events::events_document(
                 &ctx,
                 num(&input["since"]),
-                input["protocol"].as_u64().unwrap_or(3) as u8,
                 model.store(&ctx)?,
                 zone,
                 &alive,
@@ -67,12 +66,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &options,
                     &alive,
                 )?)
-            }
-            "v2_params" => {
-                match pacer_read_model::v2_compat::params(text(&input["name"]), &input["params"]) {
-                    Ok(value) => stringify(&json!({"value": value})),
-                    Err(message) => stringify(&json!({"error": message})),
-                }
             }
             "tasks" => pacer_read_model::tasks::snapshot_document(
                 &ctx,
@@ -141,9 +134,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let mut options = SnapshotInput::new(&probes, status);
                 options.max_budget_age_s = input["maxBudgetAgeS"].as_f64().unwrap_or(60.0);
-                model
-                    .snapshot(&ctx, options, zone, &alive)?
-                    .json(input["protocol"].as_u64().unwrap_or(3) as u8)
+                model.snapshot(&ctx, options, zone, &alive)?.json()
             }
         };
         writeln!(out, "{result}")?;

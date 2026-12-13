@@ -137,7 +137,7 @@ test("cookie config-set restricts terminal presets while bearer and CLI allow te
   const request = (path: string, init: RequestInit = {}) => fetch(origin + path, init);
   try {
     const auth=await request(`/app/auth?code=${createCode(ctx)}`),cookie=auth.headers.get("set-cookie")!.split(";")[0];
-    const set=(value:string,bearer=false)=>request("/v2/ops/config.set",{method:"POST",headers:bearer
+    const set=(value:string,bearer=false)=>request("/v3/ops/config.set",{method:"POST",headers:bearer
       ?{authorization:`Bearer ${server.token}`}:{cookie,origin,"x-pacer-client":"app"},body:JSON.stringify({key:"terminal.open",value})});
     const path=join(ctx.pacerHome,"strategy.yaml"),before=readFileSync(path,"utf8");
     const denied=await set("foot {cmd}");
@@ -145,7 +145,7 @@ test("cookie config-set restricts terminal presets while bearer and CLI allow te
     expect(await denied.json()).toMatchObject({error:{message:expect.stringContaining("preset"),hint:expect.stringContaining("pacer config set")}});
     expect(readFileSync(path,"utf8")).toBe(before);expect(eventsSince(ctx,0).events).toEqual([]);
     // Request fields cannot grant template permission to the app.
-    const spoof=await request("/v2/ops/config.set",{method:"POST",headers:{cookie,origin,"x-pacer-client":"app"},body:JSON.stringify({key:"terminal.open",value:"foot {cmd}",allowTerminalTemplate:true})});
+    const spoof=await request("/v3/ops/config.set",{method:"POST",headers:{cookie,origin,"x-pacer-client":"app"},body:JSON.stringify({key:"terminal.open",value:"foot {cmd}",allowTerminalTemplate:true})});
     expect(spoof.status).toBe(400);
     for(const preset of ["ghostty","iterm","terminal-app","wezterm","kitty","alacritty","gnome-terminal","x-terminal-emulator","auto"])
       expect((await set(preset)).status).toBe(200);

@@ -2,16 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeCtx } from "./helpers";
-import { sanitizeText } from "../src/discovery/sanitize";
 import { readState, updateState, ensureNetwork, resetNetworkId, pruneSeen, SEEN_EXPIRE_S, SEEN_MAX } from "../src/discovery/state";
-
-test("sanitizeText strips control and bidi characters and bounds bytes", () => {
-  expect(sanitizeText("  studio\u202e-mac\u0007 ", 64)).toBe("studio-mac");
-  expect(sanitizeText("é".repeat(40), 10)!.length).toBe(5);
-  expect(sanitizeText("😀😀", 5)).toBe("😀");
-  expect(sanitizeText(42, 10)).toBeNull();
-  expect(sanitizeText("\u0000\u200f", 10)).toBeNull();
-});
 
 test("state starts empty and writes 0600 in a 0700 directory", async () => {
   const ctx = fakeCtx();
@@ -47,12 +38,6 @@ test("a stale expected networksRev is a conflict and writes nothing", async () =
 test("read-only contexts cannot write discovery state", async () => {
   const ctx = { ...fakeCtx(), readOnly: true };
   await expect(updateState(ctx, () => {})).rejects.toMatchObject({ code: "not_allowed" });
-});
-
-test("sanitizeText strips format characters and the tag block but keeps the emoji joiner (N1)", () => {
-  expect(sanitizeText("stu­dio⁠⁤\u{E0041}\u{E007F}", 64)).toBe("studio");
-  expect(sanitizeText("mac\u{E0000}", 64)).toBe("mac");
-  expect(sanitizeText("\u{1F468}‍\u{1F4BB} box", 64)).toBe("\u{1F468}‍\u{1F4BB} box");
 });
 
 test("a state file that exists but does not parse turns discovery off and is flagged (N7)", async () => {

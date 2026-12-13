@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { compareVersions, isVersion } from "../../src/update/version";
+import { compareVersions, isVersion } from "../lib/release-manifest";
 import { unreleasedNotes } from "./next-version";
 
 function commitSubjects(root: string, current: string): string[] {

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callOp, opNames } from "../src/api/ops";
-import { V3_ONLY_OPS } from "../src/api/v2-compat";
 import { readJson } from "../src/fsutil";
 import { markSetupHealthRequired, readSetupHealthPass, writeSetupHealthPass } from "../src/install/setup-health-store";
 import { currentVersion } from "../src/update/version";
@@ -36,15 +35,13 @@ function cleanFingerprint(hashes: Record<string, string> = {}): SetupHealthFinge
   };
 }
 
-test("setup.health is additive and v3-only", () => {
+test("setup.health is additive", () => {
   expect(opNames()).toContain("setup.health");
-  expect(V3_ONLY_OPS.has("setup.health")).toBe(true);
 });
 
-test("setup.skip is v3-only, persists the notifications skip, and rejects other steps", async () => {
+test("setup.skip persists the notifications skip, and rejects other steps", async () => {
   const ctx = fakeCtx({ which: () => null });
   expect(opNames()).toContain("setup.skip");
-  expect(V3_ONLY_OPS.has("setup.skip")).toBe(true);
   const skipped = await callOp(ctx, "setup.skip", { step: "notifications" }) as { skipped: boolean };
   expect(skipped.skipped).toBe(true);
   const settings = readJson<{ setup?: { notifications_skipped?: boolean } }>(join(ctx.pacerHome, "settings.json"));

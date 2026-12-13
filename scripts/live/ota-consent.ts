@@ -2,17 +2,17 @@
 import { createHash } from "node:crypto";
 import { constants, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HttpClient } from "../../src/api/http-client";
-import { enumerateNativeProcesses } from "../../src/update/desktop/native-os";
-import { ownProcessIdentity, processIdentity, sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
+import { HttpClient } from "../lib/api-client";
+import { enumerateNativeProcesses } from "../lib/native-os";
+import { ownProcessIdentity, processIdentity, sameProcess, type ProcessIdentity } from "../lib/process-identity";
 import { healthy, loadSession, record } from "./core";
-import { createTask, updateTask } from "../../src/tasks/store";
+import { createTask, updateTask } from "../lib/task-seed";
 import { exactFixtureExternal, initialFixtureVersion, readOtaRecord, updateOtaDriverRecord, type OtaOptions } from "./ota";
 import { assertGoneFormulaManagedRegistration, seedCliOwnerRecord } from "./ota-consent-gone";
 import { CONSENT_SCENARIOS, newExercise } from "./ota-exercise-record";
 import { incarnationExited, privateFixtureBytes } from "./ota-exercise";
 import { attachFixtureTakeover, fixtureEnvironment, fixtureInstallation, fixtureTakeoverCli, inspectFixtureJobs, verifyFixtureBundle } from "./ota-native";
-import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
+import { FIXTURE_IDENTIFIERS } from "../lib/desktop-identifiers";
 import { assertRealAppUnchanged, realAppNote, snapshotRealApp } from "./ota-real-app";
 import { desktopControls, hasAccessibilityText, settingsReady, takeoverJournal, waitFor } from "./ota-takeover";
 

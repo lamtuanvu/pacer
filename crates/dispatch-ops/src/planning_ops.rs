@@ -233,6 +233,31 @@ pub fn refresh_observations(
     }))
 }
 
+/// What a service that can compute status does with `dispatch.refresh`.
+pub enum RefreshStep {
+    /// Answered without reading status (refusals, the backoff).
+    Done(Result<Value, CoreError>),
+    /// The caller computes status and calls [`refresh_observations`].
+    NeedsStatus { runner: Option<String>, force: bool },
+}
+
+/// `dispatch.refresh` up to the status read (S1.J: the core-off service computes it).
+pub fn refresh_step(ctx: &Ctx, params: &Value) -> RefreshStep {
+    match refresh_plan(ctx, params) {
+        Refresh::Reply(reply) => RefreshStep::Done(reply),
+        Refresh::Forward => {
+            let p = params.as_object();
+            RefreshStep::NeedsStatus {
+                runner: p
+                    .and_then(|p| p.get("runner"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                force: p.and_then(|p| p.get("force")) == Some(&Value::Bool(true)),
+            }
+        }
+    }
+}
+
 pub fn dispatch_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         match refresh_plan(ctx, &params) {
@@ -364,7 +389,11 @@ pub fn dispatch_enforcement_consent(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 /// Inputs of these operations that only the TypeScript core handles.
 pub fn planning_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
-        "dispatch.refresh" => matches!(refresh_plan(ctx, params), Refresh::Forward),
+        // Core-off, the service reads status itself and refreshes (S1.J).
+        "dispatch.refresh" => {
+            !pacer_foundation::core_off::is_off()
+                && matches!(refresh_plan(ctx, params), Refresh::Forward)
+        }
         "dispatch.enforcement.consent" => read_schedule(ctx).is_none(),
         _ => false,
     }

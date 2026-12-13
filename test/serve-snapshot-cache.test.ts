@@ -4,7 +4,7 @@ import { startServer } from "../src/serve/http";
 import { capacityFixture } from "./read-model-helpers";
 import { fakeCtx } from "./helpers";
 
-test("HTTP v2 and v3 share cold snapshot work and serve stale while rebuilding", async () => {
+test("Concurrent HTTP snapshot reads share cold snapshot work and serve stale while rebuilding", async () => {
   const ctx = fakeCtx({ which: () => null });
   const { st } = capacityFixture();
   const initial = await events.liveSnapshot(ctx, { status: async () => st });
@@ -21,19 +21,19 @@ test("HTTP v2 and v3 share cold snapshot work and serve stale while rebuilding",
     return response.json() as Promise<typeof initial>;
   };
   try {
-    const a = get(), b = get("/v2/snapshot");
+    const a = get(), b = get();
     for (let n = 0; n < 100 && !calls; n++) await Bun.sleep(5);
     expect(calls).toBe(1);
     resolve(initial);
-    const [v3, v2] = await Promise.all([a, b]);
+    const [v3, second] = await Promise.all([a, b]);
     expect(v3.protocol).toBe("3.0.0");
-    expect(v2.protocol).toBe("2.8.0");
+    expect(second.protocol).toBe("3.0.0");
     await Bun.sleep(1100);
     expect((await get()).seq).toBe(initial.seq);
     for (let n = 0; n < 100 && calls < 2; n++) await Bun.sleep(5);
     expect(calls).toBe(2);
     expect((await get()).seq).toBe(initial.seq);
-    expect((await get("/v2/snapshot")).protocol).toBe("2.8.0");
+    expect((await get()).protocol).toBe("3.0.0");
     expect(calls).toBe(2);
     resolve({ ...initial, seq: initial.seq + 1 });
     await Bun.sleep(20);

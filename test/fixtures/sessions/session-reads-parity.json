@@ -313,7 +313,7 @@
       ],
       "attach": {
         "cli": "pacer attach t-20261027-120000-abcd",
-        "ws": "/v2/tasks/t-20261027-120000-abcd/session"
+        "ws": "/v3/tasks/t-20261027-120000-abcd/session"
       },
       "hostVersion": {
         "pacer": null,
@@ -518,7 +518,7 @@
       ],
       "attach": {
         "cli": "pacer attach t-20261027-120000-abcd",
-        "ws": "/v2/tasks/t-20261027-120000-abcd/session"
+        "ws": "/v3/tasks/t-20261027-120000-abcd/session"
       },
       "hostVersion": {
         "pacer": null,
@@ -603,7 +603,7 @@
       ],
       "attach": {
         "cli": "pacer attach t-20261027-120000-abcd",
-        "ws": "/v2/tasks/t-20261027-120000-abcd/session"
+        "ws": "/v3/tasks/t-20261027-120000-abcd/session"
       },
       "hostVersion": {
         "pacer": null,

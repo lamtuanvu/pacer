@@ -6,7 +6,7 @@ import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { issueWorkGrant, registerWork } from "../src/dispatch/work";
 import { assertCallerCanInvoke, TASK_REVIEW_REFUSAL } from "../src/api/caller-policy";
 import { callOp } from "../src/api/ops";
-import { handleV2 } from "../src/api/http";
+import { handleV3 } from "../src/api/http";
 import { runStdio } from "../src/api/stdio";
 import { createMcpServer } from "../src/mcp/server";
 import { startServer } from "../src/serve/http";
@@ -195,7 +195,7 @@ test("callOp refuses an executor reviewing its own task with no grant, and allow
 
 test("HTTP v3 task.review refuses an executor's own task and allows a child under a grant", async () => {
   const op = (execCtx: Ctx, params: Record<string, unknown>) =>
-    handleV2(new Request("http://localhost/v3/ops/task.review", { method: "POST", body: JSON.stringify(params) }), { getCtx: () => execCtx });
+    handleV3(new Request("http://localhost/v3/ops/task.review", { method: "POST", body: JSON.stringify(params) }), { getCtx: () => execCtx });
 
   const { ctx: base, parent } = work();
   const refused = await op(executor(base), { id: parent.id, verdict: "accept" });

@@ -102,8 +102,8 @@ test("the designated requirement is passed inline, not as a file path", () => {
   expect(requirement.startsWith("=designated => ")).toBe(true);
 });
 
-test("install.sh passes the designated requirement inline", () => {
+test("install.sh no longer re-signs anything (S4.S D3)", () => {
   const script = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "install.sh"), "utf8") as string;
-  expect(script).toContain('-r "=designated => identifier');
-  expect(script).not.toContain('-r "designated =>');
+  expect(script).not.toContain("designated =>");
+  expect(script).not.toContain("codesign");
 });

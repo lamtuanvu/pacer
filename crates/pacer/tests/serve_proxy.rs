@@ -80,6 +80,7 @@ fn core_receives_the_bound_public_port_instead_of_the_ambient_port() {
         .env("PACER_TEST_PORT_FILE", &observed)
         .env("PACER_TEST_PRELOAD_MARKER", &marker)
         .env("BUN_OPTIONS", format!("--preload {}", preload.display()))
+        .env("PACER_DISCOVERY", "off")
         .env("PACER_SERVE_ANNOUNCE", "1")
         .env(
             "PACER_CORE_ARGV",
@@ -137,6 +138,7 @@ fn forwards_http_sse_limits_and_recovers_core() {
         .args(["serve", "--port", "0"])
         .env("PACER_HOME", home.path())
         .env("PATH", keychain_stub::keychain_stub_path(home.path(), &bun))
+        .env("PACER_DISCOVERY", "off")
         .env("PACER_SERVE_ANNOUNCE", "1")
         .env(
             "PACER_CORE_ARGV",
@@ -155,14 +157,19 @@ fn forwards_http_sse_limits_and_recovers_core() {
     let server = Server { child, port, home };
     // Readiness: Core answers /v3/hello (a non-null coreBuild) once it serves.
     wait_core_ready(&server);
-    for path in ["/v2/hello", "/v3/hello"] {
-        let response = request(&server, path, &[]);
-        assert!(
-            String::from_utf8_lossy(&response.stdout).ends_with("200"),
-            "{path}: {}",
-            String::from_utf8_lossy(&response.stdout)
-        );
-    }
+    let response = request(&server, "/v3/hello", &[]);
+    assert!(
+        String::from_utf8_lossy(&response.stdout).ends_with("200"),
+        "{}",
+        String::from_utf8_lossy(&response.stdout)
+    );
+    // Protocol 2 was removed: /v2/hello is a 404.
+    let response = request(&server, "/v2/hello", &[]);
+    assert!(
+        String::from_utf8_lossy(&response.stdout).ends_with("404"),
+        "{}",
+        String::from_utf8_lossy(&response.stdout)
+    );
     let expected = Command::new(&bun).current_dir(&repo).args(["--eval", "import {helloBody} from './src/api/protocol'; console.log(JSON.stringify(helloBody()))"]).output().unwrap();
     assert!(expected.status.success());
     assert_eq!(

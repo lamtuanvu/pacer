@@ -2,9 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
-import { callV2Op, v2Hello } from "../src/api/v2-compat";
 import { eventsSince, liveSnapshot } from "../src/api/events";
-import { toV2Snapshot } from "../src/api/v2-compat";
 import { publish } from "../src/link/publish";
 import { startServer } from "../src/serve/http";
 import { HttpClient } from "../src/api/http-client";
@@ -234,12 +232,11 @@ test("global failures invalidate native proof even while a network job is still 
   expect(f.commands.map(c => c.command)).toEqual(["check"]);
 });
 
-test("new operations are v3 only; public desktop registration never establishes native authority", async()=>{
+test("new operations; public desktop registration never establishes native authority", async()=>{
   const ctx=fakeCtx();
-  expect(helloBody().ops).toContain("desktop.update.check");expect(v2Hello().ops).not.toContain("desktop.update.check");
+  expect(helloBody().ops).toContain("desktop.update.check");
   await callOp(ctx,"client.register",{kind:"desktop",version:"1.0.0"});
   await expect(callOp(ctx,"desktop.update.status",{installationId:"desktop"})).rejects.toMatchObject({code:"not_allowed"});
-  await expect(callV2Op(ctx,"desktop.update.status",{installationId:"desktop"})).rejects.toMatchObject({code:"unknown_op"});
   for(const extra of [{appPath:"/tmp/forged.app"},{url:"https://evil.invalid"},{publicKey:"forged"},{clientId:"forged"}]){
     await expect(callOp(ctx,"desktop.update.restart",{installationId:"desktop",requestId:"restart",expectRevision:0,version:"1.1.0",...extra})).rejects.toMatchObject({code:"invalid_input"});
   }
@@ -594,24 +591,23 @@ test("failed startup stays unavailable and never arms automatic work",async()=>{
   expect(f.commands).toEqual([]);expect(f.runtime.status("desktop").actions).toEqual([]);expect(JSON.stringify(f.runtime.status("desktop"))).not.toContain("private identity failure");
 });
 
-test("v3 snapshot and events expose safe state; v2 remains frozen",async()=>{
+test("v3 snapshot and events expose safe state",async()=>{
   const f=fixture();await f.ready();const status=f.runtime.status("desktop");
-  const model=await liveSnapshot(f.ctx);expect(model.snapshot.desktopUpdates).toEqual([status]);expect(toV2Snapshot(model.snapshot)).not.toHaveProperty("desktopUpdates");
+  const model=await liveSnapshot(f.ctx);expect(model.snapshot.desktopUpdates).toEqual([status]);
   await publish(f.ctx,[{type:"entity",data:{kind:"desktop.update",id:"desktop",value:status}}]);
-  const v3=eventsSince(f.ctx,0,3),v2=eventsSince(f.ctx,0,2);
-  expect(v3.events.find(e=>e.type==="desktop.update")?.data).toEqual(status);expect(v2.events.some(e=>e.type==="desktop.update")).toBe(false);
+  const v3=eventsSince(f.ctx,0);
+  expect(v3.events.find(e=>e.type==="desktop.update")?.data).toEqual(status);
   const wire=JSON.stringify({desktopUpdates:model.snapshot.desktopUpdates,events:v3.events});
   for(const secret of [candidate.url,candidate.signature,candidate.sha256,f.session.installation.appPath,f.session.installation.pacerHome])expect(wire).not.toContain(secret);
 });
 
-test("HTTP v3 transport reaches the service engine; v2 and forged authority remain refused",async()=>{
+test("HTTP v3 transport reaches the service engine; forged authority remains refused",async()=>{
   const f=fixture({autoDownload:false});f.unbind();const server=startServer(()=>f.ctx,{port:0,pumpMs:0,opDeps:{desktopUpdates:f.runtime}});cleanups.push(server.stop);await f.runtime.start();
-  const v3=new HttpClient(`http://127.0.0.1:${server.port}`,server.token,{protocol:3}),v2=new HttpClient(`http://127.0.0.1:${server.port}`,server.token);cleanups.push(()=>{v3.close();v2.close();});
-  expect((await v3.hello()).ops).toContain("desktop.update.status");expect((await v2.hello()).ops).not.toContain("desktop.update.status");
+  const v3=new HttpClient(`http://127.0.0.1:${server.port}`,server.token,{protocol:3});cleanups.push(()=>{v3.close();});
+  expect((await v3.hello()).ops).toContain("desktop.update.status");
   expect(await v3.call("desktop.update.status",{installationId:"desktop"})).toMatchObject({phase:"idle",revision:1});
-  await expect(v2.call("desktop.update.status",{installationId:"desktop"})).rejects.toMatchObject({code:"unknown_op"});
   await expect(v3.call("desktop.update.check",{...f.request("forged"),appPath:"/tmp/forged.app"})).rejects.toMatchObject({code:"invalid_input"});
-  await v3.call("desktop.update.check",f.request("check"));await f.runtime.settled();expect((await v3.snapshot()).snapshot).toHaveProperty("desktopUpdates");expect((await v2.snapshot()).snapshot).not.toHaveProperty("desktopUpdates");
+  await v3.call("desktop.update.check",f.request("check"));await f.runtime.settled();expect((await v3.snapshot()).snapshot).toHaveProperty("desktopUpdates");
 });
 
 test("recovery acquisition failure retains an already-authorized reservation",async()=>{
@@ -719,7 +715,7 @@ test("adoption projects inspected ownership change and cancels with its separate
  expect(status.actions).toEqual(["adoptCancel"]);expect(status.adoption?.phase).toBe("waiting");
  await expect(f.runtime.check(f.request("blocked"))).rejects.toMatchObject({code:"conflict"});
  const cancelled=await callOp(f.ctx,"desktop.update.adoptCancel",{installationId:"desktop",requestId:"cancel-adoption",expectRevision:status.adoption!.revision}) as ReturnType<typeof f.runtime.status>;
- expect(cancelled.adoption?.phase).toBe("cancelled");expect(v2Hello().ops).not.toContain("desktop.update.adopt");
+ expect(cancelled.adoption?.phase).toBe("cancelled");
  expect(JSON.stringify(cancelled)).not.toContain("native-session");expect(JSON.stringify(cancelled)).not.toContain("desktop-birth");
 });
 

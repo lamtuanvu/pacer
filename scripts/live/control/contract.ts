@@ -1,6 +1,6 @@
 import type { OperationContext } from "./deadline";
 import { z } from "zod";
-import { captureMetadataSchema, type CaptureMetadata } from "../../../src/desktop/capture-contract";
+import { captureMetadataSchema, type CaptureMetadata } from "../../lib/capture-contract";
 
 export const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 export const MAX_IMAGE_DIMENSION = 16384;
