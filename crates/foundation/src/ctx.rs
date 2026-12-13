@@ -35,9 +35,30 @@ impl Ctx {
     /// The same context at the current time; long-running servers call this per request.
     pub fn at_now(&self) -> Self {
         Self {
-            now: unix_now(),
+            now: unix_now() + self.test_clock_offset(),
             ..self.clone()
         }
+    }
+
+    /// Seconds a `test-seams` build adds to the clock: `PACER_TEST_CLOCK_OFFSET_S` plus the
+    /// number in `<pacer home>/.test-clock-offset-s`, which the harness advances while the
+    /// service runs. Always zero in a build without the feature.
+    #[cfg(feature = "test-seams")]
+    fn test_clock_offset(&self) -> f64 {
+        let parse = |text: &str| text.trim().parse::<f64>().ok().filter(|n| n.is_finite());
+        let fixed = self
+            .env
+            .get("PACER_TEST_CLOCK_OFFSET_S")
+            .and_then(|v| parse(v));
+        let moving = std::fs::read_to_string(self.pacer_home.join(".test-clock-offset-s"))
+            .ok()
+            .and_then(|text| parse(&text));
+        fixed.unwrap_or(0.0) + moving.unwrap_or(0.0)
+    }
+
+    #[cfg(not(feature = "test-seams"))]
+    fn test_clock_offset(&self) -> f64 {
+        0.0
     }
 
     pub fn with(

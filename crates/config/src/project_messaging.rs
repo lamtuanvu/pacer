@@ -189,32 +189,38 @@ fn parse(bytes: &[u8]) -> Option<Map<String, Value>> {
     Some(projects)
 }
 
-/// Why a present file is not usable. TypeScript reports Node and Zod details
-/// that only its reader can reproduce.
+/// Why a present file is not usable; the message names the file.
 #[derive(Debug)]
 pub enum ReadError {
-    Unreadable(io::Error),
-    Invalid,
+    Unreadable(std::path::PathBuf, io::Error),
+    Invalid(std::path::PathBuf),
 }
 impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unreadable(error) => write!(f, "Cannot read project messaging: {error}"),
-            Self::Invalid => f.write_str("Invalid project messaging"),
+            Self::Unreadable(path, error) => {
+                write!(
+                    f,
+                    "Cannot read project messaging {}: {error}",
+                    path.display()
+                )
+            }
+            Self::Invalid(path) => write!(f, "Invalid project messaging {}", path.display()),
         }
     }
 }
 
 /// A missing file is an empty policy set.
 pub fn read_projects(home: &Path) -> Result<Map<String, Value>, ReadError> {
-    match fs::read(home.join(FILE)) {
-        Ok(bytes) => parse(&bytes).ok_or(ReadError::Invalid),
+    let path = home.join(FILE);
+    match fs::read(&path) {
+        Ok(bytes) => parse(&bytes).ok_or(ReadError::Invalid(path)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
-        Err(error) => Err(ReadError::Unreadable(error)),
+        Err(error) => Err(ReadError::Unreadable(path, error)),
     }
 }
 
-fn view(repo: &str, projects: &Map<String, Value>, error: Option<String>) -> Value {
+fn view(repo: &str, projects: &Map<String, Value>) -> Value {
     let entry = projects.get(repo);
     let mut out = json!({
         "repo": repo,
@@ -226,21 +232,19 @@ fn view(repo: &str, projects: &Map<String, Value>, error: Option<String>) -> Val
             out[key] = value.clone();
         }
     }
-    if let Some(error) = error {
-        out["error"] = json!(error);
-    }
     out
 }
 
-/// `projectMessagingGet`: an unusable file reads as empty with an error.
+/// `projectMessagingGet`: an unusable file is `invalid_input` and names the file.
 pub fn get(home: &Path, repo: &str) -> Result<Value, CoreError> {
     if !project_key(repo) {
         return Err(CoreError::new(Code::InvalidInput, "Invalid repository key"));
     }
-    Ok(match read_projects(home) {
-        Ok(projects) => view(repo, &projects, None),
-        Err(error) => view(repo, &Map::new(), Some(error.to_string())),
-    })
+    let projects = read_projects(home).map_err(|error| {
+        CoreError::new(Code::InvalidInput, error.to_string())
+            .hint("Repair project-messaging.json or move it aside.")
+    })?;
+    Ok(view(repo, &projects))
 }
 
 /// `projectMessagingWrite`: `policy` is the normalized `{rules, max_turns?,
@@ -401,12 +405,16 @@ mod tests {
     }
 
     #[test]
-    fn unusable_files_read_empty_with_an_error_and_block_writes() {
+    fn unusable_files_are_invalid_naming_the_file_and_block_writes() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(FILE), "{").unwrap();
-        let read = get(dir.path(), "github.com/a/b").unwrap();
-        assert_eq!(read["rev"], json!(0));
-        assert_eq!(read["error"], json!("Invalid project messaging"));
+        let read = get(dir.path(), "github.com/a/b").unwrap_err();
+        assert_eq!(read.code, Code::InvalidInput);
+        assert!(
+            read.message.contains("project-messaging.json"),
+            "{}",
+            read.message
+        );
         let error = write(&ctx(dir.path()), "github.com/a/b", 0, None).unwrap_err();
         assert_eq!(error.code, Code::InvalidInput);
         assert_eq!(

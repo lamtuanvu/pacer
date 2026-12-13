@@ -31,7 +31,17 @@ fn strip(mut env: Env) -> Env {
     env
 }
 
+/// What `opencode` CLI calls run with: the service environment minus what an
+/// agent must never see (pacer's credentials and coordinates, the planner's
+/// session variables). The TypeScript core's own secrets are already stripped.
+fn without_withheld(env: Env) -> Env {
+    env.into_iter()
+        .filter(|(name, _)| !name.to_str().is_some_and(pacer_exec::env::withheld))
+        .collect()
+}
+
 fn record(env: Env) {
+    let env = without_withheld(env);
     set_core_process(std::env::current_dir().ok().map(|cwd| CoreProcess {
         env: env.into_iter().collect(),
         cwd,

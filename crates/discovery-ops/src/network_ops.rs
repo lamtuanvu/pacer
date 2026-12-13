@@ -1,13 +1,11 @@
 //! Native `discovery.list`, `discovery.network.get` and `discovery.network.set`
 //! (`src/api/ops-discovery.ts`) over the Rust current-network probe.
 //!
-//! A state file whose network or found-machine entries the TypeScript handlers
-//! would trip over (a non-object entry, non-list aliases, a found machine
-//! without a numeric `lastSeen` or string `discoveryId`) stays forwarded, as do
-//! the files `discovery_ops` already forwards.
+//! Entries of an unexpected shape (a non-object network, a found machine without a numeric
+//! `lastSeen`) are skipped, never trusted.
 #![allow(clippy::result_large_err)]
 use crate::discovery_ops::{
-    State, authorize, done, expect_rev, object, read_state, type_name, unusable, update_state,
+    State, authorize, done, expect_rev, object, read_state, state_path, type_name, update_state,
 };
 use crate::network::{NetworkInfo, current_network, radio_available};
 use pacer_foundation::{
@@ -19,34 +17,23 @@ use serde_json::{Map, Value, json};
 
 /// discovery.list returns at most this many found machines, most recently seen first.
 const FOUND_MAX: usize = 100;
-const WARNING: &str = "The discovery state file could not be read, so discovery is off. Turn it on again to start over.";
-const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-
-pub(crate) fn reads_native(state: &State) -> bool {
-    let networks = state.object("networks").is_none_or(|networks| {
-        networks.values().all(|entry| {
-            entry.as_object().is_some_and(|entry| {
-                entry
-                    .get("aliases")
-                    .is_none_or(|a| a.is_null() || a.is_array())
-            })
-        })
-    });
-    let seen = state.object("seen").is_none_or(|seen| {
-        seen.values().all(|x| {
-            x.get("lastSeen").is_some_and(Value::is_number)
-                && x.get("discoveryId").is_some_and(Value::is_string)
-        })
-    });
-    networks && seen
+fn warning(ctx: &Ctx) -> String {
+    format!(
+        "The discovery state file could not be read, so discovery is off: {}. Turn it on again to start over.",
+        state_path(ctx).display()
+    )
 }
+const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
 fn aliases(entry: &Value) -> impl Iterator<Item = &Value> {
     entry["aliases"].as_array().into_iter().flatten()
 }
 
 /// `findNetwork`: the entry key and whether the entry should record the key.
-fn find_network(networks: &Map<String, Value>, net: &NetworkInfo) -> Option<(String, bool)> {
+pub(crate) fn find_network(
+    networks: &Map<String, Value>,
+    net: &NetworkInfo,
+) -> Option<(String, bool)> {
     if let Some(own) = networks.get(&net.key) {
         let adopt = net.group.is_some() && own["group"].as_str() != net.group.as_deref();
         return Some((net.key.clone(), adopt));
@@ -69,7 +56,42 @@ fn find_network(networks: &Map<String, Value>, net: &NetworkInfo) -> Option<(Str
         .map(|(k, _)| (k.clone(), true))
 }
 
-fn network_key(networks: &Map<String, Value>, net: &NetworkInfo) -> String {
+/// `adoptNetwork`: learns the group, adds the key as an alias, or creates a new entry.
+pub(crate) fn adopt_network(state: &mut State, net: &NetworkInfo) {
+    let networks = networks_of(state);
+    let Some(map) = state.doc.get_mut("networks").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let Some((key, adopt)) = find_network(&networks, net) else {
+        let mut entry = Map::new();
+        entry.insert("label".into(), json!(net.label));
+        entry.insert("advertise".into(), Value::Null);
+        entry.insert("discoveryId".into(), json!(new_id()));
+        entry.insert("muted".into(), json!(false));
+        if let Some(group) = &net.group {
+            entry.insert("group".into(), json!(group));
+        }
+        map.insert(net.key.clone(), Value::Object(entry));
+        return;
+    };
+    let Some(Value::Object(entry)) = map.get_mut(&key) else {
+        return;
+    };
+    if adopt && key == net.key {
+        entry.insert("group".into(), json!(net.group));
+    } else if adopt {
+        let mut list: Vec<Value> = entry
+            .get("aliases")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        list.push(json!(net.key));
+        let excess = list.len().saturating_sub(8);
+        entry.insert("aliases".into(), Value::Array(list.split_off(excess)));
+    }
+}
+
+pub(crate) fn network_key(networks: &Map<String, Value>, net: &NetworkInfo) -> String {
     find_network(networks, net).map_or_else(|| net.key.clone(), |(key, _)| key)
 }
 
@@ -86,12 +108,8 @@ fn pick(target: &mut Map<String, Value>, source: &Value, fields: &[&str]) {
     }
 }
 
-fn readable(ctx: &Ctx) -> Result<State, CoreError> {
-    read_state(ctx).filter(reads_native).ok_or_else(unusable)
-}
-
 async fn networks(ctx: &Ctx) -> Result<Value, CoreError> {
-    let state = readable(ctx)?;
+    let state = read_state(ctx);
     let net = current_network().await;
     let networks = networks_of(&state);
     let rows: Vec<Value> = networks
@@ -119,7 +137,7 @@ pub async fn discovery_list(
 ) -> Result<Value, CoreError> {
     authorize(ctx)?;
     object(&params)?;
-    let state = readable(ctx)?;
+    let state = read_state(ctx);
     let now = unix_now().floor();
     let net = current_network().await;
     let networks = networks_of(&state);
@@ -166,7 +184,7 @@ pub async fn discovery_list(
     out.insert("enabled".into(), state.doc["enabled"].clone());
     out.insert("network".into(), network);
     if state.corrupt {
-        out.insert("warning".into(), json!(WARNING));
+        out.insert("warning".into(), json!(warning(ctx)));
     }
     out.insert("found".into(), json!(found));
     out.insert("rev".into(), state.doc["rev"].clone());
@@ -180,7 +198,7 @@ pub async fn discovery_network_get(ctx: &Ctx, params: Value) -> Result<Value, Co
     networks(ctx).await
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     let bytes: [u8; 17] = rand::random();
     let (mut out, mut bits, mut value) = (String::new(), 0u32, 0u32);
     for byte in bytes {
@@ -253,7 +271,7 @@ pub async fn discovery_network_set(ctx: &Ctx, params: Value) -> Result<Value, Co
         let entry = match entry {
             Some(Value::Object(entry)) => entry,
             None => return Err(CoreError::new(Code::NotFound, "Unknown network.")),
-            Some(_) => return Err(unusable()),
+            Some(_) => return Err(CoreError::new(Code::NotFound, "Unknown network.")),
         };
         if let Some(advertise) = advertise {
             entry.insert("advertise".into(), json!(advertise));

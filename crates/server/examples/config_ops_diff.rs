@@ -165,18 +165,10 @@ async fn main() -> io::Result<()> {
         }
         let registry = pacer_server::native::registry("");
         let name = input["op"].as_str().unwrap_or("");
-        if pacer_server::native::discovery_stays_forwarded(&ctx, name, &input["params"])
-            || pacer_server::native::desktop_reconcile_stays_forwarded(name)
-        {
-            serde_json::to_writer(&mut stdout, &json!({"forwarded": true}))?;
-            stdout.write_all(b"\n")?;
-            continue;
-        }
         let op = registry
             .get(name)
             .ok_or_else(|| io::Error::other("missing native op"))?;
         if pacer_server::native::assistant_stays_forwarded(&ctx, name, &input["params"])
-            || pacer_server::native::repo_registry_stays_forwarded(&ctx, name, &input["params"])
             || pacer_server::native::runner_attention_stays_forwarded(&ctx, name, &input["params"])
             || pacer_server::native::service_agent_stays_forwarded(&ctx, name, &input["params"])
             || pacer_server::native::status_residue_stays_forwarded(&ctx, name, &input["params"])
@@ -377,12 +369,6 @@ async fn main() -> io::Result<()> {
             "setup.check"
                 | "setup.health"
                 | "doctor.run"
-                | "desktop.capture.register"
-                | "desktop.capture.targets"
-                | "desktop.capture.request"
-                | "desktop.capture.claim"
-                | "desktop.capture.complete"
-                | "desktop.capture.result"
                 | "desktop.update.status"
                 | "desktop.update.check"
                 | "desktop.update.download"

@@ -4,7 +4,7 @@ These synthetic, sanitized fixtures record TypeScript `StrategyDoc` behavior for
 
 Source baseline: `71bb689180e8e9066b6170623d4c9bfa4c69da7d`, `src/config/edit.ts` SHA-256 `f52c7b01f28f6158fd20d64fdcda42dd7aa9218d518ad0b4f84433519a9791d8`. Recorder: Bun 1.4.2 and the repository-locked `yaml` package. The source checksum describes the initial oracle, not a requirement to keep unrelated future HEADs fixed.
 
-Run `bun scripts/golden/strategy-doc.ts` to regenerate `goldens.json`, inspect every output change, then run `bun scripts/golden/strategy-doc.ts --check`. `cases.json` is the input corpus; output records retain `before`, `op`, `path`, `value` when supplied, byte-exact `after`, optional normalized `getIn` result and exact errors. JSON escaping preserves CRLF and literal scalar newlines. `getIn` distinguishes absent values from null and serializes YAML nodes to JSON for cross-language reads. Editing comparisons must use `after` as text, never parse and normalize YAML.
+The TypeScript recorder (`scripts/golden/strategy-doc.ts`) was removed when scripts stopped importing `src/`; `goldens.json` is now a fixed Rust fixture, edited by hand with every change inspected. `cases.json` is the input corpus; output records retain `before`, `op`, `path`, `value` when supplied, byte-exact `after`, optional normalized `getIn` result and exact errors. JSON escaping preserves CRLF and literal scalar newlines. `getIn` distinguishes absent values from null and serializes YAML nodes to JSON for cross-language reads. Editing comparisons must use `after` as text, never parse and normalize YAML.
 
 ## Call forms at the baseline
 

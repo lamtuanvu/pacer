@@ -75,7 +75,7 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
         ("GET", "/app/missing.js", bearer, "404"),
         ("GET", "/app/missing.js/", bearer, "404"),
         ("GET", "/v3/attachments", bearer, "404"),
-        ("GET", "/v2/tasks", bearer, "502"),
+        ("GET", "/v2/tasks", bearer, "404"),
         (
             "GET",
             "/v3/tasks/one/session",
@@ -371,7 +371,7 @@ async fn public_listener_forwards_to_available_core() {
 }
 
 #[tokio::test]
-async fn v2_responses_carry_deprecation_headers_and_v3_does_not() {
+async fn v2_is_gone_with_no_deprecation_headers_and_hello_has_no_previous() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = Ctx::with(
         dir.path().into(),
@@ -414,31 +414,29 @@ async fn v2_responses_carry_deprecation_headers_and_v3_does_not() {
         .unwrap();
     });
     let bearer = "Authorization: Bearer token\r\n";
-    let v2 = request(port, "GET", "/v2/hello", bearer)
-        .await
-        .to_lowercase();
-    assert!(
-        v2.contains(&format!("deprecation: {}\r\n", deprecation::V2_DEPRECATION)),
-        "{v2}"
-    );
-    assert!(
-        v2.contains(&format!(
-            "sunset: {}\r\n",
-            deprecation::V2_SUNSET.to_lowercase()
-        )),
-        "{v2}"
-    );
-    assert!(
-        v2.contains(&format!(
-            "link: {}\r\n",
-            deprecation::V2_LINK.to_lowercase()
-        )),
-        "{v2}"
-    );
-    let v3 = request(port, "GET", "/v3/attachments", bearer)
-        .await
-        .to_lowercase();
-    assert!(!v3.contains("deprecation:"), "{v3}");
+    // Protocol 2 was removed: every method and path under /v2 is a 404 naming v3.
+    for (method, path) in [
+        ("GET", "/v2/hello"),
+        ("GET", "/v2/snapshot"),
+        ("GET", "/v2/events"),
+        ("POST", "/v2/ops/task.list"),
+        ("POST", "/v2/session/exchange"),
+        ("GET", "/v2/tasks/t-1/session"),
+    ] {
+        let response = request(port, method, path, bearer).await.to_lowercase();
+        assert!(
+            response.starts_with("http/1.1 404"),
+            "{method} {path}: {response}"
+        );
+        assert!(response.contains("use /v3"), "{method} {path}: {response}");
+        assert!(!response.contains("deprecation:"), "{response}");
+        assert!(!response.contains("sunset:"), "{response}");
+    }
+    let hello = request(port, "GET", "/v3/hello", bearer).await;
+    assert!(hello.starts_with("HTTP/1.1 200"), "{hello}");
+    assert!(!hello.contains("previous"), "{hello}");
+    assert!(!hello.contains("removedIn"), "{hello}");
+    assert!(!hello.to_lowercase().contains("deprecation:"), "{hello}");
     server.abort();
 }
 
@@ -645,11 +643,8 @@ async fn work_grant_scoped_serve_never_answers_meta_routes_natively() {
     let bearer = "Authorization: Bearer token\r\nContent-Length: 0\r\n";
     for (method, path) in [
         ("POST", "/v3/session/exchange"),
-        ("POST", "/v2/session/exchange"),
         ("GET", "/v3/snapshot"),
-        ("GET", "/v2/snapshot"),
         ("GET", "/v3/hello"),
-        ("GET", "/v2/hello"),
     ] {
         let response = request(port, method, path, bearer).await;
         assert!(

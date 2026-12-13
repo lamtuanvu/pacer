@@ -1,10 +1,11 @@
 //! `update.check`: `checkForUpdate` in `src/update/check.ts`, then the `update` config publication.
+use crate::manager::update_manager;
 use crate::{
     Code, CoreError,
     feed::{self, Channel},
     js, object, received, refuse_enforcement,
 };
-use pacer_foundation::{Ctx, api::OpFuture, js_semantics::js_trim};
+use pacer_foundation::{Ctx, api::OpFuture};
 use pacer_store::publish_config_change;
 use serde_json::{Map, Value, json};
 use std::{fs, path::Path, sync::OnceLock};
@@ -27,44 +28,6 @@ fn current_version() -> &'static str {
     })
 }
 
-/// A cached `latest` that is an array passes `isVersion` through `String(array)` coercion in
-/// TypeScript and is then reported as is; only the reference reproduces that.
-pub(crate) fn stays_forwarded(ctx: &Ctx) -> bool {
-    (checks_enabled(ctx) && cache_document(ctx).is_some_and(|doc| doc["latest"].is_array()))
-        || maybe_managed_elsewhere(ctx)
-}
-
-/// Whether `updateManager` in `src/api/ops.ts` may report `managedBy`: a desktop owner record,
-/// an npm or Homebrew install, or an app-bundled executable. Over-approximates, since a
-/// forwarded check is always the reference answer.
-fn maybe_managed_elsewhere(ctx: &Ctx) -> bool {
-    let set = |key: &str| ctx.env.get(key).is_some_and(|value| !value.is_empty());
-    if set("PACER_INSTALL_METHOD") || set("HOMEBREW_PREFIX") || set("HOMEBREW_CELLAR") {
-        return true;
-    }
-    let owner = fs::read_to_string(ctx.pacer_home.join("owner.json")).ok();
-    if owner
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .is_some_and(|doc| doc["owner"] == "desktop")
-    {
-        return true;
-    }
-    let bin = ctx
-        .env
-        .get("PACER_BIN")
-        .filter(|path| !path.is_empty())
-        .map(std::path::PathBuf::from);
-    let exe = std::env::current_exe().ok();
-    // Both the given and the resolved path, like `isBundledExecutable`, whose bundle match ignores case.
-    [bin, exe].into_iter().flatten().any(|path| {
-        let real = fs::canonicalize(&path).ok();
-        [Some(path), real].into_iter().flatten().any(|candidate| {
-            let text = candidate.to_string_lossy().to_lowercase();
-            text.contains("/cellar/pacer/") || text.contains(".app/contents/")
-        })
-    })
-}
-
 pub fn update_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         refuse_enforcement(ctx)?;
@@ -82,15 +45,27 @@ pub fn update_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                 ));
             }
         };
-        let check = check_for_update(ctx, force).await;
+        let check = {
+            let ctx = ctx.clone();
+            tokio::task::spawn_blocking(move || check_for_update(&ctx, force, None))
+                .await
+                .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?
+        };
         publish_config_change(ctx, "update").map_err(|e| {
             CoreError::new(Code::Internal, format!("update publication failed: {e}"))
         })?;
         let current = current_version();
+        let manager = update_manager(ctx);
+        let managed = |result: &mut Value| {
+            if let Some(manager) = &manager {
+                result["managedBy"] = manager.by.into();
+                result["managedHint"] = manager.message.clone().into();
+            }
+        };
         let Some(check) = check else {
-            return Ok(
-                json!({"current": current, "latest": null, "available": false, "plugin": null, "disabled": true}),
-            );
+            let mut result = json!({"current": current, "latest": null, "available": false, "plugin": null, "disabled": true});
+            managed(&mut result);
+            return Ok(result);
         };
         let available = check.latest.as_deref().is_some_and(|latest| {
             !latest.is_empty() && is_version(current) && compare_versions(latest, current) > 0
@@ -99,17 +74,20 @@ pub fn update_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         if js::truthy(&check.error) {
             result["error"] = check.error;
         }
+        managed(&mut result);
         Ok(result)
     })
 }
 
-struct Check {
-    checked_at: f64,
-    latest: Option<String>,
-    error: Value,
+pub(crate) struct Check {
+    pub(crate) checked_at: f64,
+    pub(crate) latest: Option<String>,
+    pub(crate) error: Value,
 }
 
-async fn check_for_update(ctx: &Ctx, force: bool) -> Option<Check> {
+/// The check itself, blocking: the scheduler loop and the operation share it. `base` overrides
+/// `PACER_RELEASE_BASE` (the CLI's `--base`). `None` means checks are disabled.
+pub(crate) fn check_for_update(ctx: &Ctx, force: bool, base: Option<&str>) -> Option<Check> {
     if !checks_enabled(ctx) {
         return None;
     }
@@ -123,18 +101,16 @@ async fn check_for_update(ctx: &Ctx, force: bool) -> Option<Check> {
         return cached;
     }
     let latest = cached.and_then(|c| c.latest);
-    let base = ctx
-        .env
-        .get("PACER_RELEASE_BASE")
-        .filter(|b| !b.is_empty())
-        .cloned();
-    let (latest, error) =
-        match tokio::task::spawn_blocking(move || feed::latest_for(base.as_deref(), channel)).await
-        {
-            Ok(Ok((version, error))) => (Some(version), error),
-            Ok(Err(message)) => (latest, Some(message)),
-            Err(e) => (latest, Some(e.to_string())),
-        };
+    let base = base.map(str::to_owned).or_else(|| {
+        ctx.env
+            .get("PACER_RELEASE_BASE")
+            .filter(|b| !b.is_empty())
+            .cloned()
+    });
+    let (latest, error) = match feed::latest_for(base.as_deref(), channel) {
+        Ok((version, error)) => (Some(version), error),
+        Err(message) => (latest, Some(message)),
+    };
     let check = Check {
         checked_at: ctx.now,
         latest,
@@ -144,78 +120,23 @@ async fn check_for_update(ctx: &Ctx, force: bool) -> Option<Check> {
     Some(check)
 }
 
-/// `activeStrategyText`: the named active strategy, else `strategy.yaml`; `None` when unreadable.
-fn strategy_text(ctx: &Ctx) -> Option<String> {
-    let active = fs::read_to_string(ctx.pacer_home.join("active"))
-        .map(|text| js_trim(&text).to_owned())
-        .unwrap_or_default();
-    let named = !active.is_empty()
-        && active
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    let path = if named {
-        ctx.pacer_home
-            .join("strategies")
-            .join(format!("{active}.yaml"))
-    } else {
-        ctx.pacer_home.join("strategy.yaml")
-    };
-    fs::read(&path)
-        .ok()
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// `updateChecksEnabled`: the env opt-out, then a top-level `update_check: false` in the active strategy text.
+/// The typed `update_check` opt-out: the environment, then the active strategy's parsed value.
 fn checks_enabled(ctx: &Ctx) -> bool {
-    if ctx.env.get("PACER_NO_UPDATE_CHECK").map(String::as_str) == Some("1") {
-        return false;
-    }
-    strategy_text(ctx).is_none_or(|text| !update_check_false(&text))
+    ctx.env.get("PACER_NO_UPDATE_CHECK").map(String::as_str) != Some("1")
+        && pacer_config::settings::update_settings(&ctx.pacer_home).check
 }
 
-/// `updateChannel`: nightly only for a top-level `update_channel: nightly` (plain or quoted).
+pub(crate) fn update_channel_is_nightly(ctx: &Ctx) -> bool {
+    update_channel(ctx) == Channel::Nightly
+}
+
+/// The channel from the typed `update_channel`: nightly only when it says so.
 fn update_channel(ctx: &Ctx) -> Channel {
-    if strategy_text(ctx).is_some_and(|text| update_channel_nightly(&text)) {
+    if pacer_config::settings::update_settings(&ctx.pacer_home).nightly {
         Channel::Nightly
     } else {
         Channel::Stable
     }
-}
-
-/// `/^update_channel:[ \t]*(["']?)nightly\1[ \t]*(?:#.*)?$/m`.
-pub(crate) fn update_channel_nightly(text: &str) -> bool {
-    let blank = |c: char| c == ' ' || c == '\t';
-    text.split(js::line_end).any(|line| {
-        let Some(rest) = line.strip_prefix("update_channel:") else {
-            return false;
-        };
-        let rest = rest.trim_start_matches(blank);
-        ["nightly", "\"nightly\"", "'nightly'"].iter().any(|value| {
-            rest.strip_prefix(value).is_some_and(|tail| {
-                let tail = tail.trim_start_matches(blank);
-                tail.is_empty() || tail.starts_with('#')
-            })
-        })
-    })
-}
-
-/// `/^update_check:\s*false\s*(?:#.*)?$/m`.
-pub(crate) fn update_check_false(text: &str) -> bool {
-    let mut start = true;
-    for (at, c) in text.char_indices() {
-        if start && text[at..].starts_with("update_check:") {
-            let rest = text[at + "update_check:".len()..].trim_start_matches(js::space);
-            if let Some(after) = rest.strip_prefix("false") {
-                let tail = after.trim_start_matches(js::space);
-                let run = &after[..after.len() - tail.len()];
-                if tail.is_empty() || tail.starts_with('#') || run.contains(js::line_end) {
-                    return true;
-                }
-            }
-        }
-        start = js::line_end(c);
-    }
-    false
 }
 
 fn cache_path(ctx: &Ctx) -> std::path::PathBuf {

@@ -688,3 +688,42 @@ async fn cookie_presets_flag_rejects_custom_terminal_open_templates() {
     assert_eq!(error.code, Code::InvalidInput);
     assert!(error.message.contains("preset"));
 }
+
+#[tokio::test]
+async fn account_test_publishes_the_accounts_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  ep:\n    kind: endpoint\n    usage: unmetered\n    connection:\n      api: openai-compatible\n      base_url: http://127.0.0.1:9/v1\n      key: none\n      models: [{id: m1, context: 1000, output: 100, tools: true}]\nrunners:\n  claude-code: {}\n  \"opencode#ep\": {model: pacer-ep/m1}\n";
+    std::fs::write(dir.path().join("strategy.yaml"), yaml).unwrap();
+    let ctx = Ctx::with(
+        dir.path().join("home"),
+        dir.path().into(),
+        std::collections::HashMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]),
+        1_700_000_000.0,
+    );
+    let registry = crate::native::registry("");
+    let reply = crate::native::call_native(
+        &ctx,
+        registry.get("account.test").unwrap(),
+        json!({"name": "ep"}),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    // No opencode on PATH: the test fails, and the state change is still published.
+    assert_eq!(reply["state"], "not_working");
+    let outbox = std::fs::read_to_string(dir.path().join("link/outbox.jsonl")).unwrap();
+    assert!(outbox.contains("\"area\":\"accounts\""), "{outbox}");
+}

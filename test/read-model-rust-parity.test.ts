@@ -108,9 +108,9 @@ test("Rust replay preserves hidden legacy event payloads separately from standal
   {seq:7,at:ctx.now,envelope:{type:"assistant",data:{turnId:"turn",conversationId:"conversation",state:"done"}}},
   {seq:8,at:ctx.now,envelope:{type:"config",data:{area:"machine",at:ctx.now}}},
  ]);
- for(const protocol of [2,3] as const){
-  const actual=await rustRequest(ctx,{op:"events",since:0,protocol});
-  expect(JSON.stringify(actual)).toBe(JSON.stringify(eventsSince(ctx,0,protocol)));
+ {
+  const actual=await rustRequest(ctx,{op:"events",since:0});
+  expect(JSON.stringify(actual)).toBe(JSON.stringify(eventsSince(ctx,0)));
  }
 },120_000);
 
@@ -127,10 +127,10 @@ test("Rust wire JSON preserves JS substrings ending in a UTF-16 high surrogate",
   expect(JSON.stringify(await rustRequest(ctx,{op:"tasks",records:[task]}))).toBe(JSON.stringify(apiTasks(ctx,[task])));
   appendOutbox(ctx,[{seq:length,at:ctx.now,envelope:{type:"task",data:{id:task.id,state:task.state,goal:task.brief.goal,executor:null,backend:null,worktree:null,updatedAt:ctx.now}}}]);
  }
- for(const protocol of [2,3] as const)expect(JSON.stringify(await rustRequest(ctx,{op:"events",since:0,protocol}))).toBe(JSON.stringify(eventsSince(ctx,0,protocol)));
+ expect(JSON.stringify(await rustRequest(ctx,{op:"events",since:0}))).toBe(JSON.stringify(eventsSince(ctx,0)));
  const options={status:async()=>({generatedAt:ctx.now,strategy:"default",planner:"codex",mode:"normal",disabled:false,calendarPace:false,providers:[],executors:{ranked:[],excluded:[]}} as never)};
  const expected=await liveSnapshot(ctx,options);
- const actual=await rustSnapshot(ctx,expected,options,3) as typeof expected;
+ const actual=await rustSnapshot(ctx,expected,options) as typeof expected;
  expect(JSON.stringify(actual.snapshot.tasks)).toBe(JSON.stringify(expected.snapshot.tasks));
  expect(JSON.stringify(actual.snapshot.attention)).toBe(JSON.stringify(expected.snapshot.attention));
 },120_000);
@@ -169,20 +169,8 @@ test("Rust raises the same undelivered canvas comment items as TS", async () => 
  expect(items[0]!.detail).toStartWith("3 comments on “Café");
  expect(items[1]!.detail).toStartWith("The agent has not confirmed 1 comment on “Café");
  expect(items[3]!.detail).toStartWith("The agent has not picked up 1 comment on “Café");
- const actual=await rustSnapshot(ctx,expected,options,3) as typeof expected;
+ const actual=await rustSnapshot(ctx,expected,options) as typeof expected;
  expect(JSON.stringify(actual.snapshot.attention)).toBe(JSON.stringify(expected.snapshot.attention));
- const {liveV2Snapshot}=await import("../src/api/events");
- expect(JSON.stringify((await liveV2Snapshot(ctx,options)).snapshot)).not.toContain("canvas_delivery");
-},120_000);
-
-test("Rust legacy console cache keeps the 2-second window, 30/600-second leases and version filtering", async () => {
- const {liveV2Snapshot}=await import("../src/api/events");const {rustSnapshot}=await import("./read-model-rust-helpers");
- const ctx=fakeCtx({readOnly:true,which:()=>null});const options={status:async()=>({generatedAt:ctx.now,strategy:"default",planner:"codex",mode:"normal",disabled:false,calendarPace:false,providers:[],executors:{ranked:[],excluded:[]}} as never)};
- for(const offset of [0,1,2,31,601]){
-  if(offset===1)writeJsonAtomic(join(ctx.pacerHome,"link/console.json"),{handle:"legacy",paneKey:"pane",pid:process.pid,startedAt:ctx.now,heartbeatAt:ctx.now});
-  const at={...ctx,now:ctx.now+offset};const expected=await liveV2Snapshot(at,options);const actual=await rustSnapshot(at,expected,options,2) as typeof expected;
-  for(const key of ["console","consoles"] as const){const normalize=(v:unknown)=>JSON.stringify(v).replaceAll(`"pid":${process.pid}`,'"pid":0');expect(normalize(actual.snapshot[key])).toBe(normalize(expected.snapshot[key]));}
- }
 },120_000);
 
 test("Rust pause redaction uses longest secrets first and retains bare carriage returns", async () => {
@@ -190,6 +178,6 @@ test("Rust pause redaction uses longest secrets first and retains bare carriage 
  const ctx=fakeCtx({readOnly:true,which:()=>null,env:{API_KEY:"prefix",TOKEN:"prefix-tail"}});
  writeJsonAtomic(join(ctx.pacerHome,"state/pause.json"),{until:ctx.now+60,reason:"prefix-tail\nprivate",by:"person@example.test\r"});
  const options={status:async()=>({generatedAt:ctx.now,strategy:"default",planner:"codex",mode:"normal",disabled:false,calendarPace:false,providers:[],executors:{ranked:[],excluded:[]}} as never)};
- const expected=await liveSnapshot(ctx,options);const actual=await rustSnapshot(ctx,expected,options,3) as typeof expected;
+ const expected=await liveSnapshot(ctx,options);const actual=await rustSnapshot(ctx,expected,options) as typeof expected;
  expect(actual.snapshot.pause).toEqual(expected.snapshot.pause);
 },120_000);

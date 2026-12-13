@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-import { createIdentity, signLocal } from "../src/update/signing";
-export * from "../src/update/signing";
+import { createIdentity, signLocal } from "./lib/local-signing";
+export * from "./lib/local-signing";
 
 if (import.meta.main && process.platform === "darwin") {
   try {

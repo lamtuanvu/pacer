@@ -1,6 +1,4 @@
-use pacer_config_ops::{
-    available_ops, config_writes, runner_check_ops, runner_models_ops, runner_ops,
-};
+use pacer_config_ops::{available_ops, config_writes, runner_models_ops, runner_ops};
 use pacer_foundation::api::NativeOp;
 
 pub(crate) fn ops() -> &'static [NativeOp] {
@@ -19,11 +17,11 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "runner.add",
-            call: runner_ops::runner_add,
+            call: crate::native::runner_jobs::runner_add,
         },
         NativeOp {
             name: "runner.check",
-            call: runner_check_ops::runner_check,
+            call: crate::native::runner_jobs::runner_check,
         },
         NativeOp {
             name: "runner.block",

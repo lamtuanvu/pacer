@@ -35,10 +35,10 @@ test("replaying the whole outbox lists task files once, not once per event", () 
   const { ctx } = largeHome();
   const lists = spyOn(store, "listTasks");
   try {
-    for (const protocol of [2, 3] as const) {
+    {
       lists.mockClear();
       const started = performance.now();
-      const { events } = eventsSince(ctx, 0, protocol);
+      const { events } = eventsSince(ctx, 0);
       const ms = performance.now() - started;
       expect(events).toHaveLength(OUTBOX_KEEP);
       expect(lists.mock.calls.length).toBeLessThanOrEqual(1);
@@ -52,7 +52,7 @@ test("replaying the whole outbox lists task files once, not once per event", () 
 
 test("replayed task events still carry repo, kind and title", () => {
   const { ctx, records } = largeHome(20);
-  const { events } = eventsSince(ctx, 0, 2);
+  const { events } = eventsSince(ctx, 0);
   const first = events.find(e => e.type === "task" && (e.data as { id: string }).id === records[1].id)!.data as Record<string, unknown>;
   expect(first).toMatchObject({ id: records[1].id, kind: "tests", title: "Task number 1", host: null });
   expect((first.repo as { path: string }).path).toBeString();

@@ -31,7 +31,18 @@ fn stdio() {
         let Some(id) = request.get("id") else {
             continue;
         };
-        let reply = json!({"jsonrpc":"2.0","id":id,"result":{"forwarded":true,"core":"fake","method":request["method"]}});
+        // The door's private plugin requests get a well-formed envelope: this core owns no
+        // plugin processes, so the snapshot is empty and any plugin call fails as unavailable.
+        let result = if request["method"] == "_internal.plugins" {
+            if request["params"]["request"]["kind"] == "snapshot" {
+                json!({"entries":[],"value":null})
+            } else {
+                json!({"entries":[],"error":{"code":"unavailable","message":"the fake core runs no plugins"}})
+            }
+        } else {
+            json!({"forwarded":true,"core":"fake","method":request["method"]})
+        };
+        let reply = json!({"jsonrpc":"2.0","id":id,"result":result});
         let _ = writeln!(stdout, "{reply}");
         let _ = stdout.flush();
     }

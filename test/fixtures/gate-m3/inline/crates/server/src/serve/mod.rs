@@ -43,9 +43,9 @@ async fn handle(state: &Listener, req: Request<Body>) -> Response {
                 Err(error) => native_error(error),
             };
         }
-        return match crate::native::client_ops::call(&ctx, op.name, params).await {
+        return match crate::native::x_ops::call(&ctx, op.name, params).await {
             Ok(result) => native_json(result),
-            Err(error) if error.message == client_ops::FORWARD_TO_CORE => {
+            Err(error) if error.message == x_ops::FORWARD_TO_CORE => {
                 let Some(target) = state.core.target().await else {
                     return proxy::unavailable(false);
                 };

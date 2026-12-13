@@ -1,0 +1,32 @@
+[package]
+name = "pacer-runner-check"
+version = "0.0.0"
+description = "The runner check job: CLI, sign-in, usage, model and a scratch test task, stored in state/runner-checks.json."
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pacer-foundation = { path = "../foundation", features = ["async"] }
+pacer-jobs = { path = "../jobs" }
+pacer-status = { path = "../status" }
+pacer-config = { path = "../config" }
+pacer-engine = { path = "../engine" }
+pacer-models = { path = "../models" }
+pacer-endpoints = { path = "../endpoints" }
+pacer-account-ops = { path = "../account-ops" }
+pacer-exec = { path = "../exec" }
+pacer-lifecycle = { path = "../lifecycle" }
+pacer-planners = { path = "../planners" }
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+rand = "0.9"
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

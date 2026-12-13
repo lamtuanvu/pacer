@@ -27,7 +27,7 @@ test("a snapshot can compute setup without awaiting its own cached context",asyn
  }finally{request.mockRestore();}
 });
 
-for(const major of [2,3]) test(`serve-side v${major} setup.check skips loopback probes on a custom port`,async()=>{
+for(const major of [3]) test(`serve-side v${major} setup.check skips loopback probes on a custom port`,async()=>{
  const {startServer}=await import("../src/serve/http");
  const ctx=fakeCtx({env:{PACER_PORT:undefined}}),port=54321;
  // Exercise the real serve handler without requiring a listening socket.

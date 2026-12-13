@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Terminal } from "@xterm/headless";
-import { Screen } from "../../src/session/screen";
+import { Screen } from "./screen";
 
 export interface Stream { id: string; tags: string[]; data: string; chunkSizes: number[] }
 export interface Corpus { schema: 1; cols: 120; rows: 40; streams: Stream[]; sha256: string }

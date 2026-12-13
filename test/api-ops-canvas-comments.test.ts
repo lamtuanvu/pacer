@@ -3,10 +3,9 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventsSince } from "../src/api/events";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
-import { handleV2 } from "../src/api/http";
+import { handleV3 } from "../src/api/http";
 import { callOp } from "../src/api/ops";
 import { helloBody } from "../src/api/protocol";
-import { v2Hello } from "../src/api/v2-compat";
 import { ATTACH_STALE_S, attach, type Attachment, type PublicAttachment } from "../src/canvas/attach";
 import { addThread, getThread, replyThread, setDelivery, THREAD_COMMENT_LIMIT, type Thread } from "../src/canvas/comments";
 import type { Batch } from "../src/canvas/deliver";
@@ -24,8 +23,8 @@ const entry = (id: string) => ({ id, file: `${id}.html`, title: id, x: 0, y: 0, 
 const at = (o: Record<string, unknown> = {}) => ({ board: "a", view: "base", file: "a.html", selector: "h1", boardX: 1, boardY: 2, ...o });
 const call = <T = any>(ctx: Ctx, name: string, params: Record<string, unknown>, deps = {}) => callOp(ctx, name, params, deps) as Promise<T>;
 const rejects = async (p: Promise<unknown>, code: string) => { await expect(p).rejects.toMatchObject({ code }); };
-const events = (ctx: Ctx, type: string, after = 0) => eventsSince(ctx, after, 3).events.filter(e => e.type === type);
-const seq = (ctx: Ctx) => eventsSince(ctx, 0, 3).last;
+const events = (ctx: Ctx, type: string, after = 0) => eventsSince(ctx, after).events.filter(e => e.type === type);
+const seq = (ctx: Ctx) => eventsSince(ctx, 0).last;
 
 /** A git-less project in an executor's worktree (the executor's view is base) and another outside it. */
 async function setup() {
@@ -114,11 +113,7 @@ test("each mutation publishes one canvas_comment event with the whole thread; th
   s = seq(ctx);
   await one(async () => ({ thread: (await call(ctx, "canvas.comment.send", { id }, HUMAN)).threads.find((t: Thread) => t.id === second) }));
   expect((await call<ProjectState>(ctx, "canvas.project.get", { id })).project.rev).toBe(rev);
-  expect(eventsSince(ctx, 0, 2).events.filter(e => String(e.type).startsWith("canvas"))).toEqual([]);
-  for (const e of ["canvas_comment", "canvas_attachment"]) {
-    expect(helloBody().events).toContain(e);
-    expect(v2Hello().events as string[]).not.toContain(e);
-  }
+  for (const e of ["canvas_comment", "canvas_attachment"]) expect(helloBody().events).toContain(e);
 });
 
 test("repeated failing delivery ticks publish no event; a lost publish is retried by the tick", async () => {
@@ -335,7 +330,7 @@ test("the lease appears only in the attach reply", async () => {
   seen.push(await call(agent, "canvas.comment.wait", { id, lease, timeout_s: 5 }));
   seen.push(await call(agent, "canvas.comment.reply", { thread: t.id, text: "ok", lease }));
   seen.push(await call(agent, "canvas.comment.list", { id, lease }));
-  seen.push(eventsSince(ctx, 0, 3).events);
+  seen.push(eventsSince(ctx, 0).events);
   expect(JSON.stringify(seen)).not.toContain(lease);
   expect(JSON.stringify(seen)).toContain("canvas_attachment");
   expect(readFileSync(outboxPath(ctx), "utf8")).not.toContain(lease);
@@ -348,7 +343,7 @@ test("a wait whose client goes away stops, clears waiting and is handed nothing"
   const handed = () => canvasDatabase(ctx).query<{ handed_to: string | null }, []>("SELECT handed_to FROM canvas_batches").all().map(b => b.handed_to);
   const waitingUntil = () => canvasDatabase(ctx).query<{ waiting_until: number | null }, []>("SELECT waiting_until FROM canvas_attachments").get()!.waiting_until;
   let ended: Promise<Response> | undefined;
-  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => ended = handleV2(req, { getCtx: () => agent }) });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => ended = handleV3(req, { getCtx: () => agent }) });
   try {
     const client = new AbortController();
     const gone = fetch(`http://127.0.0.1:${server.port}/v3/ops/canvas.comment.wait`, { method: "POST", body: JSON.stringify({ id, lease, timeout_s: 60 }), signal: client.signal }).catch(() => "gone");

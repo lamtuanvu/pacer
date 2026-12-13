@@ -1,12 +1,14 @@
-//! Native `runner.check` refusals (`checkRunner` in `src/core/runner-check.ts`).
+//! Native `runner.check` (`checkRunner` in `src/core/runner-check.ts`).
 //!
 //! The public schema is `z.object({id})`: unknown keys such as `test` are
 //! stripped, so every accepted input starts the check job. Rust answers what
 //! TypeScript refuses before `startJob` (the enforcement identity, params and
-//! unknown runners). A configured runner forwards, because its check steps
-//! (CLI detection, sign-in, usage and the scratch test task) run in the
-//! TypeScript job registry. An unloadable strategy and prototype-key ids
-//! forward too, so TypeScript reports them in its own words.
+//! unknown runners). A configured runner starts the check job in the service
+//! that owns the job files: the Rust service when the core is off ([`check_target`]
+//! gives it the resolved runner id; the five steps are `pacer-runner-check`), the
+//! TypeScript service otherwise, so a running core keeps it forwarded. An
+//! unloadable strategy and prototype-key ids forward too, so TypeScript reports
+//! them in its own words.
 #![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 use crate::limits_refresh_ops::PROTOTYPE_KEYS;
 use crate::runner_ops::{authorize, invalid, params_object, type_name};
@@ -23,18 +25,52 @@ enum Plan {
     Forward,
 }
 
-/// Inputs that start the check job, or that only TypeScript reports.
+/// Inputs that start the check job (while the core runs), or that only TypeScript reports.
 pub fn runner_check_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    op == "runner.check" && matches!(plan(ctx, params), Plan::Forward)
+    if op != "runner.check" || !matches!(plan(ctx, params), Plan::Forward) {
+        return false;
+    }
+    // Core-off the service starts the check job itself, unless TypeScript's words are needed.
+    !pacer_foundation::core_off::is_off() || !native_check(ctx, params)
 }
 
+/// A configured runner of a strategy this build reads: the input the Rust job takes.
+fn native_check(ctx: &Ctx, params: &Value) -> bool {
+    check_target(ctx, params).is_ok()
+}
+
+/// The runner id a `runner.check` job targets (TypeScript's `runner.id`, aliases resolved),
+/// after the refusals that come before any job.
+///
+/// # Errors
+/// `invalid_input`, `not_allowed` or `unknown_executor` as TypeScript reports them; any other
+/// input (an unreadable strategy, a prototype key) answers `unavailable`.
+pub fn check_target(ctx: &Ctx, params: &Value) -> Result<String, CoreError> {
+    let id = check_id(ctx, params)?;
+    let forwarded = || {
+        CoreError::new(
+            Code::Unavailable,
+            "runner.check cannot read this strategy natively",
+        )
+        .hint("Retry runner.check.")
+    };
+    if PROTOTYPE_KEYS.contains(&id.as_str()) {
+        return Err(forwarded());
+    }
+    let strategy = load_strategy(&ctx.pacer_home).map_err(|_| forwarded())?;
+    resolve_runner(&strategy, &id)
+        .and_then(|runner| runner["id"].as_str().map(str::to_owned))
+        .ok_or_else(|| CoreError::new(Code::UnknownExecutor, format!("unknown runner {id}")))
+}
+
+/// Only the refusals: starting the job is the service's (`pacer-server`).
 pub fn runner_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         match plan(ctx, &params) {
             Plan::Refuse(error) => Err(error),
             Plan::Forward => Err(CoreError::new(
                 Code::Unavailable,
-                "runner.check runs its check job in the forwarded operation",
+                "runner.check starts its check job in the service",
             )
             .hint("Retry runner.check.")),
         }
@@ -133,6 +169,36 @@ mod tests {
         assert_eq!(
             refusal(&token, json!({"id": "codex"})).code,
             Code::NotAllowed
+        );
+    }
+
+    #[test]
+    fn the_target_is_the_resolved_runner_id() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("strategy.yaml"), STRATEGY).unwrap();
+        let ctx = ctx_with(dir.path(), &[]);
+        assert_eq!(
+            check_target(&ctx, &json!({"id": "codex"})).unwrap(),
+            "codex"
+        );
+        assert_eq!(
+            check_target(&ctx, &json!({"id": "codex#codex"})).unwrap(),
+            "codex"
+        );
+        let error = check_target(&ctx, &json!({"id": "cursor"})).unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (Code::UnknownExecutor, "unknown runner cursor")
+        );
+        assert_eq!(
+            check_target(&ctx, &json!({"id": "constructor"}))
+                .unwrap_err()
+                .code,
+            Code::Unavailable
+        );
+        assert_eq!(
+            check_target(&ctx, &json!({})).unwrap_err().code,
+            Code::InvalidInput
         );
     }
 

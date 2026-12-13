@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type { Writable, Readable } from "node:stream";
-import { MAX_LINE_BYTES } from "../../src/plugins/lines";
 import { atomicWrite, isolatedArgv, pacerArgv, sandboxEnv, type Session } from "./core";
+
+/** The plugin protocol line bound (`MAX_LINE_BYTES` of the plugin host). */
+const MAX_LINE_BYTES = 1024 * 1024;
 
 export type StreamFaultMode = "lost-input-ack" | "read-response-timeout";
 interface Instruction { id: string; mode: StreamFaultMode }

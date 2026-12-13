@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { callOp, opNames } from "../src/api/ops";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
-import { V3_ONLY_OPS } from "../src/api/v2-compat";
 import { httpStatus } from "../src/api/protocol";
 import { addRepo } from "../src/core/repos";
 import { BODY_MAX_BYTES, TITLE_MAX_CHARS, cleanBody, cleanLine, clearIssueSearchCache, ghEnv, importIssue, searchIssues } from "../src/core/issue-import";
@@ -169,9 +168,8 @@ test("executors cannot import or search issues", async () => {
   expect(calls).toHaveLength(0);
 });
 
-test("the operations are registered, v3-only and validate input", async () => {
+test("the operations are registered and validate input", async () => {
   expect(opNames()).toEqual(expect.arrayContaining(["issue.import", "issue.search"]));
-  expect(V3_ONLY_OPS.has("issue.import") && V3_ONLY_OPS.has("issue.search")).toBe(true);
   const { ctx } = await setup(() => ok(fixture("view-217.json")));
   const deps = { gh: async () => ok(fixture("view-217.json")) };
   expect(await callOp(ctx, "issue.import", { repo: KEY, issue: "217" }, deps)).toMatchObject({ number: 217, github: "lamtuanvu/pacer" });

@@ -3,7 +3,6 @@
 //! inputs, so reading a snapshot never spawns an agent or reads its credentials.
 pub mod attention;
 pub mod capacity;
-mod consoles;
 pub mod events;
 pub mod js;
 pub mod retry;
@@ -12,7 +11,6 @@ mod snapshot;
 mod summary;
 pub mod task_detail;
 pub mod tasks;
-pub mod v2_compat;
 pub mod wire;
 use pacer_foundation::Ctx;
 use serde_json::Value;

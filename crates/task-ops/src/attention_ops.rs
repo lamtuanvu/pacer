@@ -3,8 +3,7 @@
 //! the snapshot probe bridge, and the `state/attention.json` transaction is
 //! Rust's.
 //!
-//! Stays forwarded: `discovery-network` items (raised from the radio's network
-//! in TypeScript memory), workflow-run items other than person questions (only
+//! Stays forwarded: workflow-run items other than person questions (only
 //! TypeScript derives them), dismissing a task item (it also dismisses the task),
 //! an unloadable strategy (TypeScript raises from a reduced input), and a store
 //! file or entry the TypeScript transaction would throw on.
@@ -79,8 +78,7 @@ pub fn attention_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     }
     let id = params.get("id").and_then(Value::as_str).unwrap_or("");
     let kind = id.split(':').next().unwrap_or("");
-    kind == "discovery-network"
-        || workflow_kind(kind)
+    workflow_kind(kind)
         || (op == "attention.dismiss" && TASK_KINDS.contains(&kind))
         || pacer_config::strategy::load_strategy(&ctx.pacer_home).is_err()
         || !store_native(ctx, id)

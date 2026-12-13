@@ -56,7 +56,7 @@ pub async fn call(
     }
 }
 
-/// Inputs only TypeScript reproduces, and work-grant callers, whose scope Core checks.
+/// Work-grant callers, whose scope Core checks. Every other input is native.
 pub fn setup_stays_forwarded(ctx: &Ctx, op: &str, _params: &Value) -> bool {
     if !matches!(
         op,
@@ -71,10 +71,7 @@ pub fn setup_stays_forwarded(ctx: &Ctx, op: &str, _params: &Value) -> bool {
     {
         return true;
     }
-    if crate::executor_setup_ops::enforcement(ctx).is_err() {
-        return false;
-    }
-    op == "executor.setup.candidates" && crate::executor_candidates_ops::stays_forwarded(ctx)
+    false
 }
 
 pub(crate) fn unavailable(message: &str) -> CoreError {

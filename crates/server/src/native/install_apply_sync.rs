@@ -30,6 +30,20 @@ pub(crate) fn stays_forwarded(ctx: &Ctx, op: &str) -> bool {
     grant || current_dir().is_some_and(|cwd| own_worktree(ctx, &cwd) || orca_worktree(&cwd))
 }
 
+/// Core-off, the ops that run natively without any Core effect.
+pub(crate) async fn call_core_off(
+    ctx: &Ctx,
+    op: &str,
+    params: Value,
+) -> Option<Result<Value, CoreError>> {
+    match op {
+        "service.install" if pacer_foundation::core_off::is_off() => {
+            Some(install_ops::service_install_native(ctx, params).await)
+        }
+        _ => None,
+    }
+}
+
 /// The caller refusals and schema, without any Core effect.
 #[allow(clippy::result_large_err)]
 pub(crate) fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<(), CoreError> {
@@ -48,6 +62,9 @@ pub(crate) async fn call<E: ServiceEffects + UpdateEffects>(
     effects: &mut E,
 ) -> Result<Value, CoreError> {
     match op {
+        "service.install" if pacer_foundation::core_off::is_off() => {
+            install_ops::service_install_native(ctx, params).await
+        }
         "service.install" => install_ops::service_install(ctx, params, effects).await,
         "update.apply" => apply::update_apply(ctx, params, effects).await,
         _ => Err(CoreError::new(Code::UnknownOp, "unknown operation")),

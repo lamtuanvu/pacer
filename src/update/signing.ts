@@ -15,7 +15,12 @@ export interface SigningOptions {
   /** Cross-compiled release outputs still get verified by codesign; native outputs also smoke-run. */
   smoke?: boolean;
 }
-export const signingRun: RunFn = (argv, timeoutMs) => execProcess({ argv, timeoutMs, cwd: process.cwd(), env: process.env });
+/** Tests (NODE_ENV=test, or PACER_REFUSE_REAL_SIGNING=1 set by the test preload) never reach the system keychain or signing tools. */
+const refuseInTest = (argv: string[]) => {
+  if (["/usr/bin/security", "/usr/bin/codesign"].includes(argv[0] ?? "") && (process.env.NODE_ENV === "test" || process.env.PACER_REFUSE_REAL_SIGNING === "1"))
+    throw Error(`refusing to run ${argv[0]} ${argv[1] ?? ""} from a test: inject \`run\``);
+};
+export const signingRun: RunFn = (argv, timeoutMs) => (refuseInTest(argv), execProcess({ argv, timeoutMs, cwd: process.cwd(), env: process.env }));
 
 export function parseIdentity(output: string): string | null {
   for (const line of output.split("\n")) {

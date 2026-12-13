@@ -56,6 +56,12 @@ fn write_files(ctx: &Ctx, files: Option<&Value>) {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(&path, content).unwrap();
+        // Key files are private, as pacer writes them: the store refuses wider modes.
+        if rel.starts_with("secrets/") {
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(0o600)).unwrap();
+            std::fs::set_permissions(path.parent().unwrap(), PermissionsExt::from_mode(0o700))
+                .unwrap();
+        }
         if let Some(secs) = spec.get("mtime").and_then(Value::as_f64) {
             set_mtime(&path, secs);
         }
@@ -184,7 +190,10 @@ fn has_key_keychain_uses_presence_only() {
     // inherits — the script can be reached by PATH only), then answer "present".
     std::fs::write(
         &script,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PACER_FAKE_SECURITY_LOG\"\nexit 0\n",
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nexit 0\n",
+            log.display()
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&script, PermissionsExt::from_mode(0o755)).unwrap();
@@ -193,10 +202,6 @@ fn has_key_keychain_uses_presence_only() {
     // (`Command::env`), not the parent.
     let mut env = HashMap::new();
     env.insert("PATH".to_string(), bin.display().to_string());
-    env.insert(
-        "PACER_FAKE_SECURITY_LOG".to_string(),
-        log.display().to_string(),
-    );
     let home = temp.path().to_path_buf();
     let ctx = Ctx::with(home.clone(), home.join(".pacer"), env, NOW);
     let rt = tokio::runtime::Runtime::new().unwrap();

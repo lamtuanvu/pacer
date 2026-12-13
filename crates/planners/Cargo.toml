@@ -1,0 +1,23 @@
+[package]
+name = "pacer-planners"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pacer-account-ops = { path = "../account-ops" }
+pacer-agent-connect = { path = "../agent-connect" }
+pacer-config = { path = "../config" }
+pacer-foundation = { path = "../foundation" }
+pacer-install = { path = "../install" }
+serde_json.workspace = true
+toml = "0.8"
+
+[dev-dependencies]
+sha2 = "0.10"
+tempfile = "3"
+
+[lints]
+workspace = true

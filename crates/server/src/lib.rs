@@ -7,7 +7,7 @@ mod stdio_events;
 mod stdio_off;
 mod stdio_plugins;
 mod stdio_proxy;
-pub use pacer_read_model::v2_compat;
+
 pub use stdio_proxy::{run_stdio, run_stdio_blocking};
 pub mod serve;
 

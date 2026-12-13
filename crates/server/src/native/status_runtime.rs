@@ -46,6 +46,13 @@ pub(crate) fn broker_parts(rt: &Arc<StatusRuntime>, ctx: Ctx, params: Value) -> 
     Box::pin(async move { pacer_status::parts::broker_parts(&ctx, params, &rt).await })
 }
 
+/// The per-account reads `account.list` composes its rows over, computed natively for one
+/// request (no Core round-trip).
+pub(crate) fn account_list_parts(rt: &Arc<StatusRuntime>, ctx: Ctx) -> OpFuture<'static> {
+    let rt = Arc::clone(rt);
+    Box::pin(async move { pacer_status::parts::account_list_parts(&ctx, &rt).await })
+}
+
 /// Adds `status` (or `statusError`, or `statusCached: true`) to the snapshot
 /// probe's parts. The front door asks TypeScript only for the non-status parts;
 /// status is computed read-only here, and only when the read model's 60 s
@@ -90,28 +97,41 @@ pub(crate) fn warm_login(rt: &Arc<StatusRuntime>, ctx: &Ctx) {
     tokio::spawn(async move { login.warm(&env, &home).await });
 }
 
-fn build(door: Arc<DoorPlugins>) -> Arc<StatusRuntime> {
-    Arc::new(StatusRuntime {
+fn build(door: Arc<dyn pacer_status::usage::PluginDoor>) -> Arc<StatusRuntime> {
+    let runtime = Arc::new(StatusRuntime {
         usage: pacer_status::usage::NativeUsage::new(door.clone()),
         door,
         login: LoginPaths::new(),
         activity: ActivityRebuilds::new(),
-    })
+    });
+    super::usage_jobs::set_status(&runtime);
+    runtime
 }
 
 /// The service-owned status cache fed by this door's runtime. `run_serve`
 /// owns the single instance; the snapshot read cache reads status from it
 /// instead of asking Core (`B12-8`).
-pub(crate) fn status_cache(rt: &Arc<StatusRuntime>) -> Arc<StatusCache> {
-    StatusCache::new(rt.clone())
+pub(crate) fn status_cache(rt: &Arc<StatusRuntime>, ctx: &Ctx) -> Arc<StatusCache> {
+    let cache = StatusCache::new(rt.clone());
+    // A standby serve runs no status loop; a cold read refreshes lazily instead.
+    let lazy_ctx = ctx.clone();
+    cache.lazy_refresh_with(move || lazy_ctx.at_now());
+    cache
 }
 
 /// The HTTP serve door's runtime, shared by every request of one serve.
 pub(crate) fn serve_runtime(core: Arc<CoreChild>) -> Arc<StatusRuntime> {
+    // Core-off there is no plugin path: the built-in readers answer (design §3.4).
+    if pacer_foundation::core_off::is_off() {
+        return build(pacer_status::readers::BuiltinDoor::new());
+    }
     build(Arc::new(DoorPlugins::http(core)))
 }
 
 /// The stdio door's runtime, shared by one connection's requests.
 pub(crate) fn stdio_runtime(link: Arc<PluginLink>) -> Arc<StatusRuntime> {
+    if pacer_foundation::core_off::is_off() {
+        return build(pacer_status::readers::BuiltinDoor::new());
+    }
     build(Arc::new(DoorPlugins::stdio(link)))
 }

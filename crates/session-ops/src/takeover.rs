@@ -504,7 +504,7 @@ pub async fn takeover_task(
         "state": state,
         "attach": {
             "cli": format!("pacer attach {id} --control"),
-            "ws": format!("/v2/tasks/{id}/session"),
+            "ws": format!("/v3/tasks/{id}/session"),
         }
     }))
 }

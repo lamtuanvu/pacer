@@ -1,11 +1,10 @@
 import { clientIdentity } from "./client-identity";
-import { toV2Snapshot, V2_PROTOCOL, callV2Op, v2Hello } from "./v2-compat";
 import { sessionCookie } from "../serve/app-routes";
 import { endSession } from "../serve/app-auth";
 import * as core from "../core";
 import type { Status } from "../engine/status";
 import type { Ctx } from "../types";
-import { eventsSince, liveSnapshot, liveV2Snapshot } from "./events";
+import { eventsSince, liveSnapshot } from "./events";
 import { subscribeOutbox } from "../link/store";
 import { isExecutorSession } from "../install/role";
 import { callOp, type OpDeps } from "./ops";
@@ -50,28 +49,27 @@ function sse(tailMs: number, poll: (send: (frame: string) => void) => boolean, s
   return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
 }
 
-/** Auth is enforced by startServer before dispatching either versioned route family. */
-export async function handleV2(req: Request, deps: { getCtx: () => Ctx; opDeps?: OpDeps; tailMs?: number; status?: () => Promise<Status>; snapshot?: () => ReturnType<typeof liveSnapshot> }): Promise<Response> {
+/** Auth is enforced by startServer before dispatching the `/v3` route family; `/v2` was removed (S8.2). */
+export async function handleV3(req: Request, deps: { getCtx: () => Ctx; opDeps?: OpDeps; tailMs?: number; status?: () => Promise<Status>; snapshot?: () => ReturnType<typeof liveSnapshot> }): Promise<Response> {
   const url = new URL(req.url);
-  const version=url.pathname.startsWith("/v3/")?3:2;
-  const pathname=version===3?url.pathname.replace(/^\/v3\//,"/v2/"):url.pathname;
+  const pathname = url.pathname;
   const tailMs = deps.tailMs ?? 1_000;
   try {
-    if (deps.getCtx().env.PACER_WORK_GRANT && (version !== 3 || req.method !== "POST" || !pathname.startsWith("/v2/ops/")))
+    if (deps.getCtx().env.PACER_WORK_GRANT && (req.method !== "POST" || !pathname.startsWith("/v3/ops/")))
       return errorResponse({ code: "not_allowed", message: "Work grants only allow scoped protocol 3 operations" }, 403);
-    if (pathname === "/v2/session/exchange") {
+    if (pathname === "/v3/session/exchange") {
       if (req.method !== "POST") return errorResponse({ code: "invalid_input", message: "method not allowed" }, 405);
-      return new Response(null, { status: 204, headers: { "Set-Cookie": sessionCookie(deps.getCtx(), { terminal: version === 3 && url.searchParams.get("for") === "terminal" }), "Cache-Control": "no-store" } });
+      return new Response(null, { status: 204, headers: { "Set-Cookie": sessionCookie(deps.getCtx(), { terminal: url.searchParams.get("for") === "terminal" }), "Cache-Control": "no-store" } });
     }
-    // Protocol 3 only (API-7): a terminal's session exists only for clients that speak it.
-    if (pathname === "/v2/session/end" && version === 3) {
+    // API-7: a terminal's session ends when its holder says so.
+    if (pathname === "/v3/session/end") {
       if (req.method !== "POST") return errorResponse({ code: "invalid_input", message: "method not allowed" }, 405);
       // The holder of a session ends it; the value comes in the same header it is used in.
       const session = req.headers.get("x-pacer-session") ?? "";
       if (/^[0-9a-f]{64}$/.test(session)) endSession(deps.getCtx(), session);
       return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
     }
-    if (pathname.startsWith("/v2/ops/")) {
+    if (pathname.startsWith("/v3/ops/")) {
       if (req.method !== "POST") return errorResponse({ code: "invalid_input", message: "method not allowed" }, 405);
       const max = 256 * 1024;
       const tooLarge = () => errorResponse({ code: "too_large", message: "body exceeds 256 KiB" });
@@ -96,38 +94,34 @@ export async function handleV2(req: Request, deps: { getCtx: () => Ctx; opDeps?:
         ...(parent?.deadline !== undefined ? { deadline: parent.deadline } : {}),
       };
       const requestCtx: Ctx = { ...base, operation };
-      const result = pathname === "/v2/ops/routing.status" && !deps.getCtx().env.PACER_WORK_GRANT && !deps.getCtx().env.PACER_RUN_GRANT && deps.status && (params === null || (typeof params === "object" && !Array.isArray(params)))
+      const result = pathname === "/v3/ops/routing.status" && !deps.getCtx().env.PACER_WORK_GRANT && !deps.getCtx().env.PACER_RUN_GRANT && deps.status && (params === null || (typeof params === "object" && !Array.isArray(params)))
         ? await deps.status()
-        : await (version===3?callOp:callV2Op)(requestCtx, pathname.slice("/v2/ops/".length), params, {...deps.opDeps,client,clientInstance});
+        : await callOp(requestCtx, pathname.slice("/v3/ops/".length), params, {...deps.opDeps,client,clientInstance});
       return Response.json({ result });
     }
     if (req.method !== "GET") return errorResponse({ code: "invalid_input", message: "method not allowed" }, 405);
-    if (pathname === "/v2/hello") return Response.json(version===3?helloBody():v2Hello());
-    if (pathname === "/v2/snapshot") {
-      if (!deps.snapshot) return Response.json(await (version === 3 ? liveSnapshot : liveV2Snapshot)(deps.getCtx(), { status: deps.status }));
-      const result = await deps.snapshot();
-      if (version === 3) return Response.json(result);
-      const snapshot = toV2Snapshot(result.snapshot);
-      return Response.json({ protocol: V2_PROTOCOL, seq: snapshot.seq, snapshot });
+    if (pathname === "/v3/hello") return Response.json(helloBody());
+    if (pathname === "/v3/snapshot") {
+      if (!deps.snapshot) return Response.json(await liveSnapshot(deps.getCtx(), { status: deps.status }));
+      return Response.json(await deps.snapshot());
     }
-    if (pathname === "/v2/events") {
+    if (pathname === "/v3/events") {
       let last = Number(req.headers.get("last-event-id") ?? url.searchParams.get("since") ?? 0);
       if (!Number.isSafeInteger(last) || last < 0) return errorResponse({ code: "invalid_input", message: "since must be a non-negative integer" });
       return sse(deps.tailMs ?? 250, send => {
-        const batch = eventsSince(deps.getCtx(), last,version);
+        const batch = eventsSince(deps.getCtx(), last);
         for (const e of batch.events) send(`id: ${e.seq}\nevent: ${e.type}\ndata: ${JSON.stringify(e.data)}\n\n`);
         last = batch.last;
         return false;
       }, wake => subscribeOutbox(deps.getCtx(), wake));
     }
-    const streamRoute = pathname.match(/^\/v2\/assistant\/turns\/([A-Za-z0-9_-]{1,128})\/stream$/);
+    const streamRoute = pathname.match(/^\/v3\/assistant\/turns\/([A-Za-z0-9_-]{1,128})\/stream$/);
     if (streamRoute) {
-      if (version !== 3) return errorResponse({ code: "unknown_op", message: "The assistant needs protocol 3" }, 404);
       if (isExecutorSession(deps.getCtx())) return errorResponse({ code: "not_allowed", message: "PACER_ROLE=executor: executors cannot use the assistant." });
       return (await import("../assistant/stream")).assistantStream(streamRoute[1]!);
     }
-    // Log follow is public in both majors and keeps the same frames and pre-stream errors.
-    const logRoute = url.pathname.match(/^\/v[23]\/tasks\/([^/]+)\/log$/);
+    // Log follow keeps its frames and pre-stream errors.
+    const logRoute = url.pathname.match(/^\/v3\/tasks\/([^/]+)\/log$/);
     if (logRoute && url.searchParams.get("follow") === "1") {
       const id = logRoute[1]!;
       // Resolve errors before sending SSE headers, so unknown tasks retain their HTTP code.
@@ -149,6 +143,3 @@ export async function handleV2(req: Request, deps: { getCtx: () => Ctx; opDeps?:
     return errorResponse({ code: "unknown_op", message: "not found" });
   } catch (e) { return errorResponse(toApiError(e)); }
 }
-
-/** Both versioned route families share auth, body limits and streaming behavior. */
-export const handleV3 = handleV2;

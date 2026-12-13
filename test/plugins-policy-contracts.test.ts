@@ -299,10 +299,12 @@ test("opposing reserved key presence is forbidden even when its token is invalid
     { readOwner: "owner", future: true },
   ])
     expect(pluginMetadata.parse(value)).toEqual(value);
-  const { pluginProtocolSchema } = await import(
-    "../scripts/plugin-protocol-doc"
-  );
-  const schema = pluginProtocolSchema() as any;
+  const schema = JSON.parse(
+    (await import("node:fs")).readFileSync(
+      new URL("../docs/plugin-protocol.schema.json", import.meta.url),
+      "utf8",
+    ),
+  ) as any;
   for (const [index, key] of [
     [0, "readOwner"],
     [1, "capabilityCall"],

@@ -316,3 +316,34 @@ fn listing_cache_reuses_a_recent_read() {
     git(&repo, &["add", "b.ts"]);
     assert_eq!(list_tracked(&env, &root).paths, ["a.ts"]);
 }
+
+#[test]
+fn an_oversized_listing_is_capped_and_reported_too_large() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repo_with(dir.path(), "big", &[("a.txt", "x")]);
+    // 200 001 tracked names without files on disk: one empty blob listed many times.
+    let blob = {
+        let out = Command::new("git")
+            .args(["hash-object", "-w", "--stdin"])
+            .current_dir(&repo)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let lines: String = (0..=LIMITS.list_paths)
+        .map(|i| format!("100644 {blob}\tbulk/f{i}.txt\n"))
+        .collect();
+    let mut child = Command::new("git")
+        .args(["update-index", "--add", "--index-info"])
+        .current_dir(&repo)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), lines.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+    let ctx = ctx_with(dir.path(), &[("github.com/a/big", &repo)], &[]);
+    let found = search(&ctx, json!({"query": "a.txt"})).unwrap();
+    assert_eq!(found["repos"][0]["state"], "too_large", "{found}");
+    assert!(found["results"].as_array().unwrap().len() <= LIMITS.default_limit);
+}

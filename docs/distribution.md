@@ -48,6 +48,10 @@ to a single-binary release leaves any old `pacer-core` in place; that binary ign
 it. This bridge does not add Rust binaries, paired release packaging or self-repair.
 The bridge must ship before releases that depend on companion installation.
 
+## install.sh integrity
+
+`install.sh` checks the downloaded binary against `SHA256SUMS` from the same origin, so it catches a corrupt or partial download but not a compromised release host. It cannot verify a signature itself: the program that would is the one being downloaded. It prints a note saying so after each install, and it never re-signs the binary. The first `pacer update` verifies the signature over `SHA256SUMS`; only Rust-to-Rust updates have that protection. See the [one-binary release design](specs/2026-12-10-one-binary-release-design.md#5-integrity-and-signing-b13).
+
 ## npm
 
 `bun run release:npm --release-dir dist/release/<version> --out dist/npm` builds five packages:

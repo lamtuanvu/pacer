@@ -2,15 +2,68 @@
 import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { makeCtx } from "../../src/ctx";
-import { ask } from "../../src/core/tasks";
-import { createTask, updateTask } from "../../src/tasks/store";
-import { thread } from "../../src/messaging/store";
-import { FrameType, wire } from "../../src/session/framing";
-import { ViewerHub } from "../../test/fixtures/session/viewer-hub";
+import { createHash, randomBytes } from "node:crypto";
+import { assertNotRealInstall } from "../lib/real-install-guard";
+import { createTask, openSeedDb, readTask, updateTask, type SeedCtx } from "../lib/task-seed";
+import { ViewerHub } from "../lib/viewer-hub";
+
+// Session wire frame (`wire` of the service's session framing): type byte, u32 big-endian length, body.
+const FrameType = { snapshot: 2 } as const;
+function wire(type: number, body: unknown): Buffer {
+  const data = body instanceof Uint8Array ? Buffer.from(body) : Buffer.from(JSON.stringify(body));
+  const header = Buffer.alloc(5); header[0] = type; header.writeUInt32BE(data.length, 1);
+  return Buffer.concat([header, data]);
+}
+
+/** The sandbox the launcher gave this process; there is deliberately no fallback to the default home. */
+function sandboxCtx(): SeedCtx {
+  const pacerHome = process.env.PACER_HOME, home = process.env.HOME;
+  if (!pacerHome || !home) throw Error("waiting-session requires HOME and PACER_HOME to name the sandbox");
+  assertNotRealInstall(pacerHome, "waiting-session fixtures");
+  return { home, pacerHome, now: Date.now() / 1000 };
+}
+
+interface QuestionMessage { id: string; kind: string }
+const MESSAGES_SCHEMA = `CREATE TABLE IF NOT EXISTS messages(
+  id TEXT PRIMARY KEY, task_id TEXT NULL, root_id TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+  kind TEXT NOT NULL, body TEXT NOT NULL, reply_to TEXT NULL, request_id TEXT NULL, status TEXT NOT NULL,
+  created_at REAL NOT NULL, delivered_at REAL NULL, read_at REAL NULL, turn_id TEXT NULL, fingerprint TEXT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS messages_request ON messages(sender, request_id) WHERE request_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_recipient ON messages(recipient, status);
+CREATE INDEX IF NOT EXISTS messages_task ON messages(task_id);
+CREATE INDEX IF NOT EXISTS messages_turn ON messages(turn_id);
+CREATE TABLE IF NOT EXISTS msg_turns(id TEXT PRIMARY KEY, task_id TEXT NOT NULL, root_id TEXT NOT NULL, started_at REAL NOT NULL, ended_at REAL NULL, outcome TEXT NULL);
+CREATE INDEX IF NOT EXISTS msg_turns_root ON msg_turns(root_id);`;
+
+/**
+ * `pacer ask` for a running root task whose parent is the unidentified local caller: record the question on the
+ * task and file it as a pending question message to `external:local`, as the service's `ask` does for such a task.
+ */
+function ask(ctx: SeedCtx, id: string, text: string): void {
+  const task = readTask(ctx, id);
+  if (!task) throw Error(`unknown task ${id}`);
+  if (task.question && task.question.answer === undefined) throw Error("already asked; stop and wait for the answer");
+  if (task.state !== "running") throw Error("task is not running");
+  updateTask(ctx, id, t => { t.question = { text, at: ctx.now }; });
+  const recipient = task.origin ?? "human", sender = `task:${id}`;
+  const fingerprint = createHash("sha256").update(JSON.stringify([recipient, "question", createHash("sha256").update(text).digest("hex")])).digest("hex");
+  const db = openSeedDb(ctx);
+  try {
+    db.exec(MESSAGES_SCHEMA);
+    db.query("INSERT OR IGNORE INTO messages(id,task_id,root_id,sender,recipient,kind,body,reply_to,request_id,status,created_at,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(`m-${Math.round(ctx.now * 1000).toString().padStart(14, "0")}-${randomBytes(4).toString("hex")}`, id, sender, sender, recipient, "question", text, null, `ask:${id}:${ctx.now}`, "pending", ctx.now, fingerprint);
+  } finally { db.close(); }
+}
+
+function questionOf(ctx: SeedCtx, taskId: string): QuestionMessage {
+  const db = openSeedDb(ctx);
+  try {
+    return db.query<QuestionMessage, [string]>("SELECT id, kind FROM messages WHERE task_id=? AND kind='question' ORDER BY id LIMIT 1").get(taskId)!;
+  } finally { db.close(); }
+}
 
 async function main() {
-  const ctx = makeCtx();
+  const ctx = sandboxCtx();
   const fixtures = [];
   for (const name of ["cli", "http", "retry", "stale", "message"]) {
     const dir = join(ctx.pacerHome, `waiting-${name}`);
@@ -35,11 +88,11 @@ async function main() {
       t.run = { dir, attempt: 1, executor: "codex", startedAt: ctx.now, mode: "new", workdir: ctx.home, logFile: "/dev/null" };
       t.attempts = [];
     });
-    await ask(ctx, task.id, "Which branch?");
-    const question = thread(ctx, task.id).find(m => m.kind === "question")!;
+    ask(ctx, task.id, "Which branch?");
+    const question = questionOf(ctx, task.id);
     if (name === "stale") {
       updateTask(ctx, task.id, t => { t.question!.answer = "old"; t.question!.answeredAt = ctx.now; });
-      await ask({ ...ctx, now: ctx.now + 1 }, task.id, "Which retry?");
+      ask({ ...ctx, now: ctx.now + 1 }, task.id, "Which retry?");
     }
     fixtures.push({ name, task: task.id, question: question.id, dir });
   }

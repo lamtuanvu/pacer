@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Crash points for the acceptance harness (`PACER_TEST_FAILPOINT`). Never in a release build.
+test-seams = []
+
 [dependencies]
 tokio.workspace = true
 serde_json.workspace = true
@@ -13,6 +17,7 @@ ryu-js = "1"
 pacer-foundation = { path = "../foundation" }
 pacer-js-json = { path = "../js-json" }
 pacer-store = { path = "../store" }
+pacer-desktop-capture = { path = "../desktop-capture" }
 ring = "0.17"
 sha2 = "0.10"
 hex = "0.4"

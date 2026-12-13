@@ -1,34 +1,31 @@
 pub(crate) mod agent_apply_sync;
 pub(crate) mod extension_calls;
 pub(crate) mod forward;
+pub(crate) mod pairing;
 pub(crate) mod register;
+pub(crate) use account_list_ops::needs_account_list_bridge;
+use pacer_account_ops::account_list_ops;
 use pacer_assistant_ops::assistant_ops;
+use pacer_config_ops::config_writes;
+use pacer_config_ops::doctor_ops;
+pub(crate) use pacer_core_bridge::config_sync;
+pub(crate) use pacer_core_bridge::core_bridge_sync;
+pub(crate) use pacer_core_bridge::dispatch_parts_sync;
+use pacer_dispatch_ops::dependency_writes;
+use pacer_dispatch_ops::insights_ops;
+use pacer_dispatch_ops::planning_ops;
+pub(crate) use pacer_dispatch_ops::preview_ops;
 use pacer_foundation::{
     Ctx,
     api::{CoreError, NativeOp, Registry},
 };
 use serde_json::Value;
-pub(crate) mod account_list_sync;
-pub(crate) use account_list_ops::needs_account_list_bridge;
-use pacer_account_ops::account_list_ops;
-use pacer_config_ops::config_writes;
-use pacer_config_ops::doctor_ops;
-pub(crate) use pacer_core_bridge::client_control_sync;
-pub(crate) use pacer_core_bridge::config_sync;
-pub(crate) use pacer_core_bridge::core_bridge_sync;
-pub(crate) use pacer_core_bridge::dispatch_parts_sync;
-use pacer_discovery_ops::discovery_ops;
-use pacer_dispatch_ops::dependency_writes;
-use pacer_dispatch_ops::insights_ops;
-use pacer_dispatch_ops::planning_ops;
-pub(crate) use pacer_dispatch_ops::preview_ops;
 pub(crate) mod dispatch_preview_sync;
 pub use dispatch_preview_sync::dispatch_preview_stays_forwarded;
 pub(crate) mod dispatch_enforcement_sync;
 pub use dispatch_enforcement_sync::dispatch_enforcement_stays_forwarded;
 pub(crate) use pacer_dispatch_ops::enforcement_ops;
 pub use pacer_task_ops::session_lifecycle_ops::session_lifecycle_stays_forwarded;
-use pacer_update::desktop_reconcile_ops;
 pub(crate) mod dispatch_lifecycle_sync;
 use pacer_config_ops::engine_ops;
 use pacer_config_ops::host_check_clean_setup_ops;
@@ -41,7 +38,6 @@ pub(crate) mod handover_sync;
 pub(crate) mod install_apply_sync;
 pub(crate) mod onboarding_sync;
 pub(crate) use pacer_machine_ops::client_ops;
-pub use pacer_machine_ops::client_ops::client_stays_forwarded;
 use pacer_machine_ops::machine_identity;
 pub(crate) use pacer_task_ops::session_lifecycle_ops;
 mod meta_ops;
@@ -51,14 +47,16 @@ pub(crate) use pacer_core_bridge::msg_write_sync;
 pub(crate) use pacer_messaging_ops::msg_ops;
 pub(crate) use pacer_messaging_ops::msg_writes;
 pub mod plugins;
-use pacer_config_ops::project_messaging_ops;
-use pacer_config_ops::repo_ops;
 use pacer_config_ops::runner_ops;
 pub(crate) use pacer_core_bridge::setup_effects_sync;
 pub(crate) use pacer_task_ops::session_ops;
 pub(crate) mod setup_doctor_sync;
 pub(crate) use pacer_core_bridge::snapshot_sync;
+pub(crate) mod doctor_fix;
+pub(crate) mod runner_jobs;
+pub(crate) mod signin_jobs;
 pub(crate) mod status_runtime;
+pub(crate) mod usage_jobs;
 pub(crate) use pacer_core_bridge::task_clean_sync;
 pub(crate) use pacer_core_bridge::task_review_sync;
 use pacer_task_ops::snapshot_get_ops;
@@ -75,8 +73,6 @@ use pacer_task_ops::task_stop_ops;
 
 pub use assistant_ops::assistant_stays_forwarded;
 pub use dependency_writes::dependencies_waive_stays_forwarded;
-pub use desktop_reconcile_ops::desktop_reconcile_stays_forwarded;
-pub use discovery_ops::discovery_stays_forwarded;
 pub(crate) use dispatch_lifecycle_sync::dispatch_lifecycle_stays_forwarded;
 pub(crate) use host_check_clean_setup_ops::{host_stays_forwarded, needs_host_effects};
 pub(crate) use host_read_ops::{needs_host_read_bridge, needs_host_read_injection};
@@ -92,14 +88,11 @@ use pacer_config_ops::strategy_preview_ops;
 #[doc(hidden)]
 pub use pacer_discovery_ops::network::set_probe_outputs_for_tests;
 pub use planning_ops::planning_stays_forwarded;
-pub(crate) use project_messaging_ops::project_messaging_stays_forwarded;
-pub(crate) use repo_ops::repo_remove_stays_forwarded;
 
 /// Re-exports that preserve the forward names for the per-area modules in [`forward`]
 /// (the M3 gate counts the `*_stays_forwarded` names, and `config_ops_diff`
 /// uses them as public API). The HTTP and stdio doors call [`forward::stays_forwarded`].
 pub use forward::job::stays_forwarded as job_strategy_setup_stays_forwarded;
-pub use forward::repo::repo_registry_stays_forwarded;
 pub use forward::runner::stays_forwarded as runner_attention_stays_forwarded;
 pub use forward::service::stays_forwarded as service_agent_stays_forwarded;
 pub use forward::strategy::stays_forwarded as strategy_settings_stays_forwarded;
@@ -211,21 +204,9 @@ pub async fn call_native(
     } else if op.name == "mode.hold" {
         engine_ops::mode_hold(ctx, params, broker_sync).await?
     } else if needs_usage_broker(op.name) {
-        // These two rank executors from usage readings, which arrive with the status slice (S1.5).
-        // Core-off there is no plugin channel to read them from: answer at once, never a 500
-        // or a wait for the channel's timeout.
-        if pacer_foundation::core_off::is_off()
-            && matches!(op.name, "strategy.preview" | "runner.list")
-        {
-            // A missing, legacy or invalid strategy is still the more useful answer.
+        // A missing, legacy or invalid strategy is the more useful answer, before any reading.
+        if matches!(op.name, "strategy.preview" | "runner.list") {
             pacer_config::strategy::load_strategy(&ctx.pacer_home)?;
-            return Err(op_slice::unavailable_until(
-                op.name,
-                format!(
-                    "{} needs usage readings, which arrive with the status slice (S1.5)",
-                    op.name
-                ),
-            ));
         }
         let parts = broker_sync.ok_or_else(|| {
             CoreError::new(
@@ -326,6 +307,9 @@ pub async fn call_native(
             "task.review" => task_review_ops::task_review(ctx, params, probe, effects).await?,
             _ => unreachable!("needs_task_review_bridge"),
         }
+    } else if op.name == "account.add" && core_bridge_sync.is_none() {
+        // Without list parts an endpoint add still answers; a Claude or Codex add reports them missing.
+        (op.call)(ctx, params).await?
     } else if needs_account_list_bridge(op.name) {
         let parts = core_bridge_sync.ok_or_else(|| {
             CoreError::new(
@@ -333,7 +317,10 @@ pub async fn call_native(
                 "account list bridge unavailable",
             )
         })?;
-        account_list_ops::account_list(ctx, params, parts).await?
+        match op.name {
+            "account.add" => pacer_account_ops::account_add_with_parts(ctx, params, parts).await?,
+            _ => account_list_ops::account_list(ctx, params, parts).await?,
+        }
     } else if needs_core_bridge(op.name) {
         let parsed = p8_bridge_ops::bridge_params(op.name, &params)?;
         let parts = core_bridge_sync.ok_or_else(|| {
@@ -350,6 +337,18 @@ pub async fn call_native(
     };
     // The post-write sync is skipped exactly when the pre-check waived it (core off), so a door
     // that always supplies the sink cannot report failure for a write that already happened.
+    if config_writes::syncs_endpoints(op.name) && pacer_foundation::core_off::is_off() {
+        // The render takes a blocking file lock: keep it off the async workers.
+        let sync_ctx = ctx.clone();
+        tokio::task::spawn_blocking(move || config_writes::sync_endpoints_native(&sync_ctx))
+            .await
+            .map_err(|_| {
+                CoreError::new(
+                    pacer_foundation::api::Code::Internal,
+                    "endpoint configuration could not be written",
+                )
+            })??;
+    }
     if config_writes::endpoint_sync_required(op.name)
         && let Some(sync) = endpoint_sync
     {

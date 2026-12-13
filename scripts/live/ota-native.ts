@@ -1,20 +1,21 @@
+import { seedDiscoveryOff } from "./discovery-off";
 import { readFixtureBundleMetadata } from "./ota-bundle-metadata";
 /** Fixed native fixture diagnostics. No caller-provided executable or manager argument. */
 import { createHash } from "node:crypto";
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { DarwinAuthority, type NativeProcess } from "../../src/update/desktop/native-os";
-import { parseNativeFixture } from "../../src/update/desktop/native-fixture";
-import { sameProcess } from "../../src/update/desktop/process-identity";
+import { DarwinAuthority, type NativeProcess } from "../lib/native-os";
+import { parseNativeFixture } from "../lib/native-fixture";
+import { sameProcess } from "../lib/process-identity";
 import { validatePairedFixtureCore } from "./ota-paired-proof";
 import { appDigest, initialFixtureVersion, otaFixturePolicy, recordOtaDiagnosticProcess, type OtaRecord } from "./ota";
 import { fixtureProcessSchema } from "./ota-exercise-record";
-import { installationFingerprint } from "../../src/update/desktop/identity";
-import { processIdentity } from "../../src/update/desktop/process-identity";
-import type { Installation } from "../../src/update/desktop/types";
-import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
-import { parsePlistDictionary } from "../../src/service";
+import { installationFingerprint } from "../lib/installation";
+import { processIdentity } from "../lib/process-identity";
+import type { Installation } from "@pacer/view-model/wire/update-status";
+import { FIXTURE_IDENTIFIERS } from "../lib/desktop-identifiers";
+import { parsePlistDictionary } from "../lib/plist";
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 const jobSchema = z.object({ label: z.string(), state: z.enum(["reserved", "intent", "loaded", "retired"]), loaded: z.boolean(), process: fixtureProcessSchema.nullable(), executable: z.string().nullable(), registrationSha256: z.string().regex(/^[a-f0-9]{64}$/).nullable(), registrationText: z.string().max(131072).nullable() }).strict();
 export const jobsSchema = z.object({ schema: z.literal(1), jobs: z.array(jobSchema).max(2), desktops: z.array(fixtureProcessSchema).max(128) }).strict();
@@ -48,6 +49,7 @@ export function fixtureInstallation(state: OtaRecord, observed: unknown, version
 export function seedFixtureConsent(state: Pick<OtaRecord, "pacerHome" | "currentApp">): void {
   const dir = join(state.pacerHome, "Library/Application Support", FIXTURE_IDENTIFIERS.desktop), file = join(dir, "consent.json");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  seedDiscoveryOff(state.pacerHome);
   if (!existsSync(file)) writeFileSync(file, JSON.stringify({ at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"), path: false, keep: false }), { mode: 0o600, flag: "wx" });
   // Consent also linked the bundled CLI into ~/.local/bin; without it the desktop asks to relink.
   const bin = join(state.pacerHome, ".local/bin"), link = join(bin, "pacer");
@@ -58,7 +60,7 @@ function lstatExists(path: string): boolean {
   try { lstatSync(path); return true; } catch { return false; }
 }
 export function fixtureEnvironment(state: OtaRecord): Record<string, string> {
-  return { HOME: state.pacerHome, PACER_HOME: state.pacerHome, PACER_PORT: String(state.innerPort), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+  return { HOME: state.pacerHome, PACER_HOME: state.pacerHome, PACER_PORT: String(state.innerPort), PACER_DISCOVERY: "off", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
 }
 async function run(state: OtaRecord, argv: string[]): Promise<string> {
   const child = Bun.spawn(argv, { env: fixtureEnvironment(state), stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 30000 });
@@ -111,6 +113,7 @@ export async function inspectFixtureJobs(state: OtaRecord, retire = false): Prom
 
 /** Install the lease's fixed external service registration through the compiled helper. */
 export async function attachFixtureService(state: OtaRecord): Promise<FixtureJobs> {
+  seedDiscoveryOff(state.pacerHome);
   knownFixtureBytes(state);
   await run(state, ["/usr/bin/codesign", "--verify", "--deep", "--strict", state.currentApp]);
   await run(state, ["/usr/bin/codesign", "--verify", "--strict", fixtureExternalCli(state)]);
@@ -123,6 +126,7 @@ export async function attachFixtureService(state: OtaRecord): Promise<FixtureJob
 }
 
 export async function attachFixtureTakeover(state: OtaRecord): Promise<FixtureJobs> {
+  seedDiscoveryOff(state.pacerHome);
   if (!state.nativeFixture?.signingCertSha1) throw Error("Takeover requires a certificate-pinned fixture lease");
   knownFixtureBytes(state, state.nativeFixture.candidateVersion);
   await run(state, ["/usr/bin/codesign", "--verify", "--deep", "--strict", state.currentApp]);
@@ -145,6 +149,7 @@ export async function attachFixtureTakeover(state: OtaRecord): Promise<FixtureJo
 
 /** Seed owner=desktop + app-owned terminal link + registration naming that link. */
 export async function attachFixtureOwnLink(state: OtaRecord): Promise<FixtureJobs> {
+  seedDiscoveryOff(state.pacerHome);
   if (!state.nativeFixture?.signingCertSha1) throw Error("Own-link repair requires a certificate-pinned fixture lease");
   knownFixtureBytes(state, state.nativeFixture.candidateVersion);
   await run(state, ["/usr/bin/codesign", "--verify", "--deep", "--strict", state.currentApp]);

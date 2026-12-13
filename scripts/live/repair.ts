@@ -2,10 +2,24 @@
 import {lstatSync,readFileSync,readdirSync,realpathSync} from 'node:fs';
 import {dirname,join,relative,resolve,sep} from 'node:path';
 import {z} from 'zod';
-import {agentPreview} from '../../src/core/setup';
-import {loadStrategy} from '../../src/config/strategy';
-import {processIdentity,sameProcess} from '../../src/update/desktop/process-identity';
-import {loadSession,sandboxEnv,type Session} from './core';
+import {parse as parseYaml} from 'yaml';
+import {processIdentity,sameProcess} from '../lib/process-identity';
+import {callOp,frontDoorBinary,transitionalCoreEnv} from '../lib/rust-ops';
+import {checkout,loadSession,pacerArgv,sandboxEnv,type Session} from './core';
+
+/**
+ * The fixed seeded planner, read from the strategy file: Codex account `team` kept by pacer in `folder`
+ * (a configured `home` and no Orca account). `planner` is either `codex#team` or an `{agent, account}` mapping.
+ */
+function seededPlannerMatches(strategyText:string,folder:string): boolean {
+  const raw=parseYaml(strategyText) as {planner?:unknown;accounts?:Record<string,{home?:unknown;orca_account?:unknown}>}|null;
+  const planner=raw?.planner;
+  const [agent,account]=typeof planner==='string'
+    ? (planner.includes('#')?planner.split('#',2):[planner,planner])
+    : [(planner as {agent?:string}|undefined)?.agent,(planner as {account?:string}|undefined)?.account];
+  const team=raw?.accounts?.team;
+  return agent==='codex'&&account==='team'&&!!team&&typeof team.home==='string'&&typeof team.orca_account!=='string'&&team.home===folder;
+}
 
 const repair = z.object({agent:z.literal('codex'),consent:z.literal(true),preview_revision:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
 
@@ -53,12 +67,11 @@ export async function authorizeSeedRepair(session:Session,request:Request):Promi
     if(root!==session.root||lstatSync(root).isSymbolicLink())return false;
     const home=join(root,'home'),folder=join(home,'accounts/team');
     if(!safePath(root,folder,true)||!safePath(root,join(home,'strategy.yaml'))||!safePath(root,join(home,'install-manifest.json')))return false;
-    const env=sandboxEnv(session),ctx={home,pacerHome:home,env,now:Date.now()/1000,which:()=>null,
-      run:async()=>{throw Error('Repair authorization cannot run subprocesses');}};
-    const strategy=loadStrategy(ctx),account=strategy.accounts.team;
-    if(strategy.planner.agent!=='codex'||strategy.planner.account!=='team'||account?.source!=='pacer'||account.home!==folder)return false;
+    if(!seededPlannerMatches(readFileSync(join(home,'strategy.yaml'),'utf8'),folder))return false;
     if(!undo){
-      const preview=await agentPreview(ctx,'codex');
+      // The preview is the service's own `agent.preview`, run in-process against the sandbox home (read-only).
+      const binary=session.frontDoor==='rust'?pacerArgv(session)[0]:frontDoorBinary(checkout);
+      const preview=await callOp({binary,home,env:{...sandboxEnv(session),...transitionalCoreEnv(checkout)}},'agent.preview',{agent:'codex'}) as {revision:string;files:string[]};
       if(preview.revision!==params.preview_revision)return false;
       const expected=[join(folder,'AGENTS.md'),join(folder,'hooks.json'),join(folder,'skills/pacer/SKILL.md')].sort();
       if(JSON.stringify([...preview.files].sort())!==JSON.stringify(expected))return false;

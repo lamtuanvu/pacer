@@ -1401,6 +1401,34 @@ pub fn raised(
             ));
         }
     }
+    if let Some(q) = pacer_discovery_ops::radio::open_network_question(ctx) {
+        let (key, rev) = (text(&q["key"]), &q["networksRev"]);
+        let mut allow = action(
+            "Allow",
+            "discovery.network.set",
+            json!({"network":key,"advertise":true,"expect_rev":rev}),
+        );
+        allow["style"] = json!("primary");
+        items.push(item(
+            "discovery-network",
+            key,
+            &format!(
+                "Let your other machines find this one on {}?",
+                text(&q["label"])
+            ),
+            &format!("It will appear as {}.", text(&q["name"])),
+            vec![
+                allow,
+                action(
+                    "Not on this network",
+                    "discovery.network.set",
+                    json!({"network":key,"advertise":false,"expect_rev":rev}),
+                ),
+            ],
+            ctx.now,
+            object(),
+        ));
+    }
     items.extend(run_question_items(ctx));
     items.extend(canvas_delivery_items(ctx));
     items

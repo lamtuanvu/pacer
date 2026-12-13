@@ -1,0 +1,27 @@
+[package]
+name = "pacer-workflow"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+indexmap = { version = "2", features = ["serde"] }
+pacer-config = { path = "../config" }
+pacer-foundation = { path = "../foundation" }
+pacer-lifecycle = { path = "../lifecycle" }
+pacer-store = { path = "../store" }
+rand = "0.9"
+regex = "1"
+rusqlite = { version = "0.41", features = ["bundled"] }
+ryu-js = "1"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio.workspace = true
+
+[lints]
+workspace = true

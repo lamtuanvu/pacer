@@ -13,7 +13,7 @@ class FakeSocket implements SessionSocket {
  json(){return this.sent.filter((s):s is string=>typeof s==='string').map(s=>JSON.parse(s));}
 }
 function fixture(autoControl?:boolean){const sockets:FakeSocket[]=[], timers:(()=>void)[]=[], writes:string[]=[], states:string[]=[];let resets=0;
- const client=new SessionClient({url:'ws://localhost/v2/tasks/t-1/session',cols:120,rows:40,label:'app',control:true,autoControl,
+ const client=new SessionClient({url:'ws://localhost/v3/tasks/t-1/session',cols:120,rows:40,label:'app',control:true,autoControl,
  socket:()=>{const s=new FakeSocket();sockets.push(s);return s;},schedule:fn=>{timers.push(fn);return ()=>{};},
  onSnapshot:s=>{resets++;writes.push(s.scrollbackAnsi,s.screenAnsi);},onOutput:b=>writes.push(new TextDecoder().decode(b)),onState:s=>states.push(s.status)});
  client.connect();sockets[0]!.onopen?.();return {client,sockets,timers,writes,states,resets:()=>resets};}

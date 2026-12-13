@@ -5,6 +5,12 @@ import { down, healthy, pacerArgv, record, sandboxEnv, type Session } from "./co
 
 type Reply = { id?: number; result?: unknown; error?: unknown };
 
+/** Protocol 2 was removed: a hello for it is refused with `invalid_input` naming protocol 3 (v3). */
+function namesV3Refusal(reply: Reply | undefined): boolean {
+  const error = reply?.error as { message?: string; data?: { code?: string } } | undefined;
+  return error?.data?.code === "invalid_input" && /v3/.test(error.message ?? "") && reply?.result === undefined;
+}
+
 export function verifyNativeStdio(stdout: string, stderr: string, exit: number): void {
   if (exit !== 0) throw Error(`native stdio exited ${exit}: ${stderr}`);
   const replies = stdout.trim().split("\n").map(line => JSON.parse(line) as Reply);
@@ -13,13 +19,13 @@ export function verifyNativeStdio(stdout: string, stderr: string, exit: number):
   }
   if ((replies[0].result as { protocol?: string } | undefined)?.protocol !== "3.0.0") throw Error("native stdio did not negotiate protocol 3");
   if (JSON.stringify(replies[1].result) !== JSON.stringify({ fixture: "native-stdio", n: 1 })) throw Error("native stdio echo result differed");
-  if ((replies[2].result as { protocol?: string } | undefined)?.protocol !== "2.8.0") throw Error("native stdio did not negotiate protocol 2");
+  if (!namesV3Refusal(replies[2])) throw Error("native stdio did not refuse protocol 2 with invalid_input naming v3");
   const markers = stderr.split("\n").filter(line => line.startsWith("native test.echo"));
   if (markers.length !== 1 || markers[0] !== "native test.echo 2") {
     throw Error("native stdio execution trace was absent or repeated");
   }
   const hello = stderr.split("\n").filter(line => line.startsWith("native hello"));
-  if (hello.length !== 2 || hello[0] !== "native hello 1" || hello[1] !== "native hello 3") {
+  if (hello.length !== 1 || hello[0] !== "native hello 1") {
     throw Error("native hello execution trace was absent or repeated");
   }
 }
@@ -29,7 +35,7 @@ export function verifyForwardedHello(stdout: string, stderr: string, exit: numbe
   const replies = stdout.trim().split("\n").map(line => JSON.parse(line) as Reply);
   if (replies.length !== 2 || replies[0]?.id !== 1 || replies[1]?.id !== 2 ||
       (replies[0].result as { protocol?: string } | undefined)?.protocol !== "3.0.0" ||
-      (replies[1].result as { protocol?: string } | undefined)?.protocol !== "2.8.0") {
+      !namesV3Refusal(replies[1])) {
     throw Error("forwarded hello replies differed");
   }
   if (stderr.split("\n").some(line => line.startsWith("native hello"))) {
@@ -58,7 +64,7 @@ export async function exerciseNativeStdio(session: Session): Promise<void> {
   try {
     verifyNativeStdio(stdout, stderr, code);
     record(session, { kind: "note", behavior: "Protocol-3 native stdio dispatch", surface: "stdio API", verdict: "PASS",
-      steps: "Fixed hello(3), test.echo, hello(2) exchange in the owned sandbox", text: "Protocol 3 accepted, test.echo returned exact fixture payload once, native hello and echo traces recorded, protocol 2 accepted." });
+      steps: "Fixed hello(3), test.echo, hello(2) exchange in the owned sandbox", text: "Protocol 3 accepted, test.echo returned exact fixture payload once, native hello and echo traces recorded, protocol 2 refused with invalid_input naming v3." });
   } catch (error) {
     record(session, { kind: "note", behavior: "Protocol-3 native stdio dispatch", surface: "stdio API", verdict: "FAIL", text: (error as Error).message });
     throw error;
@@ -79,7 +85,7 @@ export async function exerciseNativeStdio(session: Session): Promise<void> {
     verifyForwardedHello(forwardStdout, forwardStderr, forwardCode);
     record(session, { kind: "note", behavior: "Forced-forward stdio hello", surface: "stdio API", verdict: "PASS",
       steps: "Fixed hello(3), hello(2) exchange with PACER_FORWARD_OPS=* in the owned sandbox",
-      text: "TypeScript returned both versions and neither request produced a native hello trace." });
+      text: "TypeScript accepted protocol 3, refused protocol 2 naming v3, and neither request produced a native hello trace." });
   } catch (error) {
     record(session, { kind: "note", behavior: "Forced-forward stdio hello", surface: "stdio API", verdict: "FAIL", text: (error as Error).message });
     throw error;
@@ -88,7 +94,11 @@ export async function exerciseNativeStdio(session: Session): Promise<void> {
 
 export const PLUGIN = "fx-ui";
 export const RENDER = { plugin: PLUGIN, surface: "activity", id: "checklist", context: { route: "overview", theme: "light" } };
-/** The fixed plugin exchange: one request before hello, then the plugin lifecycle under protocol 3. */
+/**
+ * The fixed plugin exchange: one request before hello, then the plugin lifecycle under protocol 3.
+ * Protocol 2 was the old default, so a session that skips hello is refused with `invalid_input`
+ * naming v3 (by the Rust front door, never reaching a handler) instead of being served silently.
+ */
 export const PLUGIN_STDIO_STEPS: ReadonlyArray<readonly [number, string, Record<string, unknown>]> = [
   [1, "plugin.list", {}],
   [2, "hello", { protocol: 3 }],
@@ -112,7 +122,7 @@ export function verifyPluginStdio(replies: Map<number, PluginReply>, stderr: str
     if (!value) throw Error(`plugin stdio returned no reply to ${id}`);
     return value;
   };
-  if (reply(1).error?.data?.code !== "unknown_op") throw Error("plugin.list before hello was not refused by TypeScript");
+  if (reply(1).error?.data?.code !== "invalid_input" || !/v3/.test(reply(1).error?.message ?? "")) throw Error("plugin.list before hello was not refused with invalid_input naming v3");
   if (reply(2).result?.protocol !== "3.0.0") throw Error("plugin stdio did not negotiate protocol 3");
   for (const [id] of PLUGIN_STDIO_STEPS.slice(2)) if (reply(id).error) throw Error(`plugin step ${id} failed: ${JSON.stringify(reply(id).error)}`);
   if (!reply(3).result?.plugins?.some((p: { id?: string }) => p.id === PLUGIN)) throw Error("plugin.list did not list the fixture plugin");
@@ -287,7 +297,7 @@ export async function exerciseNativePluginStdio(session: Session, stopService = 
       }
       record(session, { kind: "note", behavior, surface: "stdio API", verdict: "PASS",
         steps: `Fixed exchange ${where}: plugin.list before hello, hello(3), list, enable, doctor, ui.render, settings.get, disable, enable, doctor`,
-        text: `Pre-hello plugin.list went to TypeScript; the ${PLUGIN_STDIO_STEPS.length - 2} protocol-3 plugin requests answered natively once each, and the ownership trace was ${ownership === "core" ? "absent" : ownership}. Each doctor started one plugin process under the ${ownership === "own" ? "stdio front door" : ownership === "attach" ? "service" : "stdio Core child"}, and disable stopped the first (${first}).${shared}${teardown}` });
+        text: `Pre-hello plugin.list was refused with invalid_input naming v3; the ${PLUGIN_STDIO_STEPS.length - 2} protocol-3 plugin requests answered natively once each, and the ownership trace was ${ownership === "core" ? "absent" : ownership}. Each doctor started one plugin process under the ${ownership === "own" ? "stdio front door" : ownership === "attach" ? "service" : "stdio Core child"}, and disable stopped the first (${first}).${shared}${teardown}` });
     } catch (error) {
       await connection.close().catch(() => undefined);
       record(session, { kind: "note", behavior, surface: "stdio API", verdict: "FAIL", text: (error as Error).message });

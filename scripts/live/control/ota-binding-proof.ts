@@ -1,13 +1,13 @@
 import { join } from "node:path";
 import { z } from "zod";
-import { readinessProofSchema } from "../../../src/update/desktop/native-record";
-import { sameProcess } from "../../../src/update/desktop/process-identity";
+import { readinessProofSchema } from "../../lib/native-record";
+import { sameProcess } from "../../lib/process-identity";
 import { verifyExerciseSurvivors } from "../ota-outcome";
 import { ControlError } from "./contract";
 import type { OtaRecord } from "../ota";
 import type { FixtureJobs } from "../ota-native";
-import type { readNativeTransaction } from "../../../src/update/desktop/native-record";
-import type { NativeProcess } from "../../../src/update/desktop/native-os";
+import type { readNativeTransaction } from "../../lib/native-record";
+import type { NativeProcess } from "../../lib/native-os";
 import type { ProcessIdentity } from "./lease";
 
 export interface OtaControlEvidence {

@@ -1,8 +1,8 @@
 /** Scripts-only single-request capability; never read by the production service. */
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { ApiError } from "../../src/api/client-types";
-import { sameProcess, type ProcessIdentity } from "../../src/update/desktop/process-identity";
+import { ApiError } from "../lib/api-client";
+import { sameProcess, type ProcessIdentity } from "../lib/process-identity";
 import { FIXTURE_UPDATE_OPS, type OtaExercise, type OtaRuntime } from "./ota-exercise-record";
 import { emitOtaRequestTrace, type OtaTraceSink, type OtaTraceStage } from "./ota-request-trace";
 const base = z.object({ installationId: z.string().regex(/^[a-f0-9]{64}$/), requestId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/), expectRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }).strict();
@@ -70,7 +70,7 @@ export async function authorizeFixtureRequest(session: import("./core").Session,
     emit("pass");
     stage = "initial-policy";
     emit("start");
-    const { dirname } = await import("node:path"), { readOtaRecord } = await import("./ota"), { processIdentity } = await import("../../src/update/desktop/process-identity");
+    const { dirname } = await import("node:path"), { readOtaRecord } = await import("./ota"), { processIdentity } = await import("../lib/process-identity");
     const options = { base: dirname(session.root) }, state = readOtaRecord(session.id, options);
     if (state.phase !== "prepared" || !state.nativeFixture || !permitsFixtureRequest(state, request.method, url.pathname, params, state.runtime ? processIdentity(state.runtime.driver.pid) : null)) {
       emit("refused");

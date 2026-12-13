@@ -121,7 +121,7 @@ fn update_positions_leaves_unchanged_positions_unwritten() {
 }
 
 #[test]
-fn pause_state_accepts_js_strings_and_rejects_expired_or_malformed_values() {
+fn pause_state_accepts_js_strings_expires_and_holds_on_corruption() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = Ctx::with(
         dir.path().into(),
@@ -135,11 +135,12 @@ fn pause_state_accepts_js_strings_and_rejects_expired_or_malformed_values() {
         (r#"{"until":100,"reason":"\ud800","by":"\udfff"}"#, true),
         (r#"{"until":null,"reason":null,"by":null}"#, true),
         (r#"{"until":2,"reason":null,"by":null}"#, false),
-        (r#"{"until":1e400,"reason":null,"by":null}"#, false),
-        (r#"{"until":"100","reason":null,"by":null}"#, false),
-        (r#"{"until":100,"reason":false,"by":null}"#, false),
-        (r#"{"until":100,"reason":null}"#, false),
-        (r#"{"until":100,}"#, false),
+        // FIX12: a corrupt file holds launches.
+        (r#"{"until":1e400,"reason":null,"by":null}"#, true),
+        (r#"{"until":"100","reason":null,"by":null}"#, true),
+        (r#"{"until":100,"reason":false,"by":null}"#, true),
+        (r#"{"until":100,"reason":null}"#, true),
+        (r#"{"until":100,}"#, true),
     ] {
         pacer_foundation::fsutil::write_private(
             &ctx.pacer_home.join("state/pause.json"),

@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { callOp } from "../src/api/ops";
-import { handleV2 } from "../src/api/http";
+import { handleV3 } from "../src/api/http";
 import { helloBody } from "../src/api/protocol";
-import { v2Hello } from "../src/api/v2-compat";
 import { ask, cancel, refreshCard, runAssistantTool, subscribeTurn, type AssistantDeps } from "../src/assistant/service";
 import { getTurn, readSettings, writeSettings } from "../src/assistant/store";
 import { askCommand, equivalentCommand } from "../src/commands/ask";
@@ -170,17 +169,15 @@ describe("history and settings ops", () => {
 });
 
 describe("protocol surface", () => {
-  test("v3 announces the assistant ops and event; v2 sees neither", () => {
+  test("v3 announces the assistant ops and event", () => {
     expect(helloBody().events).toContain("assistant");
     expect(helloBody().ops).toContain("assistant.ask");
-    expect(v2Hello().ops.some(op => op.startsWith("assistant."))).toBe(false);
-    expect(v2Hello().events).not.toContain("assistant");
   });
   test("the per-turn stream is v3 only, refuses executors, replays frames and reports an unknown turn", async () => {
     const { ctx, deps } = setup();
     const s = await ask(ctx, { text: "q", scope, requestId: rid() }, deps);
     await settle(ctx, s.turnId);
-    const get = (path: string, c = ctx) => handleV2(new Request(`http://127.0.0.1${path}`), { getCtx: () => c });
+    const get = (path: string, c = ctx) => handleV3(new Request(`http://127.0.0.1${path}`), { getCtx: () => c });
     const ok = await get(`/v3/assistant/turns/${s.turnId}/stream`);
     expect(ok.headers.get("content-type")).toBe("text/event-stream");
     const body = await ok.text();

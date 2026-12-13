@@ -248,7 +248,7 @@ async fn live_relay_forwards_snapshot_output_and_control_and_rewrites_hello() {
     });
     let (port, server) = listener(home.path(), HashMap::new()).await;
     let (mut sink, mut source) =
-        connect_ws(port, &format!("/v2/tasks/{}/session?from=4", task_id())).await;
+        connect_ws(port, &format!("/v3/tasks/{}/session?from=4", task_id())).await;
     let hello = wire(HELLO, b"{\"geometry\":{}}").unwrap();
     sink.send(Message::binary(hello)).await.unwrap();
 
@@ -394,7 +394,7 @@ async fn replay_ends_with_exit_then_normal_close() {
     install_task(home.path(), &id, &dir);
     write_recording(&dir, &[b"only"]);
     let (port, server) = listener(home.path(), HashMap::new()).await;
-    let (mut sink, mut source) = connect_ws(port, &format!("/v2/tasks/{id}/session")).await;
+    let (mut sink, mut source) = connect_ws(port, &format!("/v3/tasks/{id}/session")).await;
     let hello = wire(HELLO, b"{}").unwrap();
     sink.send(Message::binary(hello)).await.unwrap();
     let mut saw_exit = false;
@@ -422,10 +422,6 @@ fn route_matches_only_the_ts_id_classes() {
         Some(Route::Task { .. })
     ));
     assert!(matches!(
-        route("/v2/tasks/a_b-9/session"),
-        Some(Route::Task { .. })
-    ));
-    assert!(matches!(
         route(&format!("/v3/terminals/{u}/session")),
         Some(Route::Terminal { .. })
     ));
@@ -444,6 +440,7 @@ fn route_matches_only_the_ts_id_classes() {
         "/v3/terminals/ABCDEF78-1234-1234-1234-123456789abc/session",
         "/v3/terminals/short/session",
         "/v2/terminals/12345678-1234-1234-1234-123456789abc/session",
+        "/v2/tasks/a_b-9/session",
     ] {
         assert!(route(bad).is_none(), "{bad}");
     }
@@ -453,7 +450,7 @@ fn route_matches_only_the_ts_id_classes() {
 async fn unauthenticated_session_answers_401() {
     let home = tempfile::tempdir().unwrap();
     let (port, server) = listener(home.path(), HashMap::new()).await;
-    let status = ws_status(port, &format!("/v2/tasks/{}/session", task_id()), false).await;
+    let status = ws_status(port, &format!("/v3/tasks/{}/session", task_id()), false).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     server.abort();
 }
@@ -463,7 +460,7 @@ async fn unknown_task_answers_404() {
     let home = tempfile::tempdir().unwrap();
     // No task installed.
     let (port, server) = listener(home.path(), HashMap::new()).await;
-    let status = ws_status(port, &format!("/v2/tasks/{}/session", task_id()), true).await;
+    let status = ws_status(port, &format!("/v3/tasks/{}/session", task_id()), true).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     server.abort();
 }

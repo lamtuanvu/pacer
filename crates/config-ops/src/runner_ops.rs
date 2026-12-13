@@ -3,10 +3,13 @@
 //! `src/core/runners-config.ts`).
 //!
 //! `runner.list` composes rows from `blocked.json`, `broken.json` and the live
-//! provider eligibility the usage-broker bridge supplies. `runner.add` is
-//! native when it starts no scratch check job (`test: false`); the check job
-//! (`runner.check`, and `runner.add` without `test: false`) runs in the
-//! TypeScript job registry, so those inputs stay forwarded.
+//! provider eligibility the usage-broker bridge supplies. `runner.add` edits the
+//! strategy natively. Its check job (`runner.check`, and `runner.add` without
+//! `test: false`) is a job of the service that owns the job files: the Rust
+//! service when the core is off (S2.7), the TypeScript service otherwise, so a
+//! running core keeps those inputs forwarded. The interactive form opens a
+//! terminal in TypeScript; without one the Rust service answers with the
+//! command to run by hand.
 #![allow(clippy::result_large_err)]
 use pacer_config::{
     config_writes::{default_account, edit, ensure_migrated, move_rank, parse_runner_ref},
@@ -26,6 +29,8 @@ mod tests;
 
 const AGENTS: [&str; 6] = ["claude-code", "codex", "cursor", "grok", "agy", "opencode"];
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+/// Shared with `account.add`: the one refusal text for Orca inputs.
+pub use pacer_account_ops::ORCA_REFUSAL;
 const RUNNER_HINT: &str = "Check the runner id, account and host configuration.";
 
 pub(crate) fn invalid(message: impl Into<String>) -> CoreError {
@@ -460,7 +465,7 @@ pub async fn runner_list(
     Ok(Value::Array(rows))
 }
 
-/// The non-interactive `runner.add` params, when they parse with `test: false`.
+/// The non-interactive `runner.add` params, when they parse (`test` may be true, false or absent).
 fn add_params(params: &Value) -> Option<&Map<String, Value>> {
     let p = params.as_object()?;
     let id = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty() && units(s) <= 128);
@@ -477,9 +482,10 @@ fn add_params(params: &Value) -> Option<&Map<String, Value>> {
                 })
         })
     };
-    let fine = !p.contains_key("interactive")
-        && p.get("test") == Some(&Value::Bool(false))
-        && p["agent"].as_str().is_some_and(|a| AGENTS.contains(&a))
+    let fine = p.get("test").is_none_or(Value::is_boolean)
+        && p.get("agent")
+            .and_then(Value::as_str)
+            .is_some_and(|a| AGENTS.contains(&a))
         && ["account", "host"]
             .iter()
             .all(|key| p.get(*key).is_none_or(id))
@@ -491,17 +497,78 @@ fn add_params(params: &Value) -> Option<&Map<String, Value>> {
     fine.then_some(p)
 }
 
+/// The interactive form `{interactive: "runner-add", worktree?, request_id?}`.
+fn interactive_params(params: &Value) -> bool {
+    let Some(p) = params.as_object() else {
+        return false;
+    };
+    let uuid = |v: &Value| {
+        v.as_str().is_some_and(|s| {
+            let b = s.as_bytes();
+            b.len() == 36
+                && [8, 13, 18, 23].iter().all(|&i| b[i] == b'-')
+                && b.iter()
+                    .enumerate()
+                    .all(|(i, c)| [8, 13, 18, 23].contains(&i) || c.is_ascii_hexdigit())
+        })
+    };
+    p.get("interactive") == Some(&json!("runner-add"))
+        && p.get("worktree").is_none_or(|w| {
+            w.as_str()
+                .is_some_and(|w| !w.is_empty() && units(w) <= 4096)
+        })
+        && p.get("request_id").is_none_or(uuid)
+}
+
+/// An Orca link on `runner.add`: the interactive form for an Orca account, an `orca` key or an
+/// Orca account source. Orca is not part of this build, whatever else the request holds.
+fn orca_requested(params: &Value) -> bool {
+    params.as_object().is_some_and(|p| {
+        p.contains_key("orca")
+            || p.get("source") == Some(&json!("orca"))
+            || p.get("interactive") == Some(&json!("account-add-orca"))
+    })
+}
+
+/// What `runner.add` refuses before it edits or starts anything: the caller policy and Orca.
+///
+/// # Errors
+/// `not_allowed`.
+pub fn add_refusal(ctx: &Ctx, params: &Value) -> Result<(), CoreError> {
+    authorize(ctx)?;
+    if orca_requested(params) {
+        return Err(CoreError::new(Code::NotAllowed, ORCA_REFUSAL));
+    }
+    Ok(())
+}
+
+/// Whether a `runner.add` that parses starts a check job (`p.test !== false`).
+#[must_use]
+pub fn add_starts_check(params: &Value) -> bool {
+    add_params(params).is_some_and(|p| p.get("test") != Some(&Value::Bool(false)))
+}
+
 /// The `runner.set` model check, which may run OpenCode discovery.
 pub(crate) async fn model_check(ctx: &Ctx, strategy: &Value, id: &str, model: &str) -> Validation {
     validate_runner_model(&ctx.pacer_home, ctx.now, strategy, id, model).await
 }
 
-/// `runner.add` with an interactive terminal, a check job or params outside
-/// the non-interactive schema stays with TypeScript, as does an unreadable or
-/// syntactically invalid strategy file: TypeScript reports it in its own
-/// parser's words.
+/// What stays with TypeScript: an Orca request never does (it is refused here), the interactive
+/// form and an add that starts a check job do while the core runs (it owns the job files and the
+/// terminal), params outside the schema always do, and so does an unreadable or syntactically
+/// invalid strategy file: TypeScript reports it in its own parser's words.
 pub fn runner_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    op == "runner.add" && (add_params(params).is_none() || !strategy_parses(ctx))
+    if op != "runner.add" || orca_requested(params) {
+        return false;
+    }
+    let core_runs = !pacer_foundation::core_off::is_off();
+    if interactive_params(params) {
+        return core_runs;
+    }
+    match add_params(params) {
+        None => true,
+        Some(_) => !strategy_parses(ctx) || (add_starts_check(params) && core_runs),
+    }
 }
 
 fn strategy_parses(ctx: &Ctx) -> bool {
@@ -700,15 +767,38 @@ fn add_runner(ctx: &Ctx, p: &Map<String, Value>) -> Result<Value, StrategyError>
     Ok(result)
 }
 
+/// The command the interactive form would open in a terminal, for a person to run by hand.
+fn interactive_command(ctx: &Ctx) -> String {
+    let exe = ctx
+        .env
+        .get("PACER_BIN")
+        .filter(|bin| !bin.is_empty())
+        .cloned()
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .map(|path| path.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "pacer".into());
+    format!("{} runner add", pacer_config::host::shell_quote(&exe))
+}
+
 /// The caller performs the endpoint synchronization and the `runners`
-/// publication, as for `runner.set`.
+/// publication, as for `runner.set`; the check job of an add that starts one is
+/// the service's (`pacer-server`).
 pub fn runner_add(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        authorize(ctx)?;
+        add_refusal(ctx, &params)?;
+        if interactive_params(&params) {
+            // No terminal is opened here (S5); the command is what the headless fallback says.
+            return Ok(
+                json!({"opened": false, "target": "none", "command": interactive_command(ctx)}),
+            );
+        }
         let p = add_params(&params).ok_or_else(|| {
             CoreError::new(
                 Code::Unavailable,
-                "runner.add with a check job requires the forwarded operation",
+                "runner.add params outside the schema require the forwarded operation",
             )
         })?;
         if let Some(kinds) = p.get("kinds").and_then(Value::as_array) {

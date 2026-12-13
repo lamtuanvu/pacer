@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { compareVersions, isVersion } from "../../src/update/version";
+import { compareVersions, isVersion } from "../lib/release-manifest";
 import { desktopNotes } from "./desktop-release";
 import { bumpCargoVersion, bumpJsonVersion } from "./prepare";
 

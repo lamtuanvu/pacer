@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 import { chmodSync, existsSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parsePlistDictionary } from "../../src/service";
-import { assetFile, parseManifest, parseSha256Sums, sha256Hex } from "../../src/update/manifest";
-import { isVersion } from "../../src/update/version";
-import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
+import { parsePlistDictionary } from "../lib/plist";
+import { assetFile, parseManifest, parseSha256Sums, sha256Hex } from "../lib/release-manifest";
+import { isVersion } from "../lib/release-manifest";
+import { FIXTURE_IDENTIFIERS } from "../lib/desktop-identifiers";
 
 /** Release staging keeps the release identifier; only the live fixture builder passes the fixture one. */
 export type StageBundleId = "dev.pacer.desktop" | "dev.pacer.desktop.fixture";

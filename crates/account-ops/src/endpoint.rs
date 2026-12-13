@@ -10,8 +10,9 @@ use crate::{
 use pacer_config::{
     config_writes::{edit, ensure_migrated},
     doc::StrategyDoc,
-    strategy::{StrategyError, load_strategy},
+    strategy::{StrategyError, load_strategy, parse_strategy, strategy_path},
 };
+use pacer_endpoints::{KeyStore, Secret};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
@@ -20,35 +21,38 @@ use serde_json::{Map, Value, json};
 
 const ENDPOINT_REQUIRED: &str = "a configured endpoint account is required";
 
-/// `endpointAction`: the redacted message, its code and no hint.
-fn fail(code: Code, message: &str) -> CoreError {
-    CoreError::new(code, redact(&redact(message)))
+/// `endpointAction`: the redacted message, its code and no hint. The request's own key never
+/// comes back, even inside another text.
+fn fail(code: Code, message: &str, key: Option<&Secret>) -> CoreError {
+    let text = match key {
+        Some(key) => message.replace(key.expose(), "[redacted]"),
+        None => message.to_owned(),
+    };
+    CoreError::new(code, redact(&redact(&text)))
 }
 
 fn invalid(message: impl AsRef<str>) -> CoreError {
-    fail(Code::InvalidInput, message.as_ref())
+    fail(Code::InvalidInput, message.as_ref(), None)
 }
 
-fn strategy_error(error: StrategyError) -> CoreError {
+fn strategy_error(error: StrategyError, key: Option<&Secret>) -> CoreError {
     let message = error.to_string();
     if message == SETTINGS_CONFLICT || message.contains("changed during edit") {
-        return fail(Code::Conflict, SETTINGS_CONFLICT);
+        return fail(Code::Conflict, SETTINGS_CONFLICT, key);
     }
-    invalid(message)
+    fail(Code::InvalidInput, &message, key)
 }
 
 fn parse(op: &str, params: &Value) -> Option<Endpoint> {
     match op {
-        "account.add" => params::add(params).filter(|p| p.test == Some(false)),
-        "account.edit" => params::edit(params).filter(|p| p.test != Some(true)),
+        "account.add" => params::add(params),
+        "account.edit" => params::edit(params),
         "account.adopt" => params::adopt(params),
         _ => None,
     }
-    .filter(|p| !p.key)
 }
 
-/// Adds with a test task or a key, edits that test or write a key, and inputs
-/// whose files only TypeScript reads the same way stay forwarded.
+/// Inputs whose files only TypeScript reads the same way stay forwarded.
 pub(crate) fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     let Some(p) = parse(op, params) else {
         return true;
@@ -133,6 +137,9 @@ struct Input {
     usage: String,
     weekly_tokens: Option<Value>,
     quota_source: Option<Value>,
+    key: Option<Secret>,
+    /// Whether the test task runs: adds default to yes, edits and adopts to no.
+    test: bool,
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -150,6 +157,8 @@ fn input(ctx: &Ctx, op: &str, p: Endpoint) -> Result<Input, CoreError> {
             usage: p.usage.unwrap_or_default(),
             weekly_tokens: p.weekly_tokens.map(Value::from),
             quota_source: p.quota_source.map(Value::from),
+            key: p.key,
+            test: p.test != Some(false),
         });
     }
     let s = load_strategy(&ctx.pacer_home).map_err(|e| invalid(e.to_string()))?;
@@ -179,6 +188,8 @@ fn input(ctx: &Ctx, op: &str, p: Endpoint) -> Result<Input, CoreError> {
             usage,
             weekly_tokens: weekly,
             quota_source: quota,
+            key: p.key,
+            test: false,
         });
     }
     let c = &account["connection"];
@@ -204,6 +215,8 @@ fn input(ctx: &Ctx, op: &str, p: Endpoint) -> Result<Input, CoreError> {
         usage,
         weekly_tokens: weekly,
         quota_source: quota,
+        key: p.key,
+        test: p.test == Some(true),
         name: p.name,
     })
 }
@@ -355,14 +368,56 @@ fn change(
     )
 }
 
+/// The change and the metadata check run on a preview first: nothing is written (not even a
+/// key) for an input the strategy would refuse, and the key never lands in the settings.
+fn preview(
+    ctx: &Ctx,
+    s: &Value,
+    input: &Input,
+    connection: &Value,
+    editing: bool,
+) -> Result<(), CoreError> {
+    let key = input.key.as_ref();
+    let (path, name) = strategy_path(&ctx.pacer_home).map_err(|e| strategy_error(e, key))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| invalid(e.to_string()))?;
+    let mut doc = StrategyDoc::new(&text);
+    change(&mut doc, s, input, connection, editing).map_err(|e| invalid(e.to_string()))?;
+    if key.is_some_and(|k| doc.as_str().contains(k.expose())) {
+        return Err(invalid("endpoint metadata contains credentials"));
+    }
+    parse_strategy(doc.as_str(), &path, &name)
+        .map(drop)
+        .map_err(|e| strategy_error(e, key))
+}
+
+/// `writeKey`, off the async workers (the Keychain tool and file writes block).
+async fn write_key(ctx: &Ctx, name: &str, source: &str, key: &Secret) -> Result<(), CoreError> {
+    let (ctx, name, source, key) = (ctx.clone(), name.to_owned(), source.to_owned(), key.clone());
+    tokio::task::spawn_blocking(move || {
+        KeyStore::from_ctx(&ctx).write(&name, &source, key.expose())
+    })
+    .await
+    .map_err(|_| invalid("endpoint key write failed"))?
+    .map_err(|e| invalid(e.to_string()))
+}
+
 pub(crate) async fn save(ctx: &Ctx, op: &str, params: &Value) -> Result<Value, CoreError> {
     let p = parse(op, params).ok_or_else(crate::forwarded)?;
+    let key = p.key.clone();
+    save_with(ctx, op, p)
+        .await
+        .map_err(|e| fail(e.code, &e.message, key.as_ref()))
+}
+
+async fn save_with(ctx: &Ctx, op: &str, p: Endpoint) -> Result<Value, CoreError> {
     let editing = op != "account.add";
     let input = input(ctx, op, p)?;
     let home = &ctx.pacer_home;
     let name = input.name.clone();
-    let migrated = ensure_migrated(home).map_err(strategy_error)?;
-    let s = load_strategy(home).map_err(strategy_error)?;
+    let key = input.key.clone();
+    let key = key.as_ref();
+    let migrated = ensure_migrated(home).map_err(|e| strategy_error(e, key))?;
+    let s = load_strategy(home).map_err(|e| strategy_error(e, key))?;
     if !crate::js::account_name(&name) {
         return Err(invalid("invalid endpoint name"));
     }
@@ -379,6 +434,7 @@ pub(crate) async fn save(ctx: &Ctx, op: &str, params: &Value) -> Result<Value, C
     }
     let source = key_source(&input).ok_or_else(|| invalid("invalid endpoint key source"))?;
     if matches!(source.as_str(), "file" | "keychain")
+        && key.is_none()
         && (!editing || s["accounts"][&name]["connection"]["key"] != source.as_str())
     {
         return Err(invalid("endpoint key must not be empty"));
@@ -389,18 +445,28 @@ pub(crate) async fn save(ctx: &Ctx, op: &str, params: &Value) -> Result<Value, C
         "key": source,
         "models": input.models,
     });
+    preview(ctx, &s, &input, &connection, editing)?;
+    if let Some(key) = key
+        && matches!(source.as_str(), "file" | "keychain")
+    {
+        write_key(ctx, &name, &source, key).await?;
+    }
     edit(home, |doc, current| {
         change(doc, current, &input, &connection, editing)
             .map_err(|e| StrategyError::Other(e.to_string()))
     })
-    .map_err(strategy_error)?;
+    .map_err(|e| strategy_error(e, key))?;
     write_endpoint_state(ctx, &name, json!({"state": "not_tested"})).map_err(invalid)?;
-    let updated = load_strategy(home).map_err(strategy_error)?;
+    if input.test {
+        crate::net::test_endpoint(ctx, &name).await?;
+    }
+    let updated = load_strategy(home).map_err(|e| strategy_error(e, key))?;
     let loaded = &updated["accounts"][&name];
     let row = endpoint_row(ctx, &name, &loaded["connection"])
         .await
         .map_err(invalid)?;
     let missing = row["state"] == "key_missing";
+    let saved = crate::model::read_endpoint_state(ctx, &name).map_err(invalid)?;
     let mut account = ts_account(loaded);
     account.extend(row);
     let mut result = Map::new();
@@ -411,9 +477,9 @@ pub(crate) async fn save(ctx: &Ctx, op: &str, params: &Value) -> Result<Value, C
     if let Some(runner) = updated["runners"].get(format!("opencode#{name}")) {
         result.insert("runner".into(), ts_runner(runner));
     }
-    result.insert(
-        "state".into(),
-        json!(if missing { "key_missing" } else { "not_tested" }),
-    );
+    result.extend(saved.as_object().cloned().unwrap_or_default());
+    if missing {
+        result.insert("state".into(), json!("key_missing"));
+    }
     Ok(Value::Object(result))
 }

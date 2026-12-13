@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use pacer_foundation::Ctx;
-use pacer_read_model::{attention, events::to_v2_event, js::*, v2_compat};
+use pacer_read_model::{attention, js::*};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -249,7 +249,6 @@ fn run_question_item_shape_matches_typescript() {
     assert!(text(&item["detail"]).starts_with("Ship?."));
     assert!(text(&item["detail"]).contains("Asked by a step."));
     assert!(text(&item["detail"]).contains("Options: a / b."));
-    assert!(v2_compat::is_workflow_attention_item(item));
 }
 
 #[test]
@@ -300,18 +299,6 @@ fn ranking_prefers_run_over_branch_over_nothing_then_age() {
             "question:q_nothingxx1",
         ]
     );
-}
-
-#[test]
-fn question_entity_events_are_v3_only() {
-    let event = json!({
-        "seq": number(3_000_000_000_001.0),
-        "at": 1791633600,
-        "type": "question",
-        "data": {"id":"q_abcdefghij","text":"Ship?","status":"open"}
-    });
-    assert_eq!(to_v2_event(&event), None);
-    assert!(v2_compat::event(&event, None).is_null());
 }
 
 #[test]

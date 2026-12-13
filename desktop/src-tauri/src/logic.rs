@@ -1973,8 +1973,9 @@ pub fn check_hello(hello: &Value) -> Result<(), &'static str> {
         return Err("protocol");
     }
     match major {
-        2 | 3 => Ok(()),
-        0 | 1 => Err("oldService"),
+        3 => Ok(()),
+        // Protocol 2 was removed (S8.2): a v2-only service is too old for this app.
+        0..=2 => Err("oldService"),
         _ => Err("oldApp"),
     }
 }
@@ -3394,7 +3395,7 @@ mod tests {
         for url in [
             "http://127.0.0.1:7433/app",
             "http://localhost:7432/app",
-            "http://127.0.0.1:7432/v2/hello",
+            "http://127.0.0.1:7432/v3/hello",
         ] {
             assert!(!service_navigation(&Url::parse(url).unwrap(), origin));
         }
@@ -3629,7 +3630,8 @@ mod tests {
     }
     #[test]
     fn protocol_major_only() {
-        assert!(check_hello(&json!({"protocol":"2.9.1"})).is_ok());
+        assert_eq!(check_hello(&json!({"protocol":"2.9.1"})), Err("oldService"));
+        assert_eq!(check_hello(&json!({"protocol":"2.8.0","previous":"2.7.0"})), Err("oldService"));
         assert_eq!(check_hello(&json!({"protocol":"1.5.0"})), Err("oldService"));
         assert!(check_hello(&json!({"protocol":"3.0.0"})).is_ok());
         assert!(check_hello(&json!({"protocol":"3.9.1","future":true})).is_ok());

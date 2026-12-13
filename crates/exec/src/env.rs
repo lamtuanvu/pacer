@@ -48,6 +48,26 @@ fn denied(name: &str) -> bool {
             .any(|p| name.starts_with(p) && !(cfg!(feature = "test-seams") && *p == "PACER_TEST_"))
 }
 
+/// Whether an agent must never receive this variable: the denylist and the
+/// planner's session variables.
+#[must_use]
+pub fn withheld(name: &str) -> bool {
+    denied(name) || planner_session().is_match(name)
+}
+
+/// The service environment with everything an agent must never see removed,
+/// and nothing added. For a short-lived CLI call that is not an attempt (a
+/// model listing, a test task).
+#[must_use]
+pub fn denylisted(service: &Env) -> Env {
+    let session = planner_session();
+    service
+        .iter()
+        .filter(|(name, _)| !denied(name) && !session.is_match(name))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
 #[derive(Debug, Serialize, PartialEq)]
 pub struct EnvRecord {
     /// `login-shell` or `service`.
@@ -67,6 +87,30 @@ pub struct Built {
     pub record: EnvRecord,
     /// The login shell's umask for the agent, if it printed a valid one.
     pub umask: Option<String>,
+}
+
+/// Names an executor never inherits from the service or planner env: the
+/// service's own account folders (unless the user's profile set them, as a
+/// terminal would), an in-process `PACER_API`, and the planner's task and work
+/// grant. One list, shared by `executor_env` and the endpoint test child.
+/// Returns the names removed.
+pub fn strip_inherited(env: &mut Env, profile_keys: &[String]) -> BTreeSet<String> {
+    let mut removed = BTreeSet::new();
+    for key in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
+        if !profile_keys.iter().any(|k| k == key) && env.remove(key).is_some() {
+            removed.insert(key.to_string());
+        }
+    }
+    if env.get("PACER_API").is_some_and(|v| v == "inprocess") {
+        env.remove("PACER_API");
+        removed.insert("PACER_API".into());
+    }
+    for key in ["PACER_TASK_ID", "PACER_WORK_GRANT"] {
+        if env.remove(key).is_some() {
+            removed.insert(key.to_string());
+        }
+    }
+    removed
 }
 
 /// Build the agent's environment. `account` is the account home variables
@@ -109,17 +153,7 @@ pub fn executor_env(
         }
         !drop
     });
-    // The service's own account folder is not the executor's, unless the
-    // user's profile set it (as a terminal would).
-    for key in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
-        if !profile_keys.iter().any(|k| k == key) && env.remove(key).is_some() {
-            removed.insert(key.to_string());
-        }
-    }
-    if env.get("PACER_API").is_some_and(|v| v == "inprocess") {
-        env.remove("PACER_API");
-        removed.insert("PACER_API".into());
-    }
+    removed.extend(strip_inherited(&mut env, &profile_keys));
     env.extend(account.iter().map(|(k, v)| (k.clone(), v.clone())));
     env.insert("PACER_ROLE".into(), "executor".into());
     env.insert("PACER_TASK_ID".into(), task_id.into());

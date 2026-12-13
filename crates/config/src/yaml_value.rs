@@ -1,10 +1,10 @@
 //! Internal JavaScript-shaped YAML values. JSON cannot represent the numbers
 //! accepted by Bun.YAML.parse; keep IEEE-754 values until the wire boundary.
 use std::ops::{Index, IndexMut};
-pub(crate) type Map<K, V> = indexmap::IndexMap<K, V>;
+pub type Map<K, V> = indexmap::IndexMap<K, V>;
 
 #[derive(Clone, Debug, PartialEq, Default)]
-pub(crate) enum Value {
+pub enum Value {
     #[default]
     Null,
     Bool(bool),

@@ -1,4 +1,3 @@
-use pacer_config_ops::limits_refresh_ops;
 use pacer_foundation::api::NativeOp;
 use pacer_task_ops::status_ops;
 
@@ -9,7 +8,7 @@ static OPS: &[NativeOp] = &[
     },
     NativeOp {
         name: "limits.refresh",
-        call: limits_refresh_ops::limits_refresh,
+        call: crate::native::usage_jobs::limits_refresh,
     },
     NativeOp {
         name: status_ops::ops()[1].name,

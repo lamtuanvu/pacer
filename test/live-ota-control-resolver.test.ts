@@ -8,7 +8,7 @@ import { tmpDir } from "./helpers";
 test.skipIf(process.platform !== "darwin")("fixed OTA collector rechecks authority without persisting lifecycle ownership", async () => {
   const root = realpathSync(tmpDir()), script = join(root, "resolver-probe.ts");
   const source = join(import.meta.dir, "../scripts/live");
-  const native = join(import.meta.dir, "../src/update/desktop");
+  const native = join(import.meta.dir, "../scripts/lib");
   await Bun.write(script, `
     import { mock } from "bun:test";
     import { mkdirSync, writeFileSync } from "node:fs";

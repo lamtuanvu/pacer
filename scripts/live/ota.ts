@@ -4,11 +4,11 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { checkout, liveRoot, loadSession, record, type Session } from "./core";
-import { parsePlistDictionary } from "../../src/service";
+import { parsePlistDictionary } from "../lib/plist";
 import { withOtaLedgerLock } from "./ota-lock";
 import { SERVICE_MOVE_SCENARIOS, CONSENT_SCENARIOS, OWN_LINK_SCENARIOS, exerciseSchema, runtimeSchema, resumableStartup } from "./ota-exercise-record";
 import { diagnosticSchema, validateDiagnosticFiles, type FixtureDiagnostics } from "./ota-diagnostics";
-import { ownProcessIdentity, sameProcess } from "../../src/update/desktop/process-identity";
+import { ownProcessIdentity, sameProcess } from "../lib/process-identity";
 
 /** Scripts-only coordinates; none are production runtime/env options. */
 export interface OtaOptions { base?: string; sourceRoot?: string; realHome?: string; platform?: "darwin" | "linux" }
@@ -547,7 +547,7 @@ export async function retireFailedOtaStartup(id: string, options: OtaOptions = {
 /** Preserve each prior fixed diagnostic attempt before installing its audited correction. */
 export async function replaceOtaDiagnostics(id: string, descriptor: FixtureDiagnostics, options: OtaOptions = {}): Promise<void> {
   const session = sessionFor(id, options);
-  const { enumerateNativeProcesses } = await import("../../src/update/desktop/native-os");
+  const { enumerateNativeProcesses } = await import("../lib/native-os");
   const { incarnationExited, privateFixtureBytes } = await import("./ota-exercise");
   withOtaLedgerLock(join(session.root, "ota"), () => {
     const state = readOtaRecord(id, options);
@@ -572,7 +572,7 @@ export async function replaceOtaDiagnostics(id: string, descriptor: FixtureDiagn
 /** Track only an observed direct child at one of the two immutable diagnostic paths. */
 export async function recordOtaDiagnosticProcess(id: string, expected: z.infer<typeof incarnation>, options: OtaOptions = {}): Promise<void> {
   const session = sessionFor(id, options);
-  const { enumerateNativeProcesses } = await import("../../src/update/desktop/native-os");
+  const { enumerateNativeProcesses } = await import("../lib/native-os");
   const observed = enumerateNativeProcesses().find(candidate => candidate.process.pid === expected.pid);
   withOtaLedgerLock(join(session.root, "ota"), () => {
     const state = readOtaRecord(id, options);

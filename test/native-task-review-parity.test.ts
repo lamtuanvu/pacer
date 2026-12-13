@@ -145,7 +145,7 @@ test.skipIf(!front)("native task.review reject of a settled step keeps runStep",
     const native = await reviewExchange(nativeHome, step.id, rev, false, "reject");
     expect(native?.result?.task?.review?.accepted).toBe(false);
     const reviewed = fakeCtx({ home: nativeHome, pacerHome: join(nativeHome, ".pacer"), now: ctx.now });
-    const event = eventsSince(reviewed, 0, 3).events.find(item => item.type === "task" && (item.data as { id?: string }).id === step.id);
+    const event = eventsSince(reviewed, 0).events.find(item => item.type === "task" && (item.data as { id?: string }).id === step.id);
     const data = event?.data as { runStep?: boolean; review?: { accepted?: boolean } };
     expect(data.runStep).toBe(true);
     expect(data.review?.accepted).toBe(false);

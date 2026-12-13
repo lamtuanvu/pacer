@@ -20,6 +20,13 @@ nix = { version = "0.31", features = ["signal", "fs"] }
 [dev-dependencies]
 # Builds a tasks.db as a TypeScript release leaves it (F1).
 pacer-store = { path = "../store" }
+# Builds and reads the mDNS packets the discovery scenarios put on the file link.
+pacer-mdns = { path = "../mdns" }
+# Renders the service registration a scenario starts from.
+pacer-install = { path = "../install" }
+rusqlite = { version = "0.41", features = ["bundled"] }
+sha2 = "0.10"
+hex = "0.4"
 
 [lints]
 workspace = true
