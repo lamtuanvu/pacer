@@ -595,6 +595,11 @@ impl Sandbox {
     /// Drives a real terminal using the endpoint oracle's Python PTY helper. Every
     /// prompt has a deadline and the helper reaps its own child process group.
     pub fn cli_pty(&self, args: &[&str], steps: &[(&str, &str)]) -> Output {
+        self.cli_pty_in(&self.repo(), args, steps)
+    }
+
+    /// Drives a terminal in a selected caller directory.
+    pub fn cli_pty_in(&self, cwd: &Path, args: &[&str], steps: &[(&str, &str)]) -> Output {
         let output = Command::new("/usr/bin/python3")
             .args([
                 "-c",
@@ -605,7 +610,7 @@ impl Sandbox {
             .args(args)
             .env_clear()
             .envs(self.env())
-            .current_dir(self.repo())
+            .current_dir(cwd)
             .stdin(Stdio::null())
             .output()
             .unwrap_or_else(|e| panic!("cannot run terminal helper: {e}"));

@@ -35,6 +35,9 @@ pub(crate) async fn add(ctx: &Ctx, p: &Value) -> Result<Value, CoreError> {
         return Err(refuse("invalid OpenCode account options"));
     }
     let migrated = ensure_migrated(&ctx.pacer_home).map_err(load_error)?;
+    // Capture the selected document before discovery awaits, as ensureAccounts().edit does.
+    let selected = pacer_config::strategy::strategy_path(&ctx.pacer_home).map_err(load_error)?;
+    let before = std::fs::read(&selected.0).map_err(|e| load_error(StrategyError::Io(e)))?;
     let s = load_strategy(&ctx.pacer_home).map_err(load_error)?;
     let base = regex::Regex::new("[^a-z0-9-]+")
         .map_err(|e| refuse(e.to_string()))?
@@ -157,6 +160,14 @@ pub(crate) async fn add(ctx: &Ctx, p: &Value) -> Result<Value, CoreError> {
     };
     let id = format!("opencode#{name}");
     let diff = edit(&ctx.pacer_home, |doc, current| {
+        if pacer_config::strategy::strategy_path(&ctx.pacer_home)
+            .ok()
+            .as_ref()
+            != Some(&selected)
+            || std::fs::read(&selected.0).ok().as_ref() != Some(&before)
+        {
+            return Err(StrategyError::Other(crate::SETTINGS_CONFLICT.into()));
+        }
         if orphan {
             doc.set_in(&[json!("accounts"), json!(name)], &account)
         } else {

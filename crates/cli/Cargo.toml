@@ -29,6 +29,7 @@ pacer-session-host = { path = "../session-host" }
 pacer-exec = { path = "../exec" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-config = { path = "../config" }
+pacer-account-ops = { path = "../account-ops" }
 
 [build-dependencies]
 serde_json.workspace = true

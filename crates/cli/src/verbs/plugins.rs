@@ -214,6 +214,10 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         }
         ["tools"] => {
             check_flags(inv, &["json"])?;
+            // During coexistence TS owns the core-on inventory contract.
+            if inv.env.core {
+                return Err(CliError::pass_to_core());
+            }
             let r = call(inv, "plugin.tool.list", json!({}))?;
             let plugins = list(&r["plugins"]);
             let ids = plugins
@@ -234,10 +238,30 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         }
         ["tools", id, action @ ("on" | "off")] => {
             check_flags(inv, &[])?;
-            inv.client_for("plugin.tool.allow")?.human_call(
+            use std::io::IsTerminal;
+            let params = json!({"plugin":id,"allow":*action=="on"});
+            let cwd = std::env::current_dir().map_err(|_| {
+                CliError::new(
+                    pacer_foundation::api::Code::Internal,
+                    "Cannot resolve caller directory",
+                )
+            })?;
+            crate::caller_policy::check(
+                inv.env,
                 "plugin.tool.allow",
-                json!({"plugin":id,"allow":*action=="on"}),
+                params
+                    .as_object()
+                    .ok_or_else(|| CliError::invalid("invalid parameters"))?,
+                Some(&cwd),
             )?;
+            if !crate::caller_policy::local_human(inv.env, &cwd, std::io::stdin().is_terminal()) {
+                return Err(CliError::new(
+                    pacer_foundation::api::Code::NotAllowed,
+                    "Only a local human in an interactive terminal may change plugin tool consent.",
+                ));
+            }
+            inv.client_for("plugin.tool.allow")?
+                .human_call("plugin.tool.allow", params)?;
             inv.io.line(&format!(
                 "planner sessions {} use the tools and commands of {id}",
                 if *action == "on" { "may" } else { "may not" }

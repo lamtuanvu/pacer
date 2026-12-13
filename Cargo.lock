@@ -1584,6 +1584,7 @@ dependencies = [
  "flate2",
  "jiff",
  "nix 0.31.4",
+ "pacer-account-ops",
  "pacer-config",
  "pacer-exec",
  "pacer-foundation",

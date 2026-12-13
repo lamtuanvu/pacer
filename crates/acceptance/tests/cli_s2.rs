@@ -482,10 +482,43 @@ done
         serde_json::json!({"plugin":"fx-consent","allow":true}),
     );
     assert_eq!(refused.status, 403, "{}", refused.body);
-    let out = sb.cli(&["plugin", "tools", "fx-consent", "on"]);
+    // Markers on the daemon are independent of the interactive caller.
+    let before = fs::read(sb.pacer_home().join("plugin-tools.json")).ok();
+    for (key, value) in [
+        ("CODEX_THREAD_ID", "fixture"),
+        ("CODEX_SANDBOX", "fixture"),
+        ("CLAUDECODE", "1"),
+        ("CURSOR_AGENT", "1"),
+        ("OPENCODE", "1"),
+        ("AI_AGENT", "1"),
+        ("PACER_PLANNER_SESSION", "codex:fixture"),
+        ("PACER_ROLE", "executor"),
+        ("PACER_ROLE", "orchestrator"),
+        ("PACER_WORK_GRANT", "pwg_fixture"),
+        ("PACER_RUN_GRANT", "prg_fixture"),
+    ] {
+        sb.unset_env("CODEX_THREAD_ID");
+        sb.set_env(key, value);
+        let refused = sb.cli_pty(&["plugin", "tools", "fx-consent", "on"], &[]);
+        assert_ne!(refused.code, 0, "{key}: {refused:?}");
+        assert_eq!(
+            fs::read(sb.pacer_home().join("plugin-tools.json")).ok(),
+            before
+        );
+        sb.unset_env(key);
+    }
+    let refused = sb.cli(&["plugin", "tools", "fx-consent", "on"]);
+    assert_ne!(refused.code, 0, "non-TTY: {refused:?}");
+    let cwd = sb
+        .pacer_home()
+        .join("worktrees/repo/t-20261214-120000-abcd");
+    fs::create_dir_all(&cwd).unwrap();
+    let refused = sb.cli_pty_in(&cwd, &["plugin", "tools", "fx-consent", "on"], &[]);
+    assert_ne!(refused.code, 0, "executor cwd: {refused:?}");
+    let out = sb.cli_pty(&["plugin", "tools", "fx-consent", "on"], &[]);
     assert_eq!(out.code, 0, "{out:?}");
     assert_eq!(
-        out.stdout,
+        out.stdout.replace("\r\n", "\n"),
         "planner sessions may use the tools and commands of fx-consent\n"
     );
     assert_eq!(sb.cli(&["plugin", "disable", "fx-consent"]).code, 0);
@@ -494,7 +527,7 @@ done
         out.stdout.contains("fx-consent"),
         "disabled command-only plugin vanished: {out:?}"
     );
-    let out = sb.cli(&["plugin", "tools", "fx-consent", "off"]);
+    let out = sb.cli_pty(&["plugin", "tools", "fx-consent", "off"], &[]);
     assert_eq!(out.code, 0, "{out:?}");
 }
 
@@ -689,4 +722,107 @@ esac
         "{out:?}"
     );
     assert!(sb.home().join("provider-signed").exists());
+}
+
+#[test]
+fn paid_overflow_refuses_roleless_executor_cwd_in_both_client_modes() {
+    for service_backed in [false, true] {
+        let mut sb = sandbox();
+        let service = service_backed.then(|| sb.serve());
+        if let Some(service) = &service {
+            sb.set_env("PACER_PORT", &service.port.to_string());
+        } else {
+            sb.set_env("PACER_API", "inprocess");
+        }
+        let path = sb.pacer_home().join("strategy.yaml");
+        let before = std::fs::read(&path).unwrap();
+        let cwd = sb
+            .pacer_home()
+            .join("worktrees/repo/t-20261214-120000-abcd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let out = sb.cli_in(&cwd, &["account", "set", "claude", "--allow-paid", "true"]);
+        assert_ne!(out.code, 0, "service={service_backed}: {out:?}");
+        assert!(out.stderr.contains("paid credits"), "{out:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let out = sb.cli_in(
+            &cwd,
+            &[
+                "api",
+                "call",
+                "account.set",
+                "--params",
+                r#"{"name":"claude","allow_paid":true}"#,
+            ],
+        );
+        assert_ne!(
+            out.code, 0,
+            "API spelling service={service_backed}: {out:?}"
+        );
+        assert!(out.stderr.contains("paid credits"), "{out:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let out = sb.cli_in(&cwd, &["account", "set", "claude", "--allow-paid", "false"]);
+        assert_eq!(out.code, 0, "disabling remains allowed: {out:?}");
+    }
+}
+
+#[test]
+fn core_on_tools_lists_disabled_command_only_plugins_through_typescript() {
+    let mut opts = Opts::core_on();
+    opts.strategy_yaml = Some(BASE.into());
+    let mut sb = Sandbox::new(opts);
+    // Keep a core-on service running; its tool-list reply has no CLI inventory.
+    let service = sb.serve();
+    sb.set_env("PACER_PORT", &service.port.to_string());
+    let bun = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join("bun"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/cli.ts");
+    sb.set_env(
+        "PACER_CORE_ARGV",
+        &serde_json::json!([bun, entry]).to_string(),
+    );
+    let dir = sb.pacer_home().join("plugins/fx-disabled");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("pacer-plugin.json"),
+        serde_json::json!({
+            "id":"fx-disabled", "version":"1.0.0", "publisher":"fixture", "host":">=1.13.0",
+            "tier":"free", "entry":"never-start.sh", "capabilities":[],
+            "contributes":{"commands":[{"name":"inspect","summary":"Inspect."}]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let tool_dir = sb.pacer_home().join("plugins/fx-opted");
+    std::fs::create_dir_all(&tool_dir).unwrap();
+    std::fs::write(tool_dir.join("pacer-plugin.json"), serde_json::json!({
+        "id":"fx-opted", "version":"1.0.0", "publisher":"fixture", "host":">=1.13.0",
+        "tier":"free", "entry":"never-start.sh", "capabilities":[],
+        "contributes":{"mcpTools":[{"name":"inspect","description":"Inspect.","inputSchema":{"type":"object"}}]}
+    }).to_string()).unwrap();
+    std::fs::write(
+        sb.pacer_home().join("plugin-tools.json"),
+        r#"{"v":1,"planner":["fx-opted"]}"#,
+    )
+    .unwrap();
+    let out = sb.cli(&["plugin", "tools", "--json"]);
+    assert_eq!(out.code, 0, "{out:?}");
+    let rows: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert!(
+        rows["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "fx-opted" && p["allowed"] == true),
+        "{out:?}"
+    );
+    assert!(
+        rows["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "fx-disabled" && p["allowed"] == false),
+        "{out:?}"
+    );
 }

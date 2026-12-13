@@ -17,11 +17,15 @@ pub(crate) fn set(ctx: &Ctx, p: &Value) -> Result<Value, CoreError> {
     let allow = p["allow_paid"]
         .as_bool()
         .ok_or_else(|| CoreError::new(Code::InvalidInput, "allow_paid must be true or false"))?;
-    if allow && ctx.env.get("PACER_ROLE").is_some_and(|r| r == "executor") {
-        return Err(CoreError::new(
-            Code::NotAllowed,
-            "PACER_ROLE=executor: enabling allow_paid can spend paid credits; ask the user to run it outside a delegated task.",
-        ));
+    if allow {
+        let cwd = std::env::current_dir()
+            .map_err(|_| CoreError::new(Code::Internal, "Cannot resolve caller directory"))?;
+        if crate::caller_policy::executor_session_by_role(ctx, &cwd) {
+            return Err(CoreError::new(
+                Code::NotAllowed,
+                "PACER_ROLE=executor: enabling allow_paid can spend paid credits; ask the user to run it outside a delegated task.",
+            ));
+        }
     }
     let migrated = ensure_migrated(&ctx.pacer_home).map_err(load_error)?;
     let s = load_strategy(&ctx.pacer_home).map_err(load_error)?;

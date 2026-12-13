@@ -407,6 +407,20 @@ pub fn run(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
                 CliError::invalid("usage: pacer account set <name> --allow-paid true|false")
             })?;
             let allow = boolean(value, "allow-paid")?;
+            if allow {
+                let cwd = std::env::current_dir().map_err(|_| {
+                    CliError::new(
+                        pacer_foundation::api::Code::Internal,
+                        "Cannot resolve caller directory",
+                    )
+                })?;
+                if crate::caller_policy::executor_session_by_role(inv.env, &cwd) {
+                    return Err(CliError::new(
+                        pacer_foundation::api::Code::NotAllowed,
+                        "PACER_ROLE=executor: enabling allow_paid can spend paid credits; ask the user to run it outside a delegated task.",
+                    ));
+                }
+            }
             let r = inv.call("account.set", json!({"name":name,"allow_paid":allow}))?;
             inv.io.line(&format!(
                 "{name}: allow_paid {} → {}",

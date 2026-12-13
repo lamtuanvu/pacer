@@ -351,6 +351,19 @@ fn t1_a_planner_needs_the_persons_opt_in() {
 fn t2_an_executor_is_a_task_with_its_folder() {
     let mut sb = sandbox();
     let fx = install(&sb);
+    let hidden = sb.pacer_home().join("plugins/fx-command-only");
+    fs::create_dir_all(&hidden).unwrap();
+    fs::write(
+        hidden.join("pacer-plugin.json"),
+        json!({
+            "id":"fx-command-only", "version":"1.0.0", "publisher":"fixture", "host":">=1.13.0",
+            "tier":"free", "entry":"run.sh", "capabilities":[],
+            "contributes":{"commands":[{"name":"hidden","summary":"Disabled."}]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(hidden.join("run.sh"), "#!/bin/sh\nexit 97\n").unwrap();
     let (token, worktree) = task(&sb);
     let service = serve(&mut sb);
     ok(
@@ -363,6 +376,10 @@ fn t2_an_executor_is_a_task_with_its_folder() {
     let (status, reply) = call_as(&service, "plugin.tool.list", &token, &[], json!({}));
     assert_eq!(status, 200, "{reply}");
     assert_eq!(reply["result"]["caller"], "executor", "{reply}");
+    assert!(
+        reply["result"].get("plugins").is_none(),
+        "executor inventory leaked: {reply}"
+    );
     assert_eq!(reply["result"]["tools"][0]["plugin"], ID);
 
     // The handle of the n-th granted folder is `tree-<n>`. Inside the folder: roots, list, read,

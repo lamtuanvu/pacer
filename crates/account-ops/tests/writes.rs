@@ -471,3 +471,83 @@ fn walk(root: &Path) -> Vec<PathBuf> {
     }
     out
 }
+
+#[tokio::test]
+async fn opencode_discovery_refuses_a_concurrent_orphan_edit() {
+    let fx = Fx::new();
+    let path = fx.ctx.pacer_home.join("strategy.yaml");
+    let orphan = BASE.replace("accounts:\n", "accounts:\n  fixture: {kind: endpoint, source: opencode, provider: fixture, usage: metered}\n");
+    std::fs::write(&path, &orphan).unwrap();
+    let started = fx.ctx.home.join("discovery-started");
+    let resume = fx.ctx.home.join("discovery-resume");
+    fx.script("opencode", &format!(
+        "touch '{}'\nwhile [ ! -f '{}' ]; do sleep 0.02; done\nprintf '[{{\"id\":\"fixture\",\"name\":\"Fixture\"}}]'",
+        started.display(), resume.display()));
+    let add = fx.add(
+        json!({"kind":"endpoint", "source":"opencode", "provider":"fixture",
+        "model":"coder", "name":"fixture", "test":false}),
+    );
+    let edit = async {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !started.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "discovery did not start"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let concurrent = orphan.replace("usage: metered", "usage: unmetered");
+        std::fs::write(&path, &concurrent).unwrap();
+        std::fs::write(&resume, "").unwrap();
+        concurrent
+    };
+    let (reply, concurrent) = tokio::join!(add, edit);
+    assert_eq!(reply.unwrap_err().code, Code::Conflict);
+    assert_eq!(fx.strategy(), concurrent);
+    assert!(!fx.ctx.pacer_home.join("endpoints/state.json").exists());
+}
+
+#[tokio::test]
+async fn paid_boundary_refuses_roleless_executor_cwd() {
+    if let Ok(root) = std::env::var("PACER_PAID_BOUNDARY_FIXTURE") {
+        let home = PathBuf::from(root);
+        let ctx = Ctx::with(
+            home.join("home"),
+            home.join("pacer"),
+            HashMap::new(),
+            1000.0,
+        );
+        let path = ctx.pacer_home.join("strategy.yaml");
+        let before = std::fs::read(&path).unwrap();
+        let result =
+            pacer_account_ops::account_set(&ctx, json!({"name":"claude","allow_paid":true})).await;
+        assert_eq!(result.unwrap_err().code, Code::NotAllowed);
+        assert_eq!(std::fs::read(path).unwrap(), before);
+        return;
+    }
+    let fx = Fx::new();
+    let cwd = fx
+        .ctx
+        .pacer_home
+        .join("worktrees/repo/t-20261214-120000-abcd");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "paid_boundary_refuses_roleless_executor_cwd",
+            "--nocapture",
+        ])
+        .env_clear()
+        .env("PACER_PAID_BOUNDARY_FIXTURE", fx.dir.path())
+        .env("HOME", &fx.ctx.home)
+        .env("PACER_HOME", &fx.ctx.pacer_home)
+        .env("PACER_LOGIN_ENV", "off")
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}

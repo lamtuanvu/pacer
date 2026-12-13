@@ -10,6 +10,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod account_list_ops;
+pub mod caller_policy;
 mod endpoint;
 mod evidence;
 mod js;
