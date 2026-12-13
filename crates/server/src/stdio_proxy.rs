@@ -8,6 +8,7 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, Registry},
 };
+use pacer_plugin_ops::json as js_json;
 use serde_json::{Value, json};
 use std::{collections::HashMap, io, process::Stdio, sync::Arc};
 use tokio::{
@@ -66,9 +67,12 @@ fn rpc_line(id: &Value, result: Result<Value, CoreError>) -> io::Result<Vec<u8>>
 /// Authorization refusals never forward to Core, including numeric ids whose
 /// echo requires JavaScript binary64 rounding and negative-zero normalization.
 fn refusal_line(id: &Value, error: CoreError) -> Vec<u8> {
-    let response = json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
-    let mut bytes = pacer_plugin_ops::json::stringify(&pacer_plugin_ops::json::from_utf8(response))
-        .into_bytes();
+    // The id already uses the quoted JavaScript representation. Import only
+    // the ordinary response fields so lone-surrogate/string ids stay intact.
+    let mut response =
+        js_json::from_utf8(json!({"jsonrpc":"2.0", "id":null, "error":error_rpc(id, error)}));
+    response["id"] = id.clone();
+    let mut bytes = js_json::stringify(&response).into_bytes();
     bytes.push(b'\n');
     bytes
 }
@@ -265,16 +269,35 @@ async fn forward_input<
             }
             continue;
         }
+        // Authorization must also see envelopes JSON.parse accepts but serde
+        // rejects (for example a lone surrogate anywhere in params). Keep this
+        // quoted representation local to the refusal gates; ordinary dispatch
+        // and forwarding retain their existing parsing and id policy.
+        let refusal_request = request
+            .as_ref()
+            .map(|r| js_json::from_utf8(r.clone()))
+            .or_else(|| js_json::parse(&line).ok());
+        let refusal_method = refusal_request
+            .as_ref()
+            .and_then(|r| r.get("method"))
+            .and_then(Value::as_str);
+        let refusal_valid = refusal_request.as_ref().is_some_and(|r| {
+            r["jsonrpc"] == "2.0"
+                && r.get("id").is_none_or(|id| {
+                    id.is_null() || id.is_string() || js_json::number(id).is_some()
+                })
+        });
         // `client.*` is the person's own front door: a scoped session is refused, never forwarded.
         if scoped_work
-            && valid
-            && let Some(request) = request.as_ref()
-            && method.is_some_and(|name| {
+            && protocol == 3
+            && refusal_valid
+            && let Some(request) = refusal_request.as_ref()
+            && refusal_method.is_some_and(|name| {
                 name.starts_with("client.") || name.starts_with("desktop.capture.")
             })
         {
             if let Some(id) = request.get("id") {
-                let what = if method.is_some_and(|name| name.starts_with("client.")) {
+                let what = if refusal_method.is_some_and(|name| name.starts_with("client.")) {
                     "client operations are not available to a scoped session"
                 } else {
                     "desktop capture is not available to a scoped session"
@@ -284,16 +307,15 @@ async fn forward_input<
             }
             continue;
         }
-        // Plugin ops decode with the JavaScript-compatible codec, which also
-        // reads lines serde refuses (lone surrogates, nesting past 128).
         // Scoped host calls refuse natively before the all-scoped forwarding registry.
         if protocol == 3
-            && valid
-            && method.is_some_and(pacer_config_ops::host_check_clean_setup_ops::needs_host_effects)
+            && refusal_valid
+            && refusal_method
+                .is_some_and(pacer_config_ops::host_check_clean_setup_ops::needs_host_effects)
             && let Err(error) =
                 pacer_config_ops::host_check_clean_setup_ops::authorize_host_caller(&ctx.at_now())
         {
-            if let Some(id) = request.as_ref().and_then(|r| r.get("id")) {
+            if let Some(id) = refusal_request.as_ref().and_then(|r| r.get("id")) {
                 write_line(out, &refusal_line(id, error)).await?;
             }
             continue;

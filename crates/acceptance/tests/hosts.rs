@@ -819,34 +819,65 @@ done
                 .is_some()
         );
         for method in ["host.check", "client.list", "desktop.capture.targets"] {
-            for (id, echoed) in [
-                ("1.5", "1.5"),
-                ("9007199254740993", "9007199254740992"),
-                ("-0", "0"),
-            ] {
-                rpc.send_line(&format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{"alias":"box"}}}}"#));
-                let wire = rpc
-                    .read_line(Duration::from_secs(5))
-                    .unwrap_or_else(|| panic!("native refusal within 5 s"));
-                let reply: Value = serde_json::from_str(&wire).unwrap();
-                assert_eq!(
-                    reply["error"]["data"]["code"], "not_allowed",
-                    "{method}: {wire}"
-                );
-                assert!(
-                    wire.contains(&format!(r#""id":{echoed},"#)),
-                    "JavaScript id echo: {wire}"
-                );
-                if method == "host.check" {
+            for params in [r#"{"nested":[{"alias":"\ud800"}]}"#, r#"{"alias":"box"}"#] {
+                for (id, echoed) in [
+                    ("1", "1"),
+                    ("9007199254740992", "9007199254740992"),
+                    ("1.5", "1.5"),
+                    ("9007199254740993", "9007199254740992"),
+                    ("-0", "0"),
+                    (r#""\ufdd0""#, "\"\u{fdd0}\""),
+                    (r#""café""#, r#""café""#),
+                ] {
+                    rpc.send_line(&format!(
+                        r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{params}}}"#
+                    ));
+                    let wire = rpc
+                        .read_line(Duration::from_secs(5))
+                        .unwrap_or_else(|| panic!("native refusal within 5 s"));
+                    let reply: Value = serde_json::from_str(&wire).unwrap();
                     assert_eq!(
-                        reply["error"]["message"], "Operation is not allowed by this work grant",
-                        "{wire}"
+                        reply["error"]["data"]["code"], "not_allowed",
+                        "{method}: {wire}"
                     );
+                    assert!(
+                        wire.contains(&format!(r#""id":{echoed},"#)),
+                        "JavaScript id echo: {wire}"
+                    );
+                    if method == "host.check" {
+                        assert_eq!(
+                            reply["error"]["message"],
+                            "Operation is not allowed by this work grant",
+                            "{wire}"
+                        );
+                    }
                 }
             }
         }
         assert_eq!(rpc.finish(), Some(0));
         assert!(!sb.pacer_home().join("forwarded-requests").exists());
         assert!(!sb.marker_present());
+        if core_on {
+            // JavaScript-invalid envelopes retain the existing Core forwarding
+            // path. These are separate from the zero-forward refusal session.
+            let invalid = [
+                r#"{"jsonrpc":"2.0","id":1,"method":"host.check","params":{"alias":"\ud800",}}"#,
+                r#"{"jsonrpc":"2.0","id":1.5,"method":"client.list","params":{"alias":"\uZZZZ"}}"#,
+                r#"{"jsonrpc":"2.0","id":9007199254740992,"method":"desktop.capture.targets","params":undefined}"#,
+            ];
+            let mut rpc = sb.stdio();
+            assert!(
+                rpc.call("hello", json!({"protocol":3}))
+                    .get("result")
+                    .is_some()
+            );
+            for line in invalid {
+                rpc.send_line(line);
+            }
+            assert_eq!(rpc.finish(), Some(0));
+            let recorded =
+                std::fs::read_to_string(sb.pacer_home().join("forwarded-requests")).unwrap();
+            assert_eq!(recorded, format!("{}\n", invalid.join("\n")));
+        }
     }
 }
