@@ -73,6 +73,18 @@ pub(crate) fn dispatch(args: &[String]) -> Option<i32> {
         });
     }
     if args[0] == "_activity" {
+        #[cfg(feature = "test-seams")]
+        if let Ok(path) = std::env::var("PACER_TEST_ACTIVITY_STARTED") {
+            use std::io::Write;
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+            {
+                let _ = writeln!(file, "{}", std::process::id());
+            }
+            std::thread::sleep(Duration::from_millis(1500));
+        }
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

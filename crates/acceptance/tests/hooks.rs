@@ -547,3 +547,88 @@ fn healthy_statusline_dispatch_matches_the_full_typescript_oracle() {
         assert_eq!(out.stdout, ts.stdout, "{folder:?}");
     }
 }
+
+#[test]
+#[cfg(feature = "test-seams")]
+fn stale_activity_rebuild_survives_hook_exit_and_is_single_flight() {
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+    let mut sb = setup();
+    sb.set_env("PACER_PORT", "1");
+    // Build/locate the binary before measuring the hook lifetime.
+    assert_eq!(
+        sb.hook(&["session-start", "--planner", "claude-code"], "{}")
+            .code,
+        0
+    );
+    let started = sb.pacer_home().join("activity-started");
+    sb.set_env("PACER_TEST_ACTIVITY_STARTED", started.to_str().unwrap());
+    let lock = sb.pacer_home().join("activity.lock");
+    // Even a failing assertion must stop only the worker this fixture started.
+    struct WorkerCleanup(std::path::PathBuf, std::path::PathBuf);
+    impl Drop for WorkerCleanup {
+        fn drop(&mut self) {
+            if self.1.exists() {
+                for pid in fs::read_to_string(&self.0).unwrap_or_default().lines() {
+                    if let Ok(pid) = pid.parse::<i32>() {
+                        let _ = nix::sys::signal::kill(
+                            nix::unistd::Pid::from_raw(pid),
+                            nix::sys::signal::Signal::SIGTERM,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let _cleanup = WorkerCleanup(started.clone(), lock.clone());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let old = json!({"builtAt":now-172800.0,"bins":vec![0;168],"active":[],"days":0});
+    let profile = sb.pacer_home().join("activity.json");
+    fs::write(&profile, old.to_string()).unwrap();
+    let logs = sb.home().join(".claude/projects/fixture");
+    fs::create_dir_all(&logs).unwrap();
+    let mut log = fs::File::create(logs.join("session.jsonl")).unwrap();
+    let row = format!(
+        "{}\n",
+        json!({"timestamp":now.to_string(),"padding":"x".repeat(512)})
+    );
+    // A real rescan, plus the worker-only seam, deterministically outlasts the hook.
+    for _ in 0..100000 {
+        log.write_all(row.as_bytes()).unwrap();
+    }
+    drop(log);
+    let before = Instant::now();
+    let first = sb.hook(&["session-start", "--planner", "claude-code"], "{}");
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    assert!(first.stdout.contains("Subscription budget status"));
+    assert!(before.elapsed() < Duration::from_secs(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&profile).unwrap()).unwrap(),
+        old
+    );
+    let owned = fs::read(&lock).unwrap();
+    let second = sb.hook(&["status", "--hook", "claude-code"], "{}");
+    assert_eq!(second.code, 0, "{}", second.stderr);
+    assert_eq!(fs::read(&lock).unwrap(), owned);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&profile).unwrap()).unwrap(),
+        old
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while lock.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!lock.exists(), "detached rebuild did not release its lock");
+    let fresh: Value = serde_json::from_slice(&fs::read(&profile).unwrap()).unwrap();
+    assert!(fresh["builtAt"].as_f64().unwrap() >= now);
+    assert_eq!(fresh["days"], 1);
+    assert!(started.exists());
+    assert_eq!(fs::read_to_string(&started).unwrap().lines().count(), 1);
+    assert!(
+        !sb.marker_present(),
+        "native rebuild must not start Bun/core"
+    );
+}

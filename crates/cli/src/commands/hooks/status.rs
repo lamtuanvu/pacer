@@ -135,7 +135,7 @@ pub(super) fn status(ctx: &Ctx, agent: Option<&str>) -> Result<Value, String> {
         usage: NativeUsage::new(door.clone()),
         door,
         login: LoginPaths::new(),
-        activity: ActivityRebuilds::new(),
+        activity: ActivityRebuilds::with_trigger(background_activity),
     };
     // Use the ordinary loader: it validates the cache and builds cold profiles.
     let opts = StatusOptions::default();
@@ -193,6 +193,37 @@ pub(super) fn statusline(ctx: &Ctx, input: &str) -> String {
             }
         }
         Err(_) => String::new(),
+    }
+}
+
+// The hook returns the stale profile immediately. Only the native worker owns
+// the rescan: an in-process thread would die at the CLI's process::exit.
+fn background_activity(ctx: Ctx) {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let lock = pacer_foundation::fsutil::read_json::<Value>(&ctx.pacer_home.join("activity.lock"));
+    let Some(lock) = lock.filter(|v| v["pid"].as_u64() == Some(std::process::id() as u64)) else {
+        return;
+    };
+    let Some(token) = lock["token"].as_str().filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let spawned = std::env::current_exe().and_then(|exe| {
+        Command::new(exe)
+            .arg("_activity")
+            .env_clear()
+            .envs(&ctx.env)
+            .env("HOME", &ctx.home)
+            .env("PACER_HOME", &ctx.pacer_home)
+            .env("PACER_ACTIVITY_LOCK_TOKEN", token)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+    });
+    if spawned.is_err() {
+        pacer_status::activity::release_activity_lock(&ctx);
     }
 }
 
