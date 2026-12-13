@@ -10,6 +10,11 @@ rust-version.workspace = true
 test-seams = ["pacer-foundation/test-seams"]
 
 [dependencies]
+tokio.workspace = true
+futures-util = "0.3"
+pacer-plugin-registry = { path = "../plugin-registry" }
+pacer-machine-ops = { path = "../machine-ops" }
+regex = "1"
 pacer-js-json = { path = "../js-json" }
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-store = { path = "../store" }
@@ -28,7 +33,6 @@ nix = { version = "0.31", features = ["dir", "fs"] }
 
 [dev-dependencies]
 tempfile = "3"
-tokio.workspace = true
 
 [lints]
 workspace = true

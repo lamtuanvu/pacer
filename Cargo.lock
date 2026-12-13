@@ -1664,6 +1664,7 @@ dependencies = [
 name = "pacer-canvas"
 version = "0.0.0"
 dependencies = [
+ "futures-util",
  "libc",
  "nix 0.31.3",
  "notify",
@@ -1671,10 +1672,13 @@ dependencies = [
  "pacer-config-ops",
  "pacer-foundation",
  "pacer-js-json",
+ "pacer-machine-ops",
+ "pacer-plugin-registry",
  "pacer-repos",
  "pacer-runtime",
  "pacer-store",
  "rand 0.9.5",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

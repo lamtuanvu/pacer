@@ -7,6 +7,7 @@ pub mod app_pages;
 mod app_pages_tests;
 pub mod attachment_routes;
 pub mod auth;
+mod canvas_report;
 pub mod capture_routes;
 pub mod core_child;
 pub mod discovery;
@@ -279,6 +280,9 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             ));
         }
         return capture_routes::handle(req, &ctx).await;
+    }
+    if state.core_off && canvas_report::matches(req.uri().path()) {
+        return canvas_report::handle(req, &ctx).await;
     }
     // The core remains authoritative for task grants and scoped work sessions.
     if !state.scoped_work
@@ -1312,6 +1316,9 @@ pub async fn run_serve(
         cfg.require_gate = true;
         pacer_plugin_registry::Host::serving(cfg)
     });
+    if let Some(host) = &plugin_registry {
+        pacer_canvas::check::bind(&ctx, host);
+    }
     let plugins = match (&plugin_registry, &native_host) {
         (Some(registry), _) => crate::native::plugins::Service::with_registry(registry.clone()),
         (None, Some(host)) => crate::native::plugins::Service::with_native_owner(host.owner()),

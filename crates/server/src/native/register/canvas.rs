@@ -3,6 +3,18 @@ pub(crate) fn ops() -> &'static [NativeOp] {
     pacer_canvas::watch::register_holds();
     &[
         NativeOp {
+            name: "canvas.board.report",
+            call: pacer_canvas::ops::board_report,
+        },
+        NativeOp {
+            name: "canvas.check.run",
+            call: pacer_canvas::ops::check_run,
+        },
+        NativeOp {
+            name: "canvas.finding.list",
+            call: pacer_canvas::ops::finding_list,
+        },
+        NativeOp {
             name: "canvas.project.open",
             call: pacer_canvas::ops::project_open,
         },

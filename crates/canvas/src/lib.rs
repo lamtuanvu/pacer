@@ -1,9 +1,12 @@
 //! Canvas project and board ownership, jailed files, revisions and scan-driven events.
 #![allow(clippy::result_large_err)]
+pub mod check;
 pub mod files;
+pub mod findings;
 mod jail;
 pub mod ops;
 pub mod project;
+pub mod report;
 pub mod scan;
 mod schema;
 mod signatures;

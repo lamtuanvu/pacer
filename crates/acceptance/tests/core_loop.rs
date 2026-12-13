@@ -144,21 +144,21 @@ fn core_on_v2_is_gone_and_stdio_serves_protocol_3_only() {
 #[test]
 fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     let mut sb = off();
-    sb.allow_core_reach("canvas.finding.list");
+    sb.allow_core_reach("canvas.board.screenshot");
     sb.allow_core_reach("_internal.host-read.parts");
     let service = sb.serve();
-    let reply = sb.http(&service, "canvas.finding.list", json!({}));
+    let reply = sb.http(&service, "canvas.board.screenshot", json!({}));
     assert_eq!(reply.status, 503, "{}", reply.body);
     let error = &reply.json()["error"];
     assert_eq!(error["code"], "unavailable");
     assert_eq!(
         error["message"],
-        "canvas.finding.list is not available in this build yet"
+        "canvas.board.screenshot is not available in this build yet"
     );
     assert_eq!(error["data"]["slice"], "S6");
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));
-    let reply = rpc.call("canvas.finding.list", json!({}));
+    let reply = rpc.call("canvas.board.screenshot", json!({}));
     assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
     assert_eq!(reply["error"]["data"]["slice"], "S6", "{reply}");
     // A native op whose bridge to the absent core fails answers unavailable too, naming its slice.
@@ -239,16 +239,16 @@ fn core_on_the_same_sandbox_still_forwards() {
     assert_eq!(sb.mode(), Mode::CoreOn);
     let service = sb.serve();
     // The fake core is announced asynchronously; the door answers 502 until it is.
-    let mut reply = sb.http(&service, "canvas.finding.list", json!({}));
+    let mut reply = sb.http(&service, "canvas.board.screenshot", json!({}));
     sb.wait_until(Duration::from_secs(20), || {
-        reply = sb.http(&service, "canvas.finding.list", json!({}));
+        reply = sb.http(&service, "canvas.board.screenshot", json!({}));
         reply.status == 200
     });
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert_eq!(reply.json()["result"]["forwarded"], true);
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));
-    let reply = rpc.call("canvas.finding.list", json!({}));
+    let reply = rpc.call("canvas.board.screenshot", json!({}));
     assert_eq!(reply["result"]["forwarded"], true, "{reply}");
     // A native op is still native with the core on.
     let version = rpc.call("version.get", json!({}));
@@ -353,9 +353,9 @@ fn core_off_stdio_msg_send_reports_the_skipped_effect_too() {
 #[test]
 fn an_allowance_is_the_whole_skip_text_not_a_substring() {
     let mut sb = off();
-    sb.allow_core_reach("canvas"); // a prefix of `canvas.finding.list`: must not match it
+    sb.allow_core_reach("canvas"); // a prefix of `canvas.board.screenshot`: must not match it
     let service = sb.serve();
-    let reply = sb.http(&service, "canvas.finding.list", json!({}));
+    let reply = sb.http(&service, "canvas.board.screenshot", json!({}));
     assert_eq!(reply.status, 503, "{}", reply.body);
     drop(service);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
@@ -367,7 +367,7 @@ fn a_dot_allowance_does_not_allow_everything() {
     let mut sb = off();
     sb.allow_core_reach(".");
     let service = sb.serve();
-    sb.http(&service, "canvas.finding.list", json!({}));
+    sb.http(&service, "canvas.board.screenshot", json!({}));
     drop(service);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
     assert!(dropped.is_err(), "`.` allowed an unrelated skip");
@@ -386,7 +386,7 @@ fn an_empty_allowance_panics() {
 #[test]
 fn an_allowance_that_matched_nothing_fails_the_sandbox_on_drop() {
     let mut sb = off();
-    sb.allow_core_reach("canvas.finding.list");
+    sb.allow_core_reach("canvas.board.screenshot");
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
     assert!(dropped.is_err(), "a stale allowance went unnoticed");
 }

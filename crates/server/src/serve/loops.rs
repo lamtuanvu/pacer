@@ -25,6 +25,7 @@ pub(super) fn start(
     let mut loops = loops;
     if core_off {
         loops.push(Arc::new(pacer_canvas::watch::CanvasLoop::new(ctx.clone())));
+        loops.push(Arc::new(pacer_canvas::check::CheckLoop::new(ctx.clone())));
     }
     register(&runtime, loops, status, core_off);
     if let Err(error) = runtime.start() {

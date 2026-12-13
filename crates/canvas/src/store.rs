@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS canvas_approvals(project_id TEXT NOT NULL,board TEXT 
 CREATE TABLE IF NOT EXISTS canvas_view_index(project_id TEXT NOT NULL,view TEXT NOT NULL,files TEXT NOT NULL,PRIMARY KEY(project_id,view));
 CREATE TABLE IF NOT EXISTS canvas_revisions(seq INTEGER PRIMARY KEY AUTOINCREMENT,project_id TEXT NOT NULL,view TEXT NOT NULL,file TEXT NOT NULL,hash TEXT NOT NULL,author TEXT NOT NULL,at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS canvas_revisions_file ON canvas_revisions(project_id,file,view,seq);").map_err(internal)?;
+    crate::findings::schema(&db)?;
     for (table, col, typ) in [
         ("canvas_projects", "index_hash", "TEXT"),
         ("canvas_projects", "common_dir", "TEXT"),

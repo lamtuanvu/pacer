@@ -4,7 +4,10 @@ use serde_json::Value;
 pub fn stays_forwarded(_ctx: &Ctx, op: &str, _params: &Value) -> bool {
     matches!(
         op,
-        "canvas.project.open"
+        "canvas.board.report"
+            | "canvas.check.run"
+            | "canvas.finding.list"
+            | "canvas.project.open"
             | "canvas.project.create"
             | "canvas.project.close"
             | "canvas.project.get"

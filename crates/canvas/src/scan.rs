@@ -171,6 +171,7 @@ pub fn scan(ctx: &Ctx, db: &Connection, id: &str) -> Result<Value, CoreError> {
                     });
                 }
             }
+            crate::findings::shown(ctx, db, id, &name, &vroot, &mut b)?;
             boards.push(b);
         }
     }
@@ -305,5 +306,6 @@ pub fn close(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
     if !report.errors.is_empty() {
         return Err(internal(report.errors.join("; ")));
     }
+    crate::report::forget(ctx, id, None);
     Ok(())
 }

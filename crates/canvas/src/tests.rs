@@ -1089,3 +1089,279 @@ async fn override_without_gated_status_refusal_matches_typescript() {
         );
     }
 }
+
+#[test]
+fn check_answers_are_strict_and_plain_and_failed_plugins_are_separate() {
+    let good = json!({"findings":[{"rule":"a","message":"\u{1b}[31mRed\ntext\u{202e}","severity":"warn"}]});
+    let got = check::validate_answer("fx-good", good).unwrap();
+    assert_eq!(got[0]["message"], "Red text");
+    assert_eq!(got[0]["plugin"], "fx-good");
+    for bad in [
+        json!({"findings":[],"extra":1}),
+        json!({"findings":[{"rule":"a","message":"b","severity":"error"}]}),
+        json!({"findings":vec![json!({"rule":"a","message":"b","severity":"info"});201]}),
+    ] {
+        assert!(check::validate_answer("fx-bad", bad).is_none());
+    }
+}
+#[test]
+fn findings_ids_are_stable_duplicate_safe_and_hash_independent() {
+    let drafts = vec![json!({"plugin":"fx","rule":"r","message":"m","severity":"block"}); 2];
+    let a = findings::with_ids("p", "base", "b", "a", drafts.clone());
+    let b = findings::with_ids("p", "base", "b", "b", drafts);
+    assert_eq!(a[0]["id"], b[0]["id"]);
+    assert_ne!(a[0]["id"], a[1]["id"]);
+}
+
+#[tokio::test]
+async fn a_hanging_checker_keeps_the_other_plugins_findings_and_kind_memory() {
+    let mut f = Fixture::new();
+    f.ctx.env.insert("PATH".into(), "/usr/bin:/bin".into());
+    f.index("draft");
+    let mut i = files::index(&f.root).unwrap();
+    i["kind"] = json!("design");
+    files::write_index(&f.root, &i).unwrap();
+    fs::write(f.root.join("one.html"), "board").unwrap();
+    files::mkdir(&f.ctx.pacer_home).unwrap();
+    fs::write(f.ctx.pacer_home.join("strategy.yaml"),"planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    fx-good: {version: 1.0.0, capabilities: [], canvasChecks: [design]}\n    fx-hang: {version: 1.0.0, capabilities: [], canvasChecks: [design]}\n").unwrap();
+    for plugin in ["fx-good", "fx-hang"] {
+        let dir = f.ctx.pacer_home.join("plugins").join(plugin);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("pacer-plugin.json"),json!({"id":plugin,"version":"1.0.0","publisher":"fixture","host":">=1.13.0","entry":"run.sh","capabilities":[],"contributes":{"canvasCheck":{"kind":{"id":"design","title":"Design"}}}}).to_string()).unwrap();
+        let script = r#"#!/bin/sh
+while IFS= read -r line; do
+ id=$(printf '%s' "$line" | grep -o '"id":[0-9][0-9]*' | head -1 | cut -d: -f2)
+ case "$line" in
+ *'"method":"plugin.hello"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"id":"%s","version":"1.0.0","protocol":"%s","contributes":[]}}\n' "$id" "$PACER_PLUGIN_ID" "$PACER_PLUGIN_PROTOCOL";;
+ *'"method":"canvas.check"'*) [ "$PACER_PLUGIN_ID" = fx-hang ] && continue
+ printf '{"jsonrpc":"2.0","id":%s,"result":{"findings":[{"rule":"contrast","message":"too dim","severity":"block"}]}}\n' "$id";;
+ esac
+done
+"#;
+        fs::write(dir.join("run.sh"), script).unwrap();
+        fs::set_permissions(dir.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let state = f.open().await;
+    let host = pacer_plugin_registry::Host::serving(pacer_plugin_registry::HostConfig::from_ctx(
+        &f.ctx, None, true,
+    ));
+    check::bind(&f.ctx, &host);
+    let result = check::run(&f.ctx, id(&state), "base", "one").await;
+    host.shutdown().await;
+    let result = result.unwrap();
+    assert!(
+        result
+            .iter()
+            .any(|v| v["plugin"] == "fx-good" && v["rule"] == "contrast"),
+        "{result:?}"
+    );
+    assert_eq!(
+        result
+            .iter()
+            .filter(|v| v["plugin"] == "fx-hang" && v["severity"] == "info")
+            .count(),
+        1
+    );
+    i.as_object_mut().unwrap().remove("kind");
+    files::write_index(&f.root, &i).unwrap();
+    assert_eq!(check::checkers(&f.ctx, id(&state)).unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn finding_sets_are_atomic_current_only_and_overrides_end_with_shared_content() {
+    let f = Fixture::new();
+    f.index("ready");
+    fs::write(f.root.join("one.html"), "first").unwrap();
+    let s = f.open().await;
+    let pid = id(&s);
+    let hash = files::hash(b"first");
+    let key = report::content_key(&f.ctx, pid, "base", &f.root, "one.html", &hash).unwrap();
+    let found = findings::with_ids(
+        pid,
+        "base",
+        "one",
+        &hash,
+        vec![json!({"plugin":"fx","rule":"r","severity":"block","message":"fix"})],
+    );
+    assert!(
+        findings::replace(
+            &f.ctx,
+            pid,
+            "base",
+            "one",
+            (&key, "signature", &hash),
+            &found
+        )
+        .unwrap()
+    );
+    assert!(
+        !findings::replace(
+            &f.ctx,
+            pid,
+            "base",
+            "one",
+            (&key, "signature", &hash),
+            &found
+        )
+        .unwrap()
+    );
+    let state = scan::state(&f.ctx, pid).unwrap();
+    assert_eq!(state["boards"][0]["status"], "draft");
+    findings::override_content(&f.ctx, pid, "base", "one", &key).unwrap();
+    assert_eq!(
+        scan::state(&f.ctx, pid).unwrap()["boards"][0]["status"],
+        "ready"
+    );
+    fs::create_dir(f.root.join("system")).unwrap();
+    fs::write(f.root.join("system/style.css"), "body{}").unwrap();
+    assert_eq!(
+        scan::state(&f.ctx, pid).unwrap()["boards"][0]["status"],
+        "draft"
+    );
+    fs::write(f.root.join("one.html"), "second").unwrap();
+    let state = scan::state(&f.ctx, pid).unwrap();
+    assert!(
+        check::list(&f.ctx, pid, &state, &json!({}))
+            .unwrap()
+            .is_empty()
+    );
+    findings::forget(&store::db(&f.ctx).unwrap(), pid, Some("one"), Some("base")).unwrap();
+    assert!(
+        findings::stored(&store::db(&f.ctx).unwrap(), pid)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn check_schedule_debounces_bounds_continuous_edits_and_polls_with_injected_time() {
+    let mut t = check::Timing::default();
+    assert!(t.due(0.0));
+    t.poke(1.0);
+    assert!(!t.due(1.3));
+    t.poke(1.3);
+    assert!(!t.due(1.6));
+    assert!(t.due(1.71));
+    t.poke(2.0);
+    for n in 21..50 {
+        let now = f64::from(n) / 10.0;
+        t.poke(now);
+        assert!(!t.due(now));
+    }
+    assert!(t.due(5.0));
+    assert!(!t.due(9.9));
+    assert!(t.due(10.0));
+}
+
+#[test]
+fn report_upload_schema_enforces_nullables_bounds_finite_numbers_and_strict_keys() {
+    assert!(report::validate_upload(br#"{"v":1,"truncated":false,"elements":[]}"#).is_ok());
+    for body in [
+        br#"{"v":2,"truncated":false,"elements":[]}"#.as_slice(),
+        br#"{"v":1,"truncated":false,"elements":[],"extra":1}"#,
+        br#"{"v":1,"truncated":false,"elements":[{}]}"#,
+    ] {
+        assert!(report::validate_upload(body).is_err());
+    }
+    assert_eq!(
+        report::validate_upload(&vec![0; report::MAX_BYTES + 1])
+            .unwrap_err()
+            .code,
+        Code::TooLarge
+    );
+}
+#[tokio::test]
+async fn report_without_page_is_unavailable_no_renderer() {
+    let f = Fixture::new();
+    f.index("draft");
+    fs::write(f.root.join("one.html"), "content").unwrap();
+    let s = f.open().await;
+    let error = ops::board_report(&f.ctx, json!({"id":id(&s),"board":"one"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, Code::Unavailable);
+    assert_eq!(error.data.unwrap()["reason"], "no_renderer");
+}
+
+#[test]
+fn report_number_literal_matches_javascript_and_shared_asset_links_are_not_walked() {
+    assert!(report::validate_upload(br#"{"v":1.0,"truncated":false,"elements":[]}"#).is_ok());
+    let f = Fixture::new();
+    f.index("draft");
+    let db = store::db(&f.ctx).unwrap();
+    let id = project::open(&f.ctx, &db, &f.root, None).unwrap();
+    fs::create_dir(f.root.join("system")).unwrap();
+    let outside = f._dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("style.css"), "one").unwrap();
+    symlink(&outside, f.root.join("system/linked")).unwrap();
+    let first = report::content_key(&f.ctx, &id, "base", &f.root, "one.html", "hash").unwrap();
+    fs::write(outside.join("style.css"), "changed").unwrap();
+    assert_eq!(
+        report::content_key(&f.ctx, &id, "base", &f.root, "one.html", "hash").unwrap(),
+        first
+    );
+}
+
+#[tokio::test]
+async fn close_and_base_board_remove_forget_only_their_cached_reports() {
+    let mut f = Fixture::new();
+    f.index("draft");
+    fs::write(f.root.join("one.html"), "board").unwrap();
+    let s = f.open().await;
+    let dir = f.ctx.pacer_home.join("canvas/reports").join(id(&s));
+    files::atomic(&dir.join("one/report.json"), b"{}").unwrap();
+    files::atomic(&dir.join("other/report.json"), b"{}").unwrap();
+    ops::board_remove(
+        &f.ctx,
+        json!({"id":id(&s),"board":"one","expect_rev":rev(&s)}),
+    )
+    .await
+    .unwrap();
+    assert!(!dir.join("one").exists());
+    assert!(dir.join("other/report.json").exists());
+    ops::project_close(&f.ctx, json!({"id":id(&s)}))
+        .await
+        .unwrap();
+    assert!(!dir.exists());
+    f.ctx
+        .env
+        .insert("PACER_INTERNAL_MSG_CALLER_AUTH".into(), "app".into());
+    let s = f.open().await;
+    let db = store::db(&f.ctx).unwrap();
+    db.execute(
+        "INSERT INTO canvas_check_kinds(project_id,kind) VALUES(?,?)",
+        rusqlite::params![id(&s), "old-kind"],
+    )
+    .unwrap();
+    db.execute("INSERT INTO canvas_checks(project_id,view,board,key,signature,hash,at) VALUES(?,'base','one','key','sig','hash',1)",[id(&s)]).unwrap();
+    ops::project_set(&f.ctx, json!({"id":id(&s),"forget_check_kinds":true}))
+        .await
+        .unwrap();
+    assert!(
+        findings::record(&db, id(&s), "base", "one")
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn new_canvas_reads_authorize_executor_before_scanning_project_files() {
+    let mut f = Fixture::new();
+    f.index("draft");
+    fs::write(f.root.join("one.html"), "first").unwrap();
+    let s = f.open().await;
+    fs::write(f.root.join("one.html"), "must not be scanned").unwrap();
+    let secret = files::hash(b"must not be scanned");
+    f.ctx.env.insert("PACER_ROLE".into(), "executor".into());
+    for op in [ops::finding_list, ops::check_run, ops::board_report] {
+        assert_eq!(
+            op(&f.ctx, json!({"id":id(&s),"board":"one"}))
+                .await
+                .unwrap_err()
+                .code,
+            Code::NotAllowed
+        );
+        assert!(store::blob(&f.ctx, &secret).is_none());
+    }
+}
