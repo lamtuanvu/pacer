@@ -13,6 +13,10 @@ while IFS= read -r line; do
  *'"method":"plugin.hello"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"id":"%s","version":"1.0.0","protocol":"%s","contributes":[]}}\n' "$id" "$PACER_PLUGIN_ID" "$PACER_PLUGIN_PROTOCOL";;
  *'"method":"canvas.check"'*) echo check >> calls.txt
  [ "$(cat mode 2>/dev/null)" = hang ] && continue
+ if [ "$(cat mode 2>/dev/null)" = error ]; then
+ printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"the contrast check is failing"}}\n' "$id"
+ continue
+ fi
  printf '%s\n' "$line" > params.txt
  printf '{"jsonrpc":"2.0","id":%s,"result":{"findings":[{"rule":"contrast","message":"too dim","severity":"block"}]}}\n' "$id";;
  esac
@@ -407,4 +411,188 @@ fn an_installed_checker_without_any_person_grant_does_not_apply() {
         json!({"id":id,"board":"one","status":"ready","expect_rev":state["project"]["rev"]}),
     );
     assert_eq!(ready["boards"][0]["status"], "ready");
+}
+
+#[test]
+fn close_reopen_drops_findings_checks_overrides_and_requires_fresh_check() {
+    let sb = sandbox();
+    let plugin = plugin(&sb, "fx-good", false);
+    let s = sb.serve();
+    let state = open(&sb, &s);
+    let id = state["project"]["id"].as_str().unwrap();
+    ok(&sb, &s, "canvas.check.run", json!({"id":id}));
+    person(
+        &sb,
+        &s,
+        json!({"id":id,"board":"one","status":"ready","override_findings":true}),
+    );
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    let count = |table: &str| {
+        db.query_row(
+            &format!("SELECT count(*) FROM {table} WHERE project_id=?"),
+            [id],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    for table in [
+        "canvas_findings",
+        "canvas_checks",
+        "canvas_finding_overrides",
+    ] {
+        assert!(count(table) > 0, "{table} must be populated before close");
+    }
+    ok(&sb, &s, "canvas.project.close", json!({"id":id}));
+    for table in [
+        "canvas_findings",
+        "canvas_checks",
+        "canvas_finding_overrides",
+    ] {
+        assert_eq!(count(table), 0, "close must clear {table}");
+    }
+    let ctx = pacer_foundation::Ctx::with(sb.home(), sb.pacer_home(), Default::default(), 1.0);
+    let events = pacer_store::outbox::read_outbox_since(&ctx, 0.0).unwrap();
+    assert!(
+        events.iter().any(|e| {
+            let d = &e["envelope"]["data"];
+            d["kind"] == "canvas_finding"
+                && d["id"] == format!("{id}/base/one")
+                && d["removed"] == true
+        }),
+        "close must publish finding removal"
+    );
+    let reopened = ok(
+        &sb,
+        &s,
+        "canvas.project.open",
+        json!({"path":sb.repo().join("canvas")}),
+    );
+    assert_eq!(reopened["project"]["id"], id);
+    assert_eq!(
+        reopened["boards"][0]["status"], "draft",
+        "unchanged ready board needs a fresh check"
+    );
+    assert_eq!(count("canvas_checks"), 0);
+    let calls = || {
+        fs::read_to_string(plugin.join("calls.txt"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let before = calls();
+    let checked = ok(&sb, &s, "canvas.check.run", json!({"id":id}));
+    assert!(calls() > before);
+    assert_eq!(count("canvas_checks"), 1);
+    assert!(
+        checked["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["rule"] == "contrast")
+    );
+    assert_eq!(count("canvas_finding_overrides"), 0);
+}
+
+#[test]
+fn plugin_error_words_do_not_impersonate_owner_failure() {
+    let sb = sandbox();
+    let plugin = plugin(&sb, "fx-good", false);
+    let s = sb.serve();
+    let state = open(&sb, &s);
+    let id = state["project"]["id"].as_str().unwrap();
+    ok(&sb, &s, "canvas.check.run", json!({"id":id}));
+    fs::write(plugin.join("mode"), "error").unwrap();
+    let result = ok(&sb, &s, "canvas.check.run", json!({"id":id}));
+    let found = result["findings"].as_array().unwrap();
+    let own: Vec<_> = found.iter().filter(|f| f["plugin"] == "fx-good").collect();
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0]["rule"], "check.failed");
+    assert_eq!(own[0]["severity"], "info");
+    assert!(!found.iter().any(|f| f["rule"] == "check.unavailable"));
+}
+
+#[test]
+fn task_view_checker_uses_base_kind_and_view_local_paths() {
+    let sb = sandbox();
+    let plugin = plugin(&sb, "fx-good", false);
+    let s = sb.serve();
+    let state = open(&sb, &s);
+    let id = state["project"]["id"].as_str().unwrap();
+    let work = sb.home().join("task-work");
+    let root = work.join("canvas");
+    let gd = sb.repo().join(".git/worktrees/task");
+    fs::create_dir_all(&gd).unwrap();
+    fs::create_dir_all(root.join("local-assets")).unwrap();
+    fs::write(gd.join("commondir"), "../..\n").unwrap();
+    fs::write(gd.join("HEAD"), "ref: refs/heads/topic\n").unwrap();
+    fs::write(work.join(".git"), format!("gitdir: {}\n", gd.display())).unwrap();
+    fs::write(root.join("one.html"), "task board").unwrap();
+    let tid = "t-20261214-100000-aaaa";
+    pacer_store::TaskStore::open(sb.pacer_home()).unwrap().insert(&json!({"id":tid,"rev":1,"state":"done","createdAt":1.0,"brief":{"repo":sb.repo(),"goal":"fixture"},"attempts":[],"worktree":work,"executor":"fixture"}),1.0).unwrap();
+    for kind in [Some("other"), None] {
+        let mut index: Value =
+            serde_json::from_slice(&fs::read(sb.repo().join("canvas/canvas.json")).unwrap())
+                .unwrap();
+        index.as_object_mut().unwrap().remove("kind");
+        if let Some(kind) = kind {
+            index["kind"] = json!(kind);
+        }
+        index["assets"] = json!("local-assets");
+        fs::write(root.join("canvas.json"), index.to_string()).unwrap();
+        ok(&sb, &s, "canvas.project.open", json!({"path":root}));
+        ok(
+            &sb,
+            &s,
+            "canvas.check.run",
+            json!({"id":id,"view":format!("task:{tid}"),"board":"one"}),
+        );
+        let call: Value =
+            serde_json::from_slice(&fs::read(plugin.join("params.txt")).unwrap()).unwrap();
+        let p = &call["params"];
+        assert_eq!(
+            p["project"]["kind"], "design",
+            "base kind must win over task kind {kind:?}"
+        );
+        assert_eq!(p["projectPath"], json!(root));
+        assert_eq!(
+            p["boardPath"],
+            json!(root.join("one.html").canonicalize().unwrap())
+        );
+        assert_eq!(
+            p["assetsPath"],
+            json!(root.join("local-assets").canonicalize().unwrap())
+        );
+    }
+}
+
+#[test]
+fn genuine_owner_failing_mark_still_holds_the_board() {
+    let sb = sandbox();
+    let plugin = plugin(&sb, "fx-good", false);
+    // Three refused handshakes give the owner a persistent failing mark.
+    fs::write(
+        plugin.join("run.sh"),
+        SCRIPT.replace(
+            "\"id\":\"%s\",\"version\"",
+            "\"id\":\"wrong-%s\",\"version\"",
+        ),
+    )
+    .unwrap();
+    let s = sb.serve();
+    let state = open(&sb, &s);
+    let id = state["project"]["id"].as_str().unwrap();
+    for _ in 0..3 {
+        ok(&sb, &s, "canvas.check.run", json!({"id":id}));
+    }
+    let result = ok(&sb, &s, "canvas.check.run", json!({"id":id}));
+    assert!(
+        result["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["plugin"] == "pacer"
+                && f["rule"] == "check.unavailable"
+                && f["severity"] == "block")
+    );
+    assert!(!plugin.join("calls.txt").exists());
 }

@@ -296,6 +296,8 @@ pub fn close(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
             db.execute("UPDATE canvas_projects SET token=NULL WHERE id=?",[id]).map_err(internal)?;
             db.execute("DELETE FROM canvas_views WHERE project_id=?",[id]).map_err(internal)?;
             let mut out=events(Some(&old),&json!({"project":old["project"],"boards":[],"views":[],"sections":[]}));
+            // Drop checks and person overrides with their removal events, without scanning the closed project.
+            out.extend(crate::check::forget_findings(ctx,id,None,None)?);
             out.retain(|e|e["data"]["kind"]!="canvas_project");
             out.push(json!({"type":"entity","data":{"kind":"canvas_project","id":id,"removed":true}}));PUBLISHED.lock().unwrap_or_else(|e|e.into_inner()).remove(&key);Ok(out)
         }).map_err(|e|std::io::Error::other(e.message))

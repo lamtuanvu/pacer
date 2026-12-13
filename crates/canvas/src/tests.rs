@@ -1365,3 +1365,32 @@ async fn new_canvas_reads_authorize_executor_before_scanning_project_files() {
         assert!(store::blob(&f.ctx, &secret).is_none());
     }
 }
+
+#[test]
+fn only_exact_owner_error_form_holds_a_checker_as_failing() {
+    for message in [
+        "plugin fx-good is failing: repeated crashes",
+        "plugin fx-good is failing: bad hello",
+    ] {
+        assert!(check::owner_holds_failing(&err(
+            Code::PluginUnavailable,
+            message
+        )));
+        assert!(!check::owner_holds_failing(&err(
+            Code::PluginTimeout,
+            message
+        )));
+    }
+    for message in [
+        "plugin fx-good: the contrast check is failing",
+        "plugin fx-good: plugin fx-good is failing: plugin-authored text",
+        "prefix plugin fx-good is failing: crashes",
+        "plugin fx-good is failing:missing space",
+        "plugin fx good is failing: crashes",
+    ] {
+        assert!(
+            !check::owner_holds_failing(&err(Code::PluginUnavailable, message)),
+            "{message}"
+        );
+    }
+}

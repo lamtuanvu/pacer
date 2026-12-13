@@ -52,10 +52,7 @@ pub fn checkers(ctx: &Ctx, id: &str) -> Result<Vec<Checker>, CoreError> {
     let all = host.snapshot(ctx)?;
     let db = store::db(ctx)?;
     let p = store::project(&db, id)?;
-    let index = files::index(std::path::Path::new(p["root"].as_str().unwrap_or_default()))
-        .ok()
-        .or_else(|| store::cached_index(&db, id, "base"))
-        .unwrap_or(Value::Null);
+    let project_kind = project_kind(&db, id, &p);
     let mut checks = vec![];
     for entry in all {
         if (entry.state == "needs_grant" && entry.grant.is_null())
@@ -73,7 +70,7 @@ pub fn checkers(ctx: &Ctx, id: &str) -> Result<Vec<Checker>, CoreError> {
         let Some(kind) = m["contributes"]["canvasCheck"]["kind"]["id"].as_str() else {
             continue;
         };
-        if index["kind"] == kind {
+        if project_kind.as_deref() == Some(kind) {
             db.execute(
                 "INSERT OR IGNORE INTO canvas_check_kinds(project_id,kind) VALUES(?,?)",
                 rusqlite::params![id, kind],
@@ -100,6 +97,24 @@ pub fn checkers(ctx: &Ctx, id: &str) -> Result<Vec<Checker>, CoreError> {
     db.execute("INSERT INTO canvas_check_projects(project_id,applies) VALUES(?,?) ON CONFLICT(project_id) DO UPDATE SET applies=excluded.applies WHERE applies!=excluded.applies",rusqlite::params![id,!checks.is_empty()]).map_err(internal)?;
     Ok(checks)
 }
+/// Match the base project's live index, falling back to its cached index as in TS projectKind.
+fn project_kind(db: &rusqlite::Connection, id: &str, project: &Value) -> Option<String> {
+    files::index(std::path::Path::new(project["root"].as_str()?))
+        .ok()
+        .or_else(|| store::cached_index(db, id, "base"))?["kind"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+pub(crate) fn owner_holds_failing(error: &CoreError) -> bool {
+    static OWNER_FAILING: LazyLock<Result<regex::Regex, regex::Error>> =
+        LazyLock::new(|| regex::Regex::new(r"^plugin \S+ is failing: "));
+    error.code == Code::PluginUnavailable
+        && OWNER_FAILING
+            .as_ref()
+            .is_ok_and(|pattern| pattern.is_match(&error.message))
+}
+
 pub fn signature(checks: &[Checker]) -> String {
     pacer_js_json::stringify(&json!(
         checks
@@ -253,8 +268,8 @@ pub async fn run(ctx: &Ctx, id: &str, view: &str, board: &str) -> Result<Vec<Val
         .ok()
         .filter(|p| p != root && p.is_dir() && !p.components().any(|c| c.as_os_str() == ".git"));
     let mut base = json!({"project":{"id":id,"name":state["project"]["name"].as_str().unwrap_or("Canvas").chars().take(200).collect::<String>()},"board":{"id":board,"file":b["file"]},"hash":b["hash"],"projectPath":root,"boardPath":board_path,"assetsPath":assets,"reports":[]});
-    if let Some(v) = index.get("kind") {
-        base["project"]["kind"] = v.clone();
+    if let Some(kind) = project_kind(&store::db(ctx)?, id, &state["project"]) {
+        base["project"]["kind"] = json!(kind);
     }
     if let Some(v) = b.get("viewport") {
         base["board"]["viewport"] = v.clone();
@@ -299,9 +314,7 @@ pub async fn run(ctx: &Ctx, id: &str, view: &str, board: &str) -> Result<Vec<Val
                 Ok(Ok(value)) => validate_answer(&c.id, value).unwrap_or_else(|| {
                     failed(&c.id, "returned an answer that does not match the protocol")
                 }),
-                Ok(Err(e))
-                    if e.code == Code::PluginUnavailable && e.message.contains("is failing") =>
-                {
+                Ok(Err(e)) if owner_holds_failing(&e) => {
                     let mut fs = kept(ctx, id, view, board, hash, &c.id);
                     fs.push(unable(ctx, c));
                     fs
@@ -792,12 +805,12 @@ async fn layout_reports(ctx: &Ctx, id: &str, view: &str, b: &Value) -> (Vec<Valu
     (refs, drafts)
 }
 
-pub fn drop_findings(
+pub(crate) fn forget_findings(
     ctx: &Ctx,
     id: &str,
     board: Option<&str>,
     view: Option<&str>,
-) -> Result<(), CoreError> {
+) -> Result<Vec<Value>, CoreError> {
     let db = store::db(ctx)?;
     let mut had = findings::stored(&db, id)?
         .into_iter()
@@ -812,8 +825,26 @@ pub fn drop_findings(
     had.sort();
     had.dedup();
     findings::forget(&db, id, board, view)?;
-    if !had.is_empty() {
-        let events=had.into_iter().map(|(v,b)|json!({"type":"entity","data":{"kind":"canvas_finding","id":format!("{id}/{v}/{b}"),"removed":true}})).collect::<Vec<_>>();
+    Ok(had
+        .into_iter()
+        .map(|(view, board)| {
+            json!({"type":"entity","data":{
+                "kind":"canvas_finding",
+                "id":format!("{id}/{view}/{board}"),
+                "removed":true
+            }})
+        })
+        .collect())
+}
+
+pub fn drop_findings(
+    ctx: &Ctx,
+    id: &str,
+    board: Option<&str>,
+    view: Option<&str>,
+) -> Result<(), CoreError> {
+    let events = forget_findings(ctx, id, board, view)?;
+    if !events.is_empty() {
         let result = pacer_store::publish::publish(ctx, &events);
         if !result.errors.is_empty() {
             return Err(internal(result.errors.join("; ")));
