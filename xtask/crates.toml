@@ -241,3 +241,9 @@ forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 
 [crates.pacer-canvas]
 layer = 9
+[crates.pacer-redact]
+layer = 2
+
+[crates.pacer-jobs]
+layer = 7
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]

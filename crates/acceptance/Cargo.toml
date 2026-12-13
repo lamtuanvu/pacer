@@ -29,6 +29,8 @@ pacer-admission = { path = "../admission" }
 # S4.12: speaks the helper side of the native control socket against the real service.
 pacer-desktop-native = { path = "../desktop-native" }
 pacer-exec = { path = "../exec" }
+# Issues the grants a managed-dispatch scenario presents.
+pacer-lifecycle = { path = "../lifecycle" }
 # Builds and reads the mDNS packets the discovery scenarios put on the file link.
 pacer-mdns = { path = "../mdns" }
 # Renders the service registration a scenario starts from.

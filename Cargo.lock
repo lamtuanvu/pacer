@@ -1553,6 +1553,7 @@ dependencies = [
  "pacer-exec",
  "pacer-foundation",
  "pacer-install",
+ "pacer-lifecycle",
  "pacer-mdns",
  "pacer-repos",
  "pacer-store",
@@ -1920,6 +1921,7 @@ dependencies = [
  "pacer-routing",
  "pacer-status",
  "pacer-store",
+ "rand 0.9.5",
  "rusqlite",
  "ryu-js",
  "serde_json",
@@ -2043,6 +2045,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-jobs"
+version = "0.0.0"
+dependencies = [
+ "nix 0.31.3",
+ "pacer-foundation",
+ "pacer-lifecycle",
+ "pacer-store",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "pacer-js-json"
 version = "0.1.0"
 dependencies = [
@@ -2063,6 +2080,7 @@ dependencies = [
  "pacer-repos",
  "pacer-store",
  "pacer-task-files",
+ "rand 0.9.5",
  "regex",
  "rusqlite",
  "ryu-js",
@@ -2396,6 +2414,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-redact"
+version = "0.0.0"
+dependencies = [
+ "regex",
+]
+
+[[package]]
 name = "pacer-repos"
 version = "0.1.0"
 dependencies = [
@@ -2510,6 +2535,7 @@ dependencies = [
  "pacer-hooks",
  "pacer-install",
  "pacer-issues",
+ "pacer-jobs",
  "pacer-lifecycle",
  "pacer-machine-ops",
  "pacer-mcp",
@@ -2521,6 +2547,7 @@ dependencies = [
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",
+ "pacer-redact",
  "pacer-routing",
  "pacer-runner",
  "pacer-runtime",
@@ -2543,6 +2570,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "uuid",
 ]
 
 [[package]]

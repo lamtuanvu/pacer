@@ -23,6 +23,7 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 icu_collator = { version = "=2.4.0", features = ["unstable"] }
 ryu-js = "1"
 sha2 = "0.10"
+rand = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal"] }
