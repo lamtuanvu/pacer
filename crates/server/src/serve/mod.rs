@@ -7,6 +7,7 @@ pub mod app_pages;
 mod app_pages_tests;
 pub mod attachment_routes;
 pub mod auth;
+mod canvas_preview;
 pub mod capture_routes;
 pub mod core_child;
 pub mod discovery;
@@ -255,8 +256,21 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         auth::Decision::Forward { auth } => auth,
     };
-    // A board preview goes straight to the core, which owns the token check.
+    // Core-on parity: TS owns canvas operations and preview state. Core-off serves natively.
     if auth == auth::AuthKind::Preview {
+        if state.core_off {
+            let method = req.method().as_str().to_owned();
+            let path = req.uri().path().to_owned();
+            let query = req.uri().query().unwrap_or_default().to_owned();
+            return match tokio::task::spawn_blocking(move || {
+                pacer_canvas::preview::handle(&ctx, &method, &path, &query, usize::MAX)
+            })
+            .await
+            {
+                Ok(reply) => canvas_preview::response(reply),
+                Err(_) => canvas_preview::response(pacer_canvas::preview::empty(404)),
+            };
+        }
         let Some(target) = state.core.target().await else {
             return proxy::unavailable(false);
         };
@@ -1443,11 +1457,14 @@ pub async fn run_serve(
         .with_state(state.clone());
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            let _ = stopped.await;
+        })
+        .await
     });
     // Start the 60 s status refresher once the listener is up. The first tick
     // is immediate, so a cold reader either waits up to 300 ms or answers

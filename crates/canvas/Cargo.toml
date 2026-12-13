@@ -21,6 +21,11 @@ serde.workspace = true
 serde_json.workspace = true
 rusqlite = { version = "0.41", features = ["bundled"] }
 sha2 = "0.10"
+subtle = "2"
+percent-encoding = "2"
+form_urlencoded = "1"
+regex = "1"
+lol_html = "2"
 rand = "0.9"
 libc = "0.2"
 notify = "8"
