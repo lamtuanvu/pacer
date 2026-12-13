@@ -303,7 +303,16 @@ fn k6_a_work_grant_is_refused_never_forwarded() {
         );
     }
     assert_eq!(rpc.finish(), Some(0));
-    // The same over HTTP with the grant as the bearer: judged first, so 401 not 403 (S5.3 finding 5), with no core reach.
+    // C1 refuses starting a listener under a work grant. Start an owner
+    // listener, then present the scoped bearer to its authenticated HTTP door.
+    let refused = sb.cli(&["serve", "--port", "0"]);
+    assert_eq!(refused.code, 2, "{refused:?}");
+    assert!(
+        refused
+            .stderr
+            .contains("work grants only allow scoped dispatch")
+    );
+    sb.unset_env("PACER_WORK_GRANT");
     let service = sb.serve();
     let grant = format!("pwg_{}", "b".repeat(64));
     for op in OPS {

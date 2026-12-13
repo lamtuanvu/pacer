@@ -123,6 +123,7 @@ pub fn syncs_endpoints(op: &str) -> bool {
 /// as `unavailable`, so no write leaves an endpoint out of sync unannounced.
 pub fn endpoint_sync_required(op: &str) -> bool {
     syncs_endpoints(op)
+        && !(pacer_foundation::core_off::is_off() && op.starts_with("host."))
         && !(pacer_foundation::core_off::is_off()
             && matches!(
                 op,

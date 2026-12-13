@@ -1691,6 +1691,7 @@ dependencies = [
  "regex",
  "ryu-js",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
 ]
@@ -2323,6 +2324,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-remote"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "pacer-config",
+ "pacer-config-ops",
+ "pacer-foundation",
+ "pacer-jobs",
+ "pacer-lifecycle",
+ "pacer-read-model",
+ "pacer-repos",
+ "pacer-ssh",
+ "pacer-store",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "pacer-repos"
 version = "0.1.0"
 dependencies = [
@@ -2450,6 +2470,7 @@ dependencies = [
  "pacer-plugin-runtime",
  "pacer-read-model",
  "pacer-redact",
+ "pacer-remote",
  "pacer-routing",
  "pacer-runner",
  "pacer-runtime",
@@ -2559,6 +2580,21 @@ dependencies = [
  "pacer-foundation",
  "rusqlite",
  "serde_json",
+]
+
+[[package]]
+name = "pacer-ssh"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "nix 0.31.4",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-routing",
+ "regex",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

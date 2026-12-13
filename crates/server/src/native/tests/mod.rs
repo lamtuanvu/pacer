@@ -411,7 +411,6 @@ fn host_check_clean_repo_setup_and_terminal_are_registered() {
         assert!(registry("").get(name).is_some(), "{name}");
         assert!(super::service_registry("").get(name).is_some(), "{name}");
         assert!(registry(name).get(name).is_none(), "{name}");
-        assert!(super::needs_host_effects(name), "{name}");
     }
 }
 

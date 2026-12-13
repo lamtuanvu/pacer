@@ -145,7 +145,12 @@ fn core_on_v2_is_gone_and_stdio_serves_protocol_3_only() {
 fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     let mut sb = off();
     sb.allow_core_reach("canvas.finding.list");
-    sb.allow_core_reach("_internal.host-read.parts");
+    std::fs::create_dir_all(sb.pacer_home()).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sb.pacer_home().join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     let service = sb.serve();
     let reply = sb.http(&service, "canvas.finding.list", json!({}));
     assert_eq!(reply.status, 503, "{}", reply.body);
@@ -161,19 +166,12 @@ fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     let reply = rpc.call("canvas.finding.list", json!({}));
     assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
     assert_eq!(reply["error"]["data"]["slice"], "S6", "{reply}");
-    // A native op whose bridge to the absent core fails answers unavailable too, naming its slice.
+    // Host reads no longer need a bridge (S5.10): both doors answer them natively.
     let reply = rpc.call("host.list", json!({}));
-    assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
-    assert_eq!(reply["error"]["data"]["slice"], "S5", "{reply}");
-    // Over HTTP the same op names its slice.
+    assert_eq!(reply["result"], json!([]), "{reply}");
     let reply = sb.http(&service, "host.list", json!({}));
-    assert_eq!(reply.status, 503, "{}", reply.body);
-    assert_eq!(
-        reply.json()["error"]["data"]["slice"],
-        "S5",
-        "{}",
-        reply.body
-    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(reply.json()["result"], json!([]));
     drop(rpc);
     assert!(!sb.marker_present());
 }

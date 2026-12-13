@@ -284,6 +284,29 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         return capture_routes::handle(req, &ctx).await;
     }
+    // Host effects have a native scoped refusal gate, including with Core off.
+    // Never let a presented work bearer fall through to the owner's native context.
+    if req.method() == axum::http::Method::POST
+        && req
+            .uri()
+            .path()
+            .strip_prefix("/v3/ops/")
+            .is_some_and(pacer_config_ops::host_check_clean_setup_ops::needs_host_effects)
+    {
+        let mut caller = ctx.clone();
+        if auth == auth::AuthKind::Task
+            && let Some(token) = header_value(req.headers(), "authorization")
+                .and_then(|v| v.strip_prefix("Bearer ").map(str::to_owned))
+                .filter(|v| v.starts_with("pwg_"))
+        {
+            caller.env.insert("PACER_WORK_GRANT".into(), token);
+        }
+        if let Err(error) =
+            pacer_config_ops::host_check_clean_setup_ops::authorize_host_caller(&caller)
+        {
+            return native_error(error);
+        }
+    }
     // Core-off, a scoped bearer's managed-dispatch ops are answered here (S1.14).
     if auth == auth::AuthKind::Task
         && pacer_foundation::core_off::is_off()
@@ -555,6 +578,19 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 Err(error) => native_error(error),
             };
         }
+        if op.name == "host.terminal" {
+            crate::native::msg_write_sync::trace(op.name, None);
+            let result = crate::native::register::host::terminal(
+                &ctx,
+                params,
+                auth == auth::AuthKind::Cookie,
+            )
+            .await;
+            return match result {
+                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
+                Err(error) => native_error(error),
+            };
+        }
         if pacer_config_ops::setup_effects::uses_effects(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
             let mut effects = crate::native::setup_effects_sync::HttpEffects {
@@ -776,24 +812,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             } else {
                 None
             };
-            let host_read_sync = if crate::native::needs_host_read_injection(op.name) {
-                let alias = if matches!(op.name, "host.get" | "host.set") {
-                    params
-                        .get("alias")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned)
-                } else {
-                    None
-                };
-                state.core.target().await.map(|target| {
-                    let alias = alias.clone();
-                    Box::pin(async move {
-                        crate::native::host_read_sync::http(Some(target), alias.as_deref()).await
-                    }) as pacer_foundation::api::OpFuture<'_>
-                })
-            } else {
-                None
-            };
             let core_bridge_sync = if crate::native::needs_core_bridge(op.name) {
                 match crate::native::p8_bridge_ops::bridge_params(op.name, &params) {
                     Ok(mut bridge_params) => {
@@ -826,14 +844,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                     Box::pin(crate::native::account_list_sync::http(Some(target)))
                         as pacer_foundation::api::OpFuture<'_>
                 })
-            } else if crate::native::needs_host_effects(op.name) {
-                let request =
-                    serde_json::json!({"request": {"kind": op.name, "params": params.clone()}});
-                Some(Box::pin(crate::native::core_bridge_sync::http(
-                    state.core.target().await,
-                    "host.effects",
-                    request,
-                )) as pacer_foundation::api::OpFuture<'_>)
             } else {
                 None
             };
@@ -911,7 +921,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 session_sync,
                 task_read_sync,
                 snapshot_sync,
-                host_read_sync,
+                None,
                 core_bridge_sync,
                 task_stop_probe_cache,
                 task_stop_effects,

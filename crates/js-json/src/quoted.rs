@@ -311,3 +311,18 @@ pub fn parse(bytes: &[u8]) -> Result<Value, String> {
         .join()
         .map_err(|_| "JSON decoder failed".to_owned())?
 }
+
+/// Invalid JSON follows the caller's existing malformed-line path. A failure
+/// after grammar validation must never be treated as proof of invalid input.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TopLevelError {
+    Invalid,
+    Indeterminate,
+}
+
+/// A refusal-only projection: top-level scalar members keep the quoted ABI;
+/// arrays/objects become empty containers of the same type. This is not a
+/// general-purpose parsed request. UTF-8 replacement matches the stdio reader.
+pub fn parse_top_level(bytes: &[u8]) -> Result<Value, TopLevelError> {
+    crate::parse::top_level(&String::from_utf8_lossy(bytes))
+}

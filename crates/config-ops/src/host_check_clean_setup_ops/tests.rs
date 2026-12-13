@@ -152,7 +152,7 @@ fn admitted_effects_go_to_core_unchanged() {
 }
 
 #[test]
-fn work_grants_stay_forwarded() {
+fn work_grants_are_refused_natively() {
     let dir = tempfile::tempdir().unwrap();
     let plain = ctx(dir.path(), &[]);
     let granted = ctx(dir.path(), &[("PACER_WORK_GRANT", "pwg_x")]);
@@ -165,7 +165,10 @@ fn work_grants_stay_forwarded() {
     ] {
         assert!(needs_host_effects(op), "{op}");
         assert!(!host_stays_forwarded(&plain, op, &params), "{op}");
-        assert!(host_stays_forwarded(&granted, op, &params), "{op}");
+        assert!(!host_stays_forwarded(&granted, op, &params), "{op}");
+        let error = admit(&granted, op, &params).unwrap_err();
+        assert_eq!(error.code, Code::NotAllowed);
+        assert_eq!(error.message, "Invalid work grant");
     }
     assert!(!needs_host_effects("host.list"));
     assert!(!host_stays_forwarded(&granted, "host.list", &params));
@@ -427,4 +430,60 @@ fn direct_transfers_need_a_matching_intent() {
     t["remoteTransferIntent"]["dir"] = json!({});
     t["run"]["dir"] = json!({});
     assert!(!transferred(&t));
+}
+
+#[test]
+fn work_grant_checks_identity_kind_expiry_revocation_attempt_and_state() {
+    use sha2::{Digest, Sha256};
+    let dir = tempfile::tempdir().unwrap();
+    let token = format!("pwg_{}", "a".repeat(64));
+    let context = ctx(dir.path(), &[("PACER_WORK_GRANT", &token)]);
+    let id = "t-20261214-010105-eeee";
+    let mut store = TaskStore::open(&context.pacer_home).unwrap();
+    let running = json!({"id":id,"rev":1,"state":"running","createdAt":100,"attempts":[],"brief":{"repo":"/tmp/fixture"}});
+    store.insert(&running, 100.0).unwrap();
+    let db = store.connection().unwrap();
+    db.execute_batch(include_str!("../../../lifecycle/src/work.sql"))
+        .unwrap();
+    db.execute(
+        "INSERT INTO work_nodes(task_id,root_id,depth,options) VALUES(?1,?1,0,'{}')",
+        [id],
+    )
+    .unwrap();
+    let hash = hex::encode(Sha256::digest(token.as_bytes()));
+    db.execute("INSERT INTO work_grants(hash,task_id,attempt,expires,revoked,kind) VALUES(?1,?2,1,9999999999,0,'work')", [&hash,id]).unwrap();
+    for update in ["kind='assistant'", "revoked=1", "expires=0", "attempt=2"] {
+        db.execute(
+            "UPDATE work_grants SET kind='work',revoked=0,expires=9999999999,attempt=1",
+            [],
+        )
+        .unwrap();
+        db.execute(&format!("UPDATE work_grants SET {update}"), [])
+            .unwrap();
+        let error = authorize_host_caller(&context).unwrap_err();
+        assert_eq!(error.message, "Expired or revoked work grant", "{update}");
+    }
+    db.execute(
+        "UPDATE work_grants SET kind='work',revoked=0,expires=9999999999,attempt=1",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        authorize_host_caller(&context).unwrap_err().message,
+        "Operation is not allowed by this work grant"
+    );
+    let mut mismatch = context.clone();
+    mismatch
+        .env
+        .insert("PACER_TASK_ID".into(), "another-task".into());
+    assert_eq!(
+        authorize_host_caller(&mismatch).unwrap_err().message,
+        "Credential does not match the task identity"
+    );
+    db.execute("UPDATE tasks SET state='done' WHERE id=?1", [id])
+        .unwrap();
+    assert_eq!(
+        authorize_host_caller(&context).unwrap_err().message,
+        "Expired or revoked work grant"
+    );
 }
