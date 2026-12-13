@@ -243,3 +243,180 @@ fn two_takeovers_have_one_winner_and_hand_back_queues_a_resumed_turn_once() {
     let again = sb.http(&s, "task.hand_back", json!({"id":id}));
     assert_eq!(again.json()["error"]["code"], "conflict", "{}", again.body);
 }
+
+fn crash_request(sb: &Sandbox, service: &mut Service, op: &str, id: &str, point: &str) {
+    fs::write(sb.pacer_home().join(".test-takeover-pause"), point).unwrap();
+    let paused = std::thread::scope(|scope| {
+        let request = scope.spawn(|| sb.http(service, op, json!({"id":id})));
+        let paused = sb.wait_until(WAIT, || {
+            fs::read_to_string(sb.pacer_home().join(".test-takeover-paused"))
+                .is_ok_and(|s| s == point)
+        });
+        // Only this sandbox's service PID; the wrapper/PTY must survive the crash.
+        nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(service.pid as i32),
+            nix::sys::signal::Signal::SIGKILL,
+        )
+        .unwrap();
+        let _ = request.join();
+        paused
+    });
+    assert!(service.kill_hard(Duration::from_secs(5)).is_some());
+    fs::remove_file(sb.pacer_home().join(".test-takeover-pause")).unwrap();
+    assert!(paused, "did not reach {point}: {}", task(sb, id));
+}
+
+#[test]
+fn service_crash_after_stop_or_before_pty_settles_partial_on_restart() {
+    for point in ["after-stop", "before-pty"] {
+        let sb = setup();
+        let mut service = sb.serve();
+        let id = delegate(&sb, &service);
+        let _hosts = Hosts(sb.pacer_home().join("runs"));
+        crash_request(&sb, &mut service, "task.takeover", &id, point);
+        let crashed = task(&sb, &id);
+        assert_eq!(crashed["takeover"]["state"], "starting");
+        assert_eq!(
+            crashed["state"],
+            if point == "after-stop" {
+                "stopped"
+            } else {
+                "running"
+            }
+        );
+        let _restarted = sb.serve();
+        // No task.session/attach/read operation triggers recovery.
+        assert!(
+            sb.wait_until(WAIT, || task(&sb, &id)["state"] == "partial"),
+            "{}",
+            task(&sb, &id)
+        );
+        let settled = task(&sb, &id);
+        assert_eq!(settled["takeover"]["state"], "ended");
+        assert!(
+            settled["result"]["report"]
+                .as_str()
+                .unwrap()
+                .contains("no live PTY")
+        );
+        assert!(settled["run"].is_null());
+    }
+}
+
+#[test]
+fn service_crash_after_pty_launch_adopts_host_without_structured_attempt_recovery() {
+    let sb = setup();
+    let mut service = sb.serve();
+    let id = delegate(&sb, &service);
+    let _hosts = Hosts(sb.pacer_home().join("runs"));
+    crash_request(&sb, &mut service, "task.takeover", &id, "after-pty");
+    let crashed = task(&sb, &id);
+    assert_eq!(crashed["takeover"]["state"], "starting");
+    // A stopped transition with already-live host evidence must restore running,
+    // not leave a stopped task marked as driving.
+    TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update_current(&id, 1.0, |t| {
+            t["state"] = json!("stopped");
+            Ok(())
+        })
+        .unwrap();
+    let restarted = sb.serve();
+    assert!(
+        sb.wait_until(WAIT, || task(&sb, &id)["takeover"]["state"] == "driving"),
+        "{}",
+        task(&sb, &id)
+    );
+    assert_eq!(task(&sb, &id)["run"], crashed["run"]);
+    assert_eq!(
+        result(&sb, &restarted, "task.session", json!({"id":id}))["live"],
+        true
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(task(&sb, &id)["state"], "running");
+}
+
+#[test]
+fn service_crash_between_hand_back_partial_and_resume_queues_exactly_once() {
+    for point in ["after-hand-back-claim", "after-partial", "after-resume"] {
+        let sb = setup();
+        let mut service = sb.serve();
+        let id = delegate(&sb, &service);
+        let _hosts = Hosts(sb.pacer_home().join("runs"));
+        result(&sb, &service, "task.takeover", json!({"id":id}));
+        fs::write(
+            sb.pacer_home().join(".test-machine.json"),
+            r#"{"pressure":4,"load_per_core":1000}"#,
+        )
+        .unwrap();
+        crash_request(&sb, &mut service, "task.hand_back", &id, point);
+        assert_eq!(
+            task(&sb, &id)["state"],
+            match point {
+                "after-hand-back-claim" => "running",
+                "after-partial" => "partial",
+                _ => "queued",
+            }
+        );
+        assert_eq!(task(&sb, &id)["takeover"]["state"], "handing_back");
+        if point == "after-resume" {
+            // A fast verification attempt can settle before liveness sees the queued
+            // turn. The runner removes these transient fields on settle; durable
+            // feedback must still prevent a second verification turn.
+            let mut store = TaskStore::open(sb.pacer_home()).unwrap();
+            store
+                .update_current(&id, 1.0, |t| {
+                    t["state"] = json!("running");
+                    Ok(())
+                })
+                .unwrap();
+            store
+                .update_current(&id, 2.0, |t| {
+                    t["state"] = json!("partial");
+                    t.as_object_mut().unwrap().remove("resumeTurn");
+                    t.as_object_mut().unwrap().remove("harnessResume");
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let mut restarted = sb.serve();
+        assert!(
+            sb.wait_until(WAIT, || {
+                let t = task(&sb, &id);
+                t["state"]
+                    == (if point == "after-resume" {
+                        "partial"
+                    } else {
+                        "queued"
+                    })
+                    && t["takeover"]["state"] == "ended"
+            }),
+            "{}",
+            task(&sb, &id)
+        );
+        let queued = task(&sb, &id);
+        if point != "after-resume" {
+            assert_eq!(queued["harnessResume"], queued["harnessSession"]);
+        } else {
+            assert!(queued["resumeTurn"].is_null());
+        }
+        assert_eq!(
+            queued["brief"]["feedback"]
+                .as_str()
+                .unwrap()
+                .matches("Verify the work")
+                .count(),
+            1
+        );
+        // A second service life and periodic ticks cannot request another turn.
+        assert!(restarted.kill_hard(Duration::from_secs(5)).is_some());
+        let again = sb.serve();
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(task(&sb, &id)["resumeTurn"], queued["resumeTurn"]);
+        assert_eq!(task(&sb, &id)["brief"], queued["brief"]);
+        assert_eq!(
+            sb.http(&again, "task.hand_back", json!({"id":id})).json()["error"]["code"],
+            "conflict"
+        );
+    }
+}

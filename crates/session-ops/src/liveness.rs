@@ -1,12 +1,14 @@
 //! Terminal liveness events (`terminalLivenessChanges` and `terminalLivenessEvents` in
 //! `src/terminal/workspace.ts`). The service's `terminal-liveness` loop calls
 //! [`terminal_liveness_events`] on a short cadence so a shell that exits reaches `/v3/events`
-//! even when no client polls `terminal.list`.
+//! even when no client polls `terminal.list`. The same scheduled pass owns native
+//! takeover crash recovery, independently of any session read or attached viewer.
 //!
 //! There is no in-memory baseline: every check compares the registry against the on-disk
 //! `published.json` marker beside each record, so a restarted service, another front door or a
 //! mutation on the request path all see the same state. A marker advances only after its event
 //! reached the outbox, so a failed publish is retried by the next check.
+#![allow(clippy::result_large_err)]
 use crate::terminals::{read_stored, root, terminal_id};
 use pacer_foundation::{
     Ctx,
@@ -155,6 +157,9 @@ pub fn has_watched_terminals(ctx: &Ctx) -> bool {
 /// close or a stuck holder skips this tick instead of stalling the loop. Returns the events it
 /// published; nothing when there is nothing to watch, the lock is busy or the publish failed.
 pub fn terminal_liveness_events(ctx: &Ctx) -> Vec<Value> {
+    if let Err(error) = reconcile_takeovers(ctx) {
+        eprintln!("pacer: takeover recovery failed: {}", error.message);
+    }
     if let Err(error) = crate::conversation::reconcile(ctx) {
         eprintln!(
             "pacer: conversation reconciliation failed: {}",
@@ -186,3 +191,235 @@ pub fn terminal_liveness_events(ctx: &Ctx) -> Vec<Value> {
 #[cfg(test)]
 #[path = "../tests/liveness/tests.rs"]
 mod tests;
+
+pub(crate) const VERIFICATION: &str = "Interactive work is complete. Verify the work, run the task's acceptance check and report the result.";
+
+/// Complete the durable hand-back intent only after the resume CAS has committed.
+/// The baseline distinguishes this turn from any earlier feedback turn, including
+/// when the new turn has already launched or settled before the next liveness tick.
+pub(crate) fn finish_hand_back(
+    ctx: &Ctx,
+    store: &mut pacer_store::TaskStore,
+    id: &str,
+) -> Result<(), pacer_foundation::api::CoreError> {
+    store
+        .with_task_lock::<_, pacer_store::StoreError>(id, |locked| {
+            let current = locked.read()?;
+            if current["takeover"]["state"] == "handing_back" && hand_back_resumed(&current) {
+                locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
+                    t["takeover"]["state"] = json!("ended");
+                })?;
+            }
+            Ok(())
+        })
+        .map_err(takeover_error)
+}
+
+fn hand_back_resumed(task: &Value) -> bool {
+    // settle removes resumeTurn after delivery. The feedback added atomically by
+    // resume_turn survives that cleanup, and proves this intent was consumed.
+    if task["brief"]["feedback"]
+        .as_str()
+        .zip(task["takeover"]["resumeFeedback"].as_str())
+        .is_some_and(|(actual, expected)| {
+            actual == expected || actual.starts_with(&format!("{expected}\n\n"))
+        })
+    {
+        return true;
+    }
+    if task["takeover"].get("resumeBaseline").is_some() {
+        return task["resumeTurn"] != task["takeover"]["resumeBaseline"];
+    }
+    // Older in-flight hand-backs did not record a baseline. Only their verification
+    // turn, newer than takeover, can prove that the queue transition committed.
+    task["resumeTurn"]["text"] == format!("Review feedback: {VERIFICATION}")
+        && task["resumeTurn"]["at"]
+            .as_f64()
+            .zip(task["takeover"]["at"].as_f64())
+            .is_some_and(|(turn, takeover)| turn >= takeover)
+}
+
+fn takeover_error(e: impl std::fmt::Display) -> pacer_foundation::api::CoreError {
+    pacer_foundation::api::CoreError::new(pacer_foundation::api::Code::Internal, e.to_string())
+}
+
+fn transition_owned(ctx: &Ctx, task: &Value) -> bool {
+    let takeover = &task["takeover"];
+    if ctx.now - takeover["ownerAt"].as_f64().unwrap_or(0.0) >= 60.0 {
+        return false;
+    }
+    let Some(pid) = takeover["ownerPid"]
+        .as_i64()
+        .and_then(|p| i32::try_from(p).ok())
+        .filter(|p| *p > 1)
+    else {
+        return false;
+    };
+    match pacer_sessions::process_evidence::Evidence::read(pid) {
+        Ok(evidence) => takeover["ownerBirth"]
+            .as_str()
+            .is_none_or(|b| evidence.birth == b),
+        // A failed process probe is not evidence of death.
+        Err(_) => !matches!(
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
+            Err(nix::errno::Errno::ESRCH)
+        ),
+    }
+}
+
+/// Startup (first scheduled tick) and periodic recovery. Reads never invoke it.
+/// Run on a separate thread because the scheduled caller can itself own a Tokio runtime.
+pub fn reconcile_takeovers(ctx: &Ctx) -> Result<(), pacer_foundation::api::CoreError> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(takeover_error)?
+                    .block_on(recover_takeovers(ctx))
+            })
+            .join()
+            .map_err(|_| takeover_error("takeover recovery worker panicked"))?
+    })
+}
+
+async fn recover_takeovers(ctx: &Ctx) -> Result<(), pacer_foundation::api::CoreError> {
+    use crate::conversation_liveness::{Liveness, observe};
+    use pacer_sessions::{process_evidence::Evidence, run::read_run};
+    use pacer_store::{TaskFilter, TaskStore};
+    use std::path::Path;
+    let mut store = TaskStore::open(&ctx.pacer_home).map_err(takeover_error)?;
+    let tasks = store.list(&TaskFilter::default()).map_err(takeover_error)?;
+    for task in tasks {
+        if task["takeover"]["native"] != true || task["run"]["host"].is_string() {
+            continue;
+        }
+        let state = task["takeover"]["state"].as_str().unwrap_or("");
+        if !matches!(state, "starting" | "driving" | "handing_back") {
+            continue;
+        }
+        let Some(id) = task["id"].as_str() else {
+            continue;
+        };
+        if state != "driving" && transition_owned(ctx, &task) {
+            continue;
+        }
+        if state == "handing_back" && hand_back_resumed(&task) {
+            finish_hand_back(ctx, &mut store, id)?;
+            continue;
+        }
+        // The source structured attempt must finish its driver-owned stop first.
+        if state == "starting" && task["state"] == "running" && task["run"]["takeover"] != true {
+            continue;
+        }
+        if !matches!(
+            task["state"].as_str(),
+            Some("running" | "stopped" | "partial")
+        ) {
+            continue;
+        }
+        let Some(dir) = task["takeover"]["dir"].as_str().map(Path::new) else {
+            continue;
+        };
+        let run = read_run(dir);
+        let seen = if dir.exists() {
+            observe(ctx, dir, run.pid)?
+        } else {
+            Liveness::Dead
+        };
+        let host_live = run.alive
+            && dir.join("host.launch.ready").exists()
+            && run
+                .pid
+                .and_then(|p| i32::try_from(p).ok())
+                .is_some_and(|pid| {
+                    Evidence::load(&dir.join("host.identity"))
+                        .ok()
+                        .zip(Evidence::read(pid).ok())
+                        .is_some_and(|(saved, live)| {
+                            saved.birth == live.birth && saved.group == live.group
+                        })
+                });
+        if state == "starting" && host_live {
+            store
+                .with_task_lock::<_, pacer_store::StoreError>(id, |locked| {
+                    let current = locked.read()?;
+                    if current["rev"] == task["rev"] {
+                        locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
+                            if t["state"] == "stopped" {
+                                t["state"] = json!("running");
+                                if t["run"].is_null() {
+                                    t["run"] = json!({"dir":dir,"takeover":true,
+                                        "executor":task["takeover"]["executor"],
+                                        "workdir":task["worktree"],
+                                        "agentSession":{"id":task["takeover"]["sessionId"]}});
+                                }
+                            }
+                            t["takeover"]["state"] = json!("driving");
+                            t["runnerPid"] = json!(run.pid);
+                        })?;
+                    }
+                    Ok(())
+                })
+                .map_err(takeover_error)?;
+            continue;
+        }
+        if state == "driving" && host_live {
+            continue;
+        }
+        if state == "handing_back" && matches!(seen, Liveness::Alive(_)) {
+            // Only the authenticated host signals its children. A missing/contradictory
+            // identity keeps the pending intent for another tick rather than guessing.
+            if pacer_session_host::run_dir::stop_run(dir, 0).await.is_err() {
+                continue;
+            }
+        } else if !matches!(seen, Liveness::Dead) {
+            continue;
+        }
+        let partial = store.with_task_lock::<_, pacer_store::StoreError>(id, |locked| {
+            let mut current = locked.read()?;
+            if current["rev"] != task["rev"] { return Ok(None); }
+            if current["state"] == "stopped" {
+                // The store permits reattach then settle, not stopped -> partial.
+                // Persist session ownership before settling, so a crash between these
+                // writes is recovered here and never relaunched as a structured attempt.
+                current = locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
+                    t["state"] = json!("running");
+                    t["run"] = json!({"dir":dir,"takeover":true,
+                        "executor":task["takeover"]["executor"]});
+                })?;
+            }
+            let settled = locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
+                t["state"] = json!("partial");
+                t["harnessSession"] = task["takeover"]["sessionId"].clone();
+                if state != "handing_back" { t["takeover"]["state"] = json!("ended"); }
+                t["result"] = json!({"status":"partial", "executor":task["takeover"]["executor"],
+                    "worktree":task["worktree"], "backend":"direct", "report": if state == "handing_back" {
+                        "Interactive work handed back for verification after service interruption"
+                    } else { "Takeover interrupted: no live PTY host after service interruption" }});
+                if let Some(m) = t.as_object_mut() {
+                    for key in ["run", "runnerPid", "stopPending"] { m.remove(key); }
+                }
+            })?;
+            Ok(Some(settled))
+        }).map_err(takeover_error)?;
+        if state == "handing_back"
+            && let Some(partial) = partial
+        {
+            // Revision + resumable-state CAS makes concurrent recovery and the request
+            // worker queue at most one turn. A crash before it commits retries next tick.
+            if let Err(error) = pacer_lifecycle::resume_turn(
+                &mut store,
+                id,
+                partial["rev"].as_i64().unwrap_or(0),
+                &pacer_lifecycle::Turn::Feedback(VERIFICATION.into()),
+                ctx.now,
+            ) {
+                eprintln!("pacer: takeover verification resume for {id}: {error}");
+            }
+            finish_hand_back(ctx, &mut store, id)?;
+        }
+    }
+    Ok(())
+}

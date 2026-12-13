@@ -606,7 +606,8 @@ async fn native_takeover(
             locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
                 t["takeover"] = json!({"state":"starting","token":token,"at":ctx.now,
                 "sessionId":session,"executor":executor,"dir":dir,"by":by,
-                "sourceDir":task["run"]["dir"],"native":true});
+                "sourceDir":task["run"]["dir"],"native":true,
+                "ownerPid":std::process::id(),"ownerBirth":owner_birth(),"ownerAt":ctx.now});
                 // The runner owns the driver connection and sends its interrupt, then waits for
                 // the whole group to stop before committing stopped and releasing its lease.
                 t["stopPending"] = json!({"at":ctx.now,"reason":"takeover"});
@@ -633,6 +634,7 @@ async fn native_takeover(
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    crash_window(ctx, "after-stop");
     store
         .with_task_lock(id, |locked| {
             let current = locked.read()?;
@@ -655,8 +657,10 @@ async fn native_takeover(
                 }
             })?;
             let rev = running["rev"].as_i64().unwrap_or(0);
+            crash_window(ctx, "before-pty");
             match start_run(&spec) {
                 Ok(pid) => {
+                    crash_window(ctx, "after-pty");
                     locked.update(rev, ctx.now, |t| {
                         t["runnerPid"] = json!(pid);
                         t["takeover"]["state"] = json!("driving");
@@ -785,6 +789,20 @@ async fn native_hand_back(ctx: &Ctx, id: &str, by: &str) -> Result<Value, CoreEr
             locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
                 t["takeover"]["state"] = json!("handing_back");
                 t["takeover"]["by"] = json!(sanitize_label(by));
+                t["takeover"]["ownerPid"] = json!(std::process::id());
+                t["takeover"]["ownerBirth"] = json!(owner_birth());
+                t["takeover"]["ownerAt"] = json!(ctx.now);
+                t["takeover"]["resumeBaseline"] = t["resumeTurn"].clone();
+                t["takeover"]["resumeFeedback"] = json!(
+                    [
+                        current["brief"]["feedback"].as_str().unwrap_or(""),
+                        crate::liveness::VERIFICATION,
+                    ]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+                );
                 // Keep the supervisor from settling the exited PTY before resume_turn queues it.
                 t["runnerPid"] = json!(std::process::id());
                 t["attemptStartedAt"] = json!(pacer_foundation::ctx::unix_now());
@@ -796,6 +814,7 @@ async fn native_hand_back(ctx: &Ctx, id: &str, by: &str) -> Result<Value, CoreEr
             .as_str()
             .ok_or_else(|| conflict("Takeover run is missing"))?,
     );
+    crash_window(ctx, "after-hand-back-claim");
     // The authenticated host stop owns its children; never signal the recorded child PID here.
     stop_run(dir, 5_000).await.map_err(internal)?;
     let partial = store
@@ -809,7 +828,7 @@ async fn native_hand_back(ctx: &Ctx, id: &str, by: &str) -> Result<Value, CoreEr
             }
             locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
                 t["state"] = json!("partial");
-                t["takeover"]["state"] = json!("ended");
+                // Keep handing_back durable until resume_turn is observable.
                 t["harnessSession"] = stopping["takeover"]["sessionId"].clone();
                 t["result"] = json!({"status":"partial","executor":stopping["run"]["executor"],
                 "worktree":stopping["run"]["workdir"],"backend":"direct",
@@ -822,8 +841,43 @@ async fn native_hand_back(ctx: &Ctx, id: &str, by: &str) -> Result<Value, CoreEr
             })
         })
         .map_err(map_store)?;
-    pacer_lifecycle::resume_turn(&mut store, id, partial["rev"].as_i64().unwrap_or(0),
-        &pacer_lifecycle::Turn::Feedback("Interactive work is complete. Verify the work, run the task's acceptance check and report the result.".into()), ctx.now)
-        .map_err(|error| conflict(error.to_string()))?;
+    crash_window(ctx, "after-partial");
+    pacer_lifecycle::resume_turn(
+        &mut store,
+        id,
+        partial["rev"].as_i64().unwrap_or(0),
+        &pacer_lifecycle::Turn::Feedback(crate::liveness::VERIFICATION.into()),
+        ctx.now,
+    )
+    .map_err(|error| conflict(error.to_string()))?;
+    crash_window(ctx, "after-resume");
+    crate::liveness::finish_hand_back(ctx, &mut store, id)?;
     Ok(json!({"id":id,"state":"handed_back"}))
+}
+
+fn owner_birth() -> Option<String> {
+    pacer_sessions::process_evidence::Evidence::read(std::process::id() as i32)
+        .ok()
+        .map(|e| e.birth)
+}
+
+// A file-selected test seam stops only the request worker, so acceptance can kill the
+// service at an exact durable boundary. Production builds never read these files.
+fn crash_window(ctx: &Ctx, point: &str) {
+    #[cfg(feature = "test-seams")]
+    if std::fs::read_to_string(ctx.pacer_home.join(".test-takeover-pause"))
+        .is_ok_and(|s| s == point)
+    {
+        let _ = pacer_foundation::fsutil::write_private(
+            &ctx.pacer_home.join(".test-takeover-paused"),
+            point.as_bytes(),
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while ctx.pacer_home.join(".test-takeover-pause").exists()
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let _ = (ctx, point);
 }
