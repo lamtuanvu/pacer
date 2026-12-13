@@ -1,0 +1,48 @@
+{
+  "sql": [
+    "INSERT INTO workflow_runs(\"id\",\"workflow\",\"version\",\"repo\",\"brief\",\"title\",\"status\",\"loops\",\"rev\",\"created_at\",\"updated_at\",\"branch\",\"origin\",\"letter\",\"priority\",\"orchestrator_state\",\"reason\",\"spent\") VALUES('run_testxxxx','test',1,'/tmp/fixture','B','Ship','running','{}',3,10,20,'pacer/run_testxxxx','human','A','normal','blocked','turn budget spent','{\"orchestrator_turns\":60,\"blocked_by\":\"budget\"}');",
+    "INSERT INTO workflow_defs(\"id\",\"version\",\"source\",\"def\",\"added_at\") VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);"
+  ],
+  "tasks": [],
+  "expected": [
+    {
+      "id": "budget_spent:run_testxxxx",
+      "kind": "question",
+      "severity": "decide",
+      "repo": null,
+      "title": "Workflow \"Ship\" used its planning budget",
+      "detail": "Add 20 planning steps.",
+      "raisedAt": 20,
+      "since": 20,
+      "notify": "important",
+      "actions": [
+        {
+          "label": "Add 20 planning steps",
+          "op": "run.set_budget",
+          "params": {
+            "id": "run_testxxxx",
+            "expect_rev": 3,
+            "orchestrator_turns": 80
+          },
+          "style": "primary"
+        },
+        {
+          "label": "Stop run",
+          "op": "run.stop",
+          "params": {
+            "id": "run_testxxxx",
+            "expect_rev": 3
+          },
+          "style": "danger",
+          "confirm": "Stop run \"Ship\"?"
+        }
+      ],
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      }
+    }
+  ]
+}

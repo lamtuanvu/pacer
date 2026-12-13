@@ -119,3 +119,32 @@ fn derived_tick_matches_ts_unicode_insertion_order() {
         include_bytes!("golden/derived-notified.json")
     );
 }
+
+#[test]
+fn mixed_sort_matches_ts_priority_severity_time_and_locale_through_delivery() {
+    let fixture: Value = serde_json::from_str(include_str!("golden/sort.json")).unwrap();
+    let mut items = fixture["input"].as_array().unwrap().clone();
+    pacer_read_model::attention::sort(&mut items);
+    let ids = |items: &[Value]| json!(items.iter().map(|i| i["id"].clone()).collect::<Vec<_>>());
+    assert_eq!(ids(&items), fixture["derived"]);
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        dir.path().into(),
+        dir.path().join("pacer"),
+        Default::default(),
+        1000.0,
+    );
+    let visible = apply_attention(&ctx, &items).unwrap();
+    assert_eq!(ids(&visible), fixture["visible"]);
+    let recorder = Arc::new(RecordingNotifier::new());
+    let notifier: Arc<dyn Notifier> = recorder.clone();
+    notifier::dispatch_checked(&ctx, &visible, &[], &notifier, || {}).unwrap();
+    let delivered = json!(
+        recorder
+            .messages()
+            .iter()
+            .map(|m| format!("question:{}", m.title))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(delivered, fixture["visible"]);
+}

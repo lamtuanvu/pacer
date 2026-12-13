@@ -1,0 +1,49 @@
+{
+  "sql": [
+    "INSERT INTO workflow_runs(\"id\",\"workflow\",\"version\",\"repo\",\"brief\",\"title\",\"status\",\"loops\",\"rev\",\"created_at\",\"updated_at\",\"branch\",\"origin\",\"letter\",\"priority\",\"conflict\") VALUES('run_testxxxx','test',1,'/tmp/fixture','B','Ship','running','{}',3,10,20,'pacer/run_testxxxx','human','A','normal','[{\"taskId\":\"base:main\",\"resolutionTaskId\":\"t-20261213-000000-abcd\",\"branch\":\"main\"}]');",
+    "INSERT INTO workflow_defs(\"id\",\"version\",\"source\",\"def\",\"added_at\") VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);"
+  ],
+  "tasks": [],
+  "expected": [
+    {
+      "id": "run_review:t-20261213-000000-abcd",
+      "kind": "review",
+      "severity": "blocked",
+      "repo": null,
+      "taskId": "t-20261213-000000-abcd",
+      "title": "Merge conflict: update from main · run A",
+      "detail": "Updating the run branch from main conflicts, and publishing waits. Try the update again after the branches change, or resolve it by hand with the commands, run in the repository, then accept.",
+      "raisedAt": 20,
+      "since": 20,
+      "notify": "important",
+      "gate": {
+        "kind": "branch_conflict",
+        "recordId": "t-20261213-000000-abcd",
+        "commands": [
+          "git worktree add ../resolve-t-20261213-000000-abcd -b pacer/t-20261213-000000-abcd pacer/run_testxxxx",
+          "git -C ../resolve-t-20261213-000000-abcd merge main",
+          "git -C ../resolve-t-20261213-000000-abcd commit",
+          "pacer review t-20261213-000000-abcd --accept"
+        ]
+      },
+      "actions": [
+        {
+          "label": "Try the update again",
+          "op": "run.sync_base",
+          "params": {
+            "id": "run_testxxxx",
+            "expect_rev": 3
+          },
+          "style": "primary"
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      }
+    }
+  ]
+}

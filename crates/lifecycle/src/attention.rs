@@ -67,22 +67,42 @@ fn name(agent: &str) -> &str {
         _ => "the executor",
     }
 }
-pub fn sort(items: &mut [Item]) {
-    let severity = |i: &Item| match s(i.get("severity")) {
+/// The TS sortItems total order, shared by derivation, reconciliation and delivery.
+pub fn compare_fields(
+    a: &serde_json::Map<String, Value>,
+    b: &serde_json::Map<String, Value>,
+) -> std::cmp::Ordering {
+    fn get<'a>(row: &'a serde_json::Map<String, Value>, key: &str) -> &'a Value {
+        row.get(key).unwrap_or(&Value::Null)
+    }
+    let severity = |v: &Value| match s(v) {
         "blocked" => 0,
         "problem" => 1,
         _ => 2,
     };
-    items.sort_by(|a, b| {
-        severity(a)
-            .cmp(&severity(b))
-            .then_with(|| {
-                n(a.get("since"))
-                    .partial_cmp(&n(b.get("since")))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .then_with(|| js::compare(s(a.get("id")), s(b.get("id"))))
-    });
+    let unblocks = |v: &Value| match s(v) {
+        "run" => 0,
+        "branch" => 1,
+        _ => 2,
+    };
+    let priority = |v: &Value| match s(&v["priority"]) {
+        "urgent" => 0,
+        "background" => 2,
+        _ => 1,
+    };
+    severity(get(a, "severity"))
+        .cmp(&severity(get(b, "severity")))
+        .then_with(|| unblocks(get(a, "unblocks")).cmp(&unblocks(get(b, "unblocks"))))
+        .then_with(|| priority(get(a, "run")).cmp(&priority(get(b, "run"))))
+        .then_with(|| {
+            n(get(a, "since"))
+                .partial_cmp(&n(get(b, "since")))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .then_with(|| js::compare(s(get(a, "id")), s(get(b, "id"))))
+}
+pub fn sort(items: &mut [Item]) {
+    items.sort_by(|a, b| compare_fields(&a.fields, &b.fields));
 }
 
 /// Stalled caller_decision older than this becomes an important (grouped) notification.

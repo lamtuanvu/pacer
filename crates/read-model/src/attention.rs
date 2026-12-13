@@ -1,3 +1,4 @@
+mod workflow;
 use crate::{capacity, js::*, read, tasks};
 use pacer_foundation::Ctx;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
@@ -16,6 +17,37 @@ fn action(label: &str, op: &str, params: Value) -> Value {
 }
 fn open(label: &str, params: Value) -> Value {
     action(label, "ui.open", params)
+}
+// Task identity rules: the same table constructs emitted ids and scopes pruning.
+const TASK_IDENTITIES: &[(&str, &str)] = &[
+    ("question", "question"),
+    ("failed", "failed"),
+    ("limit", "limit"),
+    ("message", "message"),
+    ("stalled", "stalled"),
+    ("stuck", "stuck"),
+    ("review", "review"),
+    ("prompt_wait", "stuck"),
+];
+#[derive(Clone, Copy)]
+#[repr(usize)]
+enum TaskRule {
+    Question,
+    Failed,
+    Limit,
+    Message,
+    Stalled,
+    Stuck,
+    Review,
+    PromptWait,
+}
+impl TaskRule {
+    fn kind(self) -> &'static str {
+        TASK_IDENTITIES[self as usize].1
+    }
+    fn id(self, owner: &str) -> String {
+        format!("{}:{owner}", TASK_IDENTITIES[self as usize].0)
+    }
 }
 /// Stalled caller_decision older than this becomes an important (grouped) notification.
 const CALLER_GONE_AFTER_S: f64 = 30.0 * 60.0;
@@ -122,48 +154,28 @@ fn item_for(
         &extra,
     )
 }
-fn unblocks_rank(v: &Value) -> i32 {
-    match text(&v["unblocks"]) {
-        "run" => 0,
-        "branch" => 1,
-        "nothing" => 2,
-        // Ordinary items omit unblocks — same sentinel as TS (`nothing`).
-        _ => 2,
-    }
-}
-fn priority_rank(v: &Value) -> i32 {
-    match text(&v["run"]["priority"]) {
-        "urgent" => 0,
-        "normal" => 1,
-        "background" => 2,
-        _ => 1,
-    }
+#[allow(clippy::too_many_arguments)]
+fn task_item_for(
+    rule: TaskRule,
+    key: &str,
+    title: &str,
+    detail: &str,
+    actions: Vec<Value>,
+    now: f64,
+    extra: Value,
+    task: Option<&Value>,
+) -> Value {
+    let mut row = item_for(rule.kind(), key, title, detail, actions, now, extra, task);
+    row["id"] = json!(rule.id(key));
+    row
 }
 pub fn sort(items: &mut [Value]) {
-    let rank = |v: &Value| match text(&v["severity"]) {
-        "blocked" => 0,
-        "problem" => 1,
-        _ => 2,
-    };
-    // Reuse lifecycle's TS localeCompare order for the durable insertion tie-break.
-    let mut canonical: Vec<_> = items
-        .iter()
-        .map(pacer_lifecycle::attention::Item::from_value)
-        .collect();
-    pacer_lifecycle::attention::sort(&mut canonical);
-    let order: std::collections::HashMap<_, _> = canonical
-        .iter()
-        .enumerate()
-        .map(|(i, item)| (text(item.get("id")), i))
-        .collect();
-    // Total order: missing unblocks/run use the same sentinels as TS (nothing / normal).
+    let empty = Map::new();
     items.sort_by(|a, b| {
-        rank(a)
-            .cmp(&rank(b))
-            .then(unblocks_rank(a).cmp(&unblocks_rank(b)))
-            .then(priority_rank(a).cmp(&priority_rank(b)))
-            .then(num(&a["since"]).total_cmp(&num(&b["since"])))
-            .then(order.get(text(&a["id"])).cmp(&order.get(text(&b["id"]))))
+        pacer_lifecycle::attention::compare_fields(
+            a.as_object().unwrap_or(&empty),
+            b.as_object().unwrap_or(&empty),
+        )
     });
 }
 /// Letter for a lone run id via resolve_run_letters (matches TS `runAttentionLetter`).
@@ -969,8 +981,8 @@ fn rule_items(
                 ),
             );
             stop["style"] = json!("danger");
-            items.push(item_for(
-                "question",
+            items.push(task_item_for(
+                TaskRule::Question,
                 id,
                 title,
                 &slice(text(&t["question"]["text"]), 200),
@@ -997,16 +1009,16 @@ fn rule_items(
                 ),
             };
             let kind = if reason == "review_requested" {
-                "review"
+                TaskRule::Review
             } else {
-                "failed"
+                TaskRule::Failed
             };
             let mut e = extra.clone();
-            if kind == "review" {
+            if kind.kind() == "review" {
                 e["since"] = t["reviewRequest"]["at"].clone();
                 e["raisedAt"] = t["reviewRequest"]["at"].clone();
             }
-            items.push(item_for(
+            items.push(task_item_for(
                 kind,
                 id,
                 title,
@@ -1059,8 +1071,12 @@ fn rule_items(
             } else {
                 "No other executor available".into()
             };
-            items.push(item_for(
-                text(&t["state"]),
+            items.push(task_item_for(
+                if t["state"] == "limit" {
+                    TaskRule::Limit
+                } else {
+                    TaskRule::Failed
+                },
                 id,
                 title,
                 &detail,
@@ -1094,8 +1110,8 @@ fn rule_items(
                 ),
             );
             stop["style"] = json!("danger");
-            items.push(item_for(
-                "stuck",
+            items.push(task_item_for(
+                TaskRule::Stuck,
                 id,
                 title,
                 "Waiting for output",
@@ -1120,8 +1136,8 @@ fn rule_items(
             );
             convert["style"] = json!("primary");
             let mut row = Map::new();
-            row.insert("id".into(), json!(format!("prompt_wait:{id}")));
-            row.insert("kind".into(), json!("stuck"));
+            row.insert("id".into(), json!(TaskRule::PromptWait.id(id)));
+            row.insert("kind".into(), json!(TaskRule::PromptWait.kind()));
             row.insert("severity".into(), json!("blocked"));
             row.insert("repo".into(), t["repo"].clone());
             row.insert("taskId".into(), json!(id));
@@ -1135,7 +1151,10 @@ fn rule_items(
             );
             row.insert("raisedAt".into(), t["promptWait"]["at"].clone());
             row.insert("since".into(), t["promptWait"]["at"].clone());
-            row.insert("notify".into(), json!(notify_level("stuck", Some(&t), now)));
+            row.insert(
+                "notify".into(),
+                json!(notify_level(TaskRule::PromptWait.kind(), Some(&t), now)),
+            );
             row.insert(
                 "actions".into(),
                 json!([
@@ -1161,8 +1180,8 @@ fn rule_items(
             if truth(&t["liveness"]["waitingOn"]) {
                 e["waitingOn"] = t["liveness"]["waitingOn"].clone();
             }
-            items.push(item_for(
-                "stalled",
+            items.push(task_item_for(
+                TaskRule::Stalled,
                 id,
                 title,
                 &stalled_detail(&t["liveness"], now),
@@ -1210,8 +1229,8 @@ fn rule_items(
                     if n == 1.0 { "" } else { "s" }
                 )
             };
-            items.push(item_for(
-                "message",
+            items.push(task_item_for(
+                TaskRule::Message,
                 id,
                 title,
                 &detail,
@@ -1366,7 +1385,13 @@ pub fn raised(
     planner: &Value,
     can_pair: bool,
 ) -> Vec<Value> {
-    let composition = composition(ctx, can_pair);
+    let workflow = workflow::items(ctx).unwrap_or_else(|error| {
+        // Presentation's existing Vec API cannot return store errors; report the
+        // unavailable source. The complete producer below propagates it instead.
+        eprintln!("workflow attention unavailable: {error}");
+        Vec::new()
+    });
+    let composition = composition(ctx, can_pair, workflow);
     let mut items = rule_items(
         ctx.now,
         tasks,
@@ -1377,13 +1402,15 @@ pub fn raised(
         &composition.0,
     );
     items.extend(composition.1);
+    sort(&mut items);
     items
 }
 
 // One context-backed composition shared by the normal read model and tick producer.
-fn composition(ctx: &Ctx, can_pair: bool) -> (HashSet<String>, Vec<Value>) {
+fn composition(ctx: &Ctx, can_pair: bool, workflow: Vec<Value>) -> (HashSet<String>, Vec<Value>) {
     let mut items = discovery_items(ctx, can_pair);
     items.extend(run_question_items(ctx));
+    items.extend(workflow);
     items.extend(canvas_delivery_items(ctx));
     (open_question_asker_ids(ctx), items)
 }
@@ -1965,10 +1992,7 @@ impl Facts {
         let Some((kind, owner)) = id.split_once(':') else {
             return false;
         };
-        let task_kind = matches!(
-            kind,
-            "question" | "failed" | "limit" | "message" | "stalled" | "stuck" | "review"
-        );
+        let task_kind = TASK_IDENTITIES.iter().any(|(prefix, _)| *prefix == kind);
         match &self.covered_tasks {
             Some(tasks) => task_kind && tasks.contains(owner),
             None => {
@@ -1984,6 +2008,16 @@ impl Facts {
                             | "discovery-network"
                             | "update"
                             | "canvas_delivery"
+                            | "orchestrator_failed"
+                            | "unresolved_wake"
+                            | "budget_spent"
+                            | "budget_warn"
+                            | "budget_msg_spent"
+                            | "budget_msg_warn"
+                            | "step_failed"
+                            | "run_review"
+                            | "missing_tool"
+                            | "publish_hold"
                     )
             }
         }
@@ -2018,7 +2052,7 @@ impl crate::ReadModel {
         input["update"] = update.clone();
         // Context-backed discovery owns prompt filtering and network questions.
         input["discovery"] = Value::Null;
-        let (structured_askers, additional) = composition(ctx, can_pair);
+        let (structured_askers, additional) = composition(ctx, can_pair, workflow::items(ctx)?);
         Ok(Facts {
             input,
             additional,

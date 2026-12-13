@@ -252,3 +252,104 @@ fn partial_facts_prune_only_listed_tasks_and_preserve_other_domains() {
     let after: Value = fsutil::read_json(&path).unwrap();
     assert_eq!(after, expected);
 }
+
+#[test]
+fn prompt_wait_dismissal_is_pruned_before_reappearance_in_complete_and_partial_facts() {
+    for complete in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::with(
+            dir.path().into(),
+            dir.path().join("pacer"),
+            Default::default(),
+            1000.0,
+        );
+        fsutil::write_private(
+            &ctx.pacer_home.join("settings.json"),
+            br#"{"notifications":"all"}"#,
+        )
+        .unwrap();
+        let mut model = ReadModel::new();
+        let id = "t-20261213-000000-abcd";
+        let mut record = task(id, "running", 10.0);
+        record["promptWait"] = json!({"text":"Input", "at":10});
+        model.store(&ctx).unwrap().insert(&record, ctx.now).unwrap();
+        let make_facts = |model: &mut ReadModel, record: &Value| {
+            if complete {
+                model
+                    .attention_facts(&ctx, &json!({}), false, &Value::Null, &|_| false)
+                    .unwrap()
+            } else {
+                pacer_read_model::attention::Facts::partial(&json!({"tasks":[record]}))
+            }
+        };
+        let facts = make_facts(&mut model, &record);
+        let visible = apply_attention(&ctx, &facts.derive(ctx.now)).unwrap();
+        let key = format!("prompt_wait:{id}");
+        assert!(visible.iter().any(|i| i["id"] == key));
+        change_attention(&ctx, &visible, &key, None).unwrap();
+        record["promptWait"] = Value::Null;
+        model
+            .store(&ctx)
+            .unwrap()
+            .update(id, 1, ctx.now, |t| t["promptWait"] = Value::Null)
+            .unwrap();
+        let recorder = Arc::new(RecordingNotifier::new());
+        let notifier: Arc<dyn Notifier> = recorder.clone();
+        decide_and_notify(&ctx, &make_facts(&mut model, &record), &[], &notifier).unwrap();
+        let stored: Value =
+            fsutil::read_json(&ctx.pacer_home.join("state/attention.json")).unwrap();
+        assert!(stored.get(&key).is_none(), "complete={complete}: {stored}");
+        // Keep the same timestamp: clearing the generation, not a new timestamp, must reset dismissal.
+        record["promptWait"] = json!({"text":"New input", "at":10});
+        model
+            .store(&ctx)
+            .unwrap()
+            .update(id, 2, ctx.now, |t| {
+                t["promptWait"] = record["promptWait"].clone()
+            })
+            .unwrap();
+        decide_and_notify(&ctx, &make_facts(&mut model, &record), &[], &notifier).unwrap();
+        assert_eq!(recorder.messages().len(), 1, "complete={complete}");
+    }
+}
+
+#[test]
+fn workflow_question_precedence_survives_reconciliation_and_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        dir.path().into(),
+        dir.path().join("pacer"),
+        Default::default(),
+        1000.0,
+    );
+    let mut model = ReadModel::new();
+    model.store(&ctx).unwrap().connection().unwrap().execute_batch(
+        "CREATE TABLE workflow_runs(id TEXT PRIMARY KEY,workflow TEXT,version INTEGER,repo TEXT,brief TEXT,title TEXT,status TEXT,reason TEXT,loops TEXT,rev INTEGER,created_at REAL,updated_at REAL,priority TEXT,origin TEXT,letter TEXT);
+         CREATE TABLE workflow_questions(id TEXT PRIMARY KEY,run_id TEXT,step_id TEXT,attempt INTEGER,branch TEXT,asker_task_id TEXT,asker_kind TEXT,text TEXT,answer_type TEXT,options TEXT,recommended TEXT,blocks TEXT,artifact TEXT,answerer TEXT,chain TEXT,suggested TEXT,answer TEXT,answered_by TEXT,status TEXT,rev INTEGER,created_at REAL,answered_at REAL);
+         INSERT INTO workflow_runs VALUES('run_testxxxx','test',1,'/tmp/fixture','B','Ship','running',NULL,'{}',1,10,10,'normal','human','A');
+         INSERT INTO workflow_questions VALUES('q_a','run_testxxxx','build',1,NULL,NULL,'executor','Branch question','yes_no',NULL,NULL,'branch',NULL,'person','[]',NULL,NULL,NULL,'open',1,10,NULL);
+         INSERT INTO workflow_questions VALUES('q_z','run_testxxxx','build',1,NULL,NULL,'executor','Run question','yes_no',NULL,NULL,'step',NULL,'person','[]',NULL,NULL,NULL,'open',1,10,NULL);").unwrap();
+    let facts = model
+        .attention_facts(&ctx, &json!({}), false, &Value::Null, &|_| false)
+        .unwrap();
+    let expected = vec![json!("question:q_z"), json!("question:q_a")];
+    let ids = |items: &[Value]| items.iter().map(|i| i["id"].clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&facts.derive(ctx.now)), expected);
+    let visible = apply_attention(&ctx, &facts.derive(ctx.now)).unwrap();
+    assert_eq!(
+        ids(&visible),
+        expected,
+        "reconciliation reordered workflow questions"
+    );
+    let recorder = Arc::new(RecordingNotifier::new());
+    let notifier: Arc<dyn Notifier> = recorder.clone();
+    decide_and_notify(&ctx, &facts, &[], &notifier).unwrap();
+    let bodies: Vec<_> = recorder
+        .messages()
+        .iter()
+        .map(|m| m.title.clone())
+        .collect();
+    assert_eq!(bodies, vec!["Run question", "Branch question"]);
+    let ledger = std::fs::read_to_string(ctx.pacer_home.join("state/notified.json")).unwrap();
+    assert!(ledger.find("question:q_z:").unwrap() < ledger.find("question:q_a:").unwrap());
+}
