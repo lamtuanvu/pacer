@@ -20,7 +20,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
-- Session shutdown preserves TERM cleanup time, failed launches release their task lock while pending cleanup is retried, and sessions from the TypeScript service remain endable after upgrade when their saved host identity verifies. Unconfirmed stops retain a visible failure reason and refuse resume.
+- Session shutdown preserves TERM cleanup time. Legacy TypeScript sessions receive TERM only after host identity verification; escalation also requires the live host to parent the recorded child and matching child birth bounds and boot evidence. Failed checks retain a visible stop failure and refuse resume. Failed launches release their task lock, and pending cleanup settles as failed once host and child death are proven, including after reboot. Ungated noninteractive PTY callers retain an owned pipe fallback when allocation fails.
 
 - A list item with code in it (a task id, a setup step) lost its bullet in the assistant and wherever pacer shows formatted text: the item clipped its own overflow, which hides an outside bullet. Long code still scrolls within the line.
 

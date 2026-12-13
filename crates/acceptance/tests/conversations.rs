@@ -1241,19 +1241,31 @@ fn ts_created_conversations_end_or_show_truthful_stop_failure_after_upgrade() {
     for (mode, id) in [
         ("verified", "t-20261213-184600-abcd"),
         ("unverifiable", "t-20261213-184601-abcd"),
+        ("child-mismatch", "t-20261213-184602-abcd"),
+        ("child-parent", "t-20261213-184603-abcd"),
     ] {
         let dir = sb.pacer_home().join("runs").join(id).join("1");
-        struct Release(PathBuf);
+        struct Sentinel(std::process::Child);
+        impl Drop for Sentinel {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut sentinel = Sentinel(Command::new("/bin/sleep").arg("60").spawn().unwrap());
+        struct Release(PathBuf, PathBuf);
         impl Drop for Release {
             fn drop(&mut self) {
-                let _ = fs::write(self.0.join("release"), "1");
+                let _ = fs::write(self.1.join("release"), "1");
                 let end = std::time::Instant::now() + Duration::from_secs(5);
                 while !self.0.join("exit").exists() && std::time::Instant::now() < end {
                     std::thread::sleep(Duration::from_millis(20));
                 }
             }
         }
-        let _guard = Release(dir.clone());
+        let _guard = Release(dir.clone(), sb.home());
+        let _ = fs::remove_file(sb.home().join("ready"));
+        let _ = fs::remove_file(sb.home().join("release"));
         let output = Command::new("bun")
             .arg(&source)
             .arg(&dir)
@@ -1266,13 +1278,22 @@ fn ts_created_conversations_end_or_show_truthful_stop_failure_after_upgrade() {
         assert!(
             output.status.success(),
             "{}",
-            String::from_utf8_lossy(&output.stderr)
+            format!(
+                "status {:?}: {}; host: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr),
+                fs::read_to_string(sb.home().join("legacy-errors")).unwrap_or_default()
+            )
         );
         assert!(sb.wait_until(Duration::from_secs(5), || {
-            fs::read_to_string(dir.join("stdout"))
-                .unwrap_or_default()
-                .contains("ready")
+            sb.home().join("ready").exists()
         }));
+        assert!(sb.wait_until(Duration::from_secs(5), || socket(&dir).exists()));
+        assert!(
+            socket(&dir).starts_with(sb.home().parent().unwrap()),
+            "legacy socket escaped sandbox: {}",
+            socket(&dir).display()
+        );
         let pid: u32 = String::from_utf8(output.stdout)
             .unwrap()
             .trim()
@@ -1287,6 +1308,9 @@ fn ts_created_conversations_end_or_show_truthful_stop_failure_after_upgrade() {
                 1_800_000_000.0,
             )
             .unwrap();
+        if mode == "child-parent" {
+            fs::write(dir.join("child"), sentinel.0.id().to_string()).unwrap();
+        }
         let current = task(&sb, id);
         let reply = sb.http(
             &service,
@@ -1294,14 +1318,11 @@ fn ts_created_conversations_end_or_show_truthful_stop_failure_after_upgrade() {
             json!({"id":id,"expect_rev":current["rev"]}),
         );
         let current = task(&sb, id);
+        assert!(sentinel.0.try_wait().unwrap().is_none());
         if mode == "verified" {
             assert_eq!(reply.status, 200, "{}", reply.body);
             assert_eq!(current["conversation"]["activity"], "ended");
-            assert!(
-                fs::read_to_string(dir.join("stdout"))
-                    .unwrap()
-                    .contains("legacy-cleanup")
-            );
+            assert!(dir.join("exit").exists());
         } else {
             assert_ne!(reply.status, 200, "{}", reply.body);
             assert_eq!(current["conversation"]["activity"], "stop-failed");
@@ -1309,7 +1330,11 @@ fn ts_created_conversations_end_or_show_truthful_stop_failure_after_upgrade() {
                 current["conversation"]["stopError"]
                     .as_str()
                     .unwrap()
-                    .contains("Legacy host")
+                    .contains(if mode == "unverifiable" {
+                        "Legacy host"
+                    } else {
+                        "Legacy child"
+                    })
             );
             assert!(
                 !dir.join("exit").exists(),
@@ -1398,4 +1423,101 @@ fn unresponsive_launch_releases_task_lock_and_reconciles_pending_cleanup() {
         Duration::from_secs(5),
         || task(&sb, id)["conversation"]["cleanupPending"] == false
     ));
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn ungated_session_entry_falls_back_to_owned_pipe_on_pty_failure() {
+    let mut sb = sandbox();
+    sb.set_env("PACER_TEST_SESSION_PTY_FAIL", "1");
+    let dir = sb.pacer_home().join("fallback");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("session.json"), json!({"argv":["/bin/sh","-c","echo pipe-ran; exit 23"],"cwd":sb.repo(),"pacerHome":sb.pacer_home()}).to_string()).unwrap();
+    let output = sb.cli(&["_session", dir.to_str().unwrap()]);
+    assert_eq!(output.code, 23, "{}", output.stderr);
+    assert_eq!(fs::read_to_string(dir.join("exit")).unwrap(), "23");
+    assert!(
+        fs::read_to_string(dir.join("stdout"))
+            .unwrap()
+            .contains("pipe-ran")
+    );
+    assert!(dir.join("child.identity").exists());
+    assert!(dir.join("host.stop.token").exists());
+    assert_eq!(
+        fs::read_to_string(dir.join("session.host")).unwrap(),
+        "none"
+    );
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn pending_cleanup_settles_after_host_dies_without_receipt() {
+    let mut sb = sandbox();
+    sb.set_env("PACER_TEST_SESSION_HOST_STALL", "1");
+    let mut service = sb.serve();
+    let created = create(&sb, &service, "no receipt host death");
+    let id = created["task_id"].as_str().unwrap();
+    let current = task(&sb, id);
+    let dir = PathBuf::from(current["run"]["dir"].as_str().unwrap());
+    let _guard = HostGuard(dir.clone());
+    assert!(dir.join("cleanup-pending.json").exists());
+    assert!(!dir.join("child").exists());
+    assert!(service.kill_hard(Duration::from_secs(5)).is_some());
+    drop(service);
+    let pid = fs::read_to_string(dir.join("pid"))
+        .unwrap()
+        .parse::<i32>()
+        .unwrap();
+    // This sandbox started the stalled host; it has not spawned a child.
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(pid),
+        nix::sys::signal::Signal::SIGKILL,
+    )
+    .unwrap();
+    assert!(!dir.join("exit").exists());
+    struct Sentinel(std::process::Child);
+    impl Drop for Sentinel {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut child = Sentinel(
+        std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .unwrap(),
+    );
+    fs::write(dir.join("child"), child.0.id().to_string()).unwrap();
+    let evidence = std::process::Command::new("/bin/ps")
+        .args(["-p", &child.0.id().to_string(), "-o", "ppid=,pgid=,lstart="])
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert!(evidence.status.success());
+    fs::write(dir.join("child.identity"), evidence.stdout).unwrap();
+    let service = sb.serve();
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(dir.join("cleanup-pending.json").exists());
+    assert!(!dir.join("exit").exists());
+    let current = task(&sb, id);
+    let reply = sb.http(
+        &service,
+        "session.resume",
+        json!({"id":id,"expect_rev":current["rev"]}),
+    );
+    assert_eq!(reply.status, 409, "{}", reply.body);
+    assert!(reply.body.contains("cleanup is pending"), "{}", reply.body);
+    assert!(child.0.try_wait().unwrap().is_none());
+    child.0.kill().unwrap();
+    child.0.wait().unwrap();
+    assert!(sb.wait_until(Duration::from_secs(8), || {
+        !dir.join("cleanup-pending.json").exists()
+    }));
+    assert!(sb.wait_until(
+        Duration::from_secs(5),
+        || task(&sb, id)["conversation"]["cleanupPending"] == false
+    ));
+    assert_eq!(task(&sb, id)["state"], "failed");
+    assert_eq!(fs::read_to_string(dir.join("exit")).unwrap(), "127");
 }

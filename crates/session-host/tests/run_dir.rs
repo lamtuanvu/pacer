@@ -540,17 +540,21 @@ async fn ts_created_hosts_use_legacy_evidence_and_refuse_missing_identity() {
     let root = tempdir().unwrap();
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/fixtures/legacy-session/create.ts");
-    for mode in ["verified", "unverifiable"] {
+    for mode in ["verified", "unverifiable", "late-child"] {
         let home = root.path().join(mode);
         fs::create_dir_all(&home).unwrap();
         let dir = home.join("pacer/runs/t_legacy/1");
-        struct Release(PathBuf);
+        struct Release(PathBuf, PathBuf);
         impl Drop for Release {
             fn drop(&mut self) {
                 let _ = fs::write(self.0.join("release"), "1");
+                let end = std::time::Instant::now() + Duration::from_secs(5);
+                while !self.1.join("exit").exists() && std::time::Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
             }
         }
-        let _release = Release(dir.clone());
+        let _release = Release(home.clone(), dir.clone());
         let output = Command::new("bun")
             .arg(&source)
             .arg(&dir)
@@ -566,29 +570,38 @@ async fn ts_created_hosts_use_legacy_evidence_and_refuse_missing_identity() {
             String::from_utf8_lossy(&output.stderr)
         );
         let end = tokio::time::Instant::now() + Duration::from_secs(5);
-        while !fs::read_to_string(dir.join("stdout"))
-            .unwrap_or_default()
-            .contains("ready")
-        {
+        while !home.join("ready").exists() {
             assert!(tokio::time::Instant::now() < end);
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert!(!dir.join("host.identity").exists());
         assert!(!dir.join("host.stop.token").exists());
+        if mode == "late-child" {
+            let child = fs::read(dir.join("child")).unwrap();
+            fs::remove_file(dir.join("child")).unwrap();
+            let path = dir.join("child");
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                fs::write(path, child).unwrap();
+            });
+        }
+        let began = std::time::Instant::now();
         let result = stop_run(&dir, 1000).await;
-        fs::write(dir.join("release"), "1").unwrap();
+        if mode == "late-child" {
+            assert!(
+                began.elapsed() >= Duration::from_millis(6800),
+                "readiness consumed TERM grace"
+            );
+        }
+        fs::write(home.join("release"), "1").unwrap();
         let end = tokio::time::Instant::now() + Duration::from_secs(5);
         while !dir.join("exit").exists() {
             assert!(tokio::time::Instant::now() < end);
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        if mode == "verified" {
+        if mode != "unverifiable" {
             assert!(result.is_ok(), "verified TS host refused: {result:?}");
-            assert!(
-                fs::read_to_string(dir.join("stdout"))
-                    .unwrap()
-                    .contains("legacy-cleanup")
-            );
+            assert!(result.unwrap().killed);
         } else {
             assert!(result.is_err(), "unverified TS host was signalled");
         }

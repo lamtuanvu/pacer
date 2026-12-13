@@ -438,6 +438,8 @@ fn retain_failed_host(mut child: std::process::Child, dir: PathBuf) {
                 if matches!(child.try_wait(), Ok(Some(_))) {
                     if dir.join("exit").exists() {
                         let _ = fs::remove_file(dir.join("cleanup-pending.json"));
+                    } else {
+                        let _ = crate::cleanup::settle(&dir);
                     }
                     break;
                 }
@@ -488,6 +490,12 @@ async fn stop_run_inner(
     options: StopOptions,
     recovered: Option<i64>,
 ) -> io::Result<StopResult> {
+    if !dir.join("exit").exists() && crate::cleanup::settle(dir)? {
+        return Ok(StopResult {
+            code: read_run(dir).exit.unwrap_or(127),
+            killed: false,
+        });
+    }
     let file_pid = read_run(dir).pid;
     let mut selected = recovered.or(file_pid);
     if let Some(recovered) = recovered
@@ -531,14 +539,14 @@ async fn stop_run_inner(
     }
 
     let now = Instant::now();
-    // Legacy hosts receive TERM rather than a configurable request, so allow
-    // their own TS five-second escalation even for terminal.close's 2s request.
+    // Legacy hosts forward TERM without scheduling escalation. Preserve the
+    // historical five-second grace before the verified-child escalation below.
     let host_grace = if dir.join("session.json").exists() && !dir.join("host.stop.token").exists() {
         options.grace_ms.max(5000)
     } else {
         options.grace_ms
     };
-    let deadline = now
+    let mut deadline = now
         .checked_add(Duration::from_millis(host_grace))
         .unwrap_or_else(|| now + Duration::from_secs(86_400));
     let no_receipt =
@@ -612,6 +620,11 @@ async fn stop_run_inner(
         crate::stop_control::request(dir, options.grace_ms)?;
     } else {
         kill_tree_term(pid);
+        // Readiness waiting must not consume the legacy child's TERM grace.
+        let now = Instant::now();
+        deadline = now
+            .checked_add(Duration::from_millis(host_grace))
+            .unwrap_or_else(|| now + Duration::from_secs(86_400));
     }
     while Instant::now() < deadline {
         let now = read();
@@ -634,12 +647,24 @@ async fn stop_run_inner(
     }
 
     if dir.join("session.json").exists() {
+        let mut killed = false;
+        if !dir.join("host.stop.token").exists() && !dir.join("host.identity").exists() {
+            verify_stop_target(dir, pid)?;
+            let group = crate::legacy::child_group(dir, pid)?;
+            // RUST-7 planner decision: the verified live TS host still parents
+            // this child, so its unreaped PID pins the process-group identity.
+            // Accept the residual identity-check-to-signal window (the host may
+            // reap concurrently); never use this exception after host death.
+            nix::sys::signal::killpg(
+                nix::unistd::Pid::from_raw(group),
+                nix::sys::signal::Signal::SIGKILL,
+            )
+            .map_err(io::Error::other)?;
+            killed = true;
+        }
         let receipt_deadline = Instant::now() + Duration::from_secs(2);
         if let Some(code) = wait_for_exit(dir, receipt_deadline).await {
-            return Ok(StopResult {
-                code,
-                killed: false,
-            });
+            return Ok(StopResult { code, killed });
         }
         // Killing an unresponsive PTY host could orphan its child. Refuse instead.
         return Err(io::Error::other("host did not confirm child stop"));
@@ -679,9 +704,10 @@ async fn stop_run_inner(
 }
 
 // RUST-7 planner decision: TS supervisor/run.ts numerically signals host and child
-// groups. Here only the host can signal its unreaped PTY child. Recovered HOST
-// signals retain the residual ps-birth/command check-to-signal PID reuse window
-// (including ps lstart second precision); this is explicitly accepted for hosts only.
+// groups. Native hosts alone signal their unreaped children. Recovered HOST
+// signals retain the accepted residual ps-birth/command check-to-signal window
+// (including ps lstart second precision). The live legacy TS child exception is
+// separately bounded and documented at the escalation site above.
 fn verify_stop_target(dir: &Path, pid: i32) -> io::Result<()> {
     use pacer_sessions::process_evidence::Evidence;
     if !pacer_sessions::run::wrapper_alive(i64::from(pid), dir) {
@@ -704,8 +730,8 @@ fn verify_stop_target(dir: &Path, pid: i32) -> io::Result<()> {
                 "Legacy host session.version identity changed; refusing stop",
             ));
         }
-        // Same boot, birth, PID and run command checks as TS. Signal the host
-        // alone; it retains responsibility for stopping and reaping its child.
+        // Same boot, birth, PID and run command checks as TS. Child escalation
+        // additionally requires the legacy child evidence and live parent link.
         return Ok(());
     }
     let saved = Evidence::load(&dir.join("host.identity"))?;
@@ -886,5 +912,114 @@ mod cleanup_tests {
             !dir.join("exit").exists(),
             "unresponsive host was falsely settled"
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod cleanup_recovery_tests {
+    use super::*;
+    use pacer_sessions::{
+        process_evidence::Evidence,
+        version::{ProcessIdentity, write_session_version},
+    };
+
+    fn pending(dir: &Path, pid: u32, boot: &str, birth: &str) {
+        fs::write(dir.join("pid"), pid.to_string()).unwrap();
+        fs::write(
+            dir.join("cleanup-pending.json"),
+            json!({"pid":pid}).to_string(),
+        )
+        .unwrap();
+        Evidence::read(pid as i32)
+            .unwrap()
+            .save(&dir.join("host.identity"))
+            .unwrap();
+        write_session_version(
+            dir,
+            HOST_VERSION,
+            Some(ProcessIdentity {
+                pid: pid as u64,
+                boot_id: boot.into(),
+                birth: birth.into(),
+            }),
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn cleanup_after_reboot_settles_failed_even_when_numeric_pids_exist() {
+        let root = tempfile::tempdir().unwrap();
+        let (pid, boot, birth) = WorkLease::current_process_identity().unwrap();
+        // Existing durable session.version identity seam: simulate the prior boot.
+        pending(root.path(), pid as u32, &format!("old-{boot}"), &birth);
+        fs::write(root.path().join("child"), pid.to_string()).unwrap();
+        Evidence::read(pid as i32)
+            .unwrap()
+            .save(&root.path().join("child.identity"))
+            .unwrap();
+        let result = stop_run_recovered(root.path(), pid as i64, 0)
+            .await
+            .unwrap();
+        assert_eq!(result.code, 127);
+        assert!(!root.path().join("cleanup-pending.json").exists());
+    }
+
+    #[tokio::test]
+    async fn cleanup_reused_host_and_child_pids_settle_failed_without_signalling() {
+        let root = tempfile::tempdir().unwrap();
+        let (pid, boot, _) = WorkLease::current_process_identity().unwrap();
+        pending(root.path(), pid as u32, &boot, "previous-start");
+        let mut old = Evidence::read(pid as i32).unwrap();
+        old.birth = "previous-start".into();
+        old.save(&root.path().join("host.identity")).unwrap();
+        old.save(&root.path().join("child.identity")).unwrap();
+        fs::write(root.path().join("child"), pid.to_string()).unwrap();
+        let result = stop_run_recovered(root.path(), pid as i64, 0)
+            .await
+            .unwrap();
+        assert_eq!(result.code, 127);
+        assert!(!root.path().join("cleanup-pending.json").exists());
+    }
+
+    #[tokio::test]
+    async fn cleanup_dead_host_without_child_evidence_stays_ambiguous() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, boot, birth) = WorkLease::current_process_identity().unwrap();
+        let mut host = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = host.id();
+        pending(root.path(), pid, &boot, &birth);
+        host.kill().unwrap();
+        host.wait().unwrap();
+        assert!(
+            stop_run_recovered(root.path(), pid as i64, 0)
+                .await
+                .is_err()
+        );
+        assert!(root.path().join("cleanup-pending.json").exists());
+    }
+
+    #[tokio::test]
+    async fn cleanup_dead_host_with_matching_live_child_stays_pending() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, boot, birth) = WorkLease::current_process_identity().unwrap();
+        let mut host = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = host.id();
+        pending(root.path(), pid, &boot, &birth);
+        host.kill().unwrap();
+        host.wait().unwrap();
+        let child = std::process::id();
+        fs::write(root.path().join("child"), child.to_string()).unwrap();
+        Evidence::read(child as i32)
+            .unwrap()
+            .save(&root.path().join("child.identity"))
+            .unwrap();
+        assert!(
+            stop_run_recovered(root.path(), pid as i64, 0)
+                .await
+                .is_err()
+        );
+        assert!(root.path().join("cleanup-pending.json").exists());
+        assert!(!root.path().join("exit").exists());
     }
 }

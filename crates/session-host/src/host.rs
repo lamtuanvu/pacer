@@ -339,13 +339,23 @@ async fn session_host_admitted(
         let _ = atomic_write(dir, "exit", b"127");
         return 127;
     }
-    let pty_spawned = pty::spawn(
-        &pty_argv,
-        Path::new(&launch.cwd),
-        &child_env,
-        PTY_COLS,
-        PTY_ROWS,
-    );
+    #[cfg(not(feature = "test-seams"))]
+    let force_pty_failure = false;
+    #[cfg(feature = "test-seams")]
+    let force_pty_failure = env
+        .get("PACER_TEST_SESSION_PTY_FAIL")
+        .is_some_and(|v| v == "1");
+    let pty_spawned = if force_pty_failure {
+        Err(io::Error::other("injected PTY allocation failure"))
+    } else {
+        pty::spawn(
+            &pty_argv,
+            Path::new(&launch.cwd),
+            &child_env,
+            PTY_COLS,
+            PTY_ROWS,
+        )
+    };
 
     let pty_child = match pty_spawned {
         Ok(child) => child,
@@ -368,7 +378,11 @@ async fn session_host_admitted(
                 let _ = atomic_write(dir, "exit", b"127");
                 return 127;
             }
-            return refuse_pipe_fallback(dir);
+            for name in ["session.log", "session.log.1", "session.ckpt"] {
+                let _ = fs::remove_file(dir.join(name));
+            }
+            let _ = atomic_write(dir, "session.host", b"none");
+            return crate::pipe_host::run(dir, &launch, env).await;
         }
     };
 
@@ -851,17 +865,6 @@ fn bind_session_socket(
     (Some(listener), Some(sock_path))
 }
 
-fn refuse_pipe_fallback(dir: &Path) -> i32 {
-    // Standard service launches are gated and already refuse PTY allocation
-    // failure. Ungated entry must not bypass child ownership via a shell wrapper.
-    let _ = write_private_bytes(
-        &dir.join("stderr"),
-        b"pacer: PTY unavailable; ungated pipe fallback is unsupported\n",
-    );
-    let _ = atomic_write(dir, "exit", b"127");
-    127
-}
-
 fn stop_child(pid: Option<u32>, killer: &mut dyn pty::ChildKiller) {
     if let Some(pid) = pid {
         kill_pid(pid, nix::sys::signal::Signal::SIGTERM);
@@ -954,24 +957,6 @@ fn write_private_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
-
-    #[tokio::test]
-    async fn ungated_pty_failure_refuses_fallback_without_spawning_an_agent() {
-        let root = tempdir().unwrap();
-        let dir = root.path().join("run");
-        let work = root.path().join("work");
-        fs::create_dir_all(&dir).unwrap();
-        fs::create_dir_all(&work).unwrap();
-        fs::write(dir.join("session.log"), b"old").unwrap();
-        fs::write(dir.join("session.log.1"), b"old1").unwrap();
-        fs::write(dir.join("session.ckpt"), b"oldckpt").unwrap();
-
-        let code = refuse_pipe_fallback(&dir);
-        assert_eq!(code, 127);
-        assert!(!dir.join("child").exists());
-        assert!(!dir.join("run.sh").exists());
-        assert_eq!(fs::read_to_string(dir.join("exit")).unwrap().trim(), "127");
-    }
 
     #[tokio::test]
     async fn session_host_drains_large_burst_and_rotates_before_exit() {
