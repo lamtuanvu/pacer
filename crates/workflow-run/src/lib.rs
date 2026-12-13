@@ -10,6 +10,9 @@
 #![allow(clippy::result_large_err)]
 pub mod branch;
 mod branch_git;
+pub use branch_git::helper as git_helper;
+#[cfg(feature = "test-seams")]
+pub use branch_git::set_helper_executable as set_git_helper_executable;
 pub mod db;
 pub mod deps;
 pub mod engine;

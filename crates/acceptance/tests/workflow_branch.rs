@@ -37,6 +37,11 @@ fn git(sb: &Sandbox, dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().into()
 }
 fn ctx(sb: &Sandbox) -> Ctx {
+    pacer_workflow_run::set_git_helper_executable(
+        std::env::var_os("PACER_ACCEPTANCE_PACER")
+            .expect("pinned native binary")
+            .into(),
+    );
     Ctx::with(
         sb.home(),
         sb.pacer_home(),
@@ -701,4 +706,41 @@ fn merge_head_oracle_detects_an_unfinished_linked_worktree_merge() {
     fs::remove_file(merge_head).unwrap();
     assert_no_merge(&sb, &wt);
     drop(service);
+}
+
+#[test]
+fn git_helper_requires_release_and_matching_parent() {
+    use std::{io::Write, process::Stdio};
+    let sb = Sandbox::new(Opts::core_off());
+    for (parent, release, success) in [
+        (std::process::id(), None, false),
+        (std::process::id(), Some(0), false),
+        (std::process::id() + 1, Some(1), false),
+        (std::process::id(), Some(1), true),
+    ] {
+        let mut child = Command::new(std::env::var_os("PACER_ACCEPTANCE_PACER").unwrap())
+            .args(["_workflow-git", &parent.to_string(), "--version"])
+            .env_clear()
+            .env("HOME", sb.home())
+            .env("PACER_HOME", sb.pacer_home())
+            .env("PACER_LOGIN_ENV", "off")
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if let Some(byte) = release {
+            // A refused parent may have already closed stdin.
+            let _ = child.stdin.as_mut().unwrap().write_all(&[byte]);
+        }
+        drop(child.stdin.take());
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.success(), success, "{parent} {release:?}");
+        if success {
+            assert!(out.stdout.starts_with(b"git version"));
+        } else {
+            assert!(out.stdout.is_empty(), "Git ran without authorization");
+        }
+    }
 }

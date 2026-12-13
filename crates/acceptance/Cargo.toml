@@ -10,7 +10,7 @@ rust-version.workspace = true
 [features]
 # Fault-injection seams (`Sandbox::seam`) and the attempt wrapper stand-in that
 # carries the protocol drivers. Never part of a release build.
-test-seams = ["dep:pacer-exec", "dep:pacer-agents"]
+test-seams = ["pacer-workflow-run/test-seams", "dep:pacer-exec", "dep:pacer-agents"]
 
 [dependencies]
 serde_json.workspace = true

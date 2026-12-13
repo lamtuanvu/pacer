@@ -89,7 +89,7 @@ pub fn with_merge_lock_timeout<T>(
             timeout,
             stale: Duration::from_secs(540),
         },
-        body,
+        || crate::branch_git::under_lock(&name, body),
     )
     .map_err(|e| match e {
         pacer_foundation::lock::LockError::Timeout(_) => {
