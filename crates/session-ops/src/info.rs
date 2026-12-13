@@ -168,7 +168,9 @@ pub async fn session_info(ctx: &Ctx, id: &str, include_targets: bool) -> Result<
     let attach_cli = attach_command(id)
         .map_err(|_| CoreError::new(Code::InvalidInput, "invalid session task id"))?;
     let mut info = json!({
-        "takeover": takeover_availability(&task, false),
+        "takeover": if task["executorProvider"] == "pacer-exec-direct" {
+            crate::takeover::native_availability(&task)
+        } else { takeover_availability(&task, false) },
         "driving": task.pointer("/takeover/state").and_then(Value::as_str) == Some("driving"),
         "host": "none",
         "capabilities": {"snapshot": false, "control": false, "record": false, "resize": false},

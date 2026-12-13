@@ -21,6 +21,8 @@ pacer-exec = { path = "../exec", optional = true }
 pacer-agents = { path = "../agents", optional = true }
 
 [dev-dependencies]
+pacer-session-host = { path = "../session-host" }
+tokio = { workspace = true, features = ["rt", "time", "net"] }
 pacer-admission = { path = "../admission" }
 # Builds a tasks.db as a TypeScript release leaves it (F1).
 pacer-store = { path = "../store" }

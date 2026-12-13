@@ -344,6 +344,9 @@ pub async fn takeover_task(
             format!("unknown task {id}"),
         ));
     };
+    if task["executorProvider"] == "pacer-exec-direct" {
+        return native_takeover(ctx, &mut store, &task, by).await;
+    }
     let available = availability(
         &task,
         task.pointer("/run/dir")
@@ -509,6 +512,175 @@ pub async fn takeover_task(
     }))
 }
 
+/// The native runner records the harness identity on the task, rather than a TS run report.
+pub(crate) fn native_availability(task: &Value) -> Value {
+    let mut view = task.clone();
+    if let Some(object) = view.as_object_mut() {
+        object.remove("executorProvider");
+    }
+    view["run"]["agentSession"] = json!({"id": task["harnessSession"]});
+    let executor = task["run"]["executor"].as_str().unwrap_or("");
+    let base = availability(&view, false);
+    if base["available"] != true {
+        return base;
+    }
+    if !matches!(
+        runner_agent(executor),
+        Some("claude-code" | "codex" | "opencode")
+    ) {
+        return json!({"available":false,"reason":"This harness has no interactive resume command."});
+    }
+    if !task["harnessSession"]
+        .as_str()
+        .is_some_and(pacer_sessions::params::valid_session_id)
+    {
+        return json!({"available":false,"reason":missing_session(executor)});
+    }
+    json!({"available":true})
+}
+
+async fn native_takeover(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    task: &Value,
+    by: Option<&str>,
+) -> Result<Value, CoreError> {
+    use pacer_session_host::run_dir::{RunSpec, SessionMode, start_run};
+    let available = native_availability(task);
+    if available["available"] != true {
+        return Err(conflict(
+            available["reason"]
+                .as_str()
+                .unwrap_or("Take over is unavailable."),
+        ));
+    }
+    let id = task["id"].as_str().unwrap_or("");
+    let executor = task["run"]["executor"].as_str().unwrap_or("");
+    let cwd = task["run"]["workdir"]
+        .as_str()
+        .or(task["worktree"].as_str())
+        .ok_or_else(|| conflict("Task has no worktree"))?;
+    let session = task["harnessSession"].as_str().unwrap_or("");
+    // Resolve the same account and sanitized environment as S5.8 before stopping anything.
+    let mut prepared = crate::conversation_prepare::executor(ctx, executor, Path::new(cwd))?;
+    let mut argv = vec![prepared.binary];
+    match prepared.agent.as_str() {
+        "claude-code" => argv.extend(["--resume".into(), session.into()]),
+        "codex" => argv.extend(["resume".into(), session.into()]),
+        "opencode" => argv.extend(["--session".into(), session.into()]),
+        _ => return Err(conflict("This harness has no interactive resume command.")),
+    }
+    let token = uuid::Uuid::new_v4().to_string();
+    let dir = ctx
+        .pacer_home
+        .join("runs")
+        .join(id)
+        .join(task["run"]["attempt"].as_u64().unwrap_or(1).to_string())
+        .join(format!("takeover-{token}"));
+    prepared
+        .env
+        .insert("PACER_HOME".into(), ctx.pacer_home.display().to_string());
+    prepared.env.insert("PACER_TASK_ID".into(), id.into());
+    prepared.env.insert("PACER_ROLE".into(), "executor".into());
+    prepared
+        .env
+        .insert("PACER_RUN_DIR".into(), dir.display().to_string());
+    let spec = RunSpec {
+        dir: dir.clone(),
+        argv,
+        cwd: Path::new(cwd).into(),
+        env: prepared.env,
+        session: Some(SessionMode::Interactive),
+        task_id: Some(id.into()),
+        takeover: Some(true),
+        umask: prepared.umask,
+        keep_color: prepared.keep_color,
+        ..Default::default()
+    };
+    store
+        .with_task_lock(id, |locked| {
+            let current = locked.read()?;
+            if current["rev"] != task["rev"] || native_availability(&current)["available"] != true {
+                return Err(store_conflict());
+            }
+            locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
+                t["takeover"] = json!({"state":"starting","token":token,"at":ctx.now,
+                "sessionId":session,"executor":executor,"dir":dir,"by":by,
+                "sourceDir":task["run"]["dir"],"native":true});
+                // The runner owns the driver connection and sends its interrupt, then waits for
+                // the whole group to stop before committing stopped and releasing its lease.
+                t["stopPending"] = json!({"at":ctx.now,"reason":"takeover"});
+            })?;
+            Ok(())
+        })
+        .map_err(map_store)?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let current = store
+            .read(id)
+            .map_err(internal)?
+            .ok_or_else(|| conflict("Task disappeared"))?;
+        if current["takeover"]["token"] != token {
+            return Err(conflict("The task's takeover changed"));
+        }
+        if current["state"] == "stopped" && current["run"].is_null() {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(conflict(
+                "The structured attempt has not confirmed its stop; takeover remains pending",
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    store
+        .with_task_lock(id, |locked| {
+            let current = locked.read()?;
+            if current["state"] != "stopped" || current["takeover"]["token"] != token {
+                return Err(store_conflict());
+            }
+            let running = locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
+                t["state"] = json!("running");
+                t["executor"] = json!(executor);
+                // The API owns this short launch window. Supervision must not classify the
+                // half-written PTY directory as a lost structured attempt while start_run
+                // establishes the authenticated host evidence.
+                t["runnerPid"] = json!(std::process::id());
+                t["attemptStartedAt"] = json!(pacer_foundation::ctx::unix_now());
+                t["run"] = json!({"dir":dir,"executor":executor,"workdir":cwd,
+                "attempt":task["run"]["attempt"],"takeover":true,
+                "agentSession":{"id":session},"startedAt":ctx.now});
+                if let Some(object) = t.as_object_mut() {
+                    object.remove("stopPending");
+                }
+            })?;
+            let rev = running["rev"].as_i64().unwrap_or(0);
+            match start_run(&spec) {
+                Ok(pid) => {
+                    locked.update(rev, ctx.now, |t| {
+                        t["runnerPid"] = json!(pid);
+                        t["takeover"]["state"] = json!("driving");
+                    })?;
+                }
+                Err(error) => {
+                    locked.update(rev, ctx.now, |t| {
+                        t["state"] = json!("partial");
+                        t["takeover"]["state"] = json!("ended");
+                        t["result"] = json!({"status":"partial","executor":executor,
+                        "worktree":cwd,"report":format!("Takeover PTY did not launch: {error}")});
+                    })?;
+                    return Err(StoreError::Admission("Takeover PTY did not launch".into()));
+                }
+            }
+            Ok(())
+        })
+        .map_err(map_store)?;
+    Ok(
+        json!({"id":id,"state":"driving","attach":{"cli":format!("pacer attach {id} --control"),
+        "ws":format!("/v3/tasks/{id}/session")}}),
+    )
+}
+
 fn store_conflict() -> StoreError {
     StoreError::Admission("The task's active run changed; try again.".into())
 }
@@ -531,6 +703,25 @@ fn sanitize_label(by: &str) -> String {
 }
 
 pub fn hand_back_task(ctx: &Ctx, id: &str, by: &str) -> Result<Value, CoreError> {
+    let mut native_store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    if native_store
+        .read(id)
+        .map_err(internal)?
+        .is_some_and(|t| t["takeover"]["native"] == true)
+    {
+        return std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(internal)?
+                        .block_on(native_hand_back(ctx, id, by))
+                })
+                .join()
+                .map_err(|_| internal("Hand-back worker panicked"))?
+        });
+    }
     if !valid_task_id(id) {
         return Err(CoreError::new(
             Code::InvalidInput,
@@ -576,4 +767,63 @@ pub fn hand_back_task(ctx: &Ctx, id: &str, by: &str) -> Result<Value, CoreError>
             Ok(json!({"id": id, "state": "handed_back"}))
         })
         .map_err(map_store)
+}
+
+async fn native_hand_back(ctx: &Ctx, id: &str, by: &str) -> Result<Value, CoreError> {
+    let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    let stopping = store
+        .with_task_lock(id, |locked| {
+            let current = locked.read()?;
+            if current["state"] != "running"
+                || current["takeover"]["state"] != "driving"
+                || current["run"]["takeover"] != true
+            {
+                return Err(StoreError::Admission(
+                    "This task is not in a takeover session; nothing to hand back.".into(),
+                ));
+            }
+            locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
+                t["takeover"]["state"] = json!("handing_back");
+                t["takeover"]["by"] = json!(sanitize_label(by));
+                // Keep the supervisor from settling the exited PTY before resume_turn queues it.
+                t["runnerPid"] = json!(std::process::id());
+                t["attemptStartedAt"] = json!(pacer_foundation::ctx::unix_now());
+            })
+        })
+        .map_err(map_store)?;
+    let dir = Path::new(
+        stopping["run"]["dir"]
+            .as_str()
+            .ok_or_else(|| conflict("Takeover run is missing"))?,
+    );
+    // The authenticated host stop owns its children; never signal the recorded child PID here.
+    stop_run(dir, 5_000).await.map_err(internal)?;
+    let partial = store
+        .with_task_lock(id, |locked| {
+            let current = locked.read()?;
+            if current["takeover"]["token"] != stopping["takeover"]["token"]
+                || current["takeover"]["state"] != "handing_back"
+                || current["state"] != "running"
+            {
+                return Err(store_conflict());
+            }
+            locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
+                t["state"] = json!("partial");
+                t["takeover"]["state"] = json!("ended");
+                t["harnessSession"] = stopping["takeover"]["sessionId"].clone();
+                t["result"] = json!({"status":"partial","executor":stopping["run"]["executor"],
+                "worktree":stopping["run"]["workdir"],"backend":"direct",
+                "report":"Interactive work handed back for verification"});
+                if let Some(object) = t.as_object_mut() {
+                    for key in ["run", "runnerPid", "stopPending"] {
+                        object.remove(key);
+                    }
+                }
+            })
+        })
+        .map_err(map_store)?;
+    pacer_lifecycle::resume_turn(&mut store, id, partial["rev"].as_i64().unwrap_or(0),
+        &pacer_lifecycle::Turn::Feedback("Interactive work is complete. Verify the work, run the task's acceptance check and report the result.".into()), ctx.now)
+        .map_err(|error| conflict(error.to_string()))?;
+    Ok(json!({"id":id,"state":"handed_back"}))
 }

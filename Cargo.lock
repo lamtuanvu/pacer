@@ -1474,11 +1474,13 @@ dependencies = [
  "pacer-lifecycle",
  "pacer-mdns",
  "pacer-repos",
+ "pacer-session-host",
  "pacer-store",
  "rusqlite",
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
