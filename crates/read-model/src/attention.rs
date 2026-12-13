@@ -902,18 +902,17 @@ pub fn derive(
     sort(&mut items);
     items
 }
-/// The items the rules raise before `state/attention.json` hides dismissed and snoozed ones.
-pub fn raised(
-    ctx: &Ctx,
+#[allow(clippy::too_many_arguments)]
+fn rule_items(
+    now: f64,
     tasks: &[Value],
     executors: &[Value],
     accounts: &[Value],
     setup: &Value,
     planner: &Value,
-    can_pair: bool,
+    structured_askers: &HashSet<String>,
 ) -> Vec<Value> {
     let mut items = Vec::new();
-    let structured_askers = open_question_asker_ids(ctx);
     let superseded = tasks::superseded(tasks);
     for source in tasks {
         if superseded.contains(&source["id"]) {
@@ -972,7 +971,7 @@ pub fn raised(
                     ),
                     stop,
                 ],
-                ctx.now,
+                now,
                 e,
                 Some(&t),
             ));
@@ -1007,7 +1006,7 @@ pub fn raised(
                     "view":view,"id":id}
                     ),
                 )],
-                ctx.now,
+                now,
                 e,
                 Some(&t),
             ));
@@ -1071,7 +1070,7 @@ pub fn raised(
                         ),
                     ),
                 ],
-                ctx.now,
+                now,
                 extra.clone(),
                 Some(&t),
             ));
@@ -1090,7 +1089,7 @@ pub fn raised(
                 title,
                 "Waiting for output",
                 vec![open("Open task", params.clone()), stop],
-                ctx.now,
+                now,
                 extra.clone(),
                 Some(&t),
             ));
@@ -1125,10 +1124,7 @@ pub fn raised(
             );
             row.insert("raisedAt".into(), t["promptWait"]["at"].clone());
             row.insert("since".into(), t["promptWait"]["at"].clone());
-            row.insert(
-                "notify".into(),
-                json!(notify_level("stuck", Some(&t), ctx.now)),
-            );
+            row.insert("notify".into(), json!(notify_level("stuck", Some(&t), now)));
             row.insert(
                 "actions".into(),
                 json!([
@@ -1158,7 +1154,7 @@ pub fn raised(
                 "stalled",
                 id,
                 title,
-                &stalled_detail(&t["liveness"], ctx.now),
+                &stalled_detail(&t["liveness"], now),
                 vec![if takes_messages(&t) {
                     open(
                         "Open messages",
@@ -1167,7 +1163,7 @@ pub fn raised(
                 } else {
                     open("Open task", json!({"view":"task","id":id}))
                 }],
-                ctx.now,
+                now,
                 e,
                 Some(&t),
             ));
@@ -1209,7 +1205,7 @@ pub fn raised(
                 title,
                 &detail,
                 vec![a],
-                ctx.now,
+                now,
                 e,
                 Some(&t),
             ));
@@ -1250,7 +1246,7 @@ pub fn raised(
                 &format!("Sign in to {}", capacity::display(text(&a["agent"]))),
                 "Account is signed out",
                 actions,
-                ctx.now,
+                now,
                 json!({
                 "account":a["name"]}
                 ),
@@ -1292,12 +1288,12 @@ pub fn raised(
                         ),
                     ),
                 ],
-                ctx.now,
+                now,
                 extra,
             ));
         }
     }
-    if planner["verdict"] == "out" && num(&planner["modeHeldUntil"]) <= ctx.now {
+    if planner["verdict"] == "out" && num(&planner["modeHeldUntil"]) <= now {
         items.push(item(
             "planner_quota",
             text(&planner["runner"]),
@@ -1321,7 +1317,7 @@ pub fn raised(
                     ),
                 ),
             ],
-            ctx.now,
+            now,
             json!({
             "executor":planner["runner"]}
             ),
@@ -1340,11 +1336,35 @@ pub fn raised(
                     "view":"settings","section":s["id"]}
                     ),
                 )],
-                ctx.now,
+                now,
                 object(),
             ));
         }
     }
+    sort(&mut items);
+    items
+}
+
+/// The items the rules raise before `state/attention.json` hides dismissed and snoozed ones.
+pub fn raised(
+    ctx: &Ctx,
+    tasks: &[Value],
+    executors: &[Value],
+    accounts: &[Value],
+    setup: &Value,
+    planner: &Value,
+    can_pair: bool,
+) -> Vec<Value> {
+    let structured_askers = open_question_asker_ids(ctx);
+    let mut items = rule_items(
+        ctx.now,
+        tasks,
+        executors,
+        accounts,
+        setup,
+        planner,
+        &structured_askers,
+    );
     let state = read(ctx, "discovery/state.json");
     if state.is_null() || state["enabled"] != false {
         let mut seen = values(&state["seen"]);
@@ -1709,5 +1729,176 @@ mod planner_message_tests {
             .map(|item| item["actions"][0]["label"].clone());
         assert_eq!(label, Some(json!("Open task")));
         Ok(())
+    }
+}
+
+/// Pure attention derivation from read-model snapshot facts. Existing derived
+/// `attention` rows are deliberately ignored; the clock is supplied by the tick.
+pub fn from_snapshot(snapshot: &Value, now: f64) -> Vec<Value> {
+    let mut items = rule_items(
+        now,
+        array(&snapshot["tasks"]),
+        array(&snapshot["executors"]),
+        array(&snapshot["accounts"]),
+        &snapshot["setup"],
+        &snapshot["planner"],
+        &HashSet::new(),
+    );
+    for h in array(&snapshot["hosts"]) {
+        let executors = array(&snapshot["executors"]);
+        if h["state"] != "down"
+            || !executors
+                .iter()
+                .any(|e| e["host"] == h["alias"] && truth(&e["enabled"]))
+        {
+            continue;
+        }
+        let candidates: Vec<_> = executors
+            .iter()
+            .filter(|e| {
+                truth(&e["enabled"])
+                    && e["rank"] != "planner"
+                    && e["host"] != h["alias"]
+                    && matches!(text(&e["state"]), "ready" | "busy")
+            })
+            .collect();
+        let next = candidates
+            .iter()
+            .find(|e| truth(&e["next"]))
+            .or(candidates.first());
+        let name = next
+            .map(|e| capacity::display(text(&e["id"])))
+            .unwrap_or_else(|| "the next available executor".to_owned());
+        items.push(item(
+            "host_down",
+            text(&h["alias"]),
+            &format!("{} is down", text(&h["alias"])),
+            &format!(
+                "{} task(s) running there. New work goes to {name} until it is back.",
+                stringify(&h["running"])
+            ),
+            vec![
+                action("Run checks", "host.check", json!({"alias":h["alias"]})),
+                action(
+                    "Pause host",
+                    "host.set",
+                    json!({"alias":h["alias"],"paused":true}),
+                ),
+            ],
+            now,
+            json!({"host":h["alias"]}),
+        ));
+    }
+    let update = &snapshot["update"];
+    if truth(&update["available"]) {
+        let latest = text(&update["latest"]);
+        items.push(item(
+            "update",
+            latest,
+            &format!("Update to {latest}"),
+            "An update is available",
+            vec![
+                action("Update", "update.apply", json!({})),
+                action(
+                    "Later",
+                    "attention.dismiss",
+                    json!({"id":format!("update:{latest}")}),
+                ),
+            ],
+            now,
+            json!({}),
+        ));
+    }
+    let discovery = &snapshot["discovery"];
+    for p in array(&discovery["prompted"]) {
+        let mut pair = if truth(&discovery["canPair"]) {
+            action(
+                "Pair",
+                "discovery.respond",
+                json!({"discoveryId":p["discoveryId"],"action":"pair"}),
+            )
+        } else {
+            open("Pair", json!({"view":"settings","section":"pairing"}))
+        };
+        pair["style"] = json!("primary");
+        items.push(item(
+            "discovery",
+            text(&p["discoveryId"]),
+            &format!("Found pacer on {}", text(&p["name"])),
+            "Unverified name. Pair only if this is your machine.",
+            vec![
+                pair,
+                action(
+                    "Later",
+                    "discovery.respond",
+                    json!({"discoveryId":p["discoveryId"],"action":"later"}),
+                ),
+            ],
+            now,
+            json!({"since":p["at"],"raisedAt":p["at"]}),
+        ));
+    }
+    let network = &discovery["network"];
+    if network.is_object() && network["advertise"].is_null() {
+        let mut allow = action(
+            "Allow",
+            "discovery.network.set",
+            json!({"network":network["key"],"advertise":true,"expect_rev":discovery["networksRev"]}),
+        );
+        allow["style"] = json!("primary");
+        items.push(item("discovery-network", text(&network["key"]),
+            &format!("Let your other machines find this one on {}?", text(&network["label"])),
+            &format!("It will appear as {}.", text(&network["name"])),
+            vec![allow, action("Not on this network", "discovery.network.set", json!({"network":network["key"],"advertise":false,"expect_rev":discovery["networksRev"]}))], now, json!({})));
+    }
+    sort(&mut items);
+    items
+}
+
+#[cfg(test)]
+mod snapshot_rule_tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_facts_raise_host_update_and_discovery_without_derived_rows() {
+        let snapshot = json!({
+            "attention":[{"id":"ignored:old","notify":"important"}],
+            "tasks":[], "accounts":[], "planner":null, "setup":{"items":[]},
+            "hosts":[{"alias":"remote","state":"down","running":2}],
+            "executors":[
+                {"id":"codex@remote","host":"remote","enabled":true,"state":"down"},
+                {"id":"codex","enabled":true,"state":"ready","next":true}
+            ],
+            "update":{"available":true,"latest":"9.0.0"},
+            "discovery":{"canPair":false,"networksRev":3,
+                "prompted":[{"discoveryId":"peer","name":"Fixture","at":50}],
+                "network":{"key":"net","label":"Fixture LAN","advertise":null,"name":"Local"}}
+        });
+        let items = from_snapshot(&snapshot, 100.0);
+        let find = |id: &str| items.iter().find(|i| i["id"] == id);
+        assert!(find("ignored:old").is_none());
+        assert_eq!(
+            find("host_down:remote").map(|i| &i["detail"]),
+            Some(&json!(
+                "2 task(s) running there. New work goes to Codex until it is back."
+            ))
+        );
+        assert_eq!(
+            find("update:9.0.0").map(|i| &i["since"]),
+            Some(&number(100.0))
+        );
+        assert_eq!(
+            find("discovery:peer").map(|i| &i["since"]),
+            Some(&json!(50))
+        );
+        assert_eq!(
+            find("discovery:peer").map(|i| &i["actions"][0]["op"]),
+            Some(&json!("ui.open"))
+        );
+        assert_eq!(
+            find("discovery-network:net").map(|i| &i["actions"][0]["params"]["expect_rev"]),
+            Some(&json!(3))
+        );
+        assert!(items.iter().all(|i| i["notify"] == "all"));
     }
 }

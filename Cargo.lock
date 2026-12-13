@@ -1459,9 +1459,12 @@ version = "0.0.0"
 dependencies = [
  "hex",
  "nix 0.31.3",
+ "pacer-events",
  "pacer-foundation",
  "pacer-install",
  "pacer-mdns",
+ "pacer-notify",
+ "pacer-read-model",
  "pacer-store",
  "rusqlite",
  "serde_json",
@@ -1772,6 +1775,7 @@ name = "pacer-events"
 version = "0.1.0"
 dependencies = [
  "pacer-foundation",
+ "pacer-js-json",
  "pacer-lifecycle",
  "pacer-store",
  "rusqlite",
@@ -1958,7 +1962,9 @@ version = "0.1.0"
 dependencies = [
  "pacer-events",
  "pacer-foundation",
+ "pacer-js-json",
  "pacer-lifecycle",
+ "pacer-read-model",
  "serde_json",
  "tempfile",
 ]

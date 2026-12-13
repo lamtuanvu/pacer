@@ -17,6 +17,8 @@ use pacer_lifecycle::{
 use pacer_store::publish;
 use serde_json::{Value, json};
 use std::{
+    io,
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -179,9 +181,40 @@ pub fn dispatch(
     notifier: &Arc<dyn Notifier>,
     acknowledged: impl FnOnce(),
 ) -> Vec<Value> {
+    match dispatch_checked(ctx, items, events, notifier, acknowledged) {
+        Ok(sent) => sent,
+        Err(error) => {
+            eprintln!("pacer: notification dispatch failed: {error}");
+            Vec::new()
+        }
+    }
+}
+
+/// Fallible dispatch used by ticks that must retain a failed ledger handoff.
+pub fn dispatch_checked(
+    ctx: &Ctx,
+    items: &[Value],
+    events: &[Value],
+    notifier: &Arc<dyn Notifier>,
+    acknowledged: impl FnOnce(),
+) -> io::Result<Vec<Value>> {
+    dispatch_with_diagnostic(ctx, items, events, notifier, acknowledged, |line| {
+        eprintln!("{line}")
+    })
+}
+
+/// Diagnostic injection keeps recovery observable without invoking an OS adapter.
+pub fn dispatch_with_diagnostic(
+    ctx: &Ctx,
+    items: &[Value],
+    events: &[Value],
+    notifier: &Arc<dyn Notifier>,
+    acknowledged: impl FnOnce(),
+    diagnostic: impl Fn(&str),
+) -> io::Result<Vec<Value>> {
     let path = ctx.pacer_home.join("state/notified.json");
     let decided = with_lock(ctx, "notifications", lock_options(), || {
-        let raw: Value = fsutil::read_json(&path).unwrap_or_else(|| json!({}));
+        let raw = read_ledger(&path, &diagnostic)?;
         let mut ledger = notify::retain(&raw, ctx.now);
         let level = level(ctx);
         let items: Vec<Item> = items.iter().map(Item::from_value).collect();
@@ -219,17 +252,16 @@ pub fn dispatch(
             if report.transports.contains(&"outbox") {
                 sent.push(event);
                 record(&mut ledger, ctx, candidate);
-                let _ = fsutil::write_json_atomic(&path, &ledger);
+                write_ledger(&path, &ledger)?;
             } else {
                 failed = true;
             }
         }
-        let _ = fsutil::write_json_atomic(&path, &ledger);
-        (sent, pending, failed)
-    });
-    let Ok((sent, pending, mut failed)) = decided else {
-        return Vec::new();
-    };
+        write_ledger(&path, &ledger)?;
+        Ok::<_, io::Error>((sent, pending, failed))
+    })
+    .map_err(io::Error::other)?;
+    let (sent, pending, mut failed) = decided?;
     // No lock is held here: a slow or hung notifier cannot stall other writers of the ledger.
     let asked = pending.len();
     let delivered: Vec<Candidate> = pending
@@ -240,22 +272,22 @@ pub fn dispatch(
         .collect();
     if !delivered.is_empty() {
         let recorded = with_lock(ctx, "notifications", lock_options(), || {
-            let raw: Value = fsutil::read_json(&path).unwrap_or_else(|| json!({}));
+            let raw = read_ledger(&path, &diagnostic)?;
             let mut ledger = notify::retain(&raw, ctx.now);
             for candidate in &delivered {
                 record(&mut ledger, ctx, candidate);
             }
-            let _ = fsutil::write_json_atomic(&path, &ledger);
-        });
-        // A delivery that could not be recorded would be repeated: keep the handoff.
-        failed |= recorded.is_err();
+            write_ledger(&path, &ledger)
+        })
+        .map_err(io::Error::other)?;
+        recorded?;
     }
     // A candidate the notifier declined or timed out on stays pending for the next pass.
     failed |= delivered.len() < asked;
     if !failed {
         acknowledged();
     }
-    sent
+    Ok(sent)
 }
 
 fn record(ledger: &mut Value, ctx: &Ctx, candidate: &Candidate) {
@@ -266,4 +298,27 @@ fn record(ledger: &mut Value, ctx: &Ctx, candidate: &Candidate) {
         true,
         candidate.ack_keys.as_deref(),
     );
+}
+
+fn write_ledger(path: &Path, ledger: &Value) -> io::Result<()> {
+    fsutil::write_private(path, pacer_js_json::stringify(ledger).as_bytes())
+}
+
+// Called only under `notifications`. Replace before logging/delivery, so even a
+// declined notification or another tick sees the recovered document only once.
+fn read_ledger(path: &Path, diagnostic: &impl Fn(&str)) -> io::Result<Value> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(json!({})),
+        Err(e) => return Err(e),
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(value) => Ok(value),
+        Err(_) => {
+            let empty = json!({});
+            write_ledger(path, &empty)?;
+            diagnostic("pacer: invalid notification ledger; starting a new ledger");
+            Ok(empty)
+        }
+    }
 }

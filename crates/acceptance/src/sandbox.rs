@@ -237,6 +237,17 @@ fn write_script(path: &Path, text: &str) {
 
 impl Sandbox {
     pub fn new(opts: Opts) -> Self {
+        Self::create(opts, false)
+    }
+
+    /// A sandbox for an in-process domain tick with injected effects. It keeps
+    /// the normal stubs and core tripwire, but never builds the service binary.
+    /// CLI/service methods are unavailable (their executable path is absent).
+    pub fn for_library(opts: Opts) -> Self {
+        Self::create(opts, true)
+    }
+
+    fn create(opts: Opts, library: bool) -> Self {
         let root = tempfile::tempdir().unwrap_or_else(|e| panic!("cannot make a sandbox: {e}"));
         let base = root.path();
         for dir in ["home", "pacer-home", "stubs", "repo", "origin.git"] {
@@ -284,10 +295,15 @@ impl Sandbox {
                 marker.display()
             ),
         );
+        let pacer = if library {
+            base.join("no-service-binary")
+        } else {
+            locate_pacer()
+        };
         Self {
             root,
             mode: opts.mode,
-            pacer: locate_pacer(),
+            pacer,
             fake_core,
             stub_agent,
             marker,

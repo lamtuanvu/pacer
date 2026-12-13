@@ -441,12 +441,17 @@ impl Pump {
                 attention: &items,
                 ..first_view
             };
-            let sent =
-                notifier::dispatch(ctx, &items, &notification_events, &self.notifier, || {
+            let sent = notifier::dispatch_checked(
+                ctx,
+                &items,
+                &notification_events,
+                &self.notifier,
+                || {
                     if report_ok {
                         journal::finish_notifications(ctx);
                     }
-                });
+                },
+            )?;
             out.extend(sent);
             if pass {
                 self.publish_entities(ctx, &view, &mut out);
