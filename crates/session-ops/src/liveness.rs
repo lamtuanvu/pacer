@@ -243,6 +243,30 @@ fn takeover_error(e: impl std::fmt::Display) -> pacer_foundation::api::CoreError
     pacer_foundation::api::CoreError::new(pacer_foundation::api::Code::Internal, e.to_string())
 }
 
+/// A transition interrupt is not a user's cancellation. Keep cancellation durable
+/// after the source tracker removes stopPending while settling its attempt.
+pub(crate) fn user_stop(task: &Value) -> bool {
+    (task["takeover"]["userStop"] == true
+        && matches!(
+            task["takeover"]["state"].as_str(),
+            Some("starting" | "driving" | "handing_back")
+        ))
+        || (!task["stopPending"].is_null() && task["stopPending"]["reason"] != "takeover")
+}
+
+pub(crate) fn settle_user_stop(task: &mut Value) {
+    task["state"] = json!("stopped");
+    task["takeover"]["state"] = json!("ended");
+    task["takeover"]["userStop"] = json!(true);
+    task["result"] = json!({"status":"stopped","executor":task["takeover"]["executor"],
+        "worktree":task["worktree"],"backend":"direct","report":"Stopped by user"});
+    if let Some(object) = task.as_object_mut() {
+        for key in ["run", "runnerPid", "stopPending"] {
+            object.remove(key);
+        }
+    }
+}
+
 fn transition_owned(ctx: &Ctx, task: &Value) -> bool {
     let takeover = &task["takeover"];
     if ctx.now - takeover["ownerAt"].as_f64().unwrap_or(0.0) >= 60.0 {
@@ -285,6 +309,14 @@ pub fn reconcile_takeovers(ctx: &Ctx) -> Result<(), pacer_foundation::api::CoreE
 }
 
 async fn recover_takeovers(ctx: &Ctx) -> Result<(), pacer_foundation::api::CoreError> {
+    #[cfg(feature = "test-seams")]
+    if ctx
+        .pacer_home
+        .join(".test-takeover-recovery-pause")
+        .exists()
+    {
+        return Ok(());
+    }
     use crate::conversation_liveness::{Liveness, observe};
     use pacer_sessions::{process_evidence::Evidence, run::read_run};
     use pacer_store::{TaskFilter, TaskStore};
@@ -302,7 +334,7 @@ async fn recover_takeovers(ctx: &Ctx) -> Result<(), pacer_foundation::api::CoreE
         let Some(id) = task["id"].as_str() else {
             continue;
         };
-        if state != "driving" && transition_owned(ctx, &task) {
+        if state != "driving" && transition_owned(ctx, &task) && !user_stop(&task) {
             continue;
         }
         if state == "handing_back" && hand_back_resumed(&task) {
@@ -341,6 +373,29 @@ async fn recover_takeovers(ctx: &Ctx) -> Result<(), pacer_foundation::api::CoreE
                             saved.birth == live.birth && saved.group == live.group
                         })
                 });
+        if user_stop(&task) {
+            // Signal through the authenticated host only. Failed ownership/liveness
+            // evidence leaves the intent pending for a later tick.
+            if !matches!(seen, Liveness::Dead)
+                && pacer_session_host::run_dir::stop_run(dir, 0).await.is_err()
+            {
+                continue;
+            }
+            store
+                .with_task_lock::<_, pacer_store::StoreError>(id, |locked| {
+                    let current = locked.read()?;
+                    if current["rev"] == task["rev"] {
+                        locked.update(
+                            current["rev"].as_i64().unwrap_or(0),
+                            ctx.now,
+                            settle_user_stop,
+                        )?;
+                    }
+                    Ok(())
+                })
+                .map_err(takeover_error)?;
+            continue;
+        }
         if state == "starting" && host_live {
             store
                 .with_task_lock::<_, pacer_store::StoreError>(id, |locked| {

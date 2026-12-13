@@ -1476,6 +1476,7 @@ dependencies = [
  "pacer-repos",
  "pacer-session-host",
  "pacer-store",
+ "pacer-task-ops",
  "rusqlite",
  "serde_json",
  "sha2",

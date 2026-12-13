@@ -145,6 +145,9 @@ pub static VERBS: &[Verb] = &[
         .native(verbs::attach::attach),
     Verb::new(&["takeover"], Sessions, "take over a headless run", P)
         .text("<task-id> [--no-attach]")
+        .args(verbs::takeover::ARGS)
+        .flags(verbs::takeover::FLAGS)
+        .native(verbs::takeover::takeover)
         .needs_service()
         .exit(&[exit("ended", 1)]),
     Verb::new(&["watch"], Sessions, "stream output until settled (default 600, max 3000)", P)

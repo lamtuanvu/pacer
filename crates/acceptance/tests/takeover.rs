@@ -43,7 +43,8 @@ fn setup() -> Sandbox {
             r#"#!/bin/sh
 case "$*" in
  *stream-json*) PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' "$@" ;;
- --resume*) printf '%s\n' "$@" > "$PACER_RUN_DIR/resume.argv"
+ --resume*) printf 'takeover-pty-output\n'
+ printf '%s\n' "$@" > "$PACER_RUN_DIR/resume.argv"
  /bin/pwd > "$PACER_RUN_DIR/resume.cwd"
  /usr/bin/env > "$PACER_RUN_DIR/resume.env"
  while :; do /bin/sleep 0.05; done ;;
@@ -425,9 +426,13 @@ fn service_crash_between_hand_back_partial_and_resume_queues_exactly_once() {
 struct JournalViewer {
     child: std::process::Child,
     output: PathBuf,
+    errors: PathBuf,
 }
 impl JournalViewer {
     fn start(sb: &Sandbox, id: &str) -> Self {
+        Self::start_args(sb, &["attach", id], 1)
+    }
+    fn start_args(sb: &Sandbox, args: &[&str], port: u16) -> Self {
         use std::process::{Command, Stdio};
         // Sandbox::new already built and guarded this private test-seams binary.
         let binary = std::env::current_exe()
@@ -438,13 +443,15 @@ impl JournalViewer {
             .unwrap()
             .join("pacer-test-seams");
         let output = sb.scratch("viewer").join("stdout");
+        let errors = output.with_extension("stderr");
         let child = Command::new(binary)
-            .args(["attach", id])
+            .args(args)
             .env_clear()
             .env("HOME", sb.home())
             .env("PACER_HOME", sb.pacer_home())
             .env("PACER_LOGIN_ENV", "off")
             .env("PACER_CORE", "off")
+            .env("PACER_PORT", port.to_string())
             .env("PACER_NO_SELF_REPAIR", "1")
             .env("PACER_NO_UPDATE_CHECK", "1")
             .env("PACER_DISCOVERY", "off")
@@ -456,10 +463,14 @@ impl JournalViewer {
             .current_dir(sb.repo())
             .stdin(Stdio::null())
             .stdout(fs::File::create(&output).unwrap())
-            .stderr(Stdio::null())
+            .stderr(fs::File::create(&errors).unwrap())
             .spawn()
             .unwrap();
-        Self { child, output }
+        Self {
+            child,
+            output,
+            errors,
+        }
     }
     fn text(&self) -> String {
         fs::read_to_string(&self.output).unwrap_or_default()
@@ -612,4 +623,167 @@ fn structured_attach_follows_new_events_through_natural_completion() {
         result(&sb, &s, "task.session", json!({"id":id}))["live"],
         false
     );
+}
+
+#[test]
+fn user_stop_ends_driving_pty_including_after_restart() {
+    for restart in [false, true] {
+        let sb = setup();
+        let mut s = sb.serve();
+        let id = delegate(&sb, &s);
+        let _hosts = Hosts(sb.pacer_home().join("runs"));
+        result(&sb, &s, "task.takeover", json!({"id":id}));
+        let dir = PathBuf::from(task(&sb, &id)["run"]["dir"].as_str().unwrap());
+        if restart {
+            fs::write(sb.pacer_home().join(".test-takeover-recovery-pause"), "").unwrap();
+            result(&sb, &s, "task.stop", json!({"id":id}));
+            assert_eq!(task(&sb, &id)["stopPending"]["reason"], "user");
+            assert!(s.kill_hard(Duration::from_secs(5)).is_some());
+            fs::remove_file(sb.pacer_home().join(".test-takeover-recovery-pause")).unwrap();
+            s = sb.serve();
+        } else {
+            result(&sb, &s, "task.stop", json!({"id":id}));
+        }
+        assert!(
+            sb.wait_until(Duration::from_secs(12), || task(&sb, &id)["state"]
+                == "stopped"),
+            "{}",
+            task(&sb, &id)
+        );
+        assert!(dir.join("exit").exists());
+        let stopped = task(&sb, &id);
+        assert_eq!(stopped["takeover"]["state"], "ended");
+        assert!(stopped["resumeTurn"].is_null());
+        assert!(stopped["run"].is_null());
+    }
+}
+
+#[test]
+fn user_stop_after_claim_or_before_hand_back_settlement_wins() {
+    for (op, point) in [
+        ("task.takeover", "after-claim"),
+        ("task.takeover", "after-stop"),
+        ("task.hand_back", "after-hand-back-claim"),
+        ("task.hand_back", "after-partial"),
+        ("task.hand_back", "after-resume"),
+    ] {
+        let sb = setup();
+        let s = sb.serve();
+        let id = delegate(&sb, &s);
+        let _hosts = Hosts(sb.pacer_home().join("runs"));
+        if op == "task.hand_back" {
+            result(&sb, &s, "task.takeover", json!({"id":id}));
+        }
+        fs::write(
+            sb.pacer_home().join(".test-machine.json"),
+            r#"{"pressure":4,"load_per_core":1000}"#,
+        )
+        .unwrap();
+        fs::write(sb.pacer_home().join(".test-takeover-pause"), point).unwrap();
+        let reply = std::thread::scope(|scope| {
+            let request = scope.spawn(|| sb.http(&s, op, json!({"id":id})));
+            assert!(sb.wait_until(WAIT, || {
+                fs::read_to_string(sb.pacer_home().join(".test-takeover-paused"))
+                    .is_ok_and(|p| p == point)
+            }));
+            // Call the native stop operation on a separate runtime while the
+            // HTTP worker is held at the synchronous crash-injection boundary.
+            let ctx = pacer_foundation::Ctx::with(
+                sb.home(),
+                sb.pacer_home(),
+                Default::default(),
+                pacer_foundation::ctx::unix_now(),
+            );
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(pacer_task_ops::task_stop_ops::task_stop_native(
+                &ctx,
+                json!({"id":id}),
+            ))
+            .unwrap();
+            fs::remove_file(sb.pacer_home().join(".test-takeover-pause")).unwrap();
+            request.join().unwrap()
+        });
+        assert!(
+            reply.status == 200 || reply.json()["error"]["code"] == "conflict",
+            "{reply:?}"
+        );
+        assert!(
+            sb.wait_until(Duration::from_secs(12), || task(&sb, &id)["state"]
+                == "stopped"),
+            "{point}: {}",
+            task(&sb, &id)
+        );
+        let stopped = task(&sb, &id);
+        assert!(stopped["resumeTurn"].is_null(), "{stopped}");
+        if op == "task.takeover" {
+            let dir = PathBuf::from(stopped["takeover"]["dir"].as_str().unwrap());
+            assert!(!dir.join("host.launch.ready").exists());
+            assert!(!dir.join("resume.argv").exists());
+        }
+    }
+}
+
+#[test]
+fn pending_user_stop_refuses_takeover() {
+    let sb = setup();
+    let s = sb.serve();
+    let id = delegate(&sb, &s);
+    let _hosts = Hosts(sb.pacer_home().join("runs"));
+    // Persist the accepted user stop before takeover reads. The tracker may settle it;
+    // either pending or settled must refuse without ever launching an interactive host.
+    result(&sb, &s, "task.stop", json!({"id":id}));
+    let reply = sb.http(&s, "task.takeover", json!({"id":id}));
+    assert_eq!(reply.json()["error"]["code"], "conflict", "{reply:?}");
+    assert!(sb.wait_until(WAIT, || task(&sb, &id)["state"] == "stopped"));
+    assert!(task(&sb, &id)["takeover"].is_null());
+}
+
+#[test]
+fn native_takeover_cli_works_with_core_off() {
+    let mut sb = setup();
+    let s = sb.serve();
+    sb.set_env("PACER_PORT", &s.port.to_string());
+    let id = delegate(&sb, &s);
+    let _hosts = Hosts(sb.pacer_home().join("runs"));
+    let reply = sb.cli(&["takeover", &id, "--no-attach"]);
+    assert_eq!(reply.code, 0, "{reply:?}");
+    assert_eq!(reply.stdout.trim(), format!("pacer attach {id} --control"));
+    assert!(reply.stderr.contains("Take over: driving."));
+    let again = sb.cli(&["takeover", &id, "--no-attach"]);
+    assert_eq!(again.code, 2, "{again:?}");
+    assert_eq!(sb.cli(&["takeover"]).code, 2);
+    assert_eq!(sb.cli(&["takeover", &id, "--bogus"]).code, 2);
+}
+
+#[test]
+fn native_takeover_cli_automatically_attaches_to_the_pty() {
+    let sb = setup();
+    let s = sb.serve();
+    let id = delegate(&sb, &s);
+    let _hosts = Hosts(sb.pacer_home().join("runs"));
+    let mut viewer = JournalViewer::start_args(&sb, &["takeover", &id], s.port);
+    assert!(
+        sb.wait_until(WAIT, || {
+            let t = task(&sb, &id);
+            if t["takeover"]["state"] != "driving" {
+                return false;
+            }
+            result(&sb, &s, "task.session", json!({"id":id}))["viewers"]
+                .as_u64()
+                .unwrap_or(0)
+                == 1
+        }),
+        "stdout={} stderr={}",
+        viewer.text(),
+        fs::read_to_string(&viewer.errors).unwrap_or_default()
+    );
+    assert!(viewer.child.try_wait().unwrap().is_none());
+    assert!(!viewer.text().contains("pacer attach"));
+    result(&sb, &s, "task.stop", json!({"id":id}));
+    assert!(sb.wait_until(WAIT, || viewer.child.try_wait().unwrap().is_some()));
+    assert!(viewer.child.wait().unwrap().success());
+    assert!(sb.wait_until(WAIT, || task(&sb, &id)["state"] == "stopped"));
 }

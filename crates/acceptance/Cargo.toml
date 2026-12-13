@@ -21,6 +21,7 @@ pacer-exec = { path = "../exec", optional = true }
 pacer-agents = { path = "../agents", optional = true }
 
 [dev-dependencies]
+pacer-task-ops = { path = "../task-ops" }
 pacer-session-host = { path = "../session-host" }
 tokio = { workspace = true, features = ["rt", "time", "net"] }
 pacer-admission = { path = "../admission" }

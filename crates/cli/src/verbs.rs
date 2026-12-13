@@ -4,3 +4,4 @@ pub mod api;
 pub mod attach;
 pub mod delegation;
 pub mod help;
+pub mod takeover;

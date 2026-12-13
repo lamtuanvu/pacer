@@ -514,6 +514,9 @@ pub async fn takeover_task(
 
 /// The native runner records the harness identity on the task, rather than a TS run report.
 pub(crate) fn native_availability(task: &Value) -> Value {
+    if crate::liveness::user_stop(task) {
+        return json!({"available":false,"reason":"A user stop is pending."});
+    }
     let mut view = task.clone();
     if let Some(object) = view.as_object_mut() {
         object.remove("executorProvider");
@@ -615,6 +618,7 @@ async fn native_takeover(
             Ok(())
         })
         .map_err(map_store)?;
+    crash_window(ctx, "after-claim");
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let current = store
@@ -638,8 +642,21 @@ async fn native_takeover(
     store
         .with_task_lock(id, |locked| {
             let current = locked.read()?;
-            if current["state"] != "stopped" || current["takeover"]["token"] != token {
+            if current["state"] != "stopped"
+                || current["takeover"]["token"] != token
+                || current["takeover"]["state"] != "starting"
+            {
                 return Err(store_conflict());
+            }
+            if crate::liveness::user_stop(&current) {
+                locked.update(
+                    current["rev"].as_i64().unwrap_or(0),
+                    ctx.now,
+                    crate::liveness::settle_user_stop,
+                )?;
+                return Err(StoreError::Admission(
+                    "Takeover cancelled by user stop".into(),
+                ));
             }
             let running = locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
                 t["state"] = json!("running");
@@ -827,6 +844,10 @@ async fn native_hand_back(ctx: &Ctx, id: &str, by: &str) -> Result<Value, CoreEr
                 return Err(store_conflict());
             }
             locked.update(current["rev"].as_i64().unwrap_or(0), ctx.now, |t| {
+                if crate::liveness::user_stop(t) {
+                    crate::liveness::settle_user_stop(t);
+                    return;
+                }
                 t["state"] = json!("partial");
                 // Keep handing_back durable until resume_turn is observable.
                 t["harnessSession"] = stopping["takeover"]["sessionId"].clone();
@@ -842,6 +863,11 @@ async fn native_hand_back(ctx: &Ctx, id: &str, by: &str) -> Result<Value, CoreEr
         })
         .map_err(map_store)?;
     crash_window(ctx, "after-partial");
+    // Stop and resume both use the task lock; the revision CAS below refuses a
+    // user stop committed after this settlement, before verification is queued.
+    if partial["state"] == "stopped" {
+        return Ok(json!({"id":id,"state":"ended"}));
+    }
     pacer_lifecycle::resume_turn(
         &mut store,
         id,
