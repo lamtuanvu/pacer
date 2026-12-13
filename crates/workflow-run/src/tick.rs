@@ -305,6 +305,7 @@ pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
         eprintln!("workflow: orphan rows not reconciled: {}", error.message);
     }
     process_changes(ctx, &mut db, tasks, &mut report)?;
+    crate::generate::reconcile(ctx, &mut db, tasks)?;
     Ok(report)
 }
 

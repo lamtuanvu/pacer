@@ -381,8 +381,11 @@ pub fn settle_parent_tx(
     let Some(def) = load_def(tx, &parent)? else {
         return Ok(());
     };
-    // A generate step's child (S6.W4) hands over its branch first; not handled here yet.
-    if !matches!(def.steps.get(parent_step), Some(StepDef::ChooseWorkflow(_))) {
+    // Chosen and generated children share terminal propagation. Branch adoption is W7.
+    if !matches!(
+        def.steps.get(parent_step),
+        Some(StepDef::ChooseWorkflow(_) | StepDef::Generate(_))
+    ) {
         return Ok(());
     }
     let Some(row) = latest_waiting(db::steps_of_run(tx, parent_id)?, parent_step) else {

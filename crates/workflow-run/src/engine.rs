@@ -93,11 +93,9 @@ pub fn missing_definition(run_id: &str) -> CoreError {
     )
 }
 
-/// Step types this engine does not start yet: `generate` and the orchestrator role are later
-/// pieces (S6.W4, W5).
+/// The orchestrator-role agent step is owned by the later turn-loop piece (S6.W5).
 pub fn unsupported_step(step: &StepDef) -> Option<&'static str> {
     match step {
-        StepDef::Generate(_) => Some("generate"),
         StepDef::Agent(a) if a.role == Some(AgentRole::Orchestrator) => Some("orchestrator"),
         _ => None,
     }
@@ -156,7 +154,7 @@ pub fn back_edges(def: &WorkflowDef) -> HashSet<usize> {
 }
 
 /// `matchedEdges`: outgoing edges whose `when` holds; a malformed condition never fires.
-fn matched_edges<'a>(
+pub(crate) fn matched_edges<'a>(
     def: &'a WorkflowDef,
     brief: &str,
     step_id: &str,
@@ -436,6 +434,15 @@ pub fn start_step_tx(
         StepDef::Fanout(fanout) => {
             crate::fanout::start_tx(tx, &run.id, step_id, fanout, attempt, trigger, now, fx)?;
             mark_running(tx, &run.id, now, fx)
+        }
+        StepDef::Generate(_) => {
+            db::insert_step(tx, &key, "waiting", now, trigger)?;
+            db::touch_meaningful(tx, &run.id, now)?;
+            let root = db::root_run_id(tx, &run.id)?;
+            db::enqueue_wakeup(tx, &root, "orchestrator_step", &step_wake_ref(&key), now)?;
+            mark_waiting(tx, &run.id, now, fx)?;
+            fx.publish(&run.id);
+            Ok(())
         }
         StepDef::ChooseWorkflow(_) => crate::choose::start_tx(tx, run, &key, trigger, now, fx),
         StepDef::Agent(_) if unsupported_step(step).is_none() => {
@@ -724,6 +731,9 @@ pub fn settle_task_tx(
         return Ok(true);
     }
     if !done {
+        if crate::replan::child_failure_tx(tx, &run, &row, now, fx)? {
+            return Ok(true);
+        }
         // `handleStepFailure`: wake the orchestrator and wait for retry or skip. The row is
         // marked advanced in the same transaction (TypeScript's tick did it on its next pass).
         let cause = if error.as_deref() == Some("no step result") {

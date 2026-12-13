@@ -9,7 +9,7 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-pub const RUN_OPS: [&str; 9] = [
+pub const RUN_OPS: [&str; 11] = [
     "run.start",
     "run.get",
     "run.list",
@@ -19,6 +19,8 @@ pub const RUN_OPS: [&str; 9] = [
     "step.skip",
     "step.retry",
     "run.choose",
+    "run.submit_graph",
+    "run.decide",
 ];
 
 /// The refusal an executor or orchestrator session gets for workflow management.
@@ -370,6 +372,77 @@ fn choose(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     })
 }
 
+fn submit_graph(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(
+            &[
+                ("id", params::Field::RunId, true),
+                ("step", params::Field::Str(1, 128), true),
+            ],
+            &params,
+        )?;
+        crate::grant::authorize(ctx, "run.submit_graph", &params)?;
+        let source = params
+            .get("source")
+            .cloned()
+            .ok_or_else(|| CoreError::new(Code::InvalidInput, "source is required"))?;
+        if (!source.is_string() && !source.is_object())
+            || source.to_string().len() > 256 * 1024
+            || source.as_str().is_some_and(str::is_empty)
+        {
+            return Err(CoreError::new(
+                Code::InvalidInput,
+                "invalid workflow source (maximum 262144 bytes)",
+            ));
+        }
+        let (id, step) = (owned(&p, "id"), owned(&p, "step"));
+        blocking(ctx, move |ctx| {
+            crate::generate::submit_and_start(
+                &ctx,
+                deps::step_tasks()?.as_ref(),
+                &id,
+                &step,
+                &source,
+            )
+        })
+        .await
+    })
+}
+fn decide(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(
+            &[
+                ("id", params::Field::RunId, true),
+                ("step", params::Field::Str(1, 128), true),
+                ("choice", params::Field::Str(1, 4000), true),
+                ("reason", params::Field::Str(1, 4000), true),
+            ],
+            &params,
+        )?;
+        crate::grant::authorize(ctx, "run.decide", &params)?;
+        let (id, step, choice, reason) = (
+            owned(&p, "id"),
+            owned(&p, "step"),
+            owned(&p, "choice"),
+            owned(&p, "reason"),
+        );
+        blocking(ctx, move |ctx| {
+            let rev = crate::db::require_run(&crate::db::open(&ctx)?, &id)?.rev;
+            crate::generate::answer(
+                &ctx,
+                deps::step_tasks()?.as_ref(),
+                &id,
+                &step,
+                &choice,
+                Some(&reason),
+                rev,
+                true,
+            )
+        })
+        .await
+    })
+}
+
 fn skip(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     skip_or_retry(ctx, params, false)
 }
@@ -378,7 +451,15 @@ fn retry(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     skip_or_retry(ctx, params, true)
 }
 
-pub const OPS: [NativeOp; 9] = [
+pub const OPS: [NativeOp; 11] = [
+    NativeOp {
+        name: "run.submit_graph",
+        call: submit_graph,
+    },
+    NativeOp {
+        name: "run.decide",
+        call: decide,
+    },
     NativeOp {
         name: "run.start",
         call: start,

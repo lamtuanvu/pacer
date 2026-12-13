@@ -84,8 +84,6 @@ pub(super) async fn handle(
         "PACER_ASSISTANT_GRANT"
     } else if bearer.starts_with("pet_") {
         "PACER_ENFORCEMENT_TOKEN"
-    } else if bearer.starts_with("prg_") {
-        "PACER_RUN_GRANT"
     } else {
         "PACER_WORK_GRANT"
     };

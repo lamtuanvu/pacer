@@ -83,7 +83,7 @@ fn next_letter(used: &HashSet<String>) -> String {
 
 /// `insertRun`: a running run at rev 1 with the next free letter; a root run gets the turn
 /// budget, a child the parent's links and the root's planner.
-fn insert_run(
+pub(crate) fn insert_run(
     tx: &Connection,
     def: &WorkflowDef,
     input: &StartInput,
@@ -290,6 +290,17 @@ pub fn answer(
     note: Option<&str>,
     expect_rev: i64,
 ) -> Result<Value, CoreError> {
+    let db = db::open(ctx)?;
+    let run = db::require_run(&db, run_id)?;
+    if engine::load_def(&db, &run)?
+        .is_some_and(|d| matches!(d.steps.get(step_id), Some(StepDef::Generate(_))))
+    {
+        drop(db);
+        return crate::generate::answer(
+            ctx, tasks, run_id, step_id, given, note, expect_rev, false,
+        );
+    }
+    drop(db);
     let mut db = db::open(ctx)?;
     let fx = db::immediate(&mut db, |tx| {
         let mut fx = Effects::default();
@@ -491,9 +502,29 @@ pub fn get(ctx: &Ctx, run_id: &str, with_decisions: bool) -> Result<Value, CoreE
     let mut out = json!({
         "run": run.entity_value(),
         "steps": steps,
-        "graphs": [],
+        "graphs": crate::generate::summaries(&db, run_id)?,
         "artifacts": [],
     });
+    for step in db::steps_of_run(&db, run_id)? {
+        let prior = crate::generate::result(&step);
+        if step.status == "waiting"
+            && prior.get("pendingApproval") == Some(&json!(true))
+            && let Some(version) = prior.get("graphVersion").and_then(Value::as_i64)
+        {
+            let mut pending =
+                json!({"stepId":step.key.step_id,"attempt":step.key.attempt,"version":version});
+            if let Some((graph, _)) = crate::generate::graph(&db, &step.key, version)? {
+                pending["graph"] = serde_json::to_value(graph).map_err(internal)?;
+            }
+            for k in ["replanSummary", "replanDiff"] {
+                if let Some(v) = prior.get(k) {
+                    pending[k] = v.clone();
+                }
+            }
+            out["pendingApproval"] = pending;
+            break;
+        }
+    }
     if with_decisions && person {
         out["decisions"] = decisions(&db, run_id)?;
     }
