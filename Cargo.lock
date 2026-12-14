@@ -1464,6 +1464,7 @@ dependencies = [
 name = "pacer-acceptance"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "hex",
  "nix 0.31.4",
  "pacer-admission",
@@ -2276,6 +2277,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-plugin-registry"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "nix 0.31.3",
+ "pacer-exec",
+ "pacer-foundation",
+ "pacer-lifecycle",
+ "pacer-plugin-capabilities",
+ "pacer-plugin-host",
+ "pacer-plugin-ops",
+ "pacer-plugin-protocol",
+ "pacer-plugin-runtime",
+ "pacer-store",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "pacer-plugin-runtime"
 version = "0.0.0"
 dependencies = [
@@ -2447,6 +2469,7 @@ dependencies = [
  "pacer-planners",
  "pacer-plugin-host",
  "pacer-plugin-ops",
+ "pacer-plugin-registry",
  "pacer-plugin-runtime",
  "pacer-read-model",
  "pacer-routing",

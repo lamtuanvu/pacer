@@ -17,7 +17,7 @@ use pacer_foundation::{
 use pacer_lifecycle::{
     AdmissionError, AdmissionState,
     admit::{AdmitError, AdmitHost, Admitted, DelegateRequest, admit, difficulty_warning},
-    policy::{PolicyGate, PolicyMode, PolicySnapshot},
+    policy::{PolicyGate, PolicyMode, PolicyRole, PolicySnapshot},
     read_project_strategies,
 };
 use pacer_store::TaskStore;
@@ -90,10 +90,24 @@ impl AdmitHost for Host<'_> {
     }
 }
 
-/// The route and delegate policy gate this build can run (R28a): the installed policy plugins
-/// and the mode, read from the strategy. No built-in hook exists, so closed mode refuses.
+/// Shared provider-consulting policy gate for delegation and drain routing.
 pub fn policy_gate(ctx: &Ctx) -> PolicyGate {
-    let strategy = load_strategy(&ctx.pacer_home).unwrap_or(Value::Null);
+    let strategy = match load_strategy(&ctx.pacer_home) {
+        Ok(strategy) => strategy,
+        // No strategy at all has no plugins. One that cannot be read (a save in progress,
+        // a bad edit) may hold a closed policy: deny rather than guess "open".
+        Err(pacer_config::strategy::StrategyError::Missing(_)) => Value::Null,
+        Err(error) => {
+            return PolicyGate::new(
+                PolicySnapshot {
+                    mode: Some(PolicyMode::Closed),
+                    installed: vec![],
+                    unavailable: vec![("strategy".into(), error.to_string())],
+                },
+                vec![],
+            );
+        }
+    };
     let plugins = &strategy["plugins"];
     let closed = plugins["policy"]["mode"] == "closed";
     let disabled: Vec<&str> = plugins["disabled"]
@@ -102,28 +116,64 @@ pub fn policy_gate(ctx: &Ctx) -> PolicyGate {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
+    let provider = pacer_lifecycle::policy::provider(&ctx.pacer_home);
     let mut installed: Vec<String> = plugins["installed"]
         .as_object()
         .into_iter()
         .flatten()
         // `policy` is absent on legacy grants: only an explicit `false` opts out (TS
-        // `policyUnavailable`), so a grant without the key is a policy this build cannot run.
-        .filter(|(id, grant)| grant["policy"] != false && !disabled.contains(&id.as_str()))
+        // `policyUnavailable`), so a grant without the key is a policy this build cannot
+        // run. With the plugin owner present the manifest decides, not a flag in a file a
+        // person can edit: every enabled grant is asked.
+        .filter(|(id, grant)| {
+            (provider.is_some() || grant["policy"] != false) && !disabled.contains(&id.as_str())
+        })
         .map(|(id, _)| id.clone())
         .collect();
     installed.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    // Inside `pacer serve` the plugin owner answers for each granted plugin (S2.13). With
+    // no owner nothing can run a policy: every grant stays an unavailable policy, which
+    // closed mode refuses and open mode notes.
+    let mut hooks = Vec::new();
+    if let Some(provider) = provider {
+        let mut consulted = Vec::new();
+        let mut unverified = Vec::new();
+        for id in installed {
+            match provider.resolve(ctx, &id) {
+                PolicyRole::Hook(hook) => {
+                    hooks.push(hook);
+                    consulted.push(id);
+                }
+                PolicyRole::NotPolicy => {}
+                PolicyRole::Unavailable(why) => unverified.push((id, why)),
+            }
+        }
+        installed = consulted;
+        return PolicyGate::new(
+            PolicySnapshot {
+                mode: Some(mode(closed)),
+                installed,
+                unavailable: unverified,
+            },
+            hooks,
+        );
+    }
     PolicyGate::new(
         PolicySnapshot {
-            mode: Some(if closed {
-                PolicyMode::Closed
-            } else {
-                PolicyMode::Open
-            }),
+            mode: Some(mode(closed)),
             installed,
             unavailable: vec![],
         },
-        vec![],
+        hooks,
     )
+}
+
+fn mode(closed: bool) -> PolicyMode {
+    if closed {
+        PolicyMode::Closed
+    } else {
+        PolicyMode::Open
+    }
 }
 
 /// `YYYYMMDD-HHMMSS` of `now` in local wall-clock time, as `newTaskId`.
@@ -184,14 +234,6 @@ fn state(ctx: &Ctx) -> Result<AdmissionState, CoreError> {
 }
 
 pub(super) fn delegate(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
-    delegate_with_source(ctx, p, None)
-}
-
-pub(super) fn delegate_with_source(
-    ctx: &Ctx,
-    p: &Object,
-    source: Option<&str>,
-) -> Result<Value, CoreError> {
     let host = Host { ctx };
     let projects = read_project_strategies(&ctx.pacer_home).map_err(policy_error)?;
     let repo_input = p["repo"].as_str().unwrap_or_default();
@@ -203,8 +245,8 @@ pub(super) fn delegate_with_source(
     let mut request = DelegateRequest::new(raw, path);
     request.repo_ref = Some(repo);
     request.source = Some(
-        source
-            .or_else(|| p.get("source").and_then(Value::as_str))
+        p.get("source")
+            .and_then(Value::as_str)
             .unwrap_or("planner")
             .into(),
     );
@@ -220,6 +262,8 @@ fn result(admitted: Admitted) -> Value {
     if warnings.is_empty() && admitted.task["difficultySource"] == "unspecified" {
         warnings.push(difficulty_warning());
     }
+    // Open mode names a policy plugin that could not be consulted.
+    warnings.extend(admitted.policy_warnings.into_iter().map(Value::String));
     if !warnings.is_empty() {
         out["warnings"] = Value::Array(warnings);
     }
@@ -610,4 +654,42 @@ pub(super) fn ask(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
         project(ctx, &mut store, &asked)
     })
     .map_err(store_error)?
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use pacer_lifecycle::policy::{PolicyPoint, PolicyRefusal};
+    use std::time::{Duration, Instant};
+
+    fn apply(strategy: Option<&str>) -> Result<(), PolicyRefusal> {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        std::fs::create_dir_all(&home).unwrap();
+        if let Some(text) = strategy {
+            std::fs::write(home.join("strategy.yaml"), text).unwrap();
+        }
+        let ctx = Ctx::with(home.clone(), home, Default::default(), 0.0);
+        Host { ctx: &ctx }
+            .policy()
+            .apply(
+                PolicyPoint::Delegate,
+                &json!({"goal": "g", "repo": "/r", "kind": null,
+                        "requestedExecutor": null, "placement": "auto"}),
+                Instant::now() + Duration::from_secs(1),
+            )
+            .map(|_| ())
+    }
+
+    #[test]
+    fn a_strategy_that_cannot_be_read_denies_and_a_missing_one_has_no_policy() {
+        // A truncated save may hold a closed policy: never read as "open, no plugins".
+        let err = apply(Some("planner: [unclosed\nplugins: {")).unwrap_err();
+        assert!(
+            matches!(&err, PolicyRefusal::NotAllowed { plugin, .. } if plugin == "strategy"),
+            "{err:?}"
+        );
+        assert!(apply(None).is_ok());
+    }
 }

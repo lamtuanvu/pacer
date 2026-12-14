@@ -355,6 +355,51 @@ fn d13_closed_mode_with_an_installed_policy_is_unavailable_and_open_mode_warns()
     assert_eq!(hint.as_deref(), Some("plugin vetoer"));
 }
 
+struct Down;
+impl PolicyHook for Down {
+    fn id(&self) -> &str {
+        "down"
+    }
+    fn mode(&self) -> PolicyMode {
+        PolicyMode::Closed
+    }
+    fn decide(&self, _: PolicyPoint, _: &Value, _: Instant) -> Result<PolicyReceipt, AdapterError> {
+        Err(AdapterError::Unavailable("it did not start".into()))
+    }
+}
+
+#[test]
+fn s2_13_a_hook_that_cannot_be_reached_is_unavailable_in_closed_mode_and_a_warning_in_open() {
+    let mut f = fixture();
+    let mut host = Host::new();
+    let gate = |mode| {
+        PolicyGate::new(
+            PolicySnapshot {
+                mode: Some(mode),
+                installed: vec!["down".into()],
+                unavailable: vec![],
+            },
+            vec![Arc::new(Down)],
+        )
+    };
+    host.gate = gate(PolicyMode::Closed);
+    let err = run(&mut f, &host, json!({"goal": "g", "repo": "$R"})).unwrap_err();
+    assert_eq!(
+        err,
+        AdmitError::Unavailable("policy plugin down is unavailable (it did not start)".into())
+    );
+    assert!(
+        f.state
+            .tasks
+            .list_active_and_recent(f64::MAX)
+            .unwrap()
+            .is_empty()
+    );
+    // The closed hook decides even when the snapshot says open: nothing allows by default.
+    host.gate = gate(PolicyMode::Open);
+    assert!(run(&mut f, &host, json!({"goal": "g", "repo": "$R"})).is_err());
+}
+
 #[test]
 fn a_repo_that_changes_during_admission_conflicts() {
     let mut f = fixture();

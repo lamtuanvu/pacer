@@ -8,9 +8,17 @@
 //!   `waiting_retry` instead of failing the task;
 //! - open mode carries a warning and decides without the plugin.
 //!
-//! S2's plugin-backed hooks plug in behind the same trait.
+//! S2.13's plugin-backed hooks plug in behind the same trait: a [`PolicyProvider`] set by
+//! the service answers, per installed plugin, with a hook, "not a policy plugin" or
+//! "cannot be consulted". With no provider nothing can run a policy and the rules above hold.
+use pacer_foundation::Ctx;
 use serde_json::Value;
-use std::{sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
+    time::Instant,
+};
 
 /// The message of every closed-mode refusal for a policy nothing can run.
 pub const POLICY_UNAVAILABLE: &str = "policy plugin unavailable in this build";
@@ -43,8 +51,11 @@ impl PolicyPoint {
 pub enum AdapterError {
     /// An explicit veto, with the policy's reason.
     Veto(String),
-    /// The hook failed or timed out.
+    /// The hook failed, timed out or answered with something unusable.
     Failed(String),
+    /// The plugin cannot be consulted at all (missing, not started, crashed, no service).
+    /// Closed mode refuses as `unavailable`, so a queued task waits and retries.
+    Unavailable(String),
 }
 
 /// The input a hook authorizes, possibly amended. A `review` hook never amends.
@@ -78,6 +89,59 @@ impl PolicySnapshot {
     pub fn closed(&self) -> bool {
         self.mode == Some(PolicyMode::Closed)
     }
+}
+
+/// What the service knows of one granted plugin, asked once per decision.
+pub enum PolicyRole {
+    /// A policy plugin and the hook that consults it.
+    Hook(Arc<dyn PolicyHook>),
+    /// A readable manifest that declares no policy point.
+    NotPolicy,
+    /// A granted plugin that cannot be verified (a missing folder, a refused or unreadable
+    /// manifest: it may have been a policy plugin, so closed mode refuses).
+    Unavailable(String),
+}
+
+/// The service's side of policy plugins. Registered per home by `pacer serve`.
+pub trait PolicyProvider: Send + Sync {
+    fn resolve(&self, ctx: &Ctx, id: &str) -> PolicyRole;
+}
+
+type Providers = Mutex<HashMap<PathBuf, Arc<dyn PolicyProvider>>>;
+
+fn providers() -> &'static Providers {
+    static PROVIDERS: OnceLock<Providers> = OnceLock::new();
+    PROVIDERS.get_or_init(Providers::default)
+}
+
+/// Removes the provider of a home when the service that set it stops.
+pub struct ProviderGuard(PathBuf);
+
+impl Drop for ProviderGuard {
+    fn drop(&mut self) {
+        providers()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
+/// Make `provider` answer for policy plugins of `pacer_home` until the guard drops.
+pub fn set_provider(pacer_home: &Path, provider: Arc<dyn PolicyProvider>) -> ProviderGuard {
+    let key = pacer_home.to_path_buf();
+    providers()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key.clone(), provider);
+    ProviderGuard(key)
+}
+
+pub fn provider(pacer_home: &Path) -> Option<Arc<dyn PolicyProvider>> {
+    providers()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(pacer_home)
+        .cloned()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +219,14 @@ impl PolicyGate {
                         plugin: id.clone(),
                     });
                 }
+                Err(AdapterError::Unavailable(why)) if closed => {
+                    return Err(PolicyRefusal::Unavailable(format!(
+                        "policy plugin {id} is unavailable ({why})"
+                    )));
+                }
+                Err(AdapterError::Unavailable(why)) => warnings.push(format!(
+                    "policy plugin {id} is unavailable ({why}); continuing without it (open mode)"
+                )),
                 Err(AdapterError::Failed(why)) if closed => {
                     let _ = why;
                     return Err(PolicyRefusal::NotAllowed {

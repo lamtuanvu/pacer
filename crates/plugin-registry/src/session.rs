@@ -1,0 +1,424 @@
+//! The capability broker of one call: what an outside plugin may ask the host for while
+//! its call is pending, and the one place every such request is judged.
+//!
+//! Each request passes, in order: the method allowlist (below), the plugin's declaration
+//! in its manifest, the person's grant, the call's seal ([`CallSeal`]: exact paths,
+//! executables, hosts), the manifest's declared scopes, and the call deadline. A refusal
+//! is `capability_denied` and an activity record; the plugin learns nothing else. The
+//! effects (descriptor-pinned reads and writes, pinned executables with a scrubbed
+//! environment, HTTP with no redirects and an injected bearer the plugin never sees) are
+//! those of `pacer-plugin-capabilities`; this module only decides what may reach them.
+//!
+//! Every method not listed here is denied, so a capability that outside plugins do not
+//! have (`fs.tree`, `usage.state`, `secrets.resolve`, `identity.sign`, run, remote,
+//! worktree, orca, duplex, hosts, bundle, assistant tools, observations) fails closed.
+
+use crate::{
+    error::CallError,
+    host::HostConfig,
+    observe::{self, Observe},
+    seal::{CallSeal, Caller},
+    staging::ResultStaging,
+};
+use pacer_foundation::Ctx;
+use pacer_plugin_capabilities::{CapabilityBroker, CapabilityEffect, NativeHttp, NativeProcess};
+use pacer_plugin_host::{
+    AuthorityError, BrokerError, CallAuthority, CredentialBindings, ParsedManifest, ScopeRoots,
+};
+use pacer_plugin_runtime::append_plugin_log;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+/// The methods an outside plugin may call, and nothing else.
+pub const BROKERED: &[&str] = &[
+    "capability.log",
+    "capability.config.get",
+    "capability.fs.read",
+    "capability.fs.stat",
+    "capability.fs.readRange",
+    "capability.fs.write",
+    "capability.fs.mkdir",
+    "capability.fs.remove",
+    "capability.fs.beginWrite",
+    "capability.fs.writeChunk",
+    "capability.fs.commitWrite",
+    "capability.fs.releaseWrite",
+    "capability.process.spawn",
+    "capability.process.outputChunk",
+    "capability.net.http",
+    "capability.net.http.body.begin",
+    "capability.net.http.body.stageChunk",
+    "capability.net.http.body.readChunk",
+    "capability.net.http.body.release",
+    "capability.secrets.check",
+];
+
+/// Most refusals recorded in the activity log for one call.
+const MAX_RECORDS: usize = 10;
+
+/// `log` and `config.get`, the only effects that need no seal.
+struct HostEffect {
+    config: Value,
+    log_dir: PathBuf,
+    plugin: String,
+}
+
+/// One log line: control characters are blanked so a plugin cannot forge a second line.
+fn log_text(message: &str) -> String {
+    message
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+impl CapabilityEffect for HostEffect {
+    async fn call(&mut self, method: &str, params: Value) -> Result<Value, BrokerError> {
+        match method {
+            "capability.log" => {
+                let level = params["level"]
+                    .as_str()
+                    .ok_or(BrokerError::Invalid("log level"))?;
+                let message = params["message"]
+                    .as_str()
+                    .ok_or(BrokerError::Invalid("log message"))?;
+                let _ = append_plugin_log(&self.log_dir, &self.plugin, level, &log_text(message));
+                Ok(json!({"ok": true}))
+            }
+            "capability.config.get" => Ok(json!({"config": self.config})),
+            _ => Err(AuthorityError::Denied(format!("{method} has no effect here")).into()),
+        }
+    }
+}
+
+/// What a session is built from.
+pub struct Opening<'a> {
+    pub ctx: &'a Ctx,
+    pub cfg: &'a HostConfig,
+    pub plugin: &'a str,
+    /// The method the call runs (chunked results are allowed for `usage.read` only).
+    pub method: &'a str,
+    pub manifest: ParsedManifest,
+    /// Task reads and events for policy plugins, when the service has a source.
+    pub(crate) observe: Option<Observe>,
+    /// Capability names the person granted.
+    pub granted: Vec<String>,
+    /// Features negotiated in the hello (offered by the host and answered by the plugin).
+    pub features: Vec<String>,
+    pub config: Value,
+    pub seal: CallSeal,
+    pub deadline: Instant,
+}
+
+pub struct Session {
+    broker: CapabilityBroker,
+    effect: HostEffect,
+    ctx: Ctx,
+    plugin: String,
+    caller: Caller,
+    chunked: bool,
+    staging: ResultStaging,
+    recorded: usize,
+    observation: Option<Admission>,
+}
+
+/// What lets this call observe: the source and the checks made once, at opening.
+struct Admission {
+    observe: Observe,
+    /// `tasks.read` and `events.subscribe`: declared, granted, negotiated, admitted call.
+    tasks: bool,
+    events: bool,
+}
+
+fn rpc(code: &str, message: impl Into<String>) -> Value {
+    json!({"code": -32000, "message": message.into(), "data": {"code": code}})
+}
+
+/// A method name safe to put in a log line (the plugin chose it).
+fn printable(method: &str) -> &str {
+    if method.len() <= 64
+        && method
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/$-".contains(&b))
+    {
+        method
+    } else {
+        "<unnamed>"
+    }
+}
+
+/// The native read and write errors that mean the issued file or root is not what it was.
+fn identity_refusal(why: &str) -> bool {
+    (why.starts_with("read ") && !matches!(why, "read glob" | "read file name" | "read seek"))
+        || matches!(why, "expected file identity changed")
+}
+
+fn bindings(credentials: &HashMap<String, String>) -> Result<CredentialBindings, BrokerError> {
+    let mut out = CredentialBindings::default();
+    for (reference, value) in credentials {
+        out.bind_value(reference, Some(value.clone()))?;
+    }
+    Ok(out)
+}
+
+impl Session {
+    /// A broker for one call. An error means the seal cannot be honoured; the plugin is
+    /// not asked to do the call.
+    pub fn open(input: Opening<'_>) -> Result<Self, String> {
+        let Opening {
+            ctx,
+            cfg,
+            plugin,
+            method,
+            manifest,
+            observe,
+            granted,
+            features,
+            config,
+            seal,
+            deadline,
+        } = input;
+        seal.validate()?;
+        // Observations: a negotiated feature, a declared and granted capability, and a call
+        // the gate or the doctor made for the person or the service (never for a task).
+        let admitted = features.iter().any(|f| f == "policyObservations")
+            && matches!(method, "policy.before" | "diagnostic.ping")
+            && seal.caller != Caller::Task
+            && ctx.env.get("PACER_WORK_GRANT").is_none_or(String::is_empty);
+        let allowed = |name: &str| {
+            admitted
+                && granted.iter().any(|g| g == name)
+                && manifest
+                    .capabilities
+                    .iter()
+                    .any(|c| c.name.to_string() == name)
+        };
+        let observation = observe.map(|observe| Admission {
+            observe,
+            tasks: allowed("tasks.read"),
+            events: allowed("events.subscribe"),
+        });
+        let mut resources = seal.resources.clone();
+        // The seal pins executables by absolute path; the plugin names them bare.
+        let mut selected = HashMap::new();
+        for command in &mut resources.commands {
+            let exe = command.argv[0].clone();
+            let name = Path::new(&exe)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("an issued command has no executable name")?
+                .to_owned();
+            selected.insert(name.clone(), exe);
+            command.argv[0] = name;
+        }
+        // TS parity: only `usage.read` (and planner results, S2.13) may come back chunked.
+        let chunked = method == "usage.read" && features.iter().any(|f| f == "chunkedResults");
+        let authority = CallAuthority::new(resources.clone(), granted, deadline);
+        let mut broker = CapabilityBroker::new(manifest, authority, features);
+        broker.set_scope_roots(ScopeRoots {
+            home: Some(cfg.home.display().to_string()),
+            pacer_home: Some(cfg.pacer_home.display().to_string()),
+            account_home: None,
+        });
+        let deny = |e: BrokerError| e.to_string();
+        if !resources.reads.is_empty() {
+            broker = broker.with_native_read(&resources.reads).map_err(deny)?;
+        }
+        if !resources.writes.is_empty() {
+            let root = seal
+                .write_root
+                .as_deref()
+                .ok_or("writes need a write root")?;
+            broker = broker
+                .with_native_write(root, &resources.writes)
+                .map_err(deny)?;
+        }
+        if !resources.commands.is_empty() {
+            // Commands without an environment of their own get only these two names.
+            let env = HashMap::from([
+                ("PATH".to_owned(), cfg.path.clone()),
+                ("HOME".to_owned(), cfg.home.display().to_string()),
+            ]);
+            let process = NativeProcess::prepare(&resources.commands, &selected, &env)
+                .map_err(deny)?
+                .with_credentials(bindings(&seal.credentials).map_err(deny)?);
+            broker = broker.with_native_process(process);
+        }
+        // A credential bound for a command's environment must also answer `secrets.check`;
+        // with no HTTP issued, `net.http` itself stays denied by the authority.
+        if resources.http.is_some() || !seal.credentials.is_empty() {
+            let http = NativeHttp::new(bindings(&seal.credentials).map_err(deny)?).map_err(deny)?;
+            broker = broker.with_native_http(http);
+        }
+        Ok(Self {
+            broker,
+            effect: HostEffect {
+                config,
+                log_dir: crate::guard::log_dir(&cfg.pacer_home),
+                plugin: plugin.to_owned(),
+            },
+            ctx: ctx.clone(),
+            plugin: plugin.to_owned(),
+            caller: seal.caller,
+            chunked,
+            staging: ResultStaging::default(),
+            recorded: 0,
+            observation,
+        })
+    }
+
+    /// One refusal in the activity log, bounded per call. `what` is host text.
+    async fn record(&mut self, method: &str, what: &str) {
+        if self.recorded >= MAX_RECORDS {
+            return;
+        }
+        self.recorded += 1;
+        let text = format!(
+            "plugin {}: {} was denied for a {} call: {}",
+            self.plugin,
+            printable(method),
+            self.caller.as_str(),
+            what
+        );
+        let ctx = self.ctx.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            pacer_store::append_activity(
+                &ctx,
+                json!({"kind": "plugin_state", "level": "warn", "text": text}),
+            )
+        })
+        .await;
+    }
+
+    /// `tasks.read`, `tasks.list` and `events.subscribe`: refused unless admitted at opening.
+    async fn observe(&mut self, method: &str, params: Value) -> Result<Value, Value> {
+        let events = method == "capability.events.subscribe";
+        let Some(admission) = self
+            .observation
+            .as_ref()
+            .filter(|a| if events { a.events } else { a.tasks })
+        else {
+            self.record(method, "observation is not granted for this call")
+                .await;
+            return Err(rpc(
+                "capability_denied",
+                format!("capability is not granted: {}", printable(method)),
+            ));
+        };
+        let invalid = || rpc("invalid_input", "invalid observation parameters");
+        if events {
+            let types = observe::event_types(&params).ok_or_else(invalid)?;
+            let subscribe = admission.observe.subscribe.clone();
+            return match subscribe(types) {
+                Ok(token) => Ok(observe::acknowledgement(&token)),
+                Err(why) => {
+                    self.record(method, &why).await;
+                    Err(rpc("capability_denied", "the subscription was refused"))
+                }
+            };
+        }
+        let (id, states, limit) = observe::task_params(method, &params).ok_or_else(invalid)?;
+        let source = admission.observe.source.clone();
+        let read = match id {
+            Some(id) => source.task(&self.ctx, &id).await,
+            None => source.tasks(&self.ctx, states, limit).await,
+        };
+        match read {
+            Ok(value) if value.to_string().len() <= observe::MAX_RESULT => Ok(value),
+            Ok(_) => Err(rpc("too_large", "task result exceeds transport envelope")),
+            Err(why) => {
+                self.record(method, &why).await;
+                Err(rpc("plugin_unavailable", "tasks cannot be read now"))
+            }
+        }
+    }
+
+    /// Answer one request the plugin made during its call. `Err` is the error object sent
+    /// back; a refusal never says more than which rule refused.
+    pub async fn answer(&mut self, method: &str, params: Value) -> Result<Value, Value> {
+        if method == "$/resultChunk" {
+            if !self.chunked {
+                self.record(method, "chunked results were not negotiated")
+                    .await;
+                return Err(rpc(
+                    "capability_denied",
+                    "result chunk does not belong to an active negotiated request",
+                ));
+            }
+            return self
+                .staging
+                .stage_params(&params)
+                .map_err(|e| rpc("invalid_input", e.message()));
+        }
+        if matches!(
+            method,
+            "capability.tasks.read" | "capability.tasks.list" | "capability.events.subscribe"
+        ) {
+            return self.observe(method, params).await;
+        }
+        if !BROKERED.contains(&method) {
+            self.record(method, "not available to outside plugins")
+                .await;
+            return Err(rpc(
+                "capability_denied",
+                format!("capability is not granted: {}", printable(method)),
+            ));
+        }
+        match self.broker.handle(method, params, &mut self.effect).await {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                let (code, denied) = match &error {
+                    BrokerError::Authority(AuthorityError::Expired) => ("plugin_timeout", false),
+                    BrokerError::Authority(_) => ("capability_denied", true),
+                    // A file that is not what was issued (a link, a swap, a vanished root) is
+                    // a refusal, and recorded, as in TS.
+                    BrokerError::Invalid(why) if identity_refusal(why) => {
+                        ("capability_denied", true)
+                    }
+                    BrokerError::Invalid(_) => ("invalid_input", false),
+                    BrokerError::Timeout => ("plugin_timeout", false),
+                    BrokerError::Effect(_) => ("plugin_unavailable", false),
+                    _ => ("capability_denied", true),
+                };
+                if denied {
+                    self.record(method, &error.to_string()).await;
+                }
+                Err(rpc(code, error.to_string()))
+            }
+        }
+    }
+
+    /// The result of the call: a chunked result is assembled from what was staged; a plain
+    /// one is refused once a transfer began, and a completion with no transfer is refused.
+    pub fn assemble(&mut self, value: Value) -> Result<Value, CallError> {
+        let refuse = |why: &str| CallError::Refused(why.to_owned());
+        let envelope = value
+            .as_object()
+            .is_some_and(|o| o.contains_key("_chunkedResult"));
+        if envelope {
+            let bytes = ResultStaging::completion(&value)
+                .filter(|_| self.chunked && self.staging.started())
+                .ok_or_else(|| refuse("incomplete or unnegotiated chunked result"))?;
+            return self.staging.finish(bytes).map_err(|e| refuse(e.message()));
+        }
+        if self.staging.started() {
+            return Err(refuse("incomplete or unnegotiated chunked result"));
+        }
+        Ok(value)
+    }
+
+    /// End the call's authority: nothing issued works afterwards, and a running child is
+    /// killed with its process group.
+    pub fn revoke(&mut self) {
+        self.broker.revoke();
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.broker.revoke();
+    }
+}

@@ -4,6 +4,7 @@ pub mod caller_role;
 mod core_process;
 mod core_secrets;
 pub mod native;
+mod plugin_observations;
 mod stdio_events;
 mod stdio_off;
 mod stdio_plugins;

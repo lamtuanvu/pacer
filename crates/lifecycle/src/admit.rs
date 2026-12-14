@@ -30,7 +30,8 @@ use std::{
 
 pub const DEFAULT_TIMEOUT_MIN: f64 = 30.0;
 const REQUEST_WINDOW_S: f64 = 600.0;
-const POLICY_DEADLINE: Duration = Duration::from_secs(5);
+/// The whole decision (TS `POLICY_AGGREGATE_MS`); each plugin gets at most 3 s of it.
+const POLICY_DEADLINE: Duration = Duration::from_secs(10);
 const DIFFICULTIES: &str = "difficulty_missing";
 
 /// What admission asks of its host (config, repos, clock, ids), so the crate keeps its layer.
