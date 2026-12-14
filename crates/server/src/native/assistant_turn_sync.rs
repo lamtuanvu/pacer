@@ -3,7 +3,7 @@
 //! TypeScript process (`src/api/assistant-turn-bridge.ts`). Only those operations cross this channel.
 use pacer_assistant_ops::assistant_ops::turn::TurnBridge;
 pub(crate) use pacer_assistant_ops::assistant_ops::turn::{
-    call, check, needs_turn_bridge as needs_bridge,
+    busy_reply, call, check, needs_turn_bridge as needs_bridge,
 };
 use pacer_foundation::api::{Code, CoreError, OpFuture};
 use serde_json::{Value, json};

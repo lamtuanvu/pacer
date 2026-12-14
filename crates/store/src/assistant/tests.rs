@@ -352,3 +352,201 @@ fn retention_removes_item_rows() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[test]
+fn a_turn_whose_owner_is_gone_is_settled_at_once_and_any_turn_past_the_limit_is_settled() {
+    let (_dir, mut store) = open();
+    let db = database(&mut store).unwrap();
+    db.execute_batch(
+        "INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES('c','C',1.0,1.0);
+         INSERT INTO assistant_turns(id,conversation_id,seq,at,question,state,scope,pid,pid_start) VALUES
+           ('dead',     'c',1,1900.0,'q','running','{}',111,'s-111'),
+           ('recycled', 'c',2,1900.0,'q','running','{}',222,'s-old'),
+           ('alive',    'c',3,1900.0,'q','running','{}',222,'s-222'),
+           ('pid-only', 'c',4,1900.0,'q','running','{}',222,NULL),
+           ('ownerless','c',5,1900.0,'q','running','{}',NULL,NULL),
+           ('stuck',    'c',6,1000.0,'q','running','{}',222,'s-222'),
+           ('done',     'c',7,1000.0,'q','done','{}',111,'s-111');",
+    )
+    .unwrap();
+    // Only a full identity is ever asked about: pid 222 is alive and started at `s-222`.
+    let alive = |pid: i64, start: &str| pid == 222 && start == "s-222";
+    let mut settled = settle_interrupted(db, 2000.0, INTERRUPTED_AFTER_S, alive).unwrap();
+    settled.sort();
+    // Gone owners at once (a recycled pid is gone too); a turn past the limit whatever its owner.
+    assert_eq!(settled, ["dead", "recycled", "stuck"]);
+    let state = |id: &str| -> (String, Option<String>) {
+        db.query_row(
+            "SELECT state,error FROM assistant_turns WHERE id=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        state("dead"),
+        ("error".to_owned(), Some(INTERRUPTED.to_owned()))
+    );
+    // A pid without its start identity proves nothing: such a turn waits out the limit like an ownerless one.
+    for id in ["alive", "pid-only", "ownerless"] {
+        assert_eq!(state(id).0, "running", "{id}");
+    }
+    assert_eq!(state("done"), ("done".to_owned(), None));
+    assert_eq!(
+        live_turn(db, 2000.0, 300.0, alive).unwrap().as_deref(),
+        Some("alive")
+    );
+    db.execute_batch("UPDATE assistant_turns SET state='done' WHERE id='alive'")
+        .unwrap();
+    assert_eq!(
+        live_turn(db, 2000.0, 300.0, |_, _| false)
+            .unwrap()
+            .as_deref(),
+        Some("pid-only")
+    );
+    // Past the limit nothing holds the slot.
+    assert_eq!(
+        live_turn(db, 2300.0, 300.0, |_, _| true)
+            .unwrap()
+            .as_deref(),
+        None
+    );
+}
+
+#[test]
+fn an_older_store_gains_the_turn_owner_column() {
+    let (_dir, mut store) = open();
+    {
+        let db = store.connection().unwrap();
+        db.execute_batch(
+            "CREATE TABLE assistant_turns(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, at REAL NOT NULL, question TEXT NOT NULL, answer TEXT, state TEXT NOT NULL, error TEXT, account TEXT, scope TEXT NOT NULL, tool_calls TEXT NOT NULL DEFAULT '[]', cards TEXT NOT NULL DEFAULT '[]', citations TEXT NOT NULL DEFAULT '[]');",
+        )
+        .unwrap();
+    }
+    let db = database(&mut store).unwrap();
+    let names: Vec<String> = db
+        .prepare("PRAGMA table_info(assistant_turns)")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(1))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(names.contains(&"pid".to_owned()));
+}
+
+#[test]
+fn a_fork_has_new_ids_no_session_no_usage_and_no_waiting_card() {
+    let (_dir, mut store) = open();
+    let db = database(&mut store).unwrap();
+    db.execute_batch(
+        "INSERT INTO assistant_conversations(id,title,created_at,updated_at,account,backend,backend_session,context,summary,summary_upto)
+           VALUES('c','Chat',1.0,2.0,'ep','pacer','{\"handle\":\"h\",\"account\":\"ep\",\"backend\":\"pacer\"}','{\"used\":1,\"max\":2,\"estimated\":false}','sum',2);
+         INSERT INTO assistant_turns(id,conversation_id,seq,at,question,answer,state,scope,cards) VALUES
+           ('t1','c',1,1.0,'one','a1','done','{}','[{\"id\":\"k1\",\"op\":\"task.stop\",\"state\":\"pending\"},{\"id\":\"k2\",\"op\":\"task.retry\",\"state\":\"done\"},{\"id\":\"k3\",\"op\":\"navigate\",\"state\":\"pending\"}]'),
+           ('t2','c',2,2.0,'two','a2','done','{}','[]'),
+           ('t3','c',3,3.0,'three',NULL,'running','{}','[]');
+         INSERT INTO assistant_items VALUES('t1:q','t1',1,'{\"id\":\"t1:q\",\"turnId\":\"t1\",\"seq\":1,\"kind\":\"question\"}'),
+           ('t1:p1','t1',2,'{\"id\":\"t1:p1\",\"turnId\":\"t1\",\"seq\":2,\"kind\":\"proposal\",\"cardId\":\"k1\"}'),
+           ('t1:p2','t1',3,'{\"id\":\"t1:p2\",\"turnId\":\"t1\",\"seq\":3,\"kind\":\"proposal\",\"cardId\":\"k2\"}');
+         INSERT INTO assistant_usage(turn_id,conversation_id,at,account) VALUES('t1','c',1.0,'ep');",
+    )
+    .unwrap();
+    let Fork::Forked(copy) =
+        fork_conversation(db, "c", Some("t2"), 50.0, |v| v.to_string()).unwrap()
+    else {
+        panic!("forked")
+    };
+    assert_ne!(copy, "c");
+    let (title, session, context, summary): (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = db
+        .query_row(
+            "SELECT title,backend_session,context,summary FROM assistant_conversations WHERE id=?",
+            [&copy],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(title, "Chat (copy)");
+    assert_eq!((session, context), (None, None));
+    assert_eq!(summary.as_deref(), Some("sum"));
+    let turns: Vec<(String, i64)> = db
+        .prepare("SELECT id,seq FROM assistant_turns WHERE conversation_id=? ORDER BY seq")
+        .unwrap()
+        .query_map([&copy], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(turns.iter().map(|t| t.1).collect::<Vec<_>>(), [1, 2]);
+    assert!(
+        turns
+            .iter()
+            .all(|(id, _)| !["t1", "t2", "t3"].contains(&id.as_str()))
+    );
+    let cards: String = db
+        .query_row(
+            "SELECT cards FROM assistant_turns WHERE id=?",
+            [&turns[0].0],
+            |r| r.get(0),
+        )
+        .unwrap();
+    // The decided card and the link stay; the proposal still waiting for an answer stays with the original.
+    assert!(cards.contains("k2") && cards.contains("k3") && !cards.contains("k1"));
+    let items: Vec<String> = db
+        .prepare("SELECT id FROM assistant_items WHERE turn_id=? ORDER BY seq")
+        .unwrap()
+        .query_map([&turns[0].0], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        items,
+        [format!("{}:q", turns[0].0), format!("{}:p2", turns[0].0)]
+    );
+    let usage: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM assistant_usage WHERE conversation_id=?",
+            [&copy],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(usage, 0);
+    // A summary that stands in for turns the fork stops short of does not come along.
+    let Fork::Forked(short) =
+        fork_conversation(db, "c", Some("t1"), 50.0, |v| v.to_string()).unwrap()
+    else {
+        panic!("forked")
+    };
+    let summary: Option<String> = db
+        .query_row(
+            "SELECT summary FROM assistant_conversations WHERE id=?",
+            [&short],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(summary, None);
+}
+
+#[test]
+fn a_settled_turn_loses_its_grants_and_a_live_one_keeps_them() {
+    let (_dir, mut store) = open();
+    let db = database(&mut store).unwrap();
+    db.execute_batch(
+        "INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES('c','C',1.0,1.0);
+         INSERT INTO assistant_turns(id,conversation_id,seq,at,question,state,scope,pid,pid_start) VALUES
+           ('gone','c',1,1900.0,'q','running','{}',111,'s-111'),
+           ('live','c',2,1900.0,'q','running','{}',222,'s-222');",
+    )
+    .unwrap();
+    let gone = grants::issue(db, "gone", "c", 9000.0, 1900.0).unwrap();
+    let live = grants::issue(db, "live", "c", 9000.0, 1900.0).unwrap();
+    let alive = |pid: i64, start: &str| pid == 222 && start == "s-222";
+    assert_eq!(
+        settle_interrupted(db, 2000.0, INTERRUPTED_AFTER_S, alive).unwrap(),
+        ["gone"]
+    );
+    assert!(grants::authorize(db, &gone, 2000.0).unwrap().is_none());
+    assert!(grants::authorize(db, &live, 2000.0).unwrap().is_some());
+}

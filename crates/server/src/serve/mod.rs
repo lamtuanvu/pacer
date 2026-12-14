@@ -5,6 +5,11 @@ pub mod app_pages;
 #[cfg(test)]
 #[path = "tests/app_pages.rs"]
 mod app_pages_tests;
+mod assistant_loop;
+#[cfg(feature = "test-seams")]
+mod assistant_seam;
+mod assistant_stream;
+mod assistant_tool;
 pub mod attachment_routes;
 pub mod auth;
 mod broker_loop;
@@ -366,7 +371,8 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             }
             Err(_)
                 if crate::native::dispatch_lifecycle_sync::forwards_undecodable_body(op.name)
-                    || crate::native::assistant_turn_sync::needs_bridge(op.name) =>
+                    || (crate::native::assistant_turn_sync::needs_bridge(op.name)
+                        && !state.core_off) =>
             {
                 let Some(target) = state.core.target().await else {
                     return proxy::unavailable(false);
@@ -502,7 +508,10 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 Err(error) => native_error(error),
             };
         }
-        if crate::native::assistant_turn_sync::needs_bridge(op.name) {
+        // An executor-backend turn still runs in the core until S6.A4; the turn engine answers the rest below.
+        if crate::native::assistant_turn_sync::needs_bridge(op.name)
+            && pacer_assistant_ops::assistant_ops::turn::bridges(&ctx, op.name, &params)
+        {
             crate::native::msg_write_sync::trace(op.name, None);
             let mut bridge = crate::native::assistant_turn_sync::HttpBridge {
                 target: state.core.target().await,
@@ -1081,6 +1090,14 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
     if let Some(route) = session_ws::route(&route_path) {
         return session_ws::upgrade(ctx, req, auth, route).await;
     }
+    // A turn's own `pag_` call to `assistant.tool` is checked with its parameters before any read (S6.A2).
+    if auth == auth::AuthKind::Task
+        && path == "/v3/ops/assistant.tool"
+        && req.method() == axum::http::Method::POST
+        && assistant_tool::bearer(&req).starts_with("pag_")
+    {
+        return assistant_tool::call(&state, &ctx, req).await;
+    }
     // The front door answers every remaining path natively. The routes Core still owns (`still_core_route`),
     // Core-owned task/scoped grants and the documented PACER_FORWARD_OPS
     // escape hatches still reach Core. The escape-hatch decisions stay with
@@ -1141,6 +1158,18 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             Code::NotAllowed,
             "desktop capture is not available to a scoped grant",
         ));
+    }
+    // A turn this process runs streams from here; with the core off every turn stream is answered here.
+    if is_assistant_stream(path)
+        && auth != auth::AuthKind::Task
+        && !state.scoped_work
+        && let Some(turn_id) = stream_turn(path)
+        && (state.core_off || pacer_assistant_ops::assistant_ops::engine::is_live(turn_id))
+    {
+        if req.method() != axum::http::Method::GET {
+            return (StatusCode::METHOD_NOT_ALLOWED, "method not allowed\n").into_response();
+        }
+        return assistant_stream::response(turn_id);
     }
     if still_core_route(path)
         || auth == auth::AuthKind::Task
@@ -1213,6 +1242,11 @@ fn is_assistant_stream(path: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     })
+}
+/// The turn id of an assistant stream path.
+fn stream_turn(path: &str) -> Option<&str> {
+    path.strip_prefix("/v3/assistant/turns/")?
+        .strip_suffix("/stream")
 }
 /// The `PACER_FORWARD_OPS=http.events` and `http.task_log_follow` escapes skip
 /// their native handlers above; keep their final hop to Core intact.
@@ -1498,6 +1532,17 @@ pub async fn run_serve(
     } else {
         tokio::spawn(heartbeat::run(core.clone(), beats.clone()))
     };
+    // The assistant's turn engine answers with the service's own reads (S6.A3).
+    pacer_assistant_ops::assistant_ops::engine::install(
+        pacer_assistant_ops::assistant_ops::engine::Runtime::new(Arc::new(
+            crate::native::assistant_reads::ServeReads {
+                core: Some(core.clone()),
+                status: status.clone(),
+            },
+        )),
+    );
+    #[cfg(feature = "test-seams")]
+    assistant_seam::start(&ctx, core.clone(), status.clone());
     let state = Arc::new(Listener {
         core,
         status,
@@ -1556,6 +1601,7 @@ pub async fn run_serve(
         server.abort();
         let _ = server.await;
     }
+    pacer_assistant_ops::assistant_ops::engine::shutdown(std::time::Duration::from_secs(3)).await;
     // Loops stop phase by phase within 5 s; agents they launched keep running.
     loops.shutdown().await;
     probe.abort();

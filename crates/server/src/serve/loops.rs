@@ -23,7 +23,7 @@ pub(super) fn start(
         Some(health_path(&ctx.pacer_home, core_off)),
     );
     let runtime = Runtime::new(opts);
-    register(&runtime, loops, status, core_off);
+    register(&runtime, ctx, loops, status, core_off);
     pacer_jobs::engine(ctx).set_daemon(true);
     if core_off {
         // Core-on, the TypeScript service owns the job files (and `update.apply`'s restart handover).
@@ -49,11 +49,15 @@ pub(super) fn start(
 
 fn register(
     runtime: &Runtime,
+    ctx: &Ctx,
     loops: Vec<Arc<dyn Loop>>,
     status: Option<StatusParts>,
     core_off: bool,
 ) {
     let mut loops = loops;
+    loops.push(Arc::new(super::assistant_loop::AssistantLoop::new(
+        ctx.clone(),
+    )));
     if let Some(parts) = status {
         // The status cache is refreshed in both modes. Usage, observations and the activity
         // rebuild belong to the TypeScript worker while the core runs.

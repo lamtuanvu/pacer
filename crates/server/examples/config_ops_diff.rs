@@ -168,8 +168,7 @@ async fn main() -> io::Result<()> {
         let op = registry
             .get(name)
             .ok_or_else(|| io::Error::other("missing native op"))?;
-        if pacer_server::native::assistant_stays_forwarded(&ctx, name, &input["params"])
-            || pacer_server::native::runner_attention_stays_forwarded(&ctx, name, &input["params"])
+        if pacer_server::native::runner_attention_stays_forwarded(&ctx, name, &input["params"])
             || pacer_server::native::service_agent_stays_forwarded(&ctx, name, &input["params"])
             || pacer_server::native::status_residue_stays_forwarded(&ctx, name, &input["params"])
         {

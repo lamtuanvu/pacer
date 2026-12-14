@@ -713,6 +713,11 @@ impl Sandbox {
         }
     }
 
+    /// Opens an authenticated event stream.
+    pub fn sse(&self, service: &Service, path: &str) -> SseReader {
+        SseReader::open(service.port, &service.token, path)
+    }
+
     /// Runs one CLI invocation to completion.
     pub fn cli(&self, args: &[&str]) -> Output {
         self.cli_in(&self.repo(), args)

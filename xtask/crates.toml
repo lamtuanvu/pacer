@@ -91,6 +91,9 @@ layer = 1
 layer = 2
 [crates.pacer-admission]
 layer = 2
+[crates.pacer-assistant-backend]
+layer = 2
+heavy = ["reqwest"]
 [crates.pacer-screen]
 layer = 2
 [crates.pacer-mdns]
