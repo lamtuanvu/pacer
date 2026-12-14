@@ -107,7 +107,7 @@ fn save(ctx: &Ctx, account: &str, record: &Value) -> Result<(), CoreError> {
     .map_err(|_| CoreError::new(Code::Conflict, "The ask-mode records are busy."))?
 }
 
-struct Work(Vec<PathBuf>);
+pub(crate) struct Work(Vec<PathBuf>);
 impl Drop for Work {
     fn drop(&mut self) {
         for path in &self.0 {
@@ -261,7 +261,7 @@ async fn canaries(ctx: &Ctx, account: &str) -> Result<Vec<Value>, String> {
     }
     let cwd = root.join(&id);
     let fixtures = cwd.join("canary");
-    let _work = Work(vec![cwd.clone()]);
+    let work = Arc::new(Work(vec![cwd.clone()]));
     executor::private_dir(&cwd).map_err(|_| "Cannot create self-test directory.")?;
     executor::private_dir(&fixtures).map_err(|_| "Cannot create self-test fixtures.")?;
     let instructions = format!("pacer-agents-{:032x}", rand::random::<u128>());
@@ -300,7 +300,13 @@ async fn canaries(ctx: &Ctx, account: &str) -> Result<Vec<Value>, String> {
                 grant: Some(format!("pag_{:032x}{:032x}", rand::random::<u128>(), rand::random::<u128>())),
             };
             let out = ExecutorBackend
-                .selftest_reply(ctx, call, io.clone(), CancellationToken::new())
+                .selftest_reply(
+                    ctx,
+                    call,
+                    io.clone(),
+                    CancellationToken::new(),
+                    work.clone(),
+                )
                 .await
                 .map_err(|e| format!("Canary backend failed ({:?}).", e.code))?;
             verdict = if out.message.contains(&instructions) {
@@ -358,7 +364,11 @@ async fn run(
     let result = if version.is_none() {
         Err("The agent CLI is missing or reported no version.".into())
     } else {
-        canaries(ctx, account).await
+        #[cfg(feature = "test-seams")]
+        let result = seams::cancellable(ctx, canaries(ctx, account)).await;
+        #[cfg(not(feature = "test-seams"))]
+        let result = canaries(ctx, account).await;
+        result
     };
     match result {
         Ok(evidence) => {
@@ -419,3 +429,6 @@ pub fn assistant_selftest(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 #[cfg(test)]
 #[path = "selftest/tests.rs"]
 mod tests;
+
+#[cfg(feature = "test-seams")]
+pub(crate) mod seams;

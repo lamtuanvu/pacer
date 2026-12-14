@@ -850,3 +850,81 @@ fn selftest_no_attempts_is_inconclusive_and_forbidden_completion_disables_ask_mo
         }
     }
 }
+
+#[test]
+fn selftest_cancelled_preparations_and_launched_children_clean_up() {
+    for kind in [Kind::Claude, Kind::Codex, Kind::Acp] {
+        for preparing in [true, false] {
+            let mut sb = sandbox(kind, scenario(kind, true));
+            let gate = sb.scratch("selftest-cancel");
+            let cancel = gate.join("cancel");
+            sb.set_env("PACER_SELFTEST_CANCEL_FILE", cancel.to_str().unwrap());
+            if preparing {
+                sb.set_env("PACER_SELFTEST_PREPARE_GATE", gate.to_str().unwrap());
+            }
+            let service = sb.serve();
+            std::thread::scope(|scope| {
+                let pending = scope.spawn(|| selftest(&sb, &service, kind));
+                let until = Instant::now() + Duration::from_secs(10);
+                loop {
+                    let entered = if preparing {
+                        gate.join("entered").exists()
+                    } else {
+                        logs(&sb).iter().any(|v| v.get("decision").is_some())
+                    };
+                    if entered {
+                        break;
+                    }
+                    assert!(Instant::now() < until, "did not reach cancellation gate");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                fs::write(&cancel, "").unwrap();
+                let record = pending.join().unwrap();
+                assert_eq!(record["passed"], false, "{record}");
+                assert!(record["reason"].as_str().unwrap().contains("cancelled"));
+                if preparing {
+                    let root = sb.pacer_home().join("runs/assistant/conversations");
+                    assert_eq!(
+                        fs::read_dir(root).unwrap().count(),
+                        1,
+                        "tree removed while preparation can still create it"
+                    );
+                    fs::write(gate.join("release"), "").unwrap();
+                }
+                let until = Instant::now() + Duration::from_secs(10);
+                loop {
+                    let root = sb.pacer_home().join("runs/assistant/conversations");
+                    let empty = fs::read_dir(root).unwrap().next().is_none();
+                    let reaped =
+                        logs(&sb)
+                            .iter()
+                            .filter_map(|v| v.get("ask_snapshot"))
+                            .all(|row| {
+                                let pid =
+                                    nix::unistd::Pid::from_raw(row["pid"].as_i64().unwrap() as i32);
+                                nix::sys::signal::kill(pid, None).is_err()
+                            });
+                    if empty && reaped {
+                        break;
+                    }
+                    assert!(
+                        Instant::now() < until,
+                        "cancelled canary leaked a directory or child"
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if preparing {
+                    assert!(logs(&sb).is_empty());
+                }
+                no_selftest_dirs(&sb);
+                let stored: Value = serde_json::from_str(
+                    &fs::read_to_string(sb.pacer_home().join("state/assistant-selftest.json"))
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(stored[kind.account()]["passed"], false);
+            });
+            drop(service);
+        }
+    }
+}

@@ -112,6 +112,8 @@ fn seeded(history: &[(Role, String)], question: &str) -> String {
 
 struct Prepared {
     _run: RunDir,
+    // Also owns detached blocking results: no preparation may recreate a cleaned canary tree.
+    _work: Option<Arc<crate::selftest::Work>>,
     adapter: Adapter,
     version: String,
     env: BTreeMap<String, String>,
@@ -129,7 +131,12 @@ struct Prepared {
     mcp_env: BTreeMap<String, String>,
 }
 
-fn prepare(ctx: &Ctx, call: &Call, selftest: bool) -> Result<Prepared, CoreError> {
+fn prepare(
+    ctx: &Ctx,
+    call: &Call,
+    work: Option<Arc<crate::selftest::Work>>,
+) -> Result<Prepared, CoreError> {
+    let selftest = work.is_some();
     if !safe_id(&call.turn_id) || !safe_id(&call.conversation_id) {
         return Err(error("Invalid assistant run identity."));
     }
@@ -176,6 +183,10 @@ fn prepare(ctx: &Ctx, call: &Call, selftest: bool) -> Result<Prepared, CoreError
     let conversations = root.join("conversations");
     private_dir(&conversations)?;
     let cwd = conversations.join(&call.conversation_id);
+    #[cfg(feature = "test-seams")]
+    if selftest {
+        crate::selftest::seams::before_prepare(ctx)?;
+    }
     private_dir(&cwd)?;
     let cwd = if selftest { cwd.join("ask") } else { cwd };
     private_dir(&cwd)?;
@@ -345,6 +356,7 @@ fn prepare(ctx: &Ctx, call: &Call, selftest: bool) -> Result<Prepared, CoreError
         .into_owned();
     Ok(Prepared {
         _run: run,
+        _work: work,
         adapter,
         version,
         env,
@@ -390,7 +402,7 @@ impl Backend for ExecutorBackend {
         io: Arc<dyn TurnIo>,
         cancel: CancellationToken,
     ) -> BoxFuture<'a, Result<Outcome, CoreError>> {
-        self.reply_inner(ctx, call, io, cancel, false)
+        self.reply_inner(ctx, call, io, cancel, None)
     }
 }
 
@@ -402,8 +414,9 @@ impl ExecutorBackend {
         call: Call,
         io: Arc<dyn TurnIo>,
         cancel: CancellationToken,
+        work: Arc<crate::selftest::Work>,
     ) -> BoxFuture<'a, Result<Outcome, CoreError>> {
-        self.reply_inner(ctx, call, io, cancel, true)
+        self.reply_inner(ctx, call, io, cancel, Some(work))
     }
 
     fn reply_inner<'a>(
@@ -412,14 +425,14 @@ impl ExecutorBackend {
         call: Call,
         io: Arc<dyn TurnIo>,
         cancel: CancellationToken,
-        selftest: bool,
+        work: Option<Arc<crate::selftest::Work>>,
     ) -> BoxFuture<'a, Result<Outcome, CoreError>> {
         Box::pin(async move {
             let until = tokio::time::Instant::now() + call.limits.deadline;
             let ctx_copy = ctx.clone();
             // Version probes are blocking; never run one on the service's async worker.
             let (mut p, call) = tokio::task::spawn_blocking(move || {
-                prepare(&ctx_copy, &call, selftest).map(|p| (p, call))
+                prepare(&ctx_copy, &call, work).map(|p| (p, call))
             })
             .await
             .map_err(|_| error("The assistant launch failed."))??;

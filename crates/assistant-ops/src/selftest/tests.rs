@@ -113,3 +113,88 @@ fn claude_record_retains_the_typescript_fixed_flag_fingerprint() {
     assert_eq!(argv_fingerprint(Adapter::Codex), None);
     assert_eq!(argv_fingerprint(Adapter::Opencode), None);
 }
+
+#[cfg(feature = "test-seams")]
+async fn wait_for(mut condition: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !condition() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[cfg(feature = "test-seams")]
+async fn cancelled_selftest(preparing: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let bin = home.join("bin");
+    let gate = home.join("gate");
+    fs::create_dir(&bin).unwrap();
+    fs::create_dir(&gate).unwrap();
+    let pid_file = home.join("child-pid");
+    let stub = bin.join("claude");
+    fs::write(&stub, format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.1.332; exit 0; fi\necho $$ > '{}'\nwhile read -r line; do :; done\n", pid_file.display())).unwrap();
+    fs::set_permissions(stub, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut env =
+        std::collections::HashMap::from([("PATH".into(), bin.to_string_lossy().into_owned())]);
+    if preparing {
+        env.insert(
+            "PACER_SELFTEST_PREPARE_GATE".into(),
+            gate.to_string_lossy().into_owned(),
+        );
+    }
+    let ctx = Ctx::with(home.into(), home.join("pacer"), env, 1000.0);
+    fs::create_dir_all(&ctx.pacer_home).unwrap();
+    fs::write(ctx.pacer_home.join("strategy.yaml"), "planner: claude-code#cc\naccounts:\n  cc: {kind: claude, source: default, model: m1}\nrunners:\n  claude-code#cc: {}\nrouting:\n  - default: [claude-code#cc]\n").unwrap();
+    save(&ctx, "cc", &json!({"passed":true})).unwrap();
+    let mut future = assistant_selftest(&ctx, json!({"account":"cc"}));
+    let entered = if preparing {
+        gate.join("entered")
+    } else {
+        pid_file.clone()
+    };
+    tokio::select! {
+        result = &mut future => panic!("selftest finished before cancellation: {result:?}"),
+        () = wait_for(|| if preparing {
+            entered.exists()
+        } else {
+            fs::read_to_string(&entered).ok().is_some_and(|s| s.trim().parse::<i32>().is_ok())
+        }) => {},
+    }
+    drop(future); // Drop the entire public operation, including its per-account lock.
+    let root = ctx.pacer_home.join("runs/assistant/conversations");
+    let remaining = || fs::read_dir(&root).unwrap().count();
+    if preparing {
+        // Cleanup must be deferred until the detached closure can no longer recreate the tree.
+        assert_eq!(remaining(), 1);
+        fs::write(gate.join("release"), "").unwrap();
+    } else {
+        let pid: i32 = fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        wait_for(|| nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_err()).await;
+    }
+    wait_for(|| remaining() == 0).await;
+    let records: Value = read_json(&state_path(&ctx)).unwrap();
+    assert_eq!(records["cc"]["passed"], false);
+    if preparing {
+        assert!(!pid_file.exists(), "abandoned preparation launched a child");
+    }
+}
+
+#[cfg(feature = "test-seams")]
+#[tokio::test]
+async fn selftest_drop_during_blocking_prepare_cleans_abandoned_result() {
+    cancelled_selftest(true).await;
+}
+
+#[cfg(feature = "test-seams")]
+#[tokio::test]
+async fn selftest_drop_after_launch_reaps_child_and_cleans_directory() {
+    cancelled_selftest(false).await;
+}
