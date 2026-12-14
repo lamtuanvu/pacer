@@ -510,46 +510,32 @@ fn answer<S: Questions>(
             "answer and note together must be at most 2000 characters (task.answer delivery limit)",
         ));
     }
-    let mut delivered = None;
     if q["askerKind"] == "executor"
         && let Some(task) = q["askerTaskId"].as_str()
     {
-        let t = S::read_task(db, task)?;
-        if q["blocks"] != "nothing"
-            && let Some(t) = t.as_ref()
-            && t["question"].is_object()
-        {
-            if let Some(answer) = t["question"]["answer"].as_str() {
-                delivered = Some(answer.to_owned());
-            } else {
-                tasks.answer_question(
-                    ctx,
-                    task,
-                    &body,
-                    false,
-                    &format!("question.answer:{id}:{}", rev.unwrap_or(0) + 1),
-                )?;
-            }
-        } else {
-            tasks.answer_question(
-                ctx,
-                task,
-                &body,
-                true,
-                &format!("question.answer:{id}:{}", rev.unwrap_or(0) + 1),
-            )?;
-        }
+        // Always revisit the same durable delivery, even after the tracker clears the
+        // task marker. The marker is transient and may already describe a later request.
+        tasks.answer_question(
+            ctx,
+            task,
+            &body,
+            q["blocks"] == "nothing",
+            &format!(
+                "question.answer:{id}:{}",
+                q["rev"].as_i64().unwrap_or(1) + 1
+            ),
+        )?;
     }
     S::immediate(db, |tx| {
         let fresh = get(tx, id)?;
         open(&fresh, rev)?;
         let (_, by) = authorize_answer::<S>(ctx, tx, p, &fresh)?;
         live::<S>(tx, text(&fresh, "runId"))?;
-        let stored = delivered.clone().unwrap_or_else(|| {
+        let stored = {
             note.as_ref()
                 .map(|n| json!({"answer":given,"note":n}).to_string())
                 .unwrap_or(given.into())
-        });
+        };
         tx.execute("UPDATE workflow_questions SET answer=?,answered_by=?,status='answered',rev=rev+1,answered_at=? WHERE id=? AND rev=? AND status='open'",params![stored,by,ctx.now,id,rev]).map_err(internal)?;
         if fresh["askerKind"] == "orchestrator" {
             wakeups::enqueue::<S>(

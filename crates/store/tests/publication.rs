@@ -1324,3 +1324,49 @@ await publish(c,[
         );
     }
 }
+
+#[test]
+fn workflow_entities_parse_and_replay_in_public_and_indexed_readers() {
+    let home = tempfile::tempdir().unwrap();
+    let c = ctx(home.path());
+    let mut expected = Vec::new();
+    for status in ["open", "answered", "withdrawn"] {
+        let e = json!({"type":"entity","data":{"kind":"question","id":"q_fixture","value":{"id":"q_fixture","runId":"run_fixture","status":status,"blocks":"step"}}});
+        assert_eq!(parse_outbox_event(&e), Some(e.clone()));
+        assert_eq!(e["data"]["value"].as_object().unwrap().len(), 4);
+        expected.push(e);
+    }
+    for status in ["running", "waiting", "done"] {
+        let e = json!({"type":"entity","data":{"kind":"run","id":"run_fixture","value":{"id":"run_fixture","status":status}}});
+        assert_eq!(parse_outbox_event(&e), Some(e.clone()));
+        expected.push(e);
+    }
+    for kind in ["question", "run"] {
+        for id in [json!(""), json!(123), json!("x".repeat(129))] {
+            assert!(
+                parse_outbox_event(
+                    &json!({"type":"entity","data":{"kind":kind,"id":id,"value":{}}})
+                )
+                .is_none()
+            );
+        }
+    }
+    let report = publish(&c, &expected);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let public = read_outbox_since(&c, 0.0).unwrap();
+    let indexed = pacer_store::read_outbox_replay(&c, 0.0).unwrap().entries;
+    assert_eq!(public, indexed);
+    assert_eq!(
+        public
+            .iter()
+            .map(|e| e["envelope"].clone())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    let cursor = public[1]["seq"].as_f64().unwrap();
+    assert_eq!(read_outbox_since(&c, cursor).unwrap(), public[2..]);
+    assert_eq!(
+        pacer_store::read_outbox_replay(&c, cursor).unwrap().entries,
+        public[2..]
+    );
+}

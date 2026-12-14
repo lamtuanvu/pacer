@@ -56,6 +56,7 @@ pacer-redact = { path = "../redact" }
 pacer-runtime = { path = "../runtime" }
 pacer-runner = { path = "../runner" }
 pacer-exec = { path = "../exec" }
+pacer-agents = { path = "../agents" }
 pacer-assistant-ops = { path = "../assistant-ops" }
 pacer-workflow = { path = "../workflow" }
 pacer-workflow-run = { path = "../workflow-run" }

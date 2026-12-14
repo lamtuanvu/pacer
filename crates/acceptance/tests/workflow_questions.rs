@@ -344,13 +344,17 @@ fn auto_human_answer_advances_engine_and_records_actor() {
         "done"
     );
     let ctx = pacer_foundation::Ctx::with(sb.home(), sb.pacer_home(), Default::default(), 100.0);
-    // The raw persisted envelope is redacted. The store replay whitelist's
-    // missing run/question kinds is a separate, out-of-scope integration gap.
-    let events: Vec<Value> = std::fs::read_to_string(ctx.pacer_home.join("link/outbox.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    // Both durable replay readers retain the same redacted public question entities.
+    let events = pacer_store::read_outbox_since(&ctx, 0.0).unwrap();
+    let indexed = pacer_store::read_outbox_replay(&ctx, 0.0).unwrap().entries;
+    let question_envelopes = |events: &[Value]| -> Vec<Value> {
+        events
+            .iter()
+            .map(|e| e["envelope"].clone())
+            .filter(|e| e["type"] == "entity" && e["data"]["kind"] == "question")
+            .collect()
+    };
+    assert_eq!(question_envelopes(&events), question_envelopes(&indexed));
     let question_events: Vec<_> = events
         .iter()
         .map(|e| &e["envelope"])
@@ -483,7 +487,7 @@ fn blocking_executor_delivery_refuses_early_then_resumes_its_session() {
 
 #[test]
 fn must_and_strict_refusals_are_enforced_even_with_a_stale_orchestrator_answerer() {
-    for decision in ["must", "auto"] {
+    for (decision, auto, strict) in [("must", 1, "[]"), ("auto", 1, "[\"q\"]"), ("auto", 0, "[]")] {
         let sb = setup();
         let s = sb.serve();
         let own = run(&sb, &s, decision);
@@ -497,18 +501,40 @@ fn must_and_strict_refusals_are_enforced_even_with_a_stale_orchestrator_answerer
         )
         .unwrap();
         db.execute(
-            "UPDATE workflow_runs SET auto=1,strict_steps=? WHERE id=?",
-            params![if decision == "auto" { "[\"q\"]" } else { "[]" }, own],
+            "UPDATE workflow_runs SET auto=?,strict_steps=? WHERE id=?",
+            params![auto, strict, own],
         )
         .unwrap();
+        let before = ok(&sb, &s, "question.get", json!({"id":q["id"]}));
+        let steps: Vec<(String, String)> = db
+            .prepare("SELECT step_id,status FROM workflow_steps WHERE run_id=? ORDER BY step_id")
+            .unwrap()
+            .query_map([&own], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
         for op in ["question.answer", "question.escalate"] {
             let r=sb.http_with_token(&s,&grant,op,json!({"id":q["id"],"answer":"yes","suggested":"yes","reason":"fixture","expect_rev":1}));
             assert_eq!(r.status, 403, "{decision} {op}: {}", r.body);
+            assert!(
+                r.body.contains(if op == "question.answer" {
+                    "Orchestrator cannot answer this step (must, strict, or auto off)"
+                } else {
+                    "Cannot escalate a must human step question"
+                }),
+                "{}",
+                r.body
+            );
         }
-        assert_eq!(
-            ok(&sb, &s, "question.get", json!({"id":q["id"]}))["status"],
-            "open"
-        );
+        assert_eq!(ok(&sb, &s, "question.get", json!({"id":q["id"]})), before);
+        let after: Vec<(String, String)> = db
+            .prepare("SELECT step_id,status FROM workflow_steps WHERE run_id=? ORDER BY step_id")
+            .unwrap()
+            .query_map([&own], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(steps, after);
     }
 }
 
@@ -687,6 +713,7 @@ fn generate_approval_questions_sync_with_auto_and_answer_atomically() {
     );
     let q = ok(&sb, &s, "question.get", json!({"id":q["id"]}));
     assert_eq!(q["answerer"], "orchestrator");
+    assert_blocking_answer_refused(&sb, &s, &grant, &own, &q, "approve");
     let q = grant_ok(
         &sb,
         &s,
@@ -804,6 +831,29 @@ fn strict_worker_credentials_and_executor_read_scope_fail_closed() {
         json!({"runId":foreign,"text":"Other?","answerType":"text","blocks":"step"}),
     );
     assert!(r.get("error").is_some(), "{r}");
+    let before = questions(&sb, &s, &own);
+    let prior = TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .read(task)
+        .unwrap()
+        .unwrap();
+    for extra in [json!({"attempt":2}), json!({"branch":"other"})] {
+        let mut p = json!({"runId":own,"text":"Wrong target?","answerType":"text","blocks":"step"});
+        p.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let r = executor_call(&mut sb, task, "question.ask", p);
+        assert_eq!(r["error"]["data"]["code"], "not_allowed", "{r}");
+        assert_eq!(questions(&sb, &s, &own), before);
+        assert_eq!(
+            TaskStore::open(sb.pacer_home())
+                .unwrap()
+                .read(task)
+                .unwrap()
+                .unwrap(),
+            prior
+        );
+    }
     let db = db(&sb);
     let now = db
         .query_row("SELECT MAX(created_at) FROM workflow_runs", [], |r| {
@@ -945,4 +995,194 @@ fn attention_has_exact_question_and_failure_actions_and_suppresses_the_asker_twi
             .iter()
             .any(|i| i["id"] == format!("unresolved_wake:{own}"))
     );
+}
+
+// Insert a same-step orchestrator ask so this reaches the question operation's guard.
+fn assert_blocking_answer_refused(
+    sb: &Sandbox,
+    s: &Service,
+    grant: &str,
+    run: &str,
+    q: &Value,
+    answer: &str,
+) {
+    let db = db(sb);
+    db.execute("INSERT INTO workflow_questions(id,run_id,step_id,attempt,branch,asker_kind,text,answer_type,blocks,answerer,chain,status,rev,created_at) VALUES ('q_block',?,?,?,?,'orchestrator','Wait','text','step','person','[]','open',1,1)",params![run,q["stepId"].as_str().unwrap(),q["attempt"].as_i64().unwrap(),q["branch"].as_str()]).unwrap();
+    let before = ok(sb, s, "question.get", json!({"id":q["id"]}));
+    let state = || -> Vec<(String, String, Option<String>)> {
+        db.prepare(
+            "SELECT step_id,status,result FROM workflow_steps WHERE run_id=? ORDER BY step_id",
+        )
+        .unwrap()
+        .query_map([run], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    };
+    let steps = state();
+    let tasks: i64 = db
+        .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))
+        .unwrap();
+    let messages: i64 = db
+        .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+        .unwrap_or(0);
+    let r = sb.http_with_token(
+        s,
+        grant,
+        "question.answer",
+        json!({"id":q["id"],"expect_rev":q["rev"],"answer":answer}),
+    );
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(
+        r.body.contains("step has an open blocking question"),
+        "{}",
+        r.body
+    );
+    assert_eq!(ok(sb, s, "question.get", json!({"id":q["id"]})), before);
+    assert_eq!(state(), steps);
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        tasks
+    );
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))
+            .unwrap_or(0),
+        messages
+    );
+    db.execute("DELETE FROM workflow_questions WHERE id='q_block'", [])
+        .unwrap();
+}
+
+#[test]
+fn auto_human_question_cannot_advance_while_orchestrator_ask_blocks() {
+    let sb = setup();
+    let s = sb.serve();
+    let own = run(&sb, &s, "auto");
+    let db = db(&sb);
+    let grant = token(&db, &own);
+    let r = ok(&sb, &s, "run.get", json!({"id":own}));
+    ok(
+        &sb,
+        &s,
+        "run.set_auto",
+        json!({"id":own,"expect_rev":r["run"]["rev"],"auto":true}),
+    );
+    let q = questions(&sb, &s, &own)[0].clone();
+    assert_eq!(q["answerer"], "orchestrator");
+    assert_blocking_answer_refused(&sb, &s, &grant, &own, &q, "yes");
+}
+
+#[test]
+fn live_delivery_crash_retry_adopts_receipt_and_never_answers_the_next_request() {
+    use pacer_acceptance::stubs::claude::{Act, Scenario};
+    use std::fs;
+    let mut sb = setup();
+    fs::create_dir_all(sb.pacer_home()).unwrap();
+    fs::write(sb.pacer_home().join(".test-launch-real"), "").unwrap();
+    fs::write(sb.pacer_home().join("strategy.yaml"), "planner: codex\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n").unwrap();
+    fs::write(sb.home().join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
+    let scenario = sb.scratch("question-scenario").join("scenario.json");
+    fs::write(
+        &scenario,
+        Scenario {
+            turns: vec![vec![
+                Act::tool(
+                    "AskUserQuestion",
+                    json!({"questions":[{"question":"First?"}]}),
+                ),
+                Act::tool(
+                    "AskUserQuestion",
+                    json!({"questions":[{"question":"Second?"}]}),
+                ),
+                Act::ok("done"),
+            ]],
+            ..Scenario::default()
+        }
+        .to_json()
+        .to_string(),
+    )
+    .unwrap();
+    sb.stub("claude-probe", pacer_acceptance::Recipe::Ok);
+    sb.stub_script("claude", &format!("#!/bin/sh\ncase \"$*\" in\n *stream-json*) PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",scenario.display(),env!("CARGO_BIN_EXE_pacer-stub-claude")));
+    let mut s = sb.serve();
+    let own = run(&sb, &s, "must");
+    let task = ok(
+        &sb,
+        &s,
+        "task.delegate",
+        json!({"goal":"answer fixture","repo":sb.repo(),"difficulty":"simple","force":true}),
+    )["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let read = || {
+        TaskStore::open(sb.pacer_home())
+            .unwrap()
+            .read(&task)
+            .unwrap()
+            .unwrap()
+    };
+    assert!(sb.wait_until(Duration::from_secs(60), || read()["question"].is_object()));
+    let initial = read();
+    let dir = std::path::PathBuf::from(initial["run"]["dir"].as_str().unwrap());
+    db(&sb).execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,task_id,status,started_at) VALUES (?,'worker',1,'',?,'running',1)",params![own,task]).unwrap();
+    // Fixture conversion of the native twin into a structured ask. The native
+    // request stays open in the journal; normal ask correctly refuses a second marker.
+    TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update_current(&task, pacer_foundation::Ctx::from_env().now, |t| {
+            t.as_object_mut().unwrap().remove("question");
+            Ok(())
+        })
+        .unwrap();
+    let q = ask(&mut sb, &s, &task, "step");
+    fs::write(sb.pacer_home().join(".test-question-answer-crash"), "").unwrap();
+    let r = sb.http(
+        &s,
+        "question.answer",
+        json!({"id":q["id"],"answer":"a","expect_rev":q["rev"]}),
+    );
+    assert_eq!(r.status, 500, "{}", r.body);
+    assert!(
+        r.body.contains("crash after live answer delivery"),
+        "{}",
+        r.body
+    );
+    assert_eq!(ok(&sb, &s, "question.get", json!({"id":q["id"]})), q);
+    let read = || {
+        TaskStore::open(sb.pacer_home())
+            .unwrap()
+            .read(&task)
+            .unwrap()
+            .unwrap()
+    };
+    assert!(sb.wait_until(Duration::from_secs(20), || {
+        read()["question"]["text"]
+            .as_str()
+            .is_some_and(|s| s.contains("Second?"))
+    }));
+    let next = read()["question"].clone();
+    let mailboxes = || {
+        fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("answer."))
+            .map(|e| e.file_name())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let files = mailboxes();
+    assert!(s.kill_hard(Duration::from_secs(10)).is_some());
+    drop(s);
+    let s = sb.serve();
+    let answered = ok(
+        &sb,
+        &s,
+        "question.answer",
+        json!({"id":q["id"],"answer":"a","expect_rev":q["rev"]}),
+    );
+    assert_eq!(answered["status"], "answered");
+    assert_eq!(read()["question"], next);
+    assert_eq!(mailboxes(), files);
+    ok(&sb, &s, "task.stop", json!({"id":task}));
 }

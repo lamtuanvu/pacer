@@ -78,3 +78,52 @@ fn the_stdio_door_resolves_a_relative_repo_and_the_service_refuses_it() {
         "acme/widgets"
     );
 }
+
+#[test]
+fn question_ask_rejects_changed_attempt_and_branch_at_the_operation_itself() {
+    use crate::{
+        engine::tests::{Fx, run_id},
+        orchestration_ports::Owner,
+    };
+    use pacer_foundation::api::Code;
+    use pacer_store::{TaskStore, Transition};
+    use pacer_workflow_orchestration::questions;
+    use serde_json::json;
+    let fx = Fx::new();
+    fx.add("id: worker\nversion: 1\nsteps:\n  a:\n    type: agent\n    kind: research\n    prompt: work\n  done:\n    type: end\nedges:\n  - [a, done]\n");
+    let run = run_id(&fx.start("worker").unwrap());
+    let task = fx.step(&run, "a").task_id.unwrap();
+    let mut store = TaskStore::open(&fx.ctx.pacer_home).unwrap();
+    let rev = fx.task(&task)["rev"].as_i64().unwrap();
+    store
+        .transition(&task, rev, fx.ctx.now, Transition::Reserve, |t| {
+            t["state"] = json!("running")
+        })
+        .unwrap();
+    let before = fx.task(&task);
+    let calls = fx.tasks.calls();
+    let mut ctx = fx.ctx.clone();
+    ctx.env.insert("PACER_ROLE".into(), "executor".into());
+    ctx.env.insert("PACER_TASK_ID".into(), task.clone());
+    for extra in [json!({"attempt":2}), json!({"branch":"other"})] {
+        let mut p = json!({"runId":run,"text":"Wrong target?","answerType":"text","blocks":"step"});
+        p.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let e = questions::handle::<Owner>(&ctx, &fx.tasks, "question.ask", &p).unwrap_err();
+        assert_eq!(e.code, Code::NotAllowed);
+        assert_eq!(
+            e.message,
+            "Structured questions may only target the calling step"
+        );
+        assert_eq!(fx.task(&task), before);
+        assert_eq!(fx.step(&run, "a").status, "running");
+        assert_eq!(fx.run(&run).status, "running");
+        assert_eq!(fx.tasks.calls(), calls);
+        assert!(
+            questions::list(&fx.conn(), Some(&run), None)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

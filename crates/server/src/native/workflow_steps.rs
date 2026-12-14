@@ -93,22 +93,8 @@ impl StepTasks for NativeStepTasks {
             .map_err(|e| err(&e))?;
             return Ok(());
         }
-        if task["state"] == "running"
-            && task["run"]["dir"].is_string()
-            && let Some(pid) = task["run"]["pid"]
-                .as_i64()
-                .and_then(|n| i32::try_from(n).ok())
-        {
-            let dir = std::path::PathBuf::from(task["run"]["dir"].as_str().unwrap_or_default());
-            pacer_runner::answer::answer_live(
-                &dir,
-                pid,
-                body,
-                ctx.now,
-                std::time::Duration::from_secs(20),
-            )
-            .map_err(|e| CoreError::new(Code::Conflict, format!("{e:?}")))?;
-            return Ok(());
+        if task["state"] == "running" || task["workflowQuestionDeliveries"][request].is_object() {
+            return live_answer::answer(ctx, &mut store, id, body, request);
         }
         if task["state"] != "needs_input" {
             return Err(CoreError::new(
@@ -199,3 +185,6 @@ pub(crate) fn admit(
     }
     pacer_task_ops::task_delegation_ops::admit(ctx, op, p)
 }
+
+#[path = "workflow_steps/live_answer.rs"]
+mod live_answer;
