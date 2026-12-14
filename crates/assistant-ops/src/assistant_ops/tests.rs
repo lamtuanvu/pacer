@@ -224,7 +224,7 @@ fn an_executor_row_is_available_only_for_the_cli_version_that_passed() {
     let record = |version: Value, passed: bool| {
         std::fs::write(
             dir.path().join("state").join("assistant-selftest.json"),
-            json!({"claude":{"account":"claude","version":version,"passed":passed,"reason":"no","at":1,"liveTools":true}}).to_string(),
+            json!({"claude":{"account":"claude","version":version,"passed":passed,"reason":"no","at":1,"liveTools":true,"capabilities":["interrupt_receipt_v1"]}}).to_string(),
         )
         .unwrap();
     };

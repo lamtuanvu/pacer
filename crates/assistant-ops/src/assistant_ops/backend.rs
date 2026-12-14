@@ -74,6 +74,10 @@ pub enum Delta {
 pub enum Fact {
     /// The answer is final; the turn's tools and grant may end now.
     Answered,
+    /// A driver permission decision, recorded even when it is denied.
+    Permission { tool: String, allowed: bool },
+    /// A continuity or availability notice for the user.
+    Notice(String),
     /// The backend's own context figure.
     Context { used: f64, max: f64 },
     /// The models the account offers, as its CLI listed them (untrusted).

@@ -82,7 +82,7 @@ impl Runtime {
             reads,
             cards: Arc::new(StoreCards),
             pacer: Arc::new(super::builtin::PacerBackend),
-            executor: None,
+            executor: Some(Arc::new(super::executor::ExecutorBackend)),
         }
     }
 
@@ -584,6 +584,7 @@ async fn prepare(
 /// The engine's side of a question's backend call: deltas to the live stream, tool calls through the turn's tools.
 struct Host {
     ctx: Ctx,
+    account: String,
     live: Arc<Live>,
     tools: Arc<TurnTools>,
     shown: Arc<Mutex<Option<Value>>>,
@@ -612,8 +613,49 @@ impl TurnIo for Host {
                     self.live.emit(json!({ "context": figure }));
                 }
             }
-            // The executor backend's model list is stored by S6.A4.
-            Fact::Models(_) => {}
+            Fact::Notice(text) => self.live.notice(
+                &self
+                    .redactor
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .text(&text),
+            ),
+            Fact::Permission { tool, allowed } => {
+                let tool: String = self
+                    .redactor
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .text(&tool)
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(128)
+                    .collect();
+                if !self.tools.record_permission(&tool, allowed) {
+                    return;
+                }
+                let n = self.live.next_tool();
+                self.live.upsert(item(
+                    &self.live.turn_id,
+                    &format!("permission{n}"),
+                    "tool",
+                    [
+                        ("name", json!(tool)),
+                        ("category", json!("other")),
+                        ("verb", json!("use")),
+                        ("target", json!(tool)),
+                        ("state", json!(if allowed { "done" } else { "failed" })),
+                        ("ms", Value::Null),
+                        ("truncated", json!(false)),
+                        ("output", json!(if allowed { "allowed" } else { "denied" })),
+                    ],
+                ));
+            }
+            Fact::Models(models) => {
+                let redactor = self.redactor.lock().unwrap_or_else(PoisonError::into_inner);
+                if backends::record_models(&self.ctx, &self.account, models, &redactor).is_err() {
+                    self.live.notice("The CLI model list could not be saved.");
+                }
+            }
             Fact::Secret(Secret(secret)) => {
                 self.live.add_secret(&secret);
                 let mut redactor = self.redactor.lock().unwrap_or_else(PoisonError::into_inner);
@@ -968,7 +1010,12 @@ async fn answer(
         },
     )
     .await;
-    let reports = backend.reports_context();
+    let reports = backend.reports_context()
+        || (settings.backend == "executor"
+            && strategy::load(ctx)
+                .ok()
+                .and_then(|s| backends::ask_adapter_for(ctx, &s["accounts"][&account]))
+                == Some(backends::Adapter::ClaudeCode));
     let max_input = settings.limit("maxInputTokens").max(0) as u64;
     // A chat that is nearly full is summarised first, before this turn's tools and grant exist.
     let fixed = approx_tokens(&system) + approx_tokens(&digest) + approx_tokens(question);
@@ -1092,6 +1139,7 @@ async fn answer(
     live.emit(json!({ "status": THINKING }));
     let host = Arc::new(Host {
         ctx: ctx.clone(),
+        account: account.clone(),
         live: Arc::clone(live),
         tools,
         shown: Arc::clone(&progress.shown),
@@ -1118,10 +1166,9 @@ async fn answer(
         },
         grant,
     };
-    let out = tokio::select! {
-        out = backend.reply(ctx, call, host, live.cancel.child_token()) => out?,
-        () = live.cancel.cancelled() => return Err(cancelled()),
-    };
+    let out = backend
+        .reply(ctx, call, host, live.cancel.child_token())
+        .await?;
     if !live.cancelled() {
         // Keep the handle for the next turn, unless there is none or its context grew past the input cap.
         let keep = out

@@ -206,7 +206,7 @@ fn candidates_list_the_pacer_and_executor_rows_without_running_a_cli() {
         .unwrap_or_else(|| panic!("{reply}"));
     assert_eq!(pacer["available"], true);
     assert_eq!(pacer["models"][0]["id"], "m1");
-    // With the core off nothing answers ask mode until S6.A4: the executor row says so, without running a CLI.
+    // Ask mode is native; without a passing record the account is unavailable and no CLI is probed.
     let executor = rows
         .iter()
         .find(|r| r["backend"] == "executor" && r["account"] == "claude")
@@ -214,7 +214,7 @@ fn candidates_list_the_pacer_and_executor_rows_without_running_a_cli() {
     assert_eq!(executor["available"], false);
     assert_eq!(
         executor["reason"],
-        "The executor backend is not available in this build yet."
+        "claude has not passed the ask-mode check yet."
     );
     drop(rpc);
     untouched(&sb);
@@ -344,8 +344,7 @@ fn a_card_refresh_reads_the_task_and_a_work_grant_cannot_reach_it() {
     }
     let mut granted = sb;
     granted.set_env("PACER_WORK_GRANT", &token);
-    // A scoped session says hello to the core, which is off; the table judges every other op itself.
-    granted.allow_core_reach("hello");
+    // The native hello and caller table also answer scoped sessions with Core off.
     let mut rpc = hello(&granted);
     for op in [
         "assistant.status",

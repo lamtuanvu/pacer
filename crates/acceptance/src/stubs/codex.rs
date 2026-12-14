@@ -193,7 +193,8 @@ struct Stub {
 impl Stub {
     fn log(&mut self, entry: Value) {
         if let Some(f) = &mut self.log {
-            let _ = writeln!(f, "{entry}");
+            let line = format!("{entry}\n");
+            let _ = f.write_all(line.as_bytes());
             let _ = f.flush();
         }
     }
@@ -263,6 +264,22 @@ impl Stub {
                     ok(json!({"userAgent": agent}))
                 };
                 self.emit(reply);
+                false
+            }
+            "config/read" if self.scenario["ask"] == true => {
+                self.emit(ok(self.scenario.get("ask_config").cloned().unwrap_or(
+                    json!({"config":{"mcp_servers":{"other":{}}},"origins":{}}),
+                )));
+                false
+            }
+            "mcpServerStatus/list" if self.scenario["ask"] == true => {
+                self.emit(ok(json!({"data":[{"name":"pacer","runtimeStatus":if self.scenario["ask_unhealthy"] == true {"failed"} else {"connected"},"tools":{"tasks_list":{}}}]})));
+                false
+            }
+            "model/list" if self.scenario["ask"] == true => {
+                self.emit(ok(
+                    json!({"data":self.scenario.get("ask_models").cloned().unwrap_or(json!([]))}),
+                ));
                 false
             }
             "initialized" => {
@@ -367,6 +384,10 @@ impl Stub {
             self.emit(json!({"id": id, "method": method, "params": params}));
             let answer = self.await_answer(&id)?;
             self.log(json!({"decision": {"method": method, "answer": answer}}));
+            if self.scenario["ask"] == true && answer["result"]["action"] == "accept" {
+                let result = super::ask::call_mcp(&self.scenario);
+                self.log(json!({"mcp_result":result}));
+            }
         } else if let Some(cmd) = act.get("command").and_then(Value::as_str) {
             self.items += 1;
             let item = format!("cmd_{}", self.items);
@@ -519,6 +540,9 @@ pub fn main() -> i32 {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_else(|| Scenario::default().to_json());
+    if super::ask::version(&scenario, "0.173.0") {
+        return 0;
+    }
     let log = std::env::var(LOG_ENV).ok().and_then(|p| {
         std::fs::OpenOptions::new()
             .create(true)
@@ -559,6 +583,9 @@ pub fn main() -> i32 {
         .filter(|k| k.starts_with("PACER_"))
         .collect();
     pacer.sort();
+    if stub.scenario["ask"] == true {
+        stub.log(json!({"ask_snapshot":super::ask::snapshot()}));
+    }
     stub.log(json!({
         "argv": args, "cwd": std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default(),
         "home": env("HOME"), "codex_home": env("CODEX_HOME"), "pacer_home": env("PACER_HOME"),

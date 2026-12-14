@@ -140,6 +140,18 @@ fn read_ctx(ctx: &Ctx) -> Ctx {
 }
 
 impl TurnTools {
+    /// A driver decision consumes no tool round; actual MCP calls are charged through assistant.tool.
+    pub(crate) fn record_permission(&self, tool: &str, allowed: bool) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.closed.load(Ordering::SeqCst) && state.tool_log.len() < 64 {
+            state
+                .tool_log
+                .push(json!({"tool":tool,"status":if allowed {"allowed"} else {"denied"}}));
+            return true;
+        }
+        false
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, ToolState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }

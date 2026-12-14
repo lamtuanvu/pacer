@@ -213,7 +213,8 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 impl Stub {
     fn log(&mut self, entry: Value) {
         if let Some(f) = &mut self.log {
-            let _ = writeln!(f, "{entry}");
+            let line = format!("{entry}\n");
+            let _ = f.write_all(line.as_bytes());
             let _ = f.flush();
         }
     }
@@ -257,12 +258,30 @@ impl Stub {
                     self.emit(json!({"type": "control_response", "response": {
                         "subtype": "error", "request_id": id, "error": "initialize refused by the stub"}}));
                 } else {
-                    let mut body = json!({"commands": [], "models": [], "account": {}});
+                    let mut body = json!({"commands": [], "models": self.scenario.get("ask_models").cloned().unwrap_or(json!([])), "account": {}});
                     if let Some(caps) = self.scenario.get("capabilities").filter(|c| !c.is_null()) {
                         body["capabilities"] = caps.clone();
                     }
                     self.respond(&id, body);
                 }
+                false
+            }
+            "mcp_status" if self.scenario["ask"] == true => {
+                let tools = super::ask::tool_names();
+                self.respond(&id, json!({"mcpServers":[{"name":"pacer","status":if self.scenario["ask_unhealthy"] == true {"failed"} else {"connected"},"tools":tools}]}));
+                false
+            }
+            "get_context_usage" if self.scenario["ask"] == true => {
+                if let Some(ms) = self.scenario["ask_context_delay_ms"].as_u64() {
+                    std::thread::sleep(Duration::from_millis(ms));
+                }
+                self.respond(
+                    &id,
+                    self.scenario
+                        .get("ask_context")
+                        .cloned()
+                        .unwrap_or(json!({"totalTokens":160,"maxTokens":200000})),
+                );
                 false
             }
             "interrupt" => {
@@ -288,6 +307,29 @@ impl Stub {
         });
         if let Some(caps) = self.scenario.get("capabilities").filter(|c| !c.is_null()) {
             init["capabilities"] = caps.clone();
+        }
+        if self.scenario["ask"] == true {
+            let no_tools = std::env::args().any(|a| a == "--mcp-config={\"mcpServers\":{}}");
+            init["tools"] = if no_tools {
+                json!([])
+            } else {
+                json!(
+                    super::ask::tool_names()
+                        .iter()
+                        .map(|t| format!("mcp__pacer__{t}"))
+                        .collect::<Vec<_>>()
+                )
+            };
+            init["mcp_servers"] = if no_tools {
+                json!([])
+            } else {
+                json!([{"name":"pacer","status":"connected"}])
+            };
+            if let Some(patch) = self.scenario["ask_init_patch"].as_object()
+                && let Some(init) = init.as_object_mut()
+            {
+                init.extend(patch.clone());
+            }
         }
         self.emit(init);
     }
@@ -346,6 +388,10 @@ impl Stub {
             self.log(json!({"decision": {"tool": tool, "answer": answer}}));
             let body = &answer["response"];
             let allowed = answer["subtype"] == "success" && body["behavior"] == "allow";
+            if allowed && self.scenario["ask"] == true {
+                let result = super::ask::call_mcp(&self.scenario);
+                self.log(json!({"mcp_result":result}));
+            }
             let content = if allowed {
                 body.get("updatedInput")
                     .cloned()
@@ -451,6 +497,12 @@ impl Stub {
                     self.control(&msg);
                 }
                 Some("user") => {
+                    if self.scenario["ask_refuse_resume"] == true
+                        && std::env::args().any(|a| a.starts_with("--resume"))
+                    {
+                        self.result("Resume rejected by CLI", true, "error_during_execution");
+                        continue;
+                    }
                     match self.turn(turns) {
                         Ok(()) | Err(Stop::Interrupted) => {}
                         Err(Stop::Eof) => break,
@@ -496,6 +548,9 @@ pub fn main() -> i32 {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_else(|| Scenario::default().to_json());
+    if super::ask::version(&scenario, "2.1.332") {
+        return 0;
+    }
     let log = std::env::var(LOG_ENV).ok().and_then(|p| {
         std::fs::OpenOptions::new()
             .create(true)
@@ -534,6 +589,9 @@ pub fn main() -> i32 {
         eof: false,
     };
     let env = |k: &str| std::env::var(k).ok();
+    if stub.scenario["ask"] == true {
+        stub.log(json!({"ask_snapshot":super::ask::snapshot()}));
+    }
     stub.log(json!({
         "argv": args, "cwd": cwd, "home": env("HOME"),
         "claude_config_dir": env("CLAUDE_CONFIG_DIR"), "pacer_home": env("PACER_HOME"),

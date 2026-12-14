@@ -1228,8 +1228,7 @@ fn still_core_route(path: &str) -> bool {
         || path.starts_with("/v3/runs/")
         || path.starts_with("/v3/canvas/report/")
 }
-/// `/v3/assistant/turns/<id>/stream` reaches Core until B4 ports the in-memory
-/// turn stream: `[A-Za-z0-9_-]{1,128}` for the turn id.
+/// Native assistant turn stream path, with `[A-Za-z0-9_-]{1,128}` for the turn id.
 fn is_assistant_stream(path: &str) -> bool {
     let rest = path.strip_prefix("/v3/assistant/turns/");
     rest.is_some_and(|rest| {

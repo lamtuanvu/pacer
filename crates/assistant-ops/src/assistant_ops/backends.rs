@@ -97,7 +97,7 @@ fn default_folder(ctx: &Ctx, kind: &str) -> PathBuf {
 }
 
 /// The account's own folder for ask mode: never another account's credentials.
-fn ask_folder(ctx: &Ctx, account: &Value, kind: &str) -> Option<PathBuf> {
+pub(crate) fn ask_folder(ctx: &Ctx, account: &Value, kind: &str) -> Option<PathBuf> {
     if account.get("source").and_then(Value::as_str) == Some("default") {
         return Some(default_folder(ctx, kind));
     }
@@ -205,7 +205,7 @@ fn probe(ctx: &Ctx, bin: &Path) -> Option<String> {
 }
 
 /// The installed CLI's version as the ask-mode record keeps it, or `None`.
-fn cli_version(ctx: &Ctx, adapter: Adapter) -> Option<String> {
+pub(crate) fn cli_version(ctx: &Ctx, adapter: Adapter) -> Option<String> {
     let line = probe(ctx, &which(ctx, adapter.binary())?)?;
     if adapter != Adapter::ClaudeCode {
         return Some(line);
@@ -263,6 +263,24 @@ pub(crate) fn selftest_status(ctx: &Ctx, account: &str, adapter: Adapter) -> Che
             adapter.binary()
         ));
     }
+    let capabilities: Vec<String> = record["capabilities"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let version = installed.as_deref().and_then(|v| {
+        v.split_whitespace()
+            .find(|s| s.chars().next().is_some_and(|c| c.is_ascii_digit()))
+    });
+    if let Err(reason) = pacer_agents::ask_profile::supported(
+        super::executor::driver_adapter(adapter),
+        version,
+        &capabilities,
+    ) {
+        return refused(reason);
+    }
     Check {
         ok: true,
         reason: None,
@@ -301,7 +319,7 @@ fn clean_model(id: &Value, name: &Value) -> Option<Value> {
 }
 
 /// `cleanModels(entries, m => [m.id, m.name])`.
-fn clean_models(entries: &Value) -> Vec<Value> {
+pub(crate) fn clean_models(entries: &Value) -> Vec<Value> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for entry in entries.as_array().into_iter().flatten() {
@@ -576,12 +594,6 @@ fn executor_row(ctx: &Ctx, strategy: &Value, name: &str, account: &Value) -> Opt
         _ => {}
     }
     let adapter = ask_adapter_for(ctx, account)?;
-    if !super::admission::executor_served() {
-        return Some(missing(
-            adapter,
-            "The executor backend is not available in this build yet.".into(),
-        ));
-    }
     let check = selftest_status(ctx, name, adapter);
     let live = check.ok && check.live_tools;
     let capabilities = adapter.capabilities(live);
@@ -621,4 +633,34 @@ pub(crate) fn account_cli(ctx: &Ctx, strategy: &Value, name: &str) -> Option<(Ad
 
 pub(crate) fn reads() -> Value {
     json!(READS)
+}
+
+/// Persist only plain, clipped model metadata after the turn's one redactor has removed secrets.
+pub(crate) fn record_models(
+    ctx: &Ctx,
+    account: &str,
+    models: Vec<Value>,
+    redactor: &super::redact::Redactor,
+) -> Result<(), CoreError> {
+    let strategy = super::strategy::load(ctx)?;
+    let Some(adapter) = ask_adapter_for(ctx, &strategy["accounts"][account]) else {
+        return Ok(());
+    };
+    let models: Vec<_> = clean_models(&json!(models))
+        .into_iter()
+        .filter_map(|model| {
+            let id = model["id"].as_str()?;
+            if redactor.text(id) != id {
+                return None;
+            }
+            Some(json!({"id":id,"name":redactor.text(model["name"].as_str().unwrap_or(id))}))
+        })
+        .collect();
+    if models.is_empty() {
+        return Ok(());
+    }
+    with_db(ctx, |db| {
+        db.execute("INSERT INTO assistant_models(account,models,at,adapter) VALUES (?1,?2,?3,?4) ON CONFLICT(account) DO UPDATE SET models=excluded.models,at=excluded.at,adapter=excluded.adapter",
+            (account, json!(models).to_string(), ctx.at_now().now, adapter.id())).map(|_| ()).map_err(pacer_store::StoreError::from)
+    })
 }

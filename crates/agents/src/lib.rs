@@ -6,6 +6,7 @@
 //! rebuilds its view by replaying the journal.
 
 pub mod acp;
+pub mod ask_profile;
 pub mod claude;
 pub mod codex;
 pub mod program;

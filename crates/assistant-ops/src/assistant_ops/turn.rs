@@ -1,6 +1,5 @@
-//! `assistant.ask`, `assistant.cancel` and `assistant.summarise`: the native turn engine ([`super::engine`]) answers
-//! them, except an executor-backend turn while the core runs, which still crosses to the core's own turn engine
-//! (`src/api/assistant-turn-bridge.ts`) until S6.A4 ports ask mode. The door asks [`bridges`] which way an op goes.
+//! Native assistant turn entry points. The former Core bridge is retained for comparison tests;
+//! every production turn is now answered by the native engine (S6.A4).
 use super::params::{Params, parse};
 use super::unavailable;
 use pacer_foundation::{
@@ -21,21 +20,10 @@ pub fn needs_turn_bridge(op: &str) -> bool {
     )
 }
 
-/// Whether `op` goes to the core's turn engine: only with the core running, and only for what this process does
-/// not answer itself: an executor-backend ask or summary, or a cancel of a turn this process does not run (the
-/// core answers `cancelled: false` for one it does not know).
-pub fn bridges(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if !needs_turn_bridge(op) || pacer_foundation::core_off::is_off() {
-        return false;
-    }
-    let executor = || super::engine::settings(ctx).is_ok_and(|s| s.backend == "executor");
-    match op {
-        "assistant.cancel" => {
-            let id = params["turnId"].as_str().unwrap_or_default();
-            !super::engine::owns(ctx, id)
-        }
-        _ => executor(),
-    }
+/// No assistant turn operation needs Core now.
+pub fn bridges(_ctx: &Ctx, _op: &str, _params: &Value) -> bool {
+    // Both built-in and executor turns now belong to the native engine (S6.A4).
+    false
 }
 
 /// The refusals TypeScript makes ahead of the handler. A summary can take minutes, so the stdio door

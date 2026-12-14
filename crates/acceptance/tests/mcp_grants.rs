@@ -443,6 +443,11 @@ fn scoped_errors_keep_gate_fields_and_redact_echoed_credentials() {
                 request.push(byte[0]);
             }
             let request = String::from_utf8(request).unwrap();
+            // A CLI reachability probe can connect and close without an HTTP request.
+            // Keep the seven authenticated operation requests (and redirect check) exact.
+            if request.is_empty() {
+                continue;
+            }
             let length = request
                 .lines()
                 .find_map(|line| {
@@ -466,7 +471,10 @@ fn scoped_errors_keep_gate_fields_and_redact_echoed_credentials() {
                 }
             }
 
-            assert!(request.starts_with("POST /v3/ops/run.publish "));
+            assert!(
+                request.starts_with("POST /v3/ops/run.publish "),
+                "{request}"
+            );
             assert!(
                 request
                     .to_ascii_lowercase()
