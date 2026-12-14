@@ -752,18 +752,38 @@ impl<'a> Service<'a> {
     }
 }
 
-/// TypeScript's currentUnitText: migrate only marked units and retain their command/env.
+/// TypeScript's line-anchored currentUnitText migration, scoped to the Service section.
 fn current_unit_text(text: &str) -> String {
     if !text.contains(MARKER) {
         return text.to_owned();
     }
-    let cleaned: String = text
-        .split_inclusive('\n')
+    let lines: Vec<_> = text.split_inclusive('\n').collect();
+    let Some(start) = lines.iter().position(|line| *line == "[Service]\n") else {
+        return text.to_owned();
+    };
+    let end = lines[start + 1..]
+        .iter()
+        .position(|line| {
+            let line = line.trim_end_matches('\n');
+            line.starts_with('[') && line.ends_with(']')
+        })
+        .map_or(lines.len(), |offset| start + 1 + offset);
+    let cleaned: Vec<_> = lines[start..end]
+        .iter()
+        .copied()
         .filter(|line| !(line.starts_with("KillMode=") && line.ends_with('\n')))
         .collect();
-    if cleaned.lines().any(|line| line == "RestartSec=10") {
-        cleaned.replacen("RestartSec=10\n", "RestartSec=10\nKillMode=process\n", 1)
-    } else {
-        cleaned.replacen("[Service]\n", "[Service]\nKillMode=process\n", 1)
+    let insert_after = cleaned
+        .iter()
+        .position(|line| *line == "RestartSec=10\n")
+        .unwrap_or(0);
+    let mut migrated = lines[..start].concat();
+    for (index, line) in cleaned.iter().enumerate() {
+        migrated.push_str(line);
+        if index == insert_after {
+            migrated.push_str("KillMode=process\n");
+        }
     }
+    migrated.extend(lines[end..].iter().copied());
+    migrated
 }

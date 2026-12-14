@@ -839,6 +839,50 @@ fn the_install_lock_is_taken_first_and_the_helper_waits_for_it() {
 }
 
 #[test]
+fn unit_migration_ignores_commented_restart_before_service() {
+    assert_unit_migration_stays_in_service("# RestartSec=10\n", "RestartSec=10\n");
+}
+
+#[test]
+fn unit_migration_ignores_commented_service_before_service() {
+    assert_unit_migration_stays_in_service("# [Service]\n", "RestartSec=5\n");
+}
+
+fn assert_unit_migration_stays_in_service(comment: &str, restart: &str) {
+    let unit = format!("[Unit]\n# {MARKER}\n{comment}Description=pacer service\n");
+    let text = format!(
+        "{unit}[Service]\nExecStart=/fixture/pacer serve\n{restart}KillMode=control-group\n[Install]\nWantedBy=default.target\n"
+    );
+    let migrated = current_unit_text(&text);
+    let (before, service) = migrated.split_once("\n[Service]\n").unwrap();
+    assert_eq!(format!("{before}\n"), unit);
+    let service = service.split_once("[Install]\n").unwrap().0;
+    assert_eq!(service.matches("KillMode=process\n").count(), 1);
+    assert!(!service.contains("KillMode=control-group"));
+    assert_eq!(current_unit_text(&migrated), migrated);
+}
+
+#[test]
+fn unit_migration_preserves_kill_mode_outside_service() {
+    let text = format!(
+        "[Unit]\n# {MARKER}\nKillMode=unit-value\nRestartSec=10\n[Service]\nKillMode=control-group\n[Install]\nKillMode=install-value\n"
+    );
+    assert_eq!(
+        current_unit_text(&text),
+        text.replace(
+            "[Service]\nKillMode=control-group\n",
+            "[Service]\nKillMode=process\n"
+        )
+    );
+}
+
+#[test]
+fn unit_migration_leaves_unmarked_units_unchanged() {
+    let text = "[Unit]\n# RestartSec=10\n[Service]\nRestartSec=10\nKillMode=control-group\n";
+    assert_eq!(current_unit_text(text), text);
+}
+
+#[test]
 fn restart_migrates_managed_systemd_unit_before_reload_and_restart() {
     for mode in ["KillMode=control-group\n", ""] {
         let mut r = rig();
