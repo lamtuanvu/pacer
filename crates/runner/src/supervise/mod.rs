@@ -150,6 +150,11 @@ impl AttemptRunner {
         if task["kind"] == "workflow-root" || task["run"]["host"].is_string() {
             return;
         }
+        // Native takeover PTYs belong to session liveness, never to the structured
+        // attempt decoder/relauncher. The original source attempt still stops here.
+        if task["takeover"]["native"] == true && task["run"]["takeover"] == true {
+            return;
+        }
         // X4: a TypeScript runner that is alive finishes its own task; one finisher.
         if task["state"] == "running" && runner_alive(task) {
             return;

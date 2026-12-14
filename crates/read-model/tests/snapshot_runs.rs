@@ -205,7 +205,7 @@ fn ranking_prefers_priority_then_unblocks() {
         )
         .unwrap();
     }
-    let items = pacer_read_model::attention::run_question_items(&ctx);
+    let items = pacer_read_model::attention::run_question_items(&ctx).unwrap();
     assert_eq!(items[0]["run"]["priority"], json!("urgent"));
     assert_eq!(items[1]["run"]["priority"], json!("background"));
 }

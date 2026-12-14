@@ -1,18 +1,6 @@
-//! Native `host.check`, `host.clean`, `host.repo.setup` and `host.terminal` over Core's
-//! whole-operation host effects bridge (`/_internal/host-effects`, `_internal.host.effects`).
-//!
-//! Rust answers what needs no Core effect: the enforcement-identity refusal, the published
-//! params schemas (setup's `consent` must be literal `true`), the unknown-host refusal before
-//! any SSH (`configured` in `src/remote/hosts.ts`), setup's canonical-key and repo-not-mapped
-//! refusal (`setupJob`), and `host.clean` dry runs, which read the task store, run the local
-//! transfer gate and `pacer-lifecycle::hosts::clean`, and write nothing. Every other request is
-//! the reference operation's job (`checkJob`, `cleanJob`, `setupJob`, or `terminal` opening an
-//! SSH shell): the bridge carries `{"kind": <op>, "params": <the original params>}`, Core runs
-//! that operation, and its result or error is the reply unchanged. Jobs, the local checkout
-//! search, SSH probes, clones, identity writes, clean mutations and the terminal opener through
-//! the bundled plugins, one-use grants, `state/host-checks.json` and the remote usage cache
-//! stay in Core. Over stdio those requests are forwarded instead, so the core child keeps
-//! answering pipelined requests while a job runs.
+//! Admission and scoped authorization for configured host effects.
+//! The remote crate executes admitted jobs natively. Legacy bridge entry points stay until
+//! cutover. Work grants receive the TypeScript refusal before params, jobs or SSH effects.
 #![allow(clippy::result_large_err)]
 use pacer_config::strategy::load_strategy;
 use pacer_foundation::{
@@ -65,20 +53,75 @@ pub fn host_effects_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
     })
 }
 
-/// Work-grant callers, whose scope Core checks.
-pub fn host_stays_forwarded(ctx: &Ctx, op: &str, _params: &Value) -> bool {
-    needs_host_effects(op)
-        && ctx
-            .env
-            .get("PACER_WORK_GRANT")
-            .is_some_and(|grant| !grant.is_empty())
+/// Host effects now answer work-grant refusals natively, as authorizeWorkOperation does.
+pub fn host_stays_forwarded(_: &Ctx, _: &str, _: &Value) -> bool {
+    false
+}
+
+/// Scoped host authorization, before parameter parsing or any local/SSH effect.
+/// TypeScript core/work.ts permits no host effect for a work grant, even a live one.
+pub fn authorize_host_caller(ctx: &Ctx) -> Result<(), CoreError> {
+    let Some(token) = ctx.env.get("PACER_WORK_GRANT").filter(|s| !s.is_empty()) else {
+        return authorize(ctx);
+    };
+    let deny = |message| CoreError::new(Code::NotAllowed, message);
+    if token.len() != 68
+        || !token.starts_with("pwg_")
+        || !token.as_bytes()[4..]
+            .iter()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c))
+    {
+        return Err(deny("Invalid work grant"));
+    }
+    use sha2::{Digest, Sha256};
+    let hash = hex::encode(Sha256::digest(token.as_bytes()));
+    let expired = || deny("Expired or revoked work grant");
+    let mut store = TaskStore::open(&ctx.pacer_home).map_err(|_| expired())?;
+    let row = store
+        .connection()
+        .map_err(|_| expired())?
+        .query_row(
+            "SELECT task_id,attempt,expires,revoked,kind FROM work_grants WHERE hash=?1",
+            [&hash],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, f64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .map_err(|_| expired())?;
+    let task = store
+        .read(&row.0)
+        .map_err(|_| expired())?
+        .ok_or_else(expired)?;
+    if row.4 != "work"
+        || row.3 != 0
+        || row.2 <= ctx.now
+        || task["state"] != "running"
+        || task["attempts"].as_array().map(|a| a.len() as i64 + 1) != Some(row.1)
+    {
+        return Err(expired());
+    }
+    if ctx
+        .env
+        .get("PACER_TASK_ID")
+        .is_some_and(|id| !id.is_empty() && id != &row.0)
+    {
+        return Err(deny("Credential does not match the task identity"));
+    }
+    authorize(ctx)?;
+    Err(deny("Operation is not allowed by this work grant"))
 }
 
 /// `parseOpParams` and the reference operation up to its first Core effect. A strategy or
 /// task store Rust cannot read leaves the request to Core, which reports its own error.
 pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError> {
     use Field::{Bool, Id, NonEmpty, True, Uuid};
-    authorize(ctx)?;
+    authorize_host_caller(ctx)?;
     let schema: &[(&str, Field)] = match op {
         "host.check" => &[("alias", Id), ("repo", NonEmpty)],
         "host.clean" => &[("alias", Id), ("dry_run", Bool)],
@@ -244,7 +287,7 @@ fn clean_preview(ctx: &Ctx, alias: &str, host: &Value) -> Option<Value> {
 
 /// `transferred` in `src/remote/transfer.ts`: the task's received head is still the local
 /// result branch.
-fn transferred(task: &Value) -> bool {
+pub fn transferred(task: &Value) -> bool {
     let run = &task["run"];
     if !truthy(&run["transferredHead"]) {
         return false;

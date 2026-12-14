@@ -111,6 +111,29 @@ impl Http {
         Ok(Hello { protocol, ops })
     }
 
+    /// Dropping the future shuts down the request's socket, including an in-flight read.
+    pub async fn call_cancellable(
+        &self,
+        op: &'static str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, CliError> {
+        struct Shutdown(Option<ureq::Agent>);
+        impl Drop for Shutdown {
+            fn drop(&mut self) {
+                if let Some(agent) = self.0.take() {
+                    agent.shutdown();
+                }
+            }
+        }
+        let agent = agent(timeout);
+        let _shutdown = Shutdown(Some(agent.clone()));
+        let http = self.clone();
+        tokio::task::spawn_blocking(move || http.call_with_session(op, &params, agent, None))
+            .await
+            .map_err(|_| failed())?
+    }
+
     /// Derive a local-human session using the existing bearer-authenticated exchange.
     /// Keep it in memory for this one explicit human action; never grant a task this route.
     pub fn human_call(
@@ -142,20 +165,20 @@ impl Http {
             })
             .ok_or_else(failed)?
             .to_owned();
-        self.call_with_session(op, params, timeout, Some(&session))
+        self.call_with_session(op, params, agent(timeout), Some(&session))
     }
     pub fn call(&self, op: &str, params: &Value, timeout: Duration) -> Result<Value, CliError> {
-        self.call_with_session(op, params, timeout, None)
+        self.call_with_session(op, params, agent(timeout), None)
     }
     fn call_with_session(
         &self,
         op: &str,
         params: &Value,
-        timeout: Duration,
+        agent: ureq::Agent,
         session: Option<&str>,
     ) -> Result<Value, CliError> {
         let body = serde_json::to_string(params).map_err(|_| failed())?;
-        let mut request = agent(timeout)
+        let mut request = agent
             .post(format!("{}/v3/ops/{}", self.base, encode(op)))
             .content_type("application/json");
         if let Some(session) = session {

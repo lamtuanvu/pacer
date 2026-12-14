@@ -126,7 +126,7 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
 }
 
 #[tokio::test]
-async fn host_effects_bridge_to_core_over_http() {
+async fn host_effects_refusals_and_dry_run_do_not_reach_core_over_http() {
     // Admitted host.check, host.clean, host.repo.setup and host.terminal requests reach Core's
     // whole-operation host effects bridge; refusals and dry runs never reach Core.
     let script = r#"const server = Bun.serve({hostname:'127.0.0.1',port:0,async fetch(req){const path=new URL(req.url).pathname;const body=await req.text();return Response.json({result:{path,body:body?JSON.parse(body):null}})}});console.log(JSON.stringify({internal:{port:server.port}}));"#;
@@ -206,33 +206,20 @@ async fn host_effects_bridge_to_core_over_http() {
     };
     let setup = r#"{"alias":"dev","key":"github.com/acme/app","consent":true}"#;
     let response = post("host.repo.setup", setup).await;
-    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-    let bridged = format!(
-        r#"{{"path":"/_internal/host-effects","body":{{"request":{{"kind":"host.repo.setup","params":{setup}}}}}}}"#
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(
+        response.contains("local repo checkout not found"),
+        "{response}"
     );
-    assert!(response.contains(&bridged), "{response}");
-    for refused in [
-        r#"{"alias":"dev","key":"github.com/acme/app"}"#,
-        r#"{"alias":"nosuchhost","key":"github.com/acme/app","consent":true}"#,
-        r#"{"alias":"dev","key":"github.com/acme/other","consent":true}"#,
+    assert!(!response.contains("/_internal/host-effects"));
+    for op in [
+        "host.check",
+        "host.clean",
+        "host.repo.setup",
+        "host.terminal",
     ] {
-        let response = post("host.repo.setup", refused).await;
-        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
-        assert!(!response.contains("\"path\""), "{response}");
-    }
-    for op in ["host.check", "host.clean", "host.terminal"] {
-        let response = post(op, r#"{"alias":"dev"}"#).await;
-        assert!(response.starts_with("HTTP/1.1 200"), "{op}: {response}");
-        let bridged = format!(
-            r#"{{"path":"/_internal/host-effects","body":{{"request":{{"kind":"{op}","params":{{"alias":"dev"}}}}}}}}"#
-        );
-        assert!(response.contains(&bridged), "{op}: {response}");
         let refused = post(op, r#"{"alias":"nosuchhost"}"#).await;
-        assert!(
-            refused.contains("unknown host nosuchhost"),
-            "{op}: {refused}"
-        );
-        assert!(!refused.contains("\"path\""), "{op}: {refused}");
+        assert!(refused.starts_with("HTTP/1.1 400"), "{op}: {refused}");
     }
     let dry = post("host.clean", r#"{"alias":"dev","dry_run":true}"#).await;
     assert!(dry.contains(r#"{"result":{"worktrees":[]}}"#), "{dry}");

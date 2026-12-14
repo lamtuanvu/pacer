@@ -384,7 +384,7 @@ impl ReadModel {
         );
         let attention = attention::derive(
             ctx, &tasks, &executors, &accounts, &setup, &planner, p.can_pair,
-        );
+        )?;
         let raised = attention::raised(
             ctx,
             &tasks,
@@ -393,7 +393,7 @@ impl ReadModel {
             &json!({"items": checklist["items"]}),
             &planner,
             p.can_pair,
-        );
+        )?;
         let mut repos = tasks::registered_repos(ctx);
         for t in &listed {
             if !repos.iter().any(|r| r["key"] == t["repo"]["key"]) {

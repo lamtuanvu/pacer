@@ -145,7 +145,12 @@ fn core_on_v2_is_gone_and_stdio_serves_protocol_3_only() {
 fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     let mut sb = off();
     sb.allow_core_reach("canvas.finding.list");
-    sb.allow_core_reach("_internal.host-read.parts");
+    std::fs::create_dir_all(sb.pacer_home()).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sb.pacer_home().join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     let service = sb.serve();
     let reply = sb.http(&service, "canvas.finding.list", json!({}));
     assert_eq!(reply.status, 503, "{}", reply.body);
@@ -161,19 +166,12 @@ fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     let reply = rpc.call("canvas.finding.list", json!({}));
     assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
     assert_eq!(reply["error"]["data"]["slice"], "S6", "{reply}");
-    // A native op whose bridge to the absent core fails answers unavailable too, naming its slice.
+    // Host reads no longer need a bridge (S5.10): both doors answer them natively.
     let reply = rpc.call("host.list", json!({}));
-    assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
-    assert_eq!(reply["error"]["data"]["slice"], "S5", "{reply}");
-    // Over HTTP the same op names its slice.
+    assert_eq!(reply["result"], json!([]), "{reply}");
     let reply = sb.http(&service, "host.list", json!({}));
-    assert_eq!(reply.status, 503, "{}", reply.body);
-    assert_eq!(
-        reply.json()["error"]["data"]["slice"],
-        "S5",
-        "{}",
-        reply.body
-    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(reply.json()["result"], json!([]));
     drop(rpc);
     assert!(!sb.marker_present());
 }
@@ -295,37 +293,25 @@ fn the_sandbox_has_a_repository_and_a_bare_origin() {
 
 /// The reviewer's case: a message to the human commits natively, but its notify effect needs the core.
 #[test]
-fn core_off_msg_send_does_not_pass_silently_when_a_core_effect_is_skipped() {
-    let mut sb = off();
+fn core_off_msg_send_uses_native_delivery_without_a_core_effect() {
+    let sb = off();
     let service = sb.serve();
     let reply = sb.http(&service, "msg.send", json!({"to": "human", "body": "hi"}));
     assert_eq!(reply.status, 200, "{}", reply.body);
-    // The write stands, and the result says which Core effect did not run.
-    assert_eq!(
-        reply.json()["result"]["coreEffectsSkipped"],
-        json!(["notify"]),
-        "{}",
-        reply.body
-    );
-    assert!(
-        sb.wait_until(Duration::from_secs(5), || { !sb.core_skips().is_empty() }),
-        "no skip line: {:?}",
-        sb.core_skips()
-    );
-    // One attempt, one line, named by the bridge that found no core.
-    assert_eq!(
-        sb.core_skips(),
-        vec!["bridge pacer_core_bridge::msg_write_sync".to_owned()]
-    );
-    sb.allow_core_reach("bridge pacer_core_bridge::msg_write_sync");
+    assert_eq!(reply.json()["result"]["delivery"], "pull");
+    assert_eq!(reply.json()["result"]["message"]["body"], "hi");
+    assert!(reply.json()["result"].get("coreEffectsSkipped").is_none());
+    assert!(sb.core_skips().is_empty());
 }
 
 #[test]
 fn an_unallowed_core_reach_fails_the_sandbox_on_drop() {
     let sb = off();
     let service = sb.serve();
-    let reply = sb.http(&service, "msg.send", json!({"to": "human", "body": "hi"}));
-    assert_eq!(reply.status, 200, "{}", reply.body);
+    // Messaging is native since S5.6. Use a still-unported operation to
+    // exercise the tripwire, rather than expecting a message bridge call.
+    let reply = sb.http(&service, "canvas.finding.list", json!({}));
+    assert_eq!(reply.status, 503, "{}", reply.body);
     assert!(sb.wait_until(Duration::from_secs(5), || !sb.core_skips().is_empty()));
     drop(service);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
@@ -336,18 +322,16 @@ fn an_unallowed_core_reach_fails_the_sandbox_on_drop() {
 }
 
 #[test]
-fn core_off_stdio_msg_send_reports_the_skipped_effect_too() {
-    let mut sb = off();
+fn core_off_stdio_msg_send_uses_native_delivery_too() {
+    let sb = off();
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));
     let reply = rpc.call("msg.send", json!({"to": "human", "body": "hi"}));
-    assert_eq!(
-        reply["result"]["coreEffectsSkipped"],
-        json!(["notify"]),
-        "{reply}"
-    );
-    drop(rpc);
-    sb.allow_core_reach("_internal.msg.effects");
+    assert_eq!(reply["result"]["delivery"], "pull", "{reply}");
+    assert_eq!(reply["result"]["message"]["body"], "hi");
+    assert!(reply["result"].get("coreEffectsSkipped").is_none());
+    assert_eq!(rpc.finish(), Some(0));
+    assert!(sb.core_skips().is_empty());
 }
 
 #[test]

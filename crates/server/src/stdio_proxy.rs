@@ -8,6 +8,7 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, Registry},
 };
+use pacer_plugin_ops::json as js_json;
 use serde_json::{Value, json};
 use std::{collections::HashMap, io, process::Stdio, sync::Arc};
 use tokio::{
@@ -23,7 +24,7 @@ async fn write_line<W: AsyncWrite + Unpin>(out: &Mutex<W>, line: &[u8]) -> io::R
     out.flush().await
 }
 
-/// Request ids the front door may answer itself: null, strings and safe integers,
+/// Request ids for ordinary native dispatch: null, strings and safe integers,
 /// which the core's `JSON.parse`/`JSON.stringify` echo byte for byte. Every other
 /// number forwards so the core's own echo decides, even one JavaScript happens to
 /// round-trip, such as `1.5`.
@@ -61,6 +62,19 @@ fn rpc_line(id: &Value, result: Result<Value, CoreError>) -> io::Result<Vec<u8>>
     let mut bytes = serde_json::to_vec(&response)?;
     bytes.push(b'\n');
     Ok(bytes)
+}
+
+/// Authorization refusals never forward to Core, including numeric ids whose
+/// echo requires JavaScript binary64 rounding and negative-zero normalization.
+fn refusal_line(id: &Value, error: CoreError) -> Vec<u8> {
+    // The id already uses the quoted JavaScript representation. Import only
+    // the ordinary response fields so lone-surrogate/string ids stay intact.
+    let mut response =
+        js_json::from_utf8(json!({"jsonrpc":"2.0", "id":null, "error":error_rpc(id, error)}));
+    response["id"] = id.clone();
+    let mut bytes = js_json::stringify(&response).into_bytes();
+    bytes.push(b'\n');
+    bytes
 }
 
 /// A finished native request; a task that panicked still answers its request.
@@ -133,6 +147,15 @@ async fn forward_input<
     // One native status runtime for the connection: usage reads and registry
     // entries go through the stdio door's plugin link, not the sealed TS route.
     let status = crate::native::status_runtime::stdio_runtime(plugins.link.clone());
+    // The assistant's turn engine answers with this door's reads; there is no core target to read through here.
+    pacer_assistant_ops::assistant_ops::engine::install(
+        pacer_assistant_ops::assistant_ops::engine::Runtime::new(std::sync::Arc::new(
+            crate::native::assistant_reads::ServeReads {
+                core: None,
+                status: status.clone(),
+            },
+        )),
+    );
     let mut line = Vec::new();
     // Nothing is served until `hello` negotiates protocol 3; protocol 2 was removed (S8.2).
     let mut protocol = 0;
@@ -256,23 +279,69 @@ async fn forward_input<
             }
             continue;
         }
+        // Authorization must also see envelopes JSON.parse accepts but serde
+        // rejects (for example a lone surrogate anywhere in params). Keep this
+        // quoted representation local to the refusal gates; ordinary dispatch
+        // and forwarding retain their existing parsing and id policy.
+        let refusal_request = match request
+            .as_ref()
+            .map(|r| Ok(js_json::from_utf8(r.clone())))
+            .unwrap_or_else(|| match js_json::parse(&line) {
+                Ok(request) => Ok(request),
+                Err(_) => js_json::parse_top_level(&line),
+            }) {
+            Ok(request) => Some(request),
+            Err(js_json::TopLevelError::Invalid) => None,
+            Err(js_json::TopLevelError::Indeterminate) => {
+                if scoped_work && protocol == 3 {
+                    let error =
+                        CoreError::new(Code::NotAllowed, "cannot determine scoped request method");
+                    write_line(out, &refusal_line(&Value::Null, error)).await?;
+                    continue;
+                }
+                None
+            }
+        };
+        let refusal_method = refusal_request
+            .as_ref()
+            .and_then(|r| r.get("method"))
+            .and_then(Value::as_str);
+        let refusal_valid = refusal_request.as_ref().is_some_and(|r| {
+            r["jsonrpc"] == "2.0"
+                && r.get("id").is_none_or(|id| {
+                    id.is_null() || id.is_string() || js_json::number(id).is_some()
+                })
+        });
         // `client.*` is the person's own front door: a scoped session is refused, never forwarded.
         if scoped_work
-            && valid
-            && native_id
-            && let Some(request) = request.as_ref()
-            && method.is_some_and(|name| {
+            && protocol == 3
+            && refusal_valid
+            && let Some(request) = refusal_request.as_ref()
+            && refusal_method.is_some_and(|name| {
                 name.starts_with("client.") || name.starts_with("desktop.capture.")
             })
         {
             if let Some(id) = request.get("id") {
-                let what = if method.is_some_and(|name| name.starts_with("client.")) {
+                let what = if refusal_method.is_some_and(|name| name.starts_with("client.")) {
                     "client operations are not available to a scoped session"
                 } else {
                     "desktop capture is not available to a scoped session"
                 };
                 let error = CoreError::new(Code::NotAllowed, what);
-                write_line(out, &rpc_line(id, Err::<Value, _>(error))?).await?;
+                write_line(out, &refusal_line(id, error)).await?;
+            }
+            continue;
+        }
+        // Scoped host calls refuse natively before the all-scoped forwarding registry.
+        if protocol == 3
+            && refusal_valid
+            && refusal_method
+                .is_some_and(pacer_config_ops::host_check_clean_setup_ops::needs_host_effects)
+            && let Err(error) =
+                pacer_config_ops::host_check_clean_setup_ops::authorize_host_caller(&ctx.at_now())
+        {
+            if let Some(id) = refusal_request.as_ref().and_then(|r| r.get("id")) {
+                write_line(out, &refusal_line(id, error)).await?;
             }
             continue;
         }
@@ -468,6 +537,38 @@ async fn forward_input<
                     }
                     continue;
                 }
+                if crate::native::assistant_turn_sync::needs_bridge(op.name)
+                    && !pacer_assistant_ops::assistant_ops::turn::bridges(
+                        &request_ctx,
+                        op.name,
+                        &params,
+                    )
+                {
+                    use pacer_assistant_ops::assistant_ops::turn;
+                    crate::native::msg_write_sync::trace(op.name, request.get("id"));
+                    let id = request.get("id").cloned();
+                    if op.name == "assistant.summarise" {
+                        // A summary can take minutes: it runs beside the loop, so a cancel still gets through.
+                        let reply = id.clone();
+                        let task = waits.spawn(async move {
+                            let result = turn::assistant_summarise(&request_ctx, params).await;
+                            id.and_then(|id| rpc_line(&id, result).ok())
+                        });
+                        if let Some(id) = reply {
+                            wait_ids.insert(task.id(), id);
+                        }
+                        continue;
+                    }
+                    let result = if op.name == "assistant.ask" {
+                        turn::assistant_ask(&request_ctx, params).await
+                    } else {
+                        turn::assistant_cancel(&request_ctx, params).await
+                    };
+                    if let Some(id) = id {
+                        write_line(out, &rpc_line(&id, result)?).await?;
+                    }
+                    continue;
+                }
                 if crate::native::assistant_turn_sync::needs_bridge(op.name) {
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     if op.name == "assistant.summarise" {
@@ -477,8 +578,16 @@ async fn forward_input<
                             &request_ctx,
                             op.name,
                             params,
-                        ) {
-                            Ok(()) => {
+                        )
+                        .map(|()| {
+                            crate::native::assistant_turn_sync::busy_reply(&request_ctx, op.name)
+                        }) {
+                            Ok(Some(reply)) => {
+                                if let Some(id) = request.get("id") {
+                                    write_line(out, &rpc_line(id, reply)?).await?;
+                                }
+                            }
+                            Ok(None) => {
                                 core.write_all(&line).await?;
                                 core.flush().await?;
                             }
@@ -611,12 +720,20 @@ async fn forward_input<
                         key: sync.1,
                         replies: &mut *sync.2,
                     };
+                    // With a core its plugin frames need this loop to pump them, so the core
+                    // renders the status; with none, the door's built-in readers answer.
+                    let mut planner = crate::native::planner_effects::PlannerEffects {
+                        inner: &mut effects,
+                        ctx: request_ctx.clone(),
+                        status: pacer_foundation::core_off::is_off()
+                            .then(|| std::sync::Arc::clone(&status)),
+                    };
                     let result = pacer_config_ops::setup_effects::call(
                         &request_ctx,
                         op.name,
                         params,
                         false,
-                        &mut effects,
+                        &mut planner,
                     )
                     .await;
                     if let Some(id) = request.get("id") {
@@ -686,23 +803,6 @@ async fn forward_input<
                                 write_line(out, &rpc_line(id, Err(error))?).await?;
                             }
                         }
-                    }
-                    continue;
-                }
-                if crate::native::needs_host_effects(op.name) {
-                    use pacer_config_ops::host_check_clean_setup_ops::{Admission, admit};
-                    crate::native::msg_write_sync::trace(op.name, request.get("id"));
-                    let result = match admit(&request_ctx, op.name, &params) {
-                        Ok(Admission::Core) => {
-                            core.write_all(&line).await?;
-                            core.flush().await?;
-                            continue;
-                        }
-                        Ok(Admission::Native(reply)) => Ok(reply),
-                        Err(error) => Err(error),
-                    };
-                    if let Some(id) = request.get("id") {
-                        write_line(out, &rpc_line(id, result)?).await?;
                     }
                     continue;
                 }
@@ -1040,47 +1140,6 @@ async fn forward_input<
                         None,
                     )
                     .await
-                } else if op.name == "host.set" {
-                    crate::native::host_mut_sync::call_stdio_set(
-                        &request_ctx,
-                        params,
-                        &mut core,
-                        sync.0,
-                        sync.1,
-                        sync.2,
-                    )
-                    .await
-                } else if crate::native::needs_host_read_bridge(op.name) {
-                    let alias = if op.name == "host.get" {
-                        params
-                            .get("alias")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                    } else {
-                        None
-                    };
-                    let alias_ref = alias.as_deref();
-                    call_native(
-                        &request_ctx,
-                        op,
-                        params,
-                        request.get("id"),
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        Some(Box::pin(crate::native::host_read_sync::stdio(
-                            &mut core, sync.0, sync.1, alias_ref, sync.2,
-                        ))
-                            as pacer_foundation::api::OpFuture<'_>),
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                    )
-                    .await
                 } else if op.name == "account.list" {
                     // The parts are computed natively; the status computation makes plugin
                     // calls, so keep pumping core frames while it waits.
@@ -1295,7 +1354,10 @@ pub fn run_stdio_blocking(core: Option<Vec<String>>, env: HashMap<String, String
 
 /// One core child per connection; forwarded lines retain their original bytes.
 pub async fn run_stdio(core: Option<Vec<String>>, env: HashMap<String, String>) -> i32 {
-    match proxy(core, env).await {
+    let result = proxy(core, env).await;
+    // Turns still running end with the connection, stored as interrupted.
+    pacer_assistant_ops::assistant_ops::engine::shutdown(std::time::Duration::from_secs(3)).await;
+    match result {
         Ok(code) => code,
         Err(error) => {
             eprintln!("pacer: stdio proxy: {error}");
@@ -1337,7 +1399,11 @@ async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::R
     let scoped_list = scoped_work.then(|| crate::native::scoped_forward(core_off));
     let registry = service_registry(scoped_list.as_deref().unwrap_or(forward));
     // With no core the door answers hello itself, scoped or not: nothing can take a forward.
-    let forward_hello = (scoped_work && !core_off)
+    let forward_hello = (scoped_work
+        && !core_off
+        && !env
+            .get("PACER_WORK_GRANT")
+            .is_some_and(|grant| !grant.is_empty()))
         || forward
             .split(',')
             .map(str::trim)

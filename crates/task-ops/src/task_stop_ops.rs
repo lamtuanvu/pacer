@@ -110,8 +110,21 @@ pub fn task_stop_native(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         let expect_rev = optional_expect_rev(p)?;
         let mut store = TaskStore::open(&ctx.pacer_home)
             .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-        let task = match record_task_stop_native(&mut store, &id, expect_rev, ctx.now) {
-            Ok(task) => task,
+        let task = match takeover_stop(&mut store, &id, expect_rev, ctx.now) {
+            Ok(Some(task)) => task,
+            Ok(None) => {
+                let recorded = match record_task_stop_native(&mut store, &id, expect_rev, ctx.now) {
+                    Ok(task) => task,
+                    Err(error) => return Err(map_stop_error(ctx, &mut store, error)),
+                };
+                // A takeover could claim between the first check and recording the
+                // generic stop. Re-arbitrate before acknowledging that cancellation.
+                match takeover_stop(&mut store, &id, None, ctx.now) {
+                    Ok(Some(task)) => task,
+                    Ok(None) => recorded,
+                    Err(error) => return Err(map_stop_error(ctx, &mut store, error)),
+                }
+            }
             Err(error) => return Err(map_stop_error(ctx, &mut store, error)),
         };
         let kind = task.get("kind").and_then(Value::as_str).unwrap_or("");
@@ -121,5 +134,55 @@ pub fn task_stop_native(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         }
         // The summary reads the stored record, which still has the attempt in flight.
         Ok(crate::task_reads::summarize_api_task(&task))
+    })
+}
+
+// The source tracker may consume takeover's interrupt. Preserve user intent
+// separately, including the stopped/partial transition windows, under the same
+// task lock as launch, hand-back settlement and resume_turn's revision CAS.
+fn takeover_stop(
+    store: &mut TaskStore,
+    id: &str,
+    expect_rev: Option<f64>,
+    now: f64,
+) -> Result<Option<Value>, RecordStopError> {
+    if !pacer_store::is_task_id(id) {
+        return Err(RecordStopError::UnknownTask(id.into()));
+    }
+    store.with_task_lock(id, |locked| {
+        let current = locked.read()?;
+        if expect_rev.is_some_and(|rev| current["rev"].as_f64() != Some(rev)) {
+            return Err(RecordStopError::Conflict {
+                message: "task changed".into(),
+                task: current,
+            });
+        }
+        if current["takeover"]["native"] != true
+            || !matches!(
+                current["takeover"]["state"].as_str(),
+                Some("starting" | "driving" | "handing_back")
+            )
+        {
+            return Ok(None);
+        }
+        locked
+            .update(current["rev"].as_i64().unwrap_or(0), now, |t| {
+                t["takeover"]["userStop"] = json!(true);
+                if t["state"] == "queued" && t["run"].is_null() {
+                    t["state"] = json!("stopped");
+                    t["takeover"]["state"] = json!("ended");
+                    t["result"] = json!({"status":"stopped","report":"Stopped by user"});
+                    if let Some(object) = t.as_object_mut() {
+                        for key in ["stopPending", "resumeTurn", "harnessResume"] {
+                            object.remove(key);
+                        }
+                    }
+                    return;
+                }
+                t["stopPending"] = json!({"reason":"user","requestedAt":now,
+                "attempt":t["run"]["attempt"],"graceMs":5000});
+            })
+            .map(Some)
+            .map_err(RecordStopError::from)
     })
 }

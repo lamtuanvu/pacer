@@ -202,6 +202,9 @@ fn run_native(verb: &'static Verb, parsed: Parsed, env: &CliEnv) -> Outcome {
 
 /// Handles one command line. `args` excludes the program name.
 pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unknown) -> Outcome {
+    if let Some(code) = crate::verbs::messages::internal_wait(args) {
+        return Outcome::Done(code);
+    }
     let mut io = Io::default();
     let words: Vec<String> = match args.first().map(String::as_str) {
         None => vec!["status".into()],
@@ -250,6 +253,28 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
             io.line(help::verb_help(verb).trim_end_matches('\n'));
             return Outcome::Done(io.flush());
         }
+        return Outcome::Pass;
+    }
+    // Inspect waited-send results while retaining the core's caller identity and delivery.
+    if verb.path == ["msg"]
+        && env.core
+        && let Some(json) = crate::verbs::messages::waited_send(&rest)
+    {
+        let code = match crate::verbs::messages::forward_wait(&rest, json, env, &mut io) {
+            Ok(code) => code,
+            Err(error) => {
+                print_error(&mut io, verb, &error, &[], json);
+                error.exit.unwrap_or(exit::FAILURE)
+            }
+        };
+        return Outcome::Done(match io.flush() {
+            0 => code,
+            failed => failed,
+        });
+    }
+    // S5.12 is still TypeScript-owned. Message coexistence also keeps the core
+    // caller resolver and live delivery effects (grants, worktrees and receipts).
+    if matches!(verb.path, ["question"] | ["msg"] | ["tree"]) && env.core {
         return Outcome::Pass;
     }
     let json = rest.iter().any(|a| a == "--json");

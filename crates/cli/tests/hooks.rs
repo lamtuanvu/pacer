@@ -12,7 +12,7 @@ use pacer_cli::{
 };
 use serde_json::json;
 use std::{
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     os::unix::fs::PermissionsExt,
     process::Command,
@@ -148,21 +148,29 @@ fn service(mode: &'static str) -> (u16, Arc<AtomicUsize>) {
         for mut stream in listener.incoming().flatten() {
             seen.fetch_add(1, Ordering::SeqCst);
             std::thread::spawn(move || {
-                // TCP may split even a small request across reads. Wait for the
-                // complete header before deciding whether this is /health.
                 stream
                     .set_read_timeout(Some(Duration::from_secs(2)))
                     .unwrap();
-                let mut bytes = Vec::new();
-                let mut buf = [0u8; 4096];
-                while bytes.len() < 16384 && !bytes.windows(4).any(|w| w == b"\r\n\r\n") {
-                    let n = stream.read(&mut buf).unwrap_or(0);
-                    if n == 0 {
+                // Drain the request body before closing: otherwise macOS resets the
+                // connection while the client is still writing its POST body.
+                let mut reader = BufReader::new(&mut stream);
+                let mut head = String::new();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
                         break;
                     }
-                    bytes.extend_from_slice(&buf[..n]);
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse::<usize>().unwrap_or(0);
+                    }
+                    head.push_str(&line);
                 }
-                let head = String::from_utf8_lossy(&bytes).into_owned();
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                drop(reader);
                 let respond = |stream: &mut std::net::TcpStream,
                                status: u16,
                                extra: &str,

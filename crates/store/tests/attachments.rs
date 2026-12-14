@@ -14,6 +14,60 @@ use std::os::unix::fs::PermissionsExt;
 
 const NOW: f64 = 1_800_000_000.0;
 
+#[test]
+fn claims_are_atomic_and_cannot_move_a_draft_between_tasks() {
+    use pacer_store::attachments::{claim, owned};
+    let (dir, mut store) = store();
+    let draft = create_draft(&mut store, NOW).unwrap();
+    let a = upload(dir.path(), &draft, "a", "a.txt", "text/plain", body(4)).unwrap();
+    let b = upload(dir.path(), &draft, "b", "b.txt", "text/plain", body(4)).unwrap();
+    assert!(
+        claim(
+            &mut store,
+            &draft,
+            "first",
+            &[a.id.clone(), "missing".into()],
+            NOW
+        )
+        .is_err()
+    );
+    assert!(!owned(&mut store, &a.id, "first").unwrap());
+    claim(
+        &mut store,
+        &draft,
+        "second",
+        std::slice::from_ref(&a.id),
+        NOW,
+    )
+    .unwrap();
+    assert!(owned(&mut store, &a.id, "second").unwrap());
+    assert_eq!(
+        claim(
+            &mut store,
+            &draft,
+            "first",
+            std::slice::from_ref(&b.id),
+            NOW
+        )
+        .unwrap_err()
+        .code,
+        Code::Conflict
+    );
+    assert!(!owned(&mut store, &b.id, "first").unwrap());
+    assert_eq!(
+        claim(
+            &mut store,
+            &draft,
+            "second",
+            &[b.id.clone(), b.id.clone()],
+            NOW
+        )
+        .unwrap_err()
+        .code,
+        Code::InvalidInput
+    );
+}
+
 fn store() -> (tempfile::TempDir, TaskStore) {
     let dir = tempfile::tempdir().unwrap();
     let store = TaskStore::open(dir.path()).unwrap();

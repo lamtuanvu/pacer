@@ -39,6 +39,8 @@ const ENTITY_COUNTS_COALESCE_S: f64 = 1.0;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PumpError {
+    #[error("pump model read failed; skipped notification/entity pass, retrying next tick: {0}")]
+    Inputs(String),
     #[error("task store: {0}")]
     Store(String),
     #[error("{0}")]
@@ -264,9 +266,22 @@ impl Pump {
         let mut data_rows: HashSet<String> = HashSet::new();
         let mut next_data: HashMap<String, Value> = HashMap::new();
         let mut states_changed = false;
+        let mut keep_sessions = Vec::new();
+        let mut drop_sessions = Vec::new();
         for task in &records {
             let id = task["id"].as_str().unwrap_or("").to_owned();
             let mut data = task_data::task_data(task, self.inputs.as_ref());
+            if let Some(session) = pacer_sessions::link::task_session(ctx, &id) {
+                if session["live"] == true {
+                    keep_sessions.push(id.clone());
+                } else {
+                    drop_sessions.push(id.clone());
+                }
+                data["session"] = session;
+                data["terminalPresent"] = json!(false);
+            } else {
+                drop_sessions.push(id.clone());
+            }
             if stalls.contains_key(&id) {
                 phase::mark_stalled(&mut data);
             }
@@ -390,9 +405,7 @@ impl Pump {
                 } else {
                     changes.last_seq.unwrap_or(changes.head)
                 };
-                // The Rust pump has no session source: every processed task drops its row, so
-                // rows left by the TypeScript pump stop keeping settled tasks active.
-                ledger::write_sessions(db, &[], &ids)?;
+                ledger::write_sessions(db, &keep_sessions, &drop_sessions)?;
                 if cursor != Some(next_cursor) {
                     ledger::write_cursor(db, next_cursor)?;
                 }
@@ -423,7 +436,13 @@ impl Pump {
                 pass,
                 attention: &[],
             };
-            let mut items = self.inputs.attention(ctx, &first_view);
+            let mut items = self
+                .inputs
+                .attention_checked(ctx, &first_view)
+                .map_err(|error| {
+                    self.memo().pass_at = None;
+                    PumpError::Inputs(error)
+                })?;
             // FIX13: a stalled delegated task raises an item that interrupts at the default level.
             for (id, since) in &stalls {
                 let key = format!("stalled:{id}");
@@ -441,20 +460,31 @@ impl Pump {
                 attention: &items,
                 ..first_view
             };
-            let sent = notifier::dispatch(
+            // Resolve every fallible model input before acknowledging notifications.
+            // Like TS buildReadModel throwing, an unavailable source never becomes
+            // an authoritative empty set for entityDiff.
+            let rows = if pass {
+                self.inputs.entities_checked(ctx, &view).map_err(|error| {
+                    self.memo().pass_at = None;
+                    PumpError::Inputs(error)
+                })?
+            } else {
+                Vec::new()
+            };
+            let sent = notifier::dispatch_checked(
                 ctx,
                 &items,
                 &notification_events,
-                self.notifier.as_ref(),
+                &self.notifier,
                 || {
                     if report_ok {
                         journal::finish_notifications(ctx);
                     }
                 },
-            );
+            )?;
             out.extend(sent);
             if pass {
-                self.publish_entities(ctx, &view, &mut out);
+                self.publish_entities(ctx, &rows, &mut out);
             }
         }
         if report_ok {
@@ -480,13 +510,12 @@ impl Pump {
         Ok(all_events)
     }
 
-    fn publish_entities(&self, ctx: &Ctx, view: &PassView<'_>, out: &mut Vec<Value>) {
-        let rows: Vec<EntityRow> = self.inputs.entities(ctx, view);
+    fn publish_entities(&self, ctx: &Ctx, rows: &[EntityRow], out: &mut Vec<Value>) {
         let seen_path = ctx.pacer_home.join("link/entities-seen.json");
         let counts_path = ctx.pacer_home.join("link/counts-at.json");
         let prev: Map<String, Value> = read_map(&seen_path).unwrap_or_default();
         let counts_at: f64 = read_map(&counts_path).unwrap_or(f64::NEG_INFINITY);
-        let (mut events, mut next) = entities::diff(&prev, &rows);
+        let (mut events, mut next) = entities::diff(&prev, rows);
         if ctx.now - counts_at < ENTITY_COUNTS_COALESCE_S {
             events.retain(|e| !entities::is_counts(e));
             match prev.get("counts:counts") {

@@ -4,6 +4,10 @@ use pacer_foundation::api::NativeOp;
 pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
+            name: "assistant.selftest",
+            call: pacer_assistant_ops::selftest::assistant_selftest,
+        },
+        NativeOp {
             name: "assistant.status",
             call: assistant_ops::assistant_status,
         },
@@ -58,6 +62,10 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         NativeOp {
             name: "assistant.card.refresh",
             call: assistant_ops::assistant_card_refresh,
+        },
+        NativeOp {
+            name: "assistant.tool",
+            call: assistant_ops::turn_tools::assistant_tool,
         },
     ]
 }

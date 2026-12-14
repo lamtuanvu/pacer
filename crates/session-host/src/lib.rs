@@ -9,3 +9,10 @@ mod pty_reader;
 mod pty_writer;
 pub mod run_dir;
 pub mod socket;
+
+mod stop_control;
+
+mod pipe_host;
+
+mod cleanup;
+mod legacy;

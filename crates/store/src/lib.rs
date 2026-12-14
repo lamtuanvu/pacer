@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod assistant;
 pub mod attachments;
+pub mod conversations;
 mod file;
 mod locked;
 pub use locked::LockedTask;

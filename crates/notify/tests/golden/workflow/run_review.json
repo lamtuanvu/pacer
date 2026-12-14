@@ -1,0 +1,70 @@
+{
+  "sql": [
+    "INSERT INTO workflow_runs(\"id\",\"workflow\",\"version\",\"repo\",\"brief\",\"title\",\"status\",\"loops\",\"rev\",\"created_at\",\"updated_at\",\"branch\",\"origin\",\"letter\",\"priority\") VALUES('run_testxxxx','test',1,'/tmp/fixture','B','Ship','running','{}',3,10,20,'pacer/run_testxxxx','human','A','normal');",
+    "INSERT INTO workflow_defs(\"id\",\"version\",\"source\",\"def\",\"added_at\") VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);",
+    "INSERT INTO workflow_steps(\"run_id\",\"step_id\",\"attempt\",\"branch\",\"status\",\"started_at\",\"ended_at\",\"error\",\"task_id\",\"result\") VALUES('run_testxxxx','build',1,'','waiting',15,30,'build failed','t-20261213-000000-abcd','{}');"
+  ],
+  "tasks": [
+    {
+      "id": "t-20261213-000000-abcd",
+      "rev": 2,
+      "state": "done",
+      "createdAt": 10,
+      "settledAt": 25,
+      "title": "Build",
+      "brief": {
+        "goal": "Build",
+        "repo": "/tmp/fixture"
+      },
+      "attempts": []
+    }
+  ],
+  "expected": [
+    {
+      "id": "run_review:t-20261213-000000-abcd",
+      "kind": "review",
+      "severity": "decide",
+      "repo": null,
+      "taskId": "t-20261213-000000-abcd",
+      "title": "Review the changes from step \"build\" · run A",
+      "detail": "Ship. Accepting merges the changes into the run branch and the run continues. Uncommitted work is refused.",
+      "gate": {
+        "kind": "step_review"
+      },
+      "raisedAt": 25,
+      "since": 25,
+      "notify": "all",
+      "actions": [
+        {
+          "label": "Accept",
+          "op": "task.review",
+          "params": {
+            "id": "t-20261213-000000-abcd",
+            "verdict": "accept",
+            "expect_rev": 2
+          },
+          "confirm": "Accept and merge these changes into the run branch?",
+          "style": "primary"
+        },
+        {
+          "label": "Reject",
+          "op": "task.review",
+          "params": {
+            "id": "t-20261213-000000-abcd",
+            "verdict": "reject",
+            "expect_rev": 2
+          },
+          "confirm": "Reject these changes? They are not merged and the step fails.",
+          "style": "danger"
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      }
+    }
+  ]
+}

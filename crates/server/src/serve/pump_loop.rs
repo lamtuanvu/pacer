@@ -3,7 +3,7 @@
 //! service's scheduler when the core is off; while the core runs, its own pump keeps the outbox.
 //! The loop is blocking, as the contract requires; the async status cache is read through the
 //! service's Tokio `Handle`.
-use pacer_events::{EntityRow, PassView, Pump, PumpInputs, TickOpts, notifier::NullNotifier};
+use pacer_events::{EntityRow, OsNotifier, PassView, Pump, PumpInputs, TickOpts};
 use pacer_foundation::Ctx;
 use pacer_read_model::{
     Probes, ReadModel, SessionProbe, SnapshotInput, StatusInput, tasks as model_tasks,
@@ -25,7 +25,7 @@ pub(super) struct ServeInputs {
 }
 
 impl ServeInputs {
-    fn model_snapshot(&self, ctx: &Ctx, status: &Value) -> Option<Value> {
+    fn model_snapshot(&self, ctx: &Ctx, status: &Value) -> Result<Value, String> {
         let probes = Probes {
             setup: json!({"items": []}),
             policy: Value::Null,
@@ -44,11 +44,13 @@ impl ServeInputs {
         let result = model.snapshot(ctx, input, chrono_tz::UTC, &|pid| {
             pid > 0 && pacer_events::task_data::pid_alive(pid)
         });
-        result.ok().map(|r| r.snapshot)
+        result
+            .map(|r| r.snapshot)
+            .map_err(|error| error.to_string())
     }
-    fn snapshot_for(&self, ctx: &Ctx, status: &Value) -> Option<Value> {
+    fn snapshot_for(&self, ctx: &Ctx, status: &Value) -> Result<Value, String> {
         let snapshot = self.model_snapshot(ctx, status);
-        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = snapshot.clone();
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = snapshot.as_ref().ok().cloned();
         snapshot
     }
 }
@@ -78,15 +80,18 @@ impl PumpInputs for ServeInputs {
             .and_then(|e| e["no_progress_min"].as_f64())
             .map_or(0.0, |minutes| minutes * 60.0)
     }
-    fn attention(&self, ctx: &Ctx, view: &PassView<'_>) -> Vec<Value> {
-        self.snapshot_for(ctx, view.status)
-            .and_then(|s| s["attention"].as_array().cloned())
-            .unwrap_or_default()
+    fn attention_checked(&self, ctx: &Ctx, view: &PassView<'_>) -> Result<Vec<Value>, String> {
+        let snapshot = self.snapshot_for(ctx, view.status)?;
+        snapshot["attention"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| "snapshot attention is missing".into())
     }
-    fn entities(&self, ctx: &Ctx, view: &PassView<'_>) -> Vec<EntityRow> {
+    fn entities_checked(&self, ctx: &Ctx, view: &PassView<'_>) -> Result<Vec<EntityRow>, String> {
         let cached = self.last.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let Some(snapshot) = cached.or_else(|| self.model_snapshot(ctx, view.status)) else {
-            return Vec::new();
+        let snapshot = match cached {
+            Some(snapshot) => snapshot,
+            None => self.model_snapshot(ctx, view.status)?,
         };
         let mut rows = vec![EntityRow {
             kind: "planner".into(),
@@ -118,7 +123,7 @@ impl PumpInputs for ServeInputs {
             id: "counts".into(),
             value: snapshot["counts"].clone(),
         });
-        rows
+        Ok(rows)
     }
     fn strategies(&self, ctx: &Ctx) -> Vec<pacer_events::StrategyFile> {
         let home = &ctx.pacer_home;
@@ -164,7 +169,7 @@ impl PumpLoop {
             last: Mutex::new(None),
         });
         Self {
-            pump: Pump::new(inputs, Arc::new(NullNotifier)),
+            pump: Pump::new(inputs, Arc::new(OsNotifier::new())),
             ctx,
         }
     }
@@ -194,3 +199,7 @@ impl Loop for PumpLoop {
             .map_err(LoopError::msg)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/pump_loop.rs"]
+mod tests;

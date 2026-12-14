@@ -27,6 +27,11 @@ pub(crate) enum Params {
         result: Option<String>,
     },
     Ask(Value),
+    Tool {
+        turn_id: String,
+        name: String,
+        params: Value,
+    },
 }
 
 fn received(value: Option<&Value>) -> &'static str {
@@ -339,6 +344,7 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
             };
             Params::Page { before, limit }
         }
+        "assistant.selftest" => Params::Id(issues.string("account", p.get("account"), 1, 64)),
         "assistant.conversation" | "assistant.summarise" => {
             Params::Id(issues.string("id", p.get("id"), 1, 128))
         }
@@ -407,6 +413,30 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
                 card_id: card_id.unwrap_or_default(),
                 state: state.unwrap_or_default(),
                 result,
+            }
+        }
+        "assistant.tool" => {
+            let turn_id = issues.string("turnId", p.get("turnId"), 1, 128);
+            let name = issues.string("name", p.get("name"), 1, 64);
+            // `z.record(z.string(), z.unknown()).optional()`.
+            let params = match p.get("params") {
+                None => Value::Object(Map::new()),
+                Some(value @ Value::Object(_)) => value.clone(),
+                value => {
+                    issues.push(
+                        "params",
+                        format_args!(
+                            "Invalid input: expected record, received {}",
+                            received(value)
+                        ),
+                    );
+                    Value::Null
+                }
+            };
+            Params::Tool {
+                turn_id: turn_id.unwrap_or_default(),
+                name: name.unwrap_or_default(),
+                params,
             }
         }
         _ => Params::Empty,

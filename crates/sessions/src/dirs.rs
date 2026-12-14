@@ -161,6 +161,56 @@ pub fn session_attempt_directory(
     Ok(Some(dir))
 }
 
+/// The run directory `pacer attach <id>` opens (`attachDirectory`, `src/session/attach.ts`): a
+/// task's current attempt (or `attempt`), or a terminal's directory when `id` names a terminal
+/// of this registry. It must hold a PTY recording.
+pub fn attach_directory(ctx: &Ctx, id: &str, attempt: Option<u64>) -> Result<PathBuf, CoreError> {
+    if attempt.is_none()
+        && valid_terminal_id(id)
+        && ctx.pacer_home.join("terminals").join(id).is_dir()
+    {
+        return terminal_directory(ctx, id);
+    }
+    if !valid_task_id(id) {
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            "invalid session task id",
+        ));
+    }
+    let Some(task) = read_task(ctx, id)? else {
+        return Err(CoreError::new(
+            Code::UnknownTask,
+            format!("unknown task {id}"),
+        ));
+    };
+    let root = ctx.pacer_home.join("runs").join(id);
+    let run_attempt = task
+        .pointer("/run/attempt")
+        .and_then(Value::as_f64)
+        .filter(|n| *n != 0.0);
+    let n = attempt
+        .map(|n| n as f64)
+        .or(run_attempt)
+        .or_else(|| numeric_attempt_dir(&root))
+        .filter(|n| safe_attempt(*n))
+        .ok_or_else(|| CoreError::new(Code::InvalidInput, "invalid session attempt"))?;
+    let alias = task
+        .pointer("/run/dir")
+        .and_then(Value::as_str)
+        .filter(|dir| !dir.is_empty())
+        .filter(|_| attempt.is_none() || attempt.map(|a| a as f64) == run_attempt);
+    let dir = alias
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join(format_attempt(n)));
+    if !dir.join("session.log").exists() && !dir.join("session.ckpt").exists() {
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            "This attempt has no PTY recording (enable execution.session: pty)",
+        ));
+    }
+    Ok(dir)
+}
+
 /// `agentSessionDirectory(ctx, task, id, attempt)` (`src/session/agents.ts`).
 pub fn agent_session_directory(
     ctx: &Ctx,
@@ -264,6 +314,43 @@ mod tests {
             "brief": { "repo": "acme/demo" },
             "rev": 1,
         })
+    }
+
+    #[test]
+    fn attach_directory_finds_the_attempt_or_terminal_with_a_recording() {
+        let home = tempfile::tempdir().unwrap();
+        let c = ctx(home.path());
+        let id = task_id();
+        let mut store = pacer_store::TaskStore::open(home.path()).unwrap();
+        let mut task = valid_task(id);
+        task["run"] = serde_json::json!({"attempt": 2});
+        store.insert(&task, 1000.0).unwrap();
+        let second = home.path().join("runs").join(id).join("2");
+        std::fs::create_dir_all(&second).unwrap();
+        let none = attach_directory(&c, id, None).unwrap_err();
+        assert!(
+            none.message.contains("no PTY recording"),
+            "{}",
+            none.message
+        );
+        std::fs::write(second.join("session.log"), b"").unwrap();
+        assert_eq!(attach_directory(&c, id, None).unwrap(), second);
+        let first = home.path().join("runs").join(id).join("1");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::write(first.join("session.ckpt"), b"{}").unwrap();
+        assert_eq!(attach_directory(&c, id, Some(1)).unwrap(), first);
+        let unknown = attach_directory(&c, "t-20261201-000000-ffff", None).unwrap_err();
+        assert_eq!(unknown.code, Code::UnknownTask);
+
+        let terminal = "33333333-3333-4333-8333-333333333333";
+        let dir = home.path().join("terminals").join(terminal);
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = serde_json::json!({"id": terminal, "state": "running"});
+        std::fs::write(dir.join("record.json"), record.to_string()).unwrap();
+        assert_eq!(attach_directory(&c, terminal, None).unwrap(), dir);
+        let closed = serde_json::json!({"id": terminal, "state": "closed"});
+        std::fs::write(dir.join("record.json"), closed.to_string()).unwrap();
+        assert!(attach_directory(&c, terminal, None).is_err());
     }
 
     #[test]

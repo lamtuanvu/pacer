@@ -42,6 +42,45 @@ fn base_env(home: &Path, pacer_home: &Path) -> HashMap<String, String> {
     env
 }
 
+#[tokio::test]
+async fn conversation_children_receive_no_host_or_delegation_authority() {
+    let root = tempdir().unwrap();
+    let home = root.path().join("home");
+    let pacer_home = root.path().join("pacer");
+    let work = root.path().join("work");
+    let dir = pacer_home.join("runs/t-20261211-010203-abcd/1");
+    for path in [&home, &work] {
+        fs::create_dir_all(path).unwrap();
+    }
+    write_launch(
+        &dir,
+        &json!({"interactive":true,"interactionMode":"conversation",
+        "argv":["/usr/bin/env"],"cwd":work,"pacerHome":pacer_home}),
+    );
+    let mut env = base_env(&home, &pacer_home);
+    for key in [
+        "PACER_WORK_GRANT",
+        "PACER_AUTH_TOKEN",
+        "PACER_REPORT_TOKEN",
+        "PACER_UNRECOGNIZED_AUTHORITY",
+    ] {
+        env.insert(key.into(), "withheld".into());
+    }
+    let code = session_host(dir.to_str().unwrap(), env, "0.2.3").await;
+    assert_eq!(code, 0);
+    let output = fs::read_to_string(dir.join("stdout")).unwrap();
+    for line in output.lines().filter(|line| line.starts_with("PACER_")) {
+        assert!(
+            ["PACER_HOME=", "PACER_RUN_DIR=", "PACER_ROLE=executor"]
+                .iter()
+                .any(|prefix| line.starts_with(prefix)),
+            "{line}"
+        );
+    }
+    assert!(output.contains("HOME="));
+    assert!(output.contains("PACER_ROLE=executor"));
+}
+
 fn write_launch(dir: &Path, launch: &Value) {
     fs::create_dir_all(dir).unwrap();
     fs::write(
@@ -132,7 +171,7 @@ async fn non_interactive_pty_run_writes_artifacts_routes_stdin_and_sets_private_
 
     let ver = read_session_version(&dir).unwrap();
     assert_eq!(ver.pacer, "0.2.3");
-    assert_eq!(ver.versions, [1, 2]);
+    assert_eq!(ver.versions, [2, 2]);
     assert!(ver.identity.is_some());
 
     let state: Value =
@@ -236,7 +275,9 @@ async fn interactive_host_answers_terminal_queries_and_masks_secrets() {
 }
 
 #[tokio::test]
-async fn viewer_take_input_resize_release_and_takeover_handback_work() {
+/// Session 1.2: a viewer types and sizes the shared PTY without taking control. (A 1.1 viewer's
+/// take/release hand back is gone with the controller protocol; `task.hand_back` hands back.)
+async fn shared_viewer_input_and_resize_reach_the_takeover_pty() {
     let root = tempdir().unwrap();
     let home = root.path().join("home");
     let pacer_home = root.path().join("pacer");
@@ -280,7 +321,7 @@ async fn viewer_take_input_resize_release_and_takeover_handback_work() {
             &wire(
                 frame_type::HELLO,
                 serde_json::to_vec(
-                    &json!({ "v": 1, "versions": [1, 1], "client": "cli", "label": "tester" }),
+                    &json!({ "v": 1, "versions": [2, 2], "client": "cli", "label": "tester" }),
                 )
                 .unwrap()
                 .as_slice(),
@@ -305,10 +346,6 @@ async fn viewer_take_input_resize_release_and_takeover_handback_work() {
         }
     }
 
-    stream
-        .write_all(&wire(frame_type::TAKE, b"{}").unwrap())
-        .await
-        .unwrap();
     stream
         .write_all(
             &wire(
@@ -336,17 +373,8 @@ async fn viewer_take_input_resize_release_and_takeover_handback_work() {
     assert!(dir.join("session.human-input").is_file());
     assert!(read_held_report(&dir, Some(1)).is_none());
 
-    stream
-        .write_all(&wire(frame_type::RELEASE, b"{}").unwrap())
-        .await
-        .unwrap();
+    fs::write(&done_file, "go").unwrap();
 
-    let report = wait_for(|| read_report(&dir)).await;
-    assert_eq!(report.status, "done");
-    assert_eq!(report.source.as_deref(), Some("user"));
-    assert!(report.summary.contains("Handed back"));
-
-    let _ = &done_file;
     let mut saw_exit = false;
     while !saw_exit {
         let n = stream.read(&mut buf).await.unwrap();
@@ -361,7 +389,7 @@ async fn viewer_take_input_resize_release_and_takeover_handback_work() {
     }
     assert!(saw_exit);
     let code = host_handle.await.unwrap();
-    assert_eq!(code, 143);
+    assert_eq!(code, 0);
     assert!(!sock.exists());
 
     let rec = read_recording(&dir, None).unwrap();
@@ -487,7 +515,7 @@ async fn rotation_and_recording_failure_never_kill_running_session() {
         .write_all(
             &wire(
                 frame_type::HELLO,
-                b"{\"v\":1,\"client\":\"cli\",\"label\":\"resilient\"}",
+                b"{\"v\":1,\"versions\":[2,2],\"client\":\"cli\",\"label\":\"resilient\"}",
             )
             .unwrap(),
         )
@@ -557,7 +585,11 @@ async fn delivery_window_skips_human_input_and_long_dir_uses_short_socket_alias(
     );
 
     let arg = dir.to_string_lossy().into_owned();
-    let env = base_env(&home, &pacer_home);
+    // The short socket goes under a private TMPDIR, never the shared $TMPDIR/pacer-<uid>.
+    let tmp = root.path().join("t");
+    fs::create_dir_all(&tmp).unwrap();
+    let mut env = base_env(&home, &pacer_home);
+    env.insert("TMPDIR".into(), tmp.to_string_lossy().into_owned());
     let host = tokio::spawn(async move { session_host(&arg, env, "0.2.3").await });
 
     let alias = wait_for(|| {
@@ -567,6 +599,7 @@ async fn delivery_window_skips_human_input_and_long_dir_uses_short_socket_alias(
             .filter(|p| p.exists())
     })
     .await;
+    assert!(alias.starts_with(tmp.join(format!("pacer-{}", nix::unistd::Uid::current()))));
     assert!(alias.to_string_lossy().contains("pacer-"));
     assert!(alias.to_string_lossy().len() < 104);
 
@@ -895,6 +928,40 @@ fn session_hook_enforces_token_layout_and_updates_status_files() {
 }
 
 #[test]
+fn conversation_hooks_write_only_status_and_remain_bound_to_the_attempt() {
+    let root = tempdir().unwrap();
+    let home = root.path().join("pacer");
+    let id = "t-20261211-010203-4444";
+    let dir = home.join("runs").join(id).join("1");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("interactive.json"),
+        json!({"interactionMode":"conversation"}).to_string(),
+    )
+    .unwrap();
+    let mut store = pacer_store::TaskStore::open(&home).unwrap();
+    store.insert(&json!({"id":id,"rev":1,"state":"running","createdAt":100.0,"attempts":[],
+        "brief":{"repo":root.path()},"interactionMode":"conversation","run":{"dir":dir,"attempt":1}}),100.0).unwrap();
+    let env = [("PACER_RUN_DIR".into(), dir.display().to_string())].into();
+    session_hook(
+        &dir,
+        br#"{"hook_event_name":"Stop","session_id":"native-session"}"#,
+        &env,
+    )
+    .unwrap();
+    assert!(dir.join("session-status.json").is_file());
+    assert!(!dir.join("report.json").exists());
+    assert_eq!(read_report(&dir).unwrap().status, "turn-ended");
+    assert_eq!(
+        fs::read_to_string(dir.join("agent-session-id")).unwrap(),
+        "native-session"
+    );
+    let other = home.join("runs").join(id).join("2");
+    fs::create_dir_all(&other).unwrap();
+    assert!(session_hook(&other, b"{}", &env).is_err());
+}
+
+#[test]
 fn sqlite_only_home_supports_held_open_and_session_hook() {
     let root = tempdir().unwrap();
     let pacer_home = root.path().join("pacer");
@@ -975,8 +1042,12 @@ async fn long_dir_replaces_stale_hashed_socket_before_listening() {
     fs::create_dir_all(&work).unwrap();
     fs::create_dir_all(&dir).unwrap();
 
-    let sock_path = pacer_session_host::socket::socket_path(&dir).unwrap();
+    // The short socket goes under a private TMPDIR, never the shared $TMPDIR/pacer-<uid>.
+    let tmp = root.path().join("t");
+    fs::create_dir_all(&tmp).unwrap();
+    let sock_path = pacer_session_host::socket::socket_path_in(&dir, &tmp).unwrap();
     assert_ne!(sock_path, dir.join("session.sock"));
+    assert!(sock_path.starts_with(&tmp));
     let _ = fs::remove_file(&sock_path);
     {
         let _stale = std::os::unix::net::UnixListener::bind(&sock_path).unwrap();
@@ -999,7 +1070,8 @@ async fn long_dir_replaces_stale_hashed_socket_before_listening() {
     );
 
     let arg = dir.to_string_lossy().into_owned();
-    let env = base_env(&home, &pacer_home);
+    let mut env = base_env(&home, &pacer_home);
+    env.insert("TMPDIR".into(), tmp.to_string_lossy().into_owned());
     let host = tokio::spawn(async move { session_host(&arg, env, "0.2.3").await });
 
     let alias = wait_for(|| {
@@ -1013,7 +1085,13 @@ async fn long_dir_replaces_stale_hashed_socket_before_listening() {
 
     let mut stream = UnixStream::connect(&alias).await.unwrap();
     stream
-        .write_all(&wire(frame_type::HELLO, b"{\"v\":1,\"label\":\"rebind\"}").unwrap())
+        .write_all(
+            &wire(
+                frame_type::HELLO,
+                b"{\"v\":1,\"versions\":[2,2],\"label\":\"rebind\"}",
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     let mut decoder = WireDecoder::with_max_frame(MAX_FRAME);
@@ -1035,4 +1113,89 @@ async fn long_dir_replaces_stale_hashed_socket_before_listening() {
     fs::write(&done, "go").unwrap();
     assert_eq!(host.await.unwrap(), 0);
     assert!(!sock_path.exists());
+}
+
+#[tokio::test]
+async fn authenticated_stop_owns_child_group_despite_stale_child_files() {
+    use std::process::{Child, Command};
+    struct Sentinel(Child);
+    impl Drop for Sentinel {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let root = tempdir().unwrap();
+    let home = root.path().join("home");
+    let pacer_home = root.path().join("pacer");
+    let dir = pacer_home.join("runs/t-20261213-010203-abcd/1");
+    fs::create_dir_all(&home).unwrap();
+    // Both the PTY leader and its descendant ignore TERM: only group KILL settles them.
+    write_launch(
+        &dir,
+        &json!({"interactive":true,"interactionMode":"conversation",
+        "argv":["/bin/sh","-c","trap '' TERM; /bin/sh -c 'trap \"\" TERM; while :; do :; done' & echo $! > descendant; echo ready > ready; while :; do :; done"],
+        "cwd":home,"pacerHome":pacer_home}),
+    );
+    let mut sentinel = Sentinel(Command::new("/bin/sleep").arg("60").spawn().unwrap());
+    let env = base_env(&home, &pacer_home);
+    let host_dir = dir.clone();
+    let host =
+        tokio::spawn(async move { session_host(host_dir.to_str().unwrap(), env, "0.2.3").await });
+    wait_for(|| {
+        (home.join("ready").exists() && dir.join("host.stop.token").exists()).then_some(())
+    })
+    .await;
+    let descendant: i32 = fs::read_to_string(home.join("descendant"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    fs::write(dir.join("child"), sentinel.0.id().to_string()).unwrap();
+    pacer_sessions::process_evidence::Evidence::read(sentinel.0.id() as i32)
+        .unwrap()
+        .save(&dir.join("child.identity"))
+        .unwrap();
+    // Wrong capability cannot initiate a stop.
+    fs::write(
+        dir.join("host.stop.request"),
+        serde_json::to_vec(&("wrong", 0)).unwrap(),
+    )
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!host.is_finished());
+    let token = fs::read_to_string(dir.join("host.stop.token")).unwrap();
+    assert_eq!(
+        fs::metadata(dir.join("host.stop.token"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    pacer_foundation::fsutil::write_private(
+        &dir.join("host.stop.request"),
+        &serde_json::to_vec(&(token, 50)).unwrap(),
+    )
+    .unwrap();
+    assert_ne!(
+        tokio::time::timeout(Duration::from_secs(5), host)
+            .await
+            .unwrap()
+            .unwrap(),
+        0
+    );
+    assert!(
+        sentinel.0.try_wait().unwrap().is_none(),
+        "stale child PID was signalled"
+    );
+    let output = Command::new("/bin/ps")
+        .args(["-p", &descendant.to_string(), "-o", "stat="])
+        .output()
+        .unwrap();
+    let state = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        state.trim().is_empty() || state.trim().starts_with('Z'),
+        "descendant survived: {state}"
+    );
 }

@@ -11,9 +11,11 @@ publish = false
 test-seams = []
 
 [dependencies]
+pacer-js-json = { path = "../js-json" }
 pacer-foundation = { path = "../foundation" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-store = { path = "../store" }
+pacer-sessions = { path = "../sessions" }
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustix = { version = "1", features = ["process"] }
 sha2 = "0.10"

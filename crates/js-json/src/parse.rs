@@ -261,3 +261,45 @@ impl WireReply {
         Ok(Self::from_node(root))
     }
 }
+
+/// Retain only top-level scalars, skipping containers through serde's iterative
+/// RawValue scanner. Validation and skipping have no recursion/depth limit and
+/// use at most memory proportional to the input; no nested Value is built.
+pub(crate) fn top_level(text: &str) -> Result<Value, super::quoted::TopLevelError> {
+    use super::quoted::{TopLevelError, from_units, parse};
+    serde_json::from_str::<&RawValue>(text).map_err(|_| TopLevelError::Invalid)?;
+    let read = || -> Result<Value, serde_json::Error> {
+        let mut scanner = Scanner { text, pos: 0 };
+        scanner.skip_whitespace();
+        if scanner.peek() != Some(b'{') {
+            return Ok(Value::Null);
+        }
+        scanner.pos += 1;
+        let mut members = serde_json::Map::new();
+        scanner.skip_whitespace();
+        while scanner.peek() != Some(b'}') {
+            let key = from_units(&scanner.key()?);
+            scanner.skip_whitespace();
+            let mut values =
+                serde_json::Deserializer::from_str(&text[scanner.pos..]).into_iter::<&RawValue>();
+            let raw = values.next().ok_or_else(inconsistent)??;
+            scanner.pos += values.byte_offset();
+            let value = match raw.get().as_bytes().first() {
+                Some(b'{') => Value::Object(serde_json::Map::new()),
+                Some(b'[') => Value::Array(vec![]),
+                _ => parse(raw.get().as_bytes()).map_err(|_| inconsistent())?,
+            };
+            // JSON.parse takes the last duplicate, including escaped keys.
+            members.insert(key, value);
+            scanner.skip_whitespace();
+            if scanner.peek() == Some(b',') {
+                scanner.pos += 1;
+            } else {
+                break;
+            }
+        }
+        scanner.eat(b'}')?;
+        Ok(Value::Object(members))
+    };
+    read().map_err(|_| TopLevelError::Indeterminate)
+}

@@ -200,6 +200,7 @@ enum Stop {
 }
 
 struct Stub {
+    mcp: Value,
     scenario: Value,
     log: Option<std::fs::File>,
     out: std::io::Stdout,
@@ -214,7 +215,8 @@ struct Stub {
 impl Stub {
     fn log(&mut self, entry: Value) {
         if let Some(f) = &mut self.log {
-            let _ = writeln!(f, "{entry}");
+            let line = format!("{entry}\n");
+            let _ = f.write_all(line.as_bytes());
             let _ = f.flush();
         }
     }
@@ -280,10 +282,19 @@ impl Stub {
                 self.respond(&id, result);
             }
             "session/new" => {
+                if self.scenario["ask"] == true {
+                    self.mcp = super::ask::acp_mcp(&params["mcpServers"], &self.scenario);
+                    if params["mcpServers"] != json!([]) && !super::ask::valid_mcp(&self.mcp) {
+                        self.fail(&id, -32602, "invalid injected MCP config");
+                        return;
+                    }
+                }
+
                 let ok = params["cwd"]
                     .as_str()
                     .is_some_and(|c| canonical(c) == self.cwd)
-                    && params["mcpServers"] == json!([]);
+                    && (params["mcpServers"] == json!([])
+                        || (self.scenario["ask"] == true && params["mcpServers"].is_array()));
                 self.log(json!({"session_new": params, "ok": ok}));
                 if !ok {
                     self.fail(&id, -32602, "cwd or mcpServers is not what pacer promises");
@@ -296,15 +307,24 @@ impl Stub {
                 let session = self.session.clone();
                 self.respond(
                     &id,
-                    json!({"sessionId": session, "configOptions": [], "_meta": {"mcpTools": []}}),
+                    json!({"sessionId": session, "configOptions": [], "_meta": {"mcpTools": if super::ask::valid_mcp(&self.mcp) && self.scenario["ask_unhealthy"] != true {super::ask::tool_names().iter().map(|t|format!("pacer_{t}")).collect::<Vec<_>>()} else {vec![]}}}),
                 );
             }
             "session/load" => {
+                if self.scenario["ask"] == true {
+                    self.mcp = super::ask::acp_mcp(&params["mcpServers"], &self.scenario);
+                    if params["mcpServers"] != json!([]) && !super::ask::valid_mcp(&self.mcp) {
+                        self.fail(&id, -32602, "invalid injected MCP config");
+                        return;
+                    }
+                }
+
                 let wanted = params["sessionId"].as_str().unwrap_or("").to_string();
                 let ok = params["cwd"]
                     .as_str()
                     .is_some_and(|c| canonical(c) == self.cwd)
-                    && params["mcpServers"] == json!([]);
+                    && (params["mcpServers"] == json!([])
+                        || (self.scenario["ask"] == true && params["mcpServers"].is_array()));
                 self.log(json!({"session_load": params, "ok": ok}));
                 if !ok || wanted == "ses_gone" || self.scenario["refuse_load"] == true {
                     self.fail(&id, -32000, "Session not found");
@@ -319,7 +339,7 @@ impl Stub {
                     self.update(json!({"sessionUpdate": "agent_message_chunk",
                         "content": {"type": "text", "text": text}}));
                 }
-                self.respond(&id, json!({"modes": null}));
+                self.respond(&id, json!({"modes": null,"_meta":{"mcpTools":if super::ask::valid_mcp(&self.mcp) {super::ask::tool_names().iter().map(|t|format!("pacer_{t}")).collect::<Vec<_>>()} else {vec![]}}}));
             }
             "session/set_config_option" => {
                 let value = params["value"].clone();
@@ -382,6 +402,10 @@ impl Stub {
                 o.iter()
                     .any(|o| o["optionId"] == chosen && o["kind"] == "allow_once")
             });
+        if allowed && self.scenario["ask"] == true {
+            let result = super::ask::call_mcp(&self.mcp);
+            self.log(json!({"mcp_result":result}));
+        }
         self.update(
             json!({"sessionUpdate": "tool_call_update", "toolCallId": tool,
             "title": title, "status": if allowed { "completed" } else { "failed" }}),
@@ -399,7 +423,9 @@ impl Stub {
 
     /// Plays one prompt. `Ok(true)` when it ended the prompt already.
     fn act(&mut self, act: &Value, id: &Value) -> Result<bool, Stop> {
-        if let Some(t) = act.get("text").and_then(Value::as_str) {
+        if let Some(frame) = act.get("emit") {
+            self.emit(frame.clone());
+        } else if let Some(t) = act.get("text").and_then(Value::as_str) {
             self.update(json!({"sessionUpdate": "agent_message_chunk",
                 "content": {"type": "text", "text": t}}));
         } else if let Some(p) = act.get("permission") {
@@ -535,6 +561,14 @@ pub fn main() -> i32 {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_else(|| Scenario::default().to_json());
+    let name = if scenario["ask"] == true {
+        "opencode".to_string()
+    } else {
+        name
+    };
+    if super::ask::version(&scenario, "2.2.3") {
+        return 0;
+    }
     let log = std::env::var(LOG_ENV).ok().and_then(|p| {
         std::fs::OpenOptions::new()
             .create(true)
@@ -560,6 +594,7 @@ pub fn main() -> i32 {
         let _ = tx.send(Input::Eof);
     });
     let mut stub = Stub {
+        mcp: Value::Null,
         scenario,
         log,
         out: std::io::stdout(),
@@ -576,6 +611,9 @@ pub fn main() -> i32 {
         .filter(|k| k.starts_with("PACER_"))
         .collect();
     pacer_vars.sort();
+    if stub.scenario["ask"] == true {
+        stub.log(json!({"ask_snapshot":super::ask::snapshot()}));
+    }
     stub.log(json!({
         "name": name, "argv": args, "cwd": cwd, "home": env("HOME"),
         "xdg_config_home": env("XDG_CONFIG_HOME"), "xdg_data_home": env("XDG_DATA_HOME"),
@@ -587,7 +625,8 @@ pub fn main() -> i32 {
     let launched = match name.as_str() {
         "opencode" => {
             rest.first().map(String::as_str) == Some("acp")
-                && flag(rest, "--cwd").is_some_and(|c| canonical(&c) == cwd)
+                && (stub.scenario["ask"] == true
+                    || flag(rest, "--cwd").is_some_and(|c| canonical(&c) == cwd))
         }
         "grok" => {
             rest.ends_with(&["agent".to_string(), "stdio".to_string()])

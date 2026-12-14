@@ -6,19 +6,36 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+test-seams = []
+
 [dependencies]
+pacer-agents = { path = "../agents" }
+pacer-exec = { path = "../exec" }
+pacer-hooks = { path = "../hooks" }
 serde_json.workspace = true
+sha2 = "0.10"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
 pacer-foundation = { path = "../foundation" }
 pacer-config = { path = "../config" }
 pacer-read-model = { path = "../read-model" }
+pacer-status = { path = "../status" }
 pacer-store = { path = "../store" }
-pacer-messaging-ops = { path = "../messaging-ops" }
+pacer-account-ops = { path = "../account-ops" }
+pacer-repos = { path = "../repos" }
+rand = "0.9"
+regex = "1"
+nix = { version = "0.31", features = ["signal"] }
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
+pacer-assistant-backend = { path = "../assistant-backend" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.14"
 
 [dev-dependencies]
 tempfile = "3"
-tokio.workspace = true
 
 [lints]
 workspace = true

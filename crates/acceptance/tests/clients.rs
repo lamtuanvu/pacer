@@ -290,11 +290,11 @@ fn k6_a_work_grant_is_refused_never_forwarded() {
         "client.control.complete",
     ];
     let mut sb = off();
-    // A scoped session's hello is the core's to answer; nothing else may reach it.
-    sb.allow_core_reach("hello");
+    // The core-off door answers even a scoped handshake itself.
     sb.set_env("PACER_WORK_GRANT", &format!("pwg_{}", "a".repeat(64)));
     let mut rpc = sb.stdio();
-    rpc.call("hello", json!({"protocol": 3}));
+    let hello = rpc.call("hello", json!({"protocol": 3}));
+    assert_eq!(hello["result"]["protocol"], "3.0.0", "{hello}");
     for op in OPS {
         let reply = rpc.call(op, json!({}));
         assert_eq!(
@@ -303,8 +303,16 @@ fn k6_a_work_grant_is_refused_never_forwarded() {
         );
     }
     assert_eq!(rpc.finish(), Some(0));
+    // C1 refuses starting a listener under a work grant. Start an owner
+    // listener, then present the scoped bearer to its authenticated HTTP door.
+    let refused = sb.cli(&["serve", "--port", "0"]);
+    assert_eq!(refused.code, 2, "{refused:?}");
+    assert!(
+        refused
+            .stderr
+            .contains("work grants only allow scoped dispatch")
+    );
     sb.unset_env("PACER_WORK_GRANT");
-    // The same over HTTP with the grant as the bearer: judged first, so 401 not 403 (S5.3 finding 5), with no core reach.
     let service = sb.serve();
     let grant = format!("pwg_{}", "b".repeat(64));
     for op in OPS {

@@ -5,8 +5,14 @@ pub mod app_pages;
 #[cfg(test)]
 #[path = "tests/app_pages.rs"]
 mod app_pages_tests;
+mod assistant_loop;
+#[cfg(feature = "test-seams")]
+mod assistant_seam;
+mod assistant_stream;
+mod assistant_tool;
 pub mod attachment_routes;
 pub mod auth;
+mod broker_loop;
 pub mod capture_routes;
 mod certify_loop;
 mod cleanup_loops;
@@ -70,6 +76,7 @@ mod session_ws;
 mod session_ws_tests;
 pub mod sessions;
 mod status_loops;
+mod terminal_loop;
 mod undo_prune;
 
 use crate::native::{call_native, service_registry};
@@ -285,6 +292,29 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         return capture_routes::handle(req, &ctx).await;
     }
+    // Host effects have a native scoped refusal gate, including with Core off.
+    // Never let a presented work bearer fall through to the owner's native context.
+    if req.method() == axum::http::Method::POST
+        && req
+            .uri()
+            .path()
+            .strip_prefix("/v3/ops/")
+            .is_some_and(pacer_config_ops::host_check_clean_setup_ops::needs_host_effects)
+    {
+        let mut caller = ctx.clone();
+        if auth == auth::AuthKind::Task
+            && let Some(token) = header_value(req.headers(), "authorization")
+                .and_then(|v| v.strip_prefix("Bearer ").map(str::to_owned))
+                .filter(|v| v.starts_with("pwg_"))
+        {
+            caller.env.insert("PACER_WORK_GRANT".into(), token);
+        }
+        if let Err(error) =
+            pacer_config_ops::host_check_clean_setup_ops::authorize_host_caller(&caller)
+        {
+            return native_error(error);
+        }
+    }
     // Core-off, a scoped bearer's managed-dispatch ops are answered here (S1.14).
     if auth == auth::AuthKind::Task
         && pacer_foundation::core_off::is_off()
@@ -369,7 +399,8 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             }
             Err(_)
                 if crate::native::dispatch_lifecycle_sync::forwards_undecodable_body(op.name)
-                    || crate::native::assistant_turn_sync::needs_bridge(op.name) =>
+                    || (crate::native::assistant_turn_sync::needs_bridge(op.name)
+                        && !state.core_off) =>
             {
                 let Some(target) = state.core.target().await else {
                     return proxy::unavailable(false);
@@ -505,7 +536,10 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 Err(error) => native_error(error),
             };
         }
-        if crate::native::assistant_turn_sync::needs_bridge(op.name) {
+        // An executor-backend turn still runs in the core until S6.A4; the turn engine answers the rest below.
+        if crate::native::assistant_turn_sync::needs_bridge(op.name)
+            && pacer_assistant_ops::assistant_ops::turn::bridges(&ctx, op.name, &params)
+        {
             crate::native::msg_write_sync::trace(op.name, None);
             let mut bridge = crate::native::assistant_turn_sync::HttpBridge {
                 target: state.core.target().await,
@@ -593,14 +627,32 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 Err(error) => native_error(error),
             };
         }
+        if op.name == "host.terminal" {
+            crate::native::msg_write_sync::trace(op.name, None);
+            let result = crate::native::register::host::terminal(
+                &ctx,
+                params,
+                auth == auth::AuthKind::Cookie,
+            )
+            .await;
+            return match result {
+                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
+                Err(error) => native_error(error),
+            };
+        }
         if pacer_config_ops::setup_effects::uses_effects(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
             let mut effects = crate::native::setup_effects_sync::HttpEffects {
                 target: state.core.target().await,
             };
             let app = auth == auth::AuthKind::Cookie;
+            let mut planner = crate::native::planner_effects::PlannerEffects {
+                inner: &mut effects,
+                ctx: ctx.clone(),
+                status: Some(Arc::clone(&state.status)),
+            };
             let result =
-                pacer_config_ops::setup_effects::call(&ctx, op.name, params, app, &mut effects);
+                pacer_config_ops::setup_effects::call(&ctx, op.name, params, app, &mut planner);
             return match result.await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error) => native_error(error),
@@ -792,24 +844,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             } else {
                 None
             };
-            let host_read_sync = if crate::native::needs_host_read_injection(op.name) {
-                let alias = if matches!(op.name, "host.get" | "host.set") {
-                    params
-                        .get("alias")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned)
-                } else {
-                    None
-                };
-                state.core.target().await.map(|target| {
-                    let alias = alias.clone();
-                    Box::pin(async move {
-                        crate::native::host_read_sync::http(Some(target), alias.as_deref()).await
-                    }) as pacer_foundation::api::OpFuture<'_>
-                })
-            } else {
-                None
-            };
             let core_bridge_sync = if crate::native::needs_core_bridge(op.name) {
                 match crate::native::p8_bridge_ops::bridge_params(op.name, &params) {
                     Ok(mut bridge_params) => {
@@ -841,14 +875,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 Some(Box::pin(crate::native::status_runtime::account_list_parts(
                     &state.status,
                     ctx.clone(),
-                )) as pacer_foundation::api::OpFuture<'_>)
-            } else if crate::native::needs_host_effects(op.name) {
-                let request =
-                    serde_json::json!({"request": {"kind": op.name, "params": params.clone()}});
-                Some(Box::pin(crate::native::core_bridge_sync::http(
-                    state.core.target().await,
-                    "host.effects",
-                    request,
                 )) as pacer_foundation::api::OpFuture<'_>)
             } else {
                 None
@@ -927,7 +953,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 session_sync,
                 task_read_sync,
                 snapshot_sync,
-                host_read_sync,
+                None,
                 core_bridge_sync,
                 task_stop_probe_cache,
                 task_stop_effects,
@@ -1081,6 +1107,14 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
     if let Some(route) = session_ws::route(&route_path) {
         return session_ws::upgrade(ctx, req, auth, route).await;
     }
+    // A turn's own `pag_` call to `assistant.tool` is checked with its parameters before any read (S6.A2).
+    if auth == auth::AuthKind::Task
+        && path == "/v3/ops/assistant.tool"
+        && req.method() == axum::http::Method::POST
+        && assistant_tool::bearer(&req).starts_with("pag_")
+    {
+        return assistant_tool::call(&state, &ctx, req).await;
+    }
     // The front door answers every remaining path natively. The routes Core still owns (`still_core_route`),
     // Core-owned task/scoped grants and the documented PACER_FORWARD_OPS
     // escape hatches still reach Core. The escape-hatch decisions stay with
@@ -1142,6 +1176,18 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             "desktop capture is not available to a scoped grant",
         ));
     }
+    // A turn this process runs streams from here; with the core off every turn stream is answered here.
+    if is_assistant_stream(path)
+        && auth != auth::AuthKind::Task
+        && !state.scoped_work
+        && let Some(turn_id) = stream_turn(path)
+        && (state.core_off || pacer_assistant_ops::assistant_ops::engine::is_live(turn_id))
+    {
+        if req.method() != axum::http::Method::GET {
+            return (StatusCode::METHOD_NOT_ALLOWED, "method not allowed\n").into_response();
+        }
+        return assistant_stream::response(turn_id);
+    }
     if still_core_route(path)
         || auth == auth::AuthKind::Task
         || state.scoped_work
@@ -1199,8 +1245,7 @@ fn still_core_route(path: &str) -> bool {
         || path.starts_with("/v3/runs/")
         || path.starts_with("/v3/canvas/report/")
 }
-/// `/v3/assistant/turns/<id>/stream` reaches Core until B4 ports the in-memory
-/// turn stream: `[A-Za-z0-9_-]{1,128}` for the turn id.
+/// Native assistant turn stream path, with `[A-Za-z0-9_-]{1,128}` for the turn id.
 fn is_assistant_stream(path: &str) -> bool {
     let rest = path.strip_prefix("/v3/assistant/turns/");
     rest.is_some_and(|rest| {
@@ -1213,6 +1258,11 @@ fn is_assistant_stream(path: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     })
+}
+/// The turn id of an assistant stream path.
+fn stream_turn(path: &str) -> Option<&str> {
+    path.strip_prefix("/v3/assistant/turns/")?
+        .strip_suffix("/stream")
 }
 /// The `PACER_FORWARD_OPS=http.events` and `http.task_log_follow` escapes skip
 /// their native handlers above; keep their final hop to Core intact.
@@ -1534,6 +1584,17 @@ pub async fn run_serve(
     } else {
         tokio::spawn(heartbeat::run(core.clone(), beats.clone()))
     };
+    // The assistant's turn engine answers with the service's own reads (S6.A3).
+    pacer_assistant_ops::assistant_ops::engine::install(
+        pacer_assistant_ops::assistant_ops::engine::Runtime::new(Arc::new(
+            crate::native::assistant_reads::ServeReads {
+                core: Some(core.clone()),
+                status: status.clone(),
+            },
+        )),
+    );
+    #[cfg(feature = "test-seams")]
+    assistant_seam::start(&ctx, core.clone(), status.clone());
     let state = Arc::new(Listener {
         core,
         status,
@@ -1592,6 +1653,7 @@ pub async fn run_serve(
         server.abort();
         let _ = server.await;
     }
+    pacer_assistant_ops::assistant_ops::engine::shutdown(std::time::Duration::from_secs(3)).await;
     // Loops stop phase by phase within 5 s; agents they launched keep running.
     loops.shutdown().await;
     probe.abort();

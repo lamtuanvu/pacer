@@ -2,6 +2,8 @@
 //! (C2 to C7, S1.16) ports it.
 pub mod agents;
 pub mod api;
+pub mod attach;
+pub mod attachment;
 pub mod delegation;
 pub mod help;
 
@@ -11,12 +13,19 @@ pub mod open;
 
 pub mod desktop_update;
 
-pub mod strategy;
 pub mod accounts;
 pub mod executors;
+pub mod hosts;
+pub mod machines;
+pub mod messages;
 pub mod plugins;
 mod prompt;
+pub mod question;
 pub mod runners;
 pub mod s2;
-pub mod x;
+pub mod session;
+pub mod strategy;
+pub mod takeover;
 pub mod update;
+pub mod watch;
+pub mod x;

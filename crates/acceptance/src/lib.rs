@@ -19,7 +19,7 @@ pub mod stubs;
 
 pub use http::{HttpReply, SseEvent, SseReader};
 pub use rpc::Rpc;
-pub use sandbox::{Mode, Opts, Output, Sandbox, Service};
+pub use sandbox::{CliProcess, Mode, Opts, Output, Sandbox, Service};
 #[cfg(feature = "test-seams")]
 pub use sandbox::{Seam, Step as SeamStep, Who};
 pub use stub::{Recipe, Step};

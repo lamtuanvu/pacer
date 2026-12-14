@@ -203,7 +203,15 @@ fn m1_a_message_to_a_done_task_resumes_its_session_and_reports_back() {
         json!({"to": format!("task:{id}"), "body": "please add a summary line"}),
     );
     assert!(reply.get("error").is_none(), "{reply}");
-    assert_eq!(reply["result"]["delivery"], "turn_started", "{reply}");
+    // The broker can win the queue, or retry after bounded CAS contention. The assertions
+    // below still require the same session, one delivered turn and one resumed attempt.
+    assert!(
+        matches!(
+            reply["result"]["delivery"].as_str(),
+            Some("turn_started" | "queued")
+        ),
+        "{reply}"
+    );
     let sent = reply["result"]["message"]["id"]
         .as_str()
         .unwrap()
@@ -243,7 +251,14 @@ fn m2_a_repeated_request_id_is_one_row_and_one_turn() {
     settled_after(&sb, &id, 1);
     let params = json!({"to": format!("task:{id}"), "body": "same body", "request_id": "r-1"});
     let first = send(&sb, &service, params.clone());
-    assert_eq!(first["result"]["delivery"], "turn_started", "{first}");
+    // A broker-owned retry may finish a contended queue on its next tick.
+    assert!(
+        matches!(
+            first["result"]["delivery"].as_str(),
+            Some("turn_started" | "queued")
+        ),
+        "{first}"
+    );
     assert_eq!(first["result"]["duplicate"], false);
     let again = send(&sb, &service, params);
     assert_eq!(again["result"]["duplicate"], true, "{again}");
@@ -278,6 +293,10 @@ fn m2_a_repeated_request_id_is_one_row_and_one_turn() {
     );
     drop(rpc);
     settled_after(&sb, &id, 2);
+    assert_eq!(
+        message(&sb, first["result"]["message"]["id"].as_str().unwrap())["status"],
+        "delivered"
+    );
     assert_eq!(turns(&sb, &id), 1, "one turn for one message");
     assert_eq!(attempts(&stored(&sb, &id)), 2);
     drop(service);

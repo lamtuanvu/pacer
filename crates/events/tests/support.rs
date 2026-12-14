@@ -42,6 +42,7 @@ pub struct Inputs {
     pub entities: Mutex<Vec<EntityRow>>,
     pub strategies: Mutex<Vec<StrategyFile>>,
     pub no_progress: Mutex<f64>,
+    pub read_error: Mutex<Option<String>>,
 }
 impl Inputs {
     pub fn with_status(status: Value) -> Self {
@@ -73,6 +74,18 @@ impl PumpInputs for Inputs {
     }
     fn entities(&self, _: &Ctx, _: &PassView<'_>) -> Vec<EntityRow> {
         self.entities.lock().unwrap().clone()
+    }
+    fn attention_checked(&self, ctx: &Ctx, view: &PassView<'_>) -> Result<Vec<Value>, String> {
+        if self.read_error.lock().unwrap().as_deref() == Some("attention") {
+            return Err("attention read failed".into());
+        }
+        Ok(self.attention(ctx, view))
+    }
+    fn entities_checked(&self, ctx: &Ctx, view: &PassView<'_>) -> Result<Vec<EntityRow>, String> {
+        if self.read_error.lock().unwrap().as_deref() == Some("entities") {
+            return Err("entities read failed".into());
+        }
+        Ok(self.entities(ctx, view))
     }
     fn strategies(&self, _: &Ctx) -> Vec<StrategyFile> {
         self.strategies.lock().unwrap().clone()

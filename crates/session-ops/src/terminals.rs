@@ -369,10 +369,23 @@ pub fn launch_env(
     for name in SCRUB_ENV {
         env.remove(*name);
     }
+    // An action terminal runs a command `open_terminal` was asked to start: it gets the executor
+    // denylist and no keys. A person's own shell keeps the TypeScript scrub list.
+    if !shell {
+        env.retain(|name, _| !crate::opener::withheld(name));
+    }
     env
 }
 
 pub fn shell_argv(ctx: &Ctx) -> Vec<String> {
+    #[cfg(feature = "test-seams")]
+    if let Some(shell) = ctx
+        .env
+        .get("PACER_TEST_TERMINAL_SHELL")
+        .filter(|shell| shell.starts_with('/'))
+    {
+        return vec![shell.clone(), "-l".into()];
+    }
     let env: BTreeMap<String, String> = ctx
         .env
         .iter()

@@ -179,6 +179,76 @@ fn require_draft(db: &Connection, draft_id: &str, now: f64) -> Result<()> {
     Ok(())
 }
 
+/// Claim a draft and its selected ready files atomically. A failed selection
+/// leaves both the draft owner and every attachment owner unchanged.
+pub fn claim(
+    store: &mut TaskStore,
+    draft_id: &str,
+    task_id: &str,
+    ids: &[String],
+    now: f64,
+) -> Result<()> {
+    // Verify the private files before reserving ownership. Delivery verifies
+    // them again rather than trusting this earlier observation.
+    for id in ids {
+        read(store, draft_id, id, now)?;
+    }
+    let db = store.connection().map_err(internal)?;
+    ensure(db)?;
+    immediate(db, |db| claim_in(db, draft_id, task_id, ids, now))
+}
+
+/// The caller must hold an IMMEDIATE transaction (for task creation this is
+/// the task store's create transaction).
+pub fn claim_in(
+    db: &Connection,
+    draft_id: &str,
+    task_id: &str,
+    ids: &[String],
+    now: f64,
+) -> Result<()> {
+    let (_, owner) = draft_row(db, draft_id, now)?
+        .ok_or_else(|| error(Code::NotFound, "Attachment draft expired or does not exist"))?;
+    if truthy(&owner) && sql_text(&owner) != task_id {
+        return Err(error(
+            Code::Conflict,
+            "Draft already belongs to another session",
+        ));
+    }
+    let unique: std::collections::HashSet<_> = ids.iter().collect();
+    if ids.len() > BATCH_LIMIT as usize || unique.len() != ids.len() {
+        return Err(error(
+            Code::InvalidInput,
+            "Choose at most 20 distinct attachments",
+        ));
+    }
+    for id in ids {
+        let ready: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=? AND draft=? AND state='ready' AND (task IS NULL OR task=?))",
+            params![id, draft_id, task_id], |row| row.get(0),
+        ).map_err(internal)?;
+        if !ready {
+            return Err(error(
+                Code::NotFound,
+                "Attachment does not belong to this draft",
+            ));
+        }
+    }
+    db.execute(
+        "UPDATE attachment_drafts SET task=? WHERE id=?",
+        params![task_id, draft_id],
+    )
+    .map_err(internal)?;
+    for id in ids {
+        db.execute(
+            "UPDATE attachments SET task=? WHERE id=? AND draft=?",
+            params![task_id, id, draft_id],
+        )
+        .map_err(internal)?;
+    }
+    Ok(())
+}
+
 fn uuid() -> String {
     let mut b: [u8; 16] = rand::random();
     b[6] = (b[6] & 0x0f) | 0x40;
@@ -567,6 +637,20 @@ pub fn read(store: &mut TaskStore, draft_id: &str, id: &str, now: f64) -> Result
         ));
     }
     Ok(AttachmentFile { meta, path })
+}
+
+/// Whether a ready attachment is claimed by this task.
+pub fn owned(store: &mut TaskStore, id: &str, task: &str) -> Result<bool> {
+    ensure_schema(store)?;
+    store
+        .connection()
+        .map_err(internal)?
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=? AND task=? AND state='ready')",
+            params![id, task],
+            |row| row.get(0),
+        )
+        .map_err(internal)
 }
 
 /// `expireDraftAttachments`: delete expired unclaimed drafts and their files,

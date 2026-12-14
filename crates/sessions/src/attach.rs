@@ -3,6 +3,8 @@
 pub enum Action {
     Frame(u8, Vec<u8>),
     Prompt(String),
+    /// `Ctrl-] h` on a shared (1.2) takeover session: hand the task back for review.
+    HandBack,
 }
 
 #[derive(Default)]
@@ -15,6 +17,7 @@ pub struct AttachKeys {
     takeover: bool,
     shared: bool,
     read_only: bool,
+    hand_back: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +38,10 @@ impl AttachKeys {
     }
     pub fn set_read_only(&mut self, read_only: bool) {
         self.read_only = read_only;
+    }
+    /// The viewer can hand a takeover back (`Ctrl-] h` emits [`Action::HandBack`]).
+    pub fn set_hand_back(&mut self, hand_back: bool) {
+        self.hand_back = hand_back;
     }
 
     /// Negotiated session 1.2: viewers share the PTY unless read-only.
@@ -154,7 +161,17 @@ impl AttachKeys {
                     flush(&mut pending, out);
                     return true;
                 }
-                if byte == b'r' {
+                if byte == b'h' && self.shared && self.takeover && self.hand_back {
+                    flush(&mut pending, out);
+                    out.push(Action::HandBack);
+                } else if byte == b'r' && self.shared {
+                    flush(&mut pending, out);
+                    out.push(Action::Prompt(if self.takeover {
+                        "Press Ctrl-] h to hand the task back for review.\n".into()
+                    } else {
+                        "Every attached terminal can type; there is no control to release.\n".into()
+                    }));
+                } else if byte == b'r' {
                     flush(&mut pending, out);
                     if self.takeover {
                         out.push(Action::Prompt(

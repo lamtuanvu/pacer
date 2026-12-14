@@ -64,7 +64,7 @@ pub enum Admission {
 }
 
 pub fn uses_admission(op: &str) -> bool {
-    OPS.contains(&op)
+    OPS.contains(&op) && !super::conversation::owns(op)
 }
 
 fn authorize(ctx: &Ctx) -> Result<(), CoreError> {
@@ -108,6 +108,57 @@ fn strict(op: &str) -> Option<&'static [&'static str]> {
 /// oversized attachment lists, whose issues Zod interleaves. An assistant grant is answered by
 /// Core's authorization.
 pub fn session_lifecycle_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    let executor_identity = ctx
+        .env
+        .get("PACER_ROLE")
+        .is_some_and(|role| role == "executor" || role == "orchestrator")
+        || [
+            "PACER_WORK_GRANT",
+            "PACER_RUN_GRANT",
+            "PACER_ASSISTANT_GRANT",
+            "PACER_ENFORCEMENT_TOKEN",
+        ]
+        .iter()
+        .any(|key| ctx.env.get(*key).is_some_and(|value| !value.is_empty()));
+    if !executor_identity
+        && matches!(op, "session.create" | "session.resume")
+        && let Ok(strategy) = pacer_config::strategy::load_strategy(&ctx.pacer_home)
+    {
+        let policy = strategy["plugins"]["policy"]["mode"] == "closed"
+            || strategy["plugins"]["installed"]
+                .as_object()
+                .into_iter()
+                .flat_map(|m| m.iter())
+                .any(|(id, grant)| {
+                    grant["policy"] == true
+                        && !strategy["plugins"]["disabled"]
+                            .as_array()
+                            .is_some_and(|disabled| disabled.iter().any(|v| v == id))
+                });
+        let selected = if op == "session.create" {
+            params["executor"].as_str().map(str::to_owned)
+        } else {
+            params["id"]
+                .as_str()
+                .and_then(|id| read_task(ctx, id))
+                .flatten()
+                .and_then(|t| t["requestedExecutor"].as_str().map(str::to_owned))
+        };
+        let adapted = selected
+            .as_deref()
+            .and_then(|id| pacer_lifecycle::resolve_runner(&strategy, id))
+            .is_some_and(|runner| {
+                let account = &strategy["accounts"][runner["account"].as_str().unwrap_or_default()];
+                account.get("connection").is_some_and(|v| !v.is_null())
+                    || account["source"] == "orca"
+            });
+        if policy || adapted {
+            return true;
+        }
+    }
+    if super::conversation::owns(op) {
+        return false;
+    }
     if !uses_admission(op) {
         return false;
     }
@@ -263,6 +314,11 @@ impl<'a> Fields<'a> {
     fn positive(&mut self, name: &str) {
         match self.map.get(name) {
             Some(value @ Value::Number(_)) => {
+                if safe_integer(value).is_none() {
+                    self.issues
+                        .push(format!("{}: Expected a safe integer", self.path(name)));
+                    return;
+                }
                 if safe_integer(value).is_some_and(|n| n <= 0) {
                     self.issues.push(format!(
                         "{}: Too small: expected number to be >0",
@@ -303,6 +359,10 @@ impl<'a> Fields<'a> {
             self.issues.push(expected("attachments", "array", value));
             return;
         };
+        if list.len() > MAX_ATTACHMENTS {
+            self.issues
+                .push("attachments: Choose at most 20 distinct attachments".into());
+        }
         for (index, item) in list.iter().enumerate() {
             match item {
                 Value::String(text) if valid_draft_uuid(text) => {}
@@ -341,7 +401,7 @@ impl<'a> Fields<'a> {
     }
 }
 
-fn validate(op: &str, params: &Value) -> Result<(), CoreError> {
+pub(crate) fn validate(op: &str, params: &Value) -> Result<(), CoreError> {
     let empty = Map::new();
     let map = match params {
         Value::Null => &empty,
@@ -574,9 +634,7 @@ pub fn admit_with(
                             .enable_all()
                             .build()
                             .map_err(|error| CoreError::new(Code::Unavailable, error.to_string()))
-                            .and_then(|rt| {
-                                rt.block_on(super::info::session_info(&ctx, &id, None, true))
-                            })
+                            .and_then(|rt| rt.block_on(super::info::session_info(&ctx, &id, true)))
                     })
                     .join()
                     .map_err(|_| {

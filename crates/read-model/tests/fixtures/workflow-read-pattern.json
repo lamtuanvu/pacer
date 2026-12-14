@@ -1,0 +1,1372 @@
+{
+  "schema": "CREATE TABLE tasks (\n        id TEXT PRIMARY KEY, rev INTEGER, state TEXT, created_at REAL,\n        updated_at REAL, settled_at REAL NULL, repo TEXT NULL, record TEXT NOT NULL, json_mtime REAL, archived INTEGER NOT NULL DEFAULT 0\n      );\nCREATE TABLE task_first_settle(task_id TEXT PRIMARY KEY, at REAL NOT NULL);\nCREATE TABLE task_changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, rev INTEGER NOT NULL, state TEXT NOT NULL, at REAL NOT NULL);\nCREATE TABLE pump_seen(task_id TEXT PRIMARY KEY, data TEXT NOT NULL);\nCREATE TABLE pump_state(task_id TEXT PRIMARY KEY, state TEXT NOT NULL, event_at REAL);\nCREATE TABLE pump_cursor(id INTEGER PRIMARY KEY CHECK(id=1), seq INTEGER NOT NULL);\nCREATE TABLE pump_session(task_id TEXT PRIMARY KEY);\nCREATE TABLE pump_reconcile(id INTEGER PRIMARY KEY CHECK(id=1), at REAL NOT NULL);\nCREATE TABLE workflow_defs(id TEXT, version INTEGER, source TEXT, def TEXT, added_at REAL, origin TEXT NOT NULL DEFAULT 'manual', disabled INTEGER NOT NULL DEFAULT 0, invalid INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(id, version));\nCREATE TABLE workflow_runs(id TEXT PRIMARY KEY, workflow TEXT, version INTEGER, repo TEXT, brief TEXT, title TEXT, status TEXT, reason TEXT, loops TEXT, rev INTEGER, created_at REAL, updated_at REAL, auto INTEGER NOT NULL DEFAULT 0, planner TEXT, orchestrator_task_id TEXT, session_id TEXT, budget TEXT, spent TEXT, next_wake_at REAL, orchestrator_state TEXT, parent_run_id TEXT, parent_step TEXT, strict_steps TEXT, pending_planner TEXT, step_mode TEXT NOT NULL DEFAULT 'plain', root_task_id TEXT, branch TEXT, base_ref TEXT, base_sha TEXT, publish_opt_in TEXT, pr_url TEXT, conflict TEXT, priority TEXT NOT NULL DEFAULT 'normal', paused_reason TEXT, last_seen_at REAL, summary TEXT, summary_at REAL, meaningful_at REAL, letter TEXT, entry_lease_until REAL, entry_owner TEXT, entry_seed TEXT, entry_start_attempts INTEGER NOT NULL DEFAULT 0, entry_first_transient_at REAL, entry_last_transient_at REAL, origin TEXT, project_key TEXT);\nCREATE TABLE workflow_steps(run_id TEXT, step_id TEXT, attempt INTEGER, branch TEXT, task_id TEXT UNIQUE, status TEXT, result TEXT, error TEXT, started_at REAL, ended_at REAL, advanced_at REAL NULL, \"trigger\" TEXT NULL, PRIMARY KEY(run_id, step_id, attempt, branch));\nCREATE TABLE workflow_cursor(id INTEGER PRIMARY KEY CHECK(id=1), seq INTEGER);\nCREATE TABLE workflow_live_answers(message_id TEXT PRIMARY KEY, turn_id TEXT NOT NULL, question_id TEXT NOT NULL, UNIQUE(turn_id, question_id));\nCREATE TABLE workflow_live_closed(turn_id TEXT PRIMARY KEY);\nCREATE TABLE workflow_wakeups(\n        run_id TEXT NOT NULL,\n        cause TEXT NOT NULL,\n        ref TEXT NOT NULL,\n        created_at REAL NOT NULL,\n        turn_id TEXT NULL,\n        done_at REAL NULL,\n        by_person INTEGER NOT NULL DEFAULT 0,\n        PRIMARY KEY(run_id, cause, ref)\n      );\nCREATE TABLE workflow_turns(\n        id TEXT PRIMARY KEY,\n        run_id TEXT NOT NULL,\n        planner TEXT NOT NULL,\n        session_id TEXT NULL,\n        task_id TEXT NULL,\n        status TEXT NOT NULL,\n        reason TEXT NULL,\n        started_at REAL NOT NULL,\n        deadline REAL NOT NULL,\n        ended_at REAL NULL,\n        failures INTEGER NOT NULL DEFAULT 0,\n        seq INTEGER NOT NULL DEFAULT 0\n      );\nCREATE TABLE workflow_decisions(\n        id TEXT PRIMARY KEY,\n        run_id TEXT NOT NULL,\n        step_id TEXT NOT NULL,\n        attempt INTEGER NOT NULL,\n        actor TEXT NOT NULL,\n        kind TEXT NOT NULL,\n        choice TEXT NOT NULL,\n        reason TEXT NOT NULL,\n        at REAL NOT NULL\n      );\nCREATE TABLE workflow_graphs(\n        run_id TEXT NOT NULL,\n        step_id TEXT NOT NULL,\n        attempt INTEGER NOT NULL,\n        version INTEGER NOT NULL,\n        def TEXT NOT NULL,\n        status TEXT NOT NULL,\n        reason TEXT,\n        created_at REAL NOT NULL,\n        PRIMARY KEY(run_id, step_id, attempt, version)\n      );\nCREATE TABLE workflow_questions(\n        id TEXT PRIMARY KEY,\n        run_id TEXT NOT NULL,\n        step_id TEXT NOT NULL,\n        attempt INTEGER NOT NULL,\n        branch TEXT,\n        asker_task_id TEXT,\n        asker_kind TEXT NOT NULL,\n        text TEXT NOT NULL,\n        answer_type TEXT NOT NULL,\n        options TEXT,\n        recommended TEXT,\n        blocks TEXT NOT NULL,\n        artifact TEXT,\n        answerer TEXT NOT NULL,\n        chain TEXT NOT NULL,\n        suggested TEXT,\n        answer TEXT,\n        answered_by TEXT,\n        status TEXT NOT NULL,\n        rev INTEGER NOT NULL,\n        created_at REAL NOT NULL,\n        answered_at REAL\n      );\nCREATE TABLE workflow_artifacts(\n        id TEXT PRIMARY KEY,\n        run_id TEXT NOT NULL,\n        step_id TEXT NOT NULL,\n        attempt INTEGER NOT NULL,\n        label TEXT NOT NULL,\n        name TEXT NOT NULL,\n        mime TEXT NOT NULL,\n        size INTEGER NOT NULL,\n        created_at REAL NOT NULL\n      );\nCREATE TABLE workflow_prompts(\n        def_id TEXT NOT NULL,\n        version INTEGER NOT NULL,\n        path TEXT NOT NULL,\n        text TEXT NOT NULL,\n        PRIMARY KEY(def_id, version, path)\n      );",
+  "cases": [
+    {
+      "name": "empty:workflow_decisions",
+      "sql": "DROP TABLE IF EXISTS workflow_decisions; CREATE TABLE workflow_decisions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "empty:workflow_steps",
+      "sql": "DROP TABLE IF EXISTS workflow_steps; CREATE TABLE workflow_steps(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "empty:workflow_defs",
+      "sql": "DROP TABLE IF EXISTS workflow_defs; CREATE TABLE workflow_defs(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "empty:workflow_turns",
+      "sql": "DROP TABLE IF EXISTS workflow_turns; CREATE TABLE workflow_turns(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "empty:workflow_wakeups",
+      "sql": "DROP TABLE IF EXISTS workflow_wakeups; CREATE TABLE workflow_wakeups(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "empty:work_nodes",
+      "sql": "DROP TABLE IF EXISTS work_nodes; CREATE TABLE work_nodes(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "empty:workflow_questions",
+      "sql": "DROP TABLE IF EXISTS workflow_questions; CREATE TABLE workflow_questions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "between:workflow_decisions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');DROP TABLE IF EXISTS workflow_decisions; CREATE TABLE workflow_decisions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "nothing",
+          "steps": {
+            "running": 0,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "between:workflow_steps",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');DROP TABLE IF EXISTS workflow_steps; CREATE TABLE workflow_steps(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "between:workflow_defs",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');DROP TABLE IF EXISTS workflow_defs; CREATE TABLE workflow_defs(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "between:workflow_turns",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');DROP TABLE IF EXISTS workflow_turns; CREATE TABLE workflow_turns(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "between:workflow_wakeups",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');DROP TABLE IF EXISTS workflow_wakeups; CREATE TABLE workflow_wakeups(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "nothing",
+          "steps": {
+            "running": 0,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "between:work_nodes",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');DROP TABLE IF EXISTS work_nodes; CREATE TABLE work_nodes(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "nothing",
+          "steps": {
+            "running": 0,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "between:workflow_questions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');DROP TABLE IF EXISTS workflow_questions; CREATE TABLE workflow_questions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "blocked:workflow_decisions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','blocked');DROP TABLE IF EXISTS workflow_decisions; CREATE TABLE workflow_decisions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "orchestrator_failed:run_fixture",
+          "kind": "orchestrator_failed",
+          "severity": "blocked",
+          "repo": null,
+          "title": "Workflow \"Ship\" stopped",
+          "detail": "The planner failed several times in a row. Retry now.",
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "important",
+          "actions": [
+            {
+              "label": "Retry now",
+              "op": "run.retry_orchestrator",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1
+              }
+            },
+            {
+              "label": "Switch to Codex",
+              "op": "run.set_planner",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1,
+                "planner": "codex"
+              }
+            },
+            {
+              "label": "Stop run",
+              "op": "run.stop",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1
+              },
+              "style": "danger",
+              "confirm": "Stop run \"Ship\"?"
+            }
+          ],
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "planner",
+          "steps": {
+            "running": 0,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "blocked"
+          }
+        }
+      ]
+    },
+    {
+      "name": "blocked:workflow_steps",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','blocked');DROP TABLE IF EXISTS workflow_steps; CREATE TABLE workflow_steps(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "blocked:workflow_defs",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','blocked');DROP TABLE IF EXISTS workflow_defs; CREATE TABLE workflow_defs(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "blocked:workflow_turns",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','blocked');DROP TABLE IF EXISTS workflow_turns; CREATE TABLE workflow_turns(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "orchestrator_failed:run_fixture",
+          "kind": "orchestrator_failed",
+          "severity": "blocked",
+          "repo": null,
+          "title": "Workflow \"Ship\" stopped",
+          "detail": "The planner failed several times in a row. Retry now.",
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "important",
+          "actions": [
+            {
+              "label": "Retry now",
+              "op": "run.retry_orchestrator",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1
+              }
+            },
+            {
+              "label": "Switch to Codex",
+              "op": "run.set_planner",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1,
+                "planner": "codex"
+              }
+            },
+            {
+              "label": "Stop run",
+              "op": "run.stop",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1
+              },
+              "style": "danger",
+              "confirm": "Stop run \"Ship\"?"
+            }
+          ],
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "planner",
+          "steps": {
+            "running": 0,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "blocked"
+          }
+        }
+      ]
+    },
+    {
+      "name": "blocked:workflow_wakeups",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','blocked');DROP TABLE IF EXISTS workflow_wakeups; CREATE TABLE workflow_wakeups(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "orchestrator_failed:run_fixture",
+          "kind": "orchestrator_failed",
+          "severity": "blocked",
+          "repo": null,
+          "title": "Workflow \"Ship\" stopped",
+          "detail": "The planner failed several times in a row. Retry now.",
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "important",
+          "actions": [
+            {
+              "label": "Retry now",
+              "op": "run.retry_orchestrator",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1
+              }
+            },
+            {
+              "label": "Switch to Codex",
+              "op": "run.set_planner",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1,
+                "planner": "codex"
+              }
+            },
+            {
+              "label": "Stop run",
+              "op": "run.stop",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1
+              },
+              "style": "danger",
+              "confirm": "Stop run \"Ship\"?"
+            }
+          ],
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "planner",
+          "steps": {
+            "running": 0,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "blocked"
+          }
+        }
+      ]
+    },
+    {
+      "name": "blocked:work_nodes",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','blocked');DROP TABLE IF EXISTS work_nodes; CREATE TABLE work_nodes(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "orchestrator_failed:run_fixture",
+          "kind": "orchestrator_failed",
+          "severity": "blocked",
+          "repo": null,
+          "title": "Workflow \"Ship\" stopped",
+          "detail": "The planner failed several times in a row. Retry now.",
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "important",
+          "actions": [
+            {
+              "label": "Retry now",
+              "op": "run.retry_orchestrator",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1
+              }
+            },
+            {
+              "label": "Switch to Codex",
+              "op": "run.set_planner",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1,
+                "planner": "codex"
+              }
+            },
+            {
+              "label": "Stop run",
+              "op": "run.stop",
+              "params": {
+                "id": "run_fixture",
+                "expect_rev": 1
+              },
+              "style": "danger",
+              "confirm": "Stop run \"Ship\"?"
+            }
+          ],
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "planner",
+          "steps": {
+            "running": 0,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "blocked"
+          }
+        }
+      ]
+    },
+    {
+      "name": "blocked:workflow_questions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','blocked');DROP TABLE IF EXISTS workflow_questions; CREATE TABLE workflow_questions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "failed:workflow_decisions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,ended_at,error)\n          VALUES('run_fixture','build',1,'','failed',10,20,'failed');DROP TABLE IF EXISTS workflow_decisions; CREATE TABLE workflow_decisions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "failed:workflow_steps",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,ended_at,error)\n          VALUES('run_fixture','build',1,'','failed',10,20,'failed');DROP TABLE IF EXISTS workflow_steps; CREATE TABLE workflow_steps(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "failed:workflow_defs",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,ended_at,error)\n          VALUES('run_fixture','build',1,'','failed',10,20,'failed');DROP TABLE IF EXISTS workflow_defs; CREATE TABLE workflow_defs(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "failed:workflow_turns",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,ended_at,error)\n          VALUES('run_fixture','build',1,'','failed',10,20,'failed');DROP TABLE IF EXISTS workflow_turns; CREATE TABLE workflow_turns(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "failed:workflow_wakeups",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,ended_at,error)\n          VALUES('run_fixture','build',1,'','failed',10,20,'failed');DROP TABLE IF EXISTS workflow_wakeups; CREATE TABLE workflow_wakeups(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "failed:work_nodes",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,ended_at,error)\n          VALUES('run_fixture','build',1,'','failed',10,20,'failed');DROP TABLE IF EXISTS work_nodes; CREATE TABLE work_nodes(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "step_failed:run_fixture:build#1",
+          "kind": "orchestrator_failed",
+          "severity": "blocked",
+          "repo": null,
+          "title": "Step \"build\" failed",
+          "detail": "Ship. It stopped with no further detail. Retry it, or skip it to continue.",
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "important",
+          "actions": [
+            {
+              "label": "Retry step",
+              "op": "step.retry",
+              "params": {
+                "id": "run_fixture",
+                "step": "build",
+                "expect_rev": 1
+              },
+              "style": "primary"
+            },
+            {
+              "label": "Skip step",
+              "op": "step.skip",
+              "params": {
+                "id": "run_fixture",
+                "step": "build",
+                "expect_rev": 1
+              },
+              "confirm": "Skip step \"build\" of Ship? The run continues as if it had finished."
+            }
+          ],
+          "unblocks": "run",
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "you",
+          "steps": {
+            "running": 0,
+            "waiting": 0,
+            "done": 0,
+            "failed": 1
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "failed:workflow_questions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,ended_at,error)\n          VALUES('run_fixture','build',1,'','failed',10,20,'failed');DROP TABLE IF EXISTS workflow_questions; CREATE TABLE workflow_questions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "active:workflow_decisions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at)\n            VALUES('run_fixture','build',1,'','running',10);DROP TABLE IF EXISTS workflow_decisions; CREATE TABLE workflow_decisions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "nothing",
+          "steps": {
+            "running": 1,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "active:workflow_steps",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at)\n            VALUES('run_fixture','build',1,'','running',10);DROP TABLE IF EXISTS workflow_steps; CREATE TABLE workflow_steps(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "active:workflow_defs",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at)\n            VALUES('run_fixture','build',1,'','running',10);DROP TABLE IF EXISTS workflow_defs; CREATE TABLE workflow_defs(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "active:workflow_turns",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at)\n            VALUES('run_fixture','build',1,'','running',10);DROP TABLE IF EXISTS workflow_turns; CREATE TABLE workflow_turns(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "active:workflow_wakeups",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at)\n            VALUES('run_fixture','build',1,'','running',10);DROP TABLE IF EXISTS workflow_wakeups; CREATE TABLE workflow_wakeups(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "nothing",
+          "steps": {
+            "running": 1,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "active:work_nodes",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at)\n            VALUES('run_fixture','build',1,'','running',10);DROP TABLE IF EXISTS work_nodes; CREATE TABLE work_nodes(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "nothing",
+          "steps": {
+            "running": 1,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "active:workflow_questions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at)\n            VALUES('run_fixture','build',1,'','running',10);DROP TABLE IF EXISTS workflow_questions; CREATE TABLE workflow_questions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "nothing",
+          "steps": {
+            "running": 1,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "acting:workflow_decisions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline)\n          VALUES('turn1','run_fixture','codex','running',30,500);DROP TABLE IF EXISTS workflow_decisions; CREATE TABLE workflow_decisions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "nothing",
+          "steps": {
+            "running": 0,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "acting:workflow_steps",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline)\n          VALUES('turn1','run_fixture','codex','running',30,500);DROP TABLE IF EXISTS workflow_steps; CREATE TABLE workflow_steps(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "acting:workflow_defs",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline)\n          VALUES('turn1','run_fixture','codex','running',30,500);DROP TABLE IF EXISTS workflow_defs; CREATE TABLE workflow_defs(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "acting:workflow_turns",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline)\n          VALUES('turn1','run_fixture','codex','running',30,500);DROP TABLE IF EXISTS workflow_turns; CREATE TABLE workflow_turns(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "acting:workflow_wakeups",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline)\n          VALUES('turn1','run_fixture','codex','running',30,500);DROP TABLE IF EXISTS workflow_wakeups; CREATE TABLE workflow_wakeups(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "acting:work_nodes",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline)\n          VALUES('turn1','run_fixture','codex','running',30,500);DROP TABLE IF EXISTS work_nodes; CREATE TABLE work_nodes(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "nothing",
+          "steps": {
+            "running": 0,
+            "waiting": 0,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "acting:workflow_questions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline)\n          VALUES('turn1','run_fixture','codex','running',30,500);DROP TABLE IF EXISTS workflow_questions; CREATE TABLE workflow_questions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "review:workflow_decisions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);DROP TABLE IF EXISTS workflow_decisions; CREATE TABLE workflow_decisions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "run_review:t-20261213-000000-abcd",
+          "kind": "review",
+          "severity": "decide",
+          "repo": null,
+          "taskId": "t-20261213-000000-abcd",
+          "title": "Review the changes from step \"build\" · run A",
+          "detail": "Ship. Accepting merges the changes into the run branch and the run continues. Uncommitted work is refused.",
+          "gate": {
+            "kind": "step_review"
+          },
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "all",
+          "actions": [
+            {
+              "label": "Accept",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "accept",
+                "expect_rev": 1
+              },
+              "confirm": "Accept and merge these changes into the run branch?",
+              "style": "primary"
+            },
+            {
+              "label": "Reject",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "reject",
+                "expect_rev": 1
+              },
+              "confirm": "Reject these changes? They are not merged and the step fails.",
+              "style": "danger"
+            }
+          ],
+          "unblocks": "run",
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "executors",
+          "steps": {
+            "running": 0,
+            "waiting": 1,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "review:workflow_steps",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);DROP TABLE IF EXISTS workflow_steps; CREATE TABLE workflow_steps(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "review:workflow_defs",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);DROP TABLE IF EXISTS workflow_defs; CREATE TABLE workflow_defs(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "review:workflow_turns",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);DROP TABLE IF EXISTS workflow_turns; CREATE TABLE workflow_turns(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "review:workflow_wakeups",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);DROP TABLE IF EXISTS workflow_wakeups; CREATE TABLE workflow_wakeups(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "run_review:t-20261213-000000-abcd",
+          "kind": "review",
+          "severity": "decide",
+          "repo": null,
+          "taskId": "t-20261213-000000-abcd",
+          "title": "Review the changes from step \"build\" · run A",
+          "detail": "Ship. Accepting merges the changes into the run branch and the run continues. Uncommitted work is refused.",
+          "gate": {
+            "kind": "step_review"
+          },
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "all",
+          "actions": [
+            {
+              "label": "Accept",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "accept",
+                "expect_rev": 1
+              },
+              "confirm": "Accept and merge these changes into the run branch?",
+              "style": "primary"
+            },
+            {
+              "label": "Reject",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "reject",
+                "expect_rev": 1
+              },
+              "confirm": "Reject these changes? They are not merged and the step fails.",
+              "style": "danger"
+            }
+          ],
+          "unblocks": "run",
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "executors",
+          "steps": {
+            "running": 0,
+            "waiting": 1,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "review:work_nodes",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);DROP TABLE IF EXISTS work_nodes; CREATE TABLE work_nodes(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "run_review:t-20261213-000000-abcd",
+          "kind": "review",
+          "severity": "decide",
+          "repo": null,
+          "taskId": "t-20261213-000000-abcd",
+          "title": "Review the changes from step \"build\" · run A",
+          "detail": "Ship. Accepting merges the changes into the run branch and the run continues. Uncommitted work is refused.",
+          "gate": {
+            "kind": "step_review"
+          },
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "all",
+          "actions": [
+            {
+              "label": "Accept",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "accept",
+                "expect_rev": 1
+              },
+              "confirm": "Accept and merge these changes into the run branch?",
+              "style": "primary"
+            },
+            {
+              "label": "Reject",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "reject",
+                "expect_rev": 1
+              },
+              "confirm": "Reject these changes? They are not merged and the step fails.",
+              "style": "danger"
+            }
+          ],
+          "unblocks": "run",
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "executors",
+          "steps": {
+            "running": 0,
+            "waiting": 1,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "review:workflow_questions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);DROP TABLE IF EXISTS workflow_questions; CREATE TABLE workflow_questions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "run_review:t-20261213-000000-abcd",
+          "kind": "review",
+          "severity": "decide",
+          "repo": null,
+          "taskId": "t-20261213-000000-abcd",
+          "title": "Review the changes from step \"build\" · run A",
+          "detail": "Ship. Accepting merges the changes into the run branch and the run continues. Uncommitted work is refused.",
+          "gate": {
+            "kind": "step_review"
+          },
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "all",
+          "actions": [
+            {
+              "label": "Accept",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "accept",
+                "expect_rev": 1
+              },
+              "confirm": "Accept and merge these changes into the run branch?",
+              "style": "primary"
+            },
+            {
+              "label": "Reject",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "reject",
+                "expect_rev": 1
+              },
+              "confirm": "Reject these changes? They are not merged and the step fails.",
+              "style": "danger"
+            }
+          ],
+          "unblocks": "run",
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "executors",
+          "steps": {
+            "running": 0,
+            "waiting": 1,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "conflict:workflow_decisions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);UPDATE workflow_runs SET conflict='[{\"taskId\":\"t-20261213-000000-abcd\",\"resolutionTaskId\":\"record\",\"branch\":\"main\"}]'\n              WHERE id='run_fixture';DROP TABLE IF EXISTS workflow_decisions; CREATE TABLE workflow_decisions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "run_review:t-20261213-000000-abcd",
+          "kind": "review",
+          "severity": "blocked",
+          "repo": null,
+          "taskId": "t-20261213-000000-abcd",
+          "title": "Merge conflict in step \"build\" · run A",
+          "detail": "Ship. Accepting hit a merge conflict, so nothing was merged. Merge the run branch in the task's worktree and commit, then accept.",
+          "gate": {
+            "kind": "step_conflict",
+            "recordId": "record",
+            "commands": [
+              "git merge pacer/run_fixture",
+              "git commit",
+              "pacer review t-20261213-000000-abcd --accept"
+            ]
+          },
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "important",
+          "actions": [
+            {
+              "label": "Accept",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "accept",
+                "expect_rev": 1
+              },
+              "confirm": "Accept now? This merges the task's branch into the run branch.",
+              "style": "primary"
+            },
+            {
+              "label": "Reject",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "reject",
+                "expect_rev": 1
+              },
+              "confirm": "Reject these changes? They are not merged and the step fails.",
+              "style": "danger"
+            }
+          ],
+          "unblocks": "run",
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "executors",
+          "steps": {
+            "running": 0,
+            "waiting": 1,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "conflict:workflow_steps",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);UPDATE workflow_runs SET conflict='[{\"taskId\":\"t-20261213-000000-abcd\",\"resolutionTaskId\":\"record\",\"branch\":\"main\"}]'\n              WHERE id='run_fixture';DROP TABLE IF EXISTS workflow_steps; CREATE TABLE workflow_steps(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "conflict:workflow_defs",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);UPDATE workflow_runs SET conflict='[{\"taskId\":\"t-20261213-000000-abcd\",\"resolutionTaskId\":\"record\",\"branch\":\"main\"}]'\n              WHERE id='run_fixture';DROP TABLE IF EXISTS workflow_defs; CREATE TABLE workflow_defs(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "conflict:workflow_turns",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);UPDATE workflow_runs SET conflict='[{\"taskId\":\"t-20261213-000000-abcd\",\"resolutionTaskId\":\"record\",\"branch\":\"main\"}]'\n              WHERE id='run_fixture';DROP TABLE IF EXISTS workflow_turns; CREATE TABLE workflow_turns(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "conflict:workflow_wakeups",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);UPDATE workflow_runs SET conflict='[{\"taskId\":\"t-20261213-000000-abcd\",\"resolutionTaskId\":\"record\",\"branch\":\"main\"}]'\n              WHERE id='run_fixture';DROP TABLE IF EXISTS workflow_wakeups; CREATE TABLE workflow_wakeups(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "run_review:t-20261213-000000-abcd",
+          "kind": "review",
+          "severity": "blocked",
+          "repo": null,
+          "taskId": "t-20261213-000000-abcd",
+          "title": "Merge conflict in step \"build\" · run A",
+          "detail": "Ship. Accepting hit a merge conflict, so nothing was merged. Merge the run branch in the task's worktree and commit, then accept.",
+          "gate": {
+            "kind": "step_conflict",
+            "recordId": "record",
+            "commands": [
+              "git merge pacer/run_fixture",
+              "git commit",
+              "pacer review t-20261213-000000-abcd --accept"
+            ]
+          },
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "important",
+          "actions": [
+            {
+              "label": "Accept",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "accept",
+                "expect_rev": 1
+              },
+              "confirm": "Accept now? This merges the task's branch into the run branch.",
+              "style": "primary"
+            },
+            {
+              "label": "Reject",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "reject",
+                "expect_rev": 1
+              },
+              "confirm": "Reject these changes? They are not merged and the step fails.",
+              "style": "danger"
+            }
+          ],
+          "unblocks": "run",
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "executors",
+          "steps": {
+            "running": 0,
+            "waiting": 1,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    },
+    {
+      "name": "conflict:work_nodes",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);UPDATE workflow_runs SET conflict='[{\"taskId\":\"t-20261213-000000-abcd\",\"resolutionTaskId\":\"record\",\"branch\":\"main\"}]'\n              WHERE id='run_fixture';DROP TABLE IF EXISTS work_nodes; CREATE TABLE work_nodes(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": true,
+      "items": [],
+      "runs": []
+    },
+    {
+      "name": "conflict:workflow_questions",
+      "sql": "INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,branch,orchestrator_state)\n          VALUES('run_fixture','test',1,'/tmp/fixture','B','Ship','running','{}',1,10,20,'pacer/run_fixture','idle');INSERT INTO workflow_defs(id,version,source,def,added_at)\n          VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);INSERT INTO tasks(id,rev,state,created_at,updated_at,record)\n            VALUES('t-20261213-000000-abcd',1,'done',10,20,'{\"id\":\"t-20261213-000000-abcd\",\"rev\":1,\"state\":\"done\",\"createdAt\":10,\"settledAt\":20,\"title\":\"Build\",\"brief\":{\"goal\":\"Build\",\"repo\":\"/tmp/fixture\"},\"attempts\":[]}');INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,task_id,result,started_at)\n            VALUES('run_fixture','build',1,'','waiting','t-20261213-000000-abcd','{}',10);UPDATE workflow_runs SET conflict='[{\"taskId\":\"t-20261213-000000-abcd\",\"resolutionTaskId\":\"record\",\"branch\":\"main\"}]'\n              WHERE id='run_fixture';DROP TABLE IF EXISTS workflow_questions; CREATE TABLE workflow_questions(id TEXT PRIMARY KEY) WITHOUT ROWID;",
+      "throws": false,
+      "items": [
+        {
+          "id": "run_review:t-20261213-000000-abcd",
+          "kind": "review",
+          "severity": "blocked",
+          "repo": null,
+          "taskId": "t-20261213-000000-abcd",
+          "title": "Merge conflict in step \"build\" · run A",
+          "detail": "Ship. Accepting hit a merge conflict, so nothing was merged. Merge the run branch in the task's worktree and commit, then accept.",
+          "gate": {
+            "kind": "step_conflict",
+            "recordId": "record",
+            "commands": [
+              "git merge pacer/run_fixture",
+              "git commit",
+              "pacer review t-20261213-000000-abcd --accept"
+            ]
+          },
+          "raisedAt": 20,
+          "since": 20,
+          "notify": "important",
+          "actions": [
+            {
+              "label": "Accept",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "accept",
+                "expect_rev": 1
+              },
+              "confirm": "Accept now? This merges the task's branch into the run branch.",
+              "style": "primary"
+            },
+            {
+              "label": "Reject",
+              "op": "task.review",
+              "params": {
+                "id": "t-20261213-000000-abcd",
+                "verdict": "reject",
+                "expect_rev": 1
+              },
+              "confirm": "Reject these changes? They are not merged and the step fails.",
+              "style": "danger"
+            }
+          ],
+          "unblocks": "run",
+          "run": {
+            "id": "run_fixture",
+            "letter": "A",
+            "title": "Ship",
+            "priority": "normal"
+          }
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_fixture",
+          "letter": "A",
+          "title": "Ship",
+          "workflow": "test",
+          "status": "running",
+          "priority": "normal",
+          "waits_on": "executors",
+          "steps": {
+            "running": 0,
+            "waiting": 1,
+            "done": 0,
+            "failed": 0
+          },
+          "orchestrator": {
+            "state": "idle"
+          }
+        }
+      ]
+    }
+  ]
+}
