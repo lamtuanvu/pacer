@@ -14,9 +14,6 @@ core = []
 test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops"]
 # Fault-injection loops for the acceptance harness (`PACER_TEST_SEAM_*`). Never in a release build.
 test-seams = ["pacer-canvas/test-seams", "pacer-runtime/test-seams", "pacer-events/test-seams", "pacer-session-ops/test-seams", "pacer-cleanup/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-messaging-ops/test-seams"]
-=======
-test-seams = ["pacer-cleanup/test-seams", "pacer-messaging-ops/test-seams", "pacer-canvas/test-seams", "pacer-runtime/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-events/test-seams"]
->>>>>>> origin/s6/c3-comments
 
 [dependencies]
 pacer-remote = { path = "../remote" }
@@ -31,6 +28,7 @@ pacer-foundation = { path = "../foundation" }
 pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-plugin-host = { path = "../plugin-host" }
 pacer-plugin-runtime = { path = "../plugin-runtime" }
+pacer-plugin-registry = { path = "../plugin-registry" }
 pacer-status = { path = "../status" }
 pacer-routing = { path = "../routing" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }

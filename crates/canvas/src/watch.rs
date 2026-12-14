@@ -108,6 +108,7 @@ impl CanvasLoop {
                     continue;
                 }
             };
+            crate::check::poke(ctx, &id);
             for v in s["views"].as_array().into_iter().flatten() {
                 if let Some(root) = v["root"].as_str() {
                     let path = PathBuf::from(root);

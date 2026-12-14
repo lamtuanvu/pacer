@@ -193,6 +193,10 @@ heavy = ["ratatui"]
 [crates.pacer-plugin-ops]
 layer = 5
 
+[crates.pacer-plugin-registry]
+layer = 7
+forbid = ["pacer-core-bridge"]
+
 [crates.pacer-session-host]
 layer = 5
 heavy = ["portable-pty"]
@@ -261,5 +265,3 @@ layer = 8
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 [crates.pacer-canvas]
 layer = 9
-=======
->>>>>>> origin/s6/c3-comments

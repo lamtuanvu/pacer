@@ -324,6 +324,102 @@ impl BrokerHandle<'_> {
         Ok(reply)
     }
 
+    /// Internal canvas lane: only the canvas owner creates these requests.
+    pub fn report_pages(&self, project: &str) -> Vec<String> {
+        let mut pages = self
+            .broker
+            .workers
+            .iter()
+            .filter(|(_, w)| w.project.as_deref() == Some(project))
+            .collect::<Vec<_>>();
+        pages.sort_by_key(|(_, w)| w.order);
+        pages.into_iter().map(|(id, _)| id.clone()).collect()
+    }
+    pub fn request_report(
+        &mut self,
+        mut action: Value,
+        timeout_ms: i64,
+    ) -> Result<String, CoreError> {
+        let project = action["project"].as_str().unwrap_or_default();
+        if self
+            .broker
+            .requests
+            .values()
+            .filter(|r| {
+                r.action["type"] == "canvas.report"
+                    && r.action["project"] == project
+                    && r.status == Status::Pending
+            })
+            .count()
+            >= 32
+        {
+            return Err(
+                CoreError::new(Code::Conflict, "Too many reports are waiting")
+                    .hint("Try again when some have finished."),
+            );
+        }
+        let id = new_id()?;
+        self.broker.counter += 1;
+        action["timeout_ms"] = json!(timeout_ms);
+        self.broker.requests.insert(
+            id.clone(),
+            Request {
+                client_id: String::new(),
+                action,
+                status: Status::Pending,
+                deadline: self.now + timeout_ms,
+                result: None,
+                error: None,
+                order: self.broker.counter,
+            },
+        );
+        Ok(id)
+    }
+    pub fn authorize_report(&mut self, id: &str, token: &str) -> Result<(), CoreError> {
+        let owner = self
+            .broker
+            .requests
+            .get(id)
+            .ok_or_else(missing)?
+            .client_id
+            .clone();
+        self.authorize(&owner, token)?;
+        let r = self.broker.requests.get(id).ok_or_else(missing)?;
+        if r.status != Status::Claimed || r.action["type"] != "canvas.report" {
+            return Err(CoreError::new(
+                Code::Conflict,
+                "Client request is not awaiting a report",
+            ));
+        }
+        Ok(())
+    }
+    pub fn unclaimed_report(&self, id: &str) -> bool {
+        self.broker.requests.get(id).is_some_and(|r| {
+            r.status == Status::Pending
+                && r.action["type"] == "canvas.report"
+                && !self.broker.requests.values().any(|other| {
+                    other.status == Status::Claimed
+                        && other.action["type"] == "canvas.report"
+                        && other.action["project"] == r.action["project"]
+                })
+        })
+    }
+    pub fn drop_silent_reports(&mut self, project: &str, since_ms: i64) {
+        self.broker.workers.retain(|_, w| {
+            w.project.as_deref() != Some(project) || w.expires - CANVAS_LEASE_MS > since_ms
+        });
+    }
+    pub fn forget_report(&mut self, id: &str) {
+        if self
+            .broker
+            .requests
+            .get(id)
+            .is_some_and(|r| r.action["type"] == "canvas.report")
+        {
+            self.broker.requests.remove(id);
+        }
+    }
+
     pub fn claim(&mut self, client_id: &str, token: &str) -> Result<Value, CoreError> {
         self.authorize(client_id, token)?;
         let next = self
@@ -331,7 +427,16 @@ impl BrokerHandle<'_> {
             .requests
             .iter()
             .filter(|(_, request)| {
-                request.status == Status::Pending && request.client_id == client_id
+                request.status == Status::Pending
+                    && if request.action["type"] == "canvas.report" {
+                        self.broker
+                            .workers
+                            .get(client_id)
+                            .and_then(|w| w.project.as_deref())
+                            .is_some_and(|p| request.action["project"] == p)
+                    } else {
+                        request.client_id == client_id
+                    }
             })
             .min_by_key(|(_, request)| request.order)
             .map(|(id, _)| id.clone());
@@ -339,6 +444,10 @@ impl BrokerHandle<'_> {
             return Ok(Value::Null);
         };
         let request = self.broker.requests.get_mut(&id).ok_or_else(missing)?;
+        if request.action["type"] == "canvas.report" {
+            request.client_id = client_id.into();
+            request.action["timeout_ms"] = json!((request.deadline - self.now).max(1));
+        }
         request.status = Status::Claimed;
         Ok(view(&id, request))
     }

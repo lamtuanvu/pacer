@@ -9,6 +9,7 @@ pub mod attachment_routes;
 pub mod auth;
 mod broker_loop;
 mod canvas_preview;
+mod canvas_report;
 pub mod capture_routes;
 mod certify_loop;
 mod cleanup_loops;
@@ -332,6 +333,9 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
     {
         let name = name.to_owned();
         return scoped::handle(&state, req, ctx, &name).await;
+    }
+    if state.core_off && canvas_report::matches(req.uri().path()) {
+        return canvas_report::handle(req, &ctx).await;
     }
     // The core remains authoritative for task grants and scoped work sessions.
     if !state.scoped_work
@@ -1377,9 +1381,25 @@ pub async fn run_serve(
     // spawn so the child inherits PACER_HOST_SOCKET and HTTP plugin RPC can use
     // the same owner. Default (flags unset) is a no-op.
     let native_host = native_host::maybe_start(&ctx.pacer_home, &mut env).await?;
-    let plugins = match &native_host {
-        Some(host) => crate::native::plugins::Service::with_native_owner(host.owner()),
-        None => crate::native::plugins::Service::default(),
+    let plugin_registry = core_off.then(|| {
+        let gate = crate::native::plugin_gate_exe();
+        if gate.is_none() {
+            // Fail closed: without the S1.4 start gate no plugin is started.
+            eprintln!(
+                "pacer: plugins will not start: this binary is not named pacer, so the start gate (_attempt-exec) is unavailable"
+            );
+        }
+        let mut cfg = pacer_plugin_registry::HostConfig::from_ctx(&ctx, gate, true);
+        cfg.require_gate = true;
+        pacer_plugin_registry::Host::serving(cfg)
+    });
+    if let Some(host) = &plugin_registry {
+        pacer_canvas::check::bind(&ctx, host);
+    }
+    let plugins = match (&plugin_registry, &native_host) {
+        (Some(registry), _) => crate::native::plugins::Service::with_registry(registry.clone()),
+        (None, Some(host)) => crate::native::plugins::Service::with_native_owner(host.owner()),
+        (None, None) => crate::native::plugins::Service::default(),
     };
     // Native operations and the core must observe the same configuration environment.
     ctx.env = env.clone();
@@ -1583,6 +1603,9 @@ pub async fn run_serve(
         radio.stop().await;
     }
     state.core.shutdown().await;
+    if let Some(registry) = &plugin_registry {
+        registry.shutdown().await;
+    }
     if let Some(native_host) = native_host {
         native_host.shutdown().await;
     }

@@ -182,6 +182,7 @@ pub(crate) fn scan_with_writes_hook(
                     });
                 }
             }
+            crate::findings::shown(ctx, db, id, &name, &vroot, &mut b)?;
             boards.push(b);
         }
     }
@@ -349,7 +350,19 @@ pub fn state(ctx: &Ctx, id: &str) -> Result<Value, CoreError> {
     );
     result.unwrap_or_else(|| Err(internal(report.errors.join("; "))))
 }
+/// Lock order: check/close, then link (publication), then canvas (scan/store).
+/// Hold through publication so close's removal cannot precede a stale finding.
+pub(crate) fn with_close_lock<T>(
+    ctx: &Ctx,
+    f: impl FnOnce() -> Result<T, CoreError>,
+) -> Result<T, CoreError> {
+    pacer_foundation::lock::with_lock(ctx, "canvas-check-close", Default::default(), f)
+        .map_err(internal)?
+}
 pub fn close(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
+    with_close_lock(ctx, || close_locked(ctx, id))
+}
+fn close_locked(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
     // A close is also a scan result: an empty closed state removes all entities.
     let key = (ctx.pacer_home.clone(), id.to_owned());
     let report = pacer_store::publish::publish_from(
@@ -360,6 +373,8 @@ pub fn close(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
             db.execute("UPDATE canvas_projects SET token=NULL WHERE id=?",[id]).map_err(internal)?;
             db.execute("DELETE FROM canvas_views WHERE project_id=?",[id]).map_err(internal)?;
             let mut out=events(Some(&old),&json!({"project":old["project"],"boards":[],"views":[],"sections":[]}));
+            // Drop checks and person overrides with their removal events, without scanning the closed project.
+            out.extend(crate::check::forget_findings(ctx,id,None,None)?);
             out.retain(|e|e["data"]["kind"]!="canvas_project");
             out.push(json!({"type":"entity","data":{"kind":"canvas_project","id":id,"removed":true}}));PUBLISHED.lock().unwrap_or_else(|e|e.into_inner()).remove(&key);Ok(out)
         }).map_err(|e|std::io::Error::other(e.message))
@@ -370,6 +385,7 @@ pub fn close(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
     if !report.errors.is_empty() {
         return Err(internal(report.errors.join("; ")));
     }
+    crate::report::forget(ctx, id, None);
     Ok(())
 }
 

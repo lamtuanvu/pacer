@@ -1,0 +1,26 @@
+[package]
+name = "pacer-plugin-registry"
+version = "0.0.0"
+description = "Registry and lifecycle of plugins from outside this repository: discovery, strict manifest validation, grants, gated launch, handshake, calls with deadlines, crash backoff and the native plugin operations that need no TypeScript core."
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pacer-foundation = { path = "../foundation" }
+pacer-exec = { path = "../exec" }
+pacer-plugin-host = { path = "../plugin-host" }
+pacer-plugin-ops = { path = "../plugin-ops" }
+pacer-plugin-protocol = { path = "../plugin-protocol" }
+pacer-plugin-runtime = { path = "../plugin-runtime" }
+nix = { version = "0.31", features = ["signal", "user"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

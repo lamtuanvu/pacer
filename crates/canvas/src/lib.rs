@@ -4,6 +4,7 @@ pub mod attach;
 #[cfg(test)]
 #[path = "attach/tests.rs"]
 mod attach_tests;
+pub mod check;
 pub mod comment_events;
 pub mod comment_ops;
 #[cfg(test)]
@@ -17,11 +18,13 @@ pub mod delivery_host;
 mod delivery_tests;
 pub mod delivery_text;
 pub mod files;
+pub mod findings;
 mod guard;
 mod jail;
 pub mod ops;
 pub mod preview;
 pub mod project;
+pub mod report;
 pub mod scan;
 mod schema;
 mod signatures;
