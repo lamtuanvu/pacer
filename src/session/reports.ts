@@ -143,6 +143,9 @@ export function agentHook(dir: string, input: unknown): void {
   if (typeof event === "string") appendFileSync(join(dir, "events.jsonl"), JSON.stringify({event, status: readReport(dir)?.status, at: Date.now() / 1000}) + "\n", {mode: 0o600});
 }
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
+/** Hook events each agent accepts at launch; an event an agent does not know stops codex from starting. */
+export const CODEX_HOOK_EVENTS = ["PermissionRequest", "Stop", "UserPromptSubmit", "PreToolUse", "PostToolUse"] as const;
+export const CLAUDE_HOOK_EVENTS = [...CODEX_HOOK_EVENTS, "PostToolUseFailure"] as const;
 /** Launch settings stay local to the run and preserve attended MCP choices. */
 export type InteractiveOptions = {attended?: boolean; mcp?: McpChoices; sessionHooks?: boolean};
 export function planInteractive(agent: string, dir: string, launch: Launch, options: InteractiveOptions = {}): {
@@ -156,7 +159,10 @@ export function planInteractive(agent: string, dir: string, launch: Launch, opti
     const script = join(dir, "report-hook.sh");
     files.push({name: "report-hook.sh", content: `#!/bin/sh\nexec ${[...cli, "_session-hook", dir].map(quote).join(" ")}\n`, mode: 0o700});
     const command = `/bin/sh ${quote(script)}`;
-    hooks = Object.fromEntries(["PermissionRequest", "Stop", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"].map(event => [event, [{hooks: [{type: "command", command}]}]]));
+    // Codex has no PostToolUseFailure event, and codex 0.175.0+ refuses to start on an unknown
+    // `-c hooks.<event>` key, so it gets only the events it knows. Its PostToolUse covers failed calls.
+    const events = agent === "codex" ? CODEX_HOOK_EVENTS : CLAUDE_HOOK_EVENTS;
+    hooks = Object.fromEntries(events.map(event => [event, [{hooks: [{type: "command", command}]}]]));
     if (agent === "codex") {
       const overrides = Object.keys(hooks).flatMap(event => ["-c", `hooks.${event}=[{hooks=[{type="command",command=${JSON.stringify(command)}}]}]`]);
       return {launch: {...launch, argv: [launch.argv[0], "--dangerously-bypass-hook-trust", ...overrides, ...launch.argv.slice(1)]}, files};
