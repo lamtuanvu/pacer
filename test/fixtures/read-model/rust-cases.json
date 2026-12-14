@@ -206,9 +206,9 @@
           "os": "PLATFORM",
           "arch": "ARCH",
           "used": 0,
-          "max": 9007199254740991,
-          "hardCap": null,
-          "unlimited": true,
+          "max": 3,
+          "hardCap": 3,
+          "unlimited": false,
           "memoryPressure": "normal",
           "memoryPressureLimit": "critical",
           "loadPerCore": 0,
@@ -738,9 +738,9 @@
           "os": "PLATFORM",
           "arch": "ARCH",
           "used": 0,
-          "max": 9007199254740991,
-          "hardCap": null,
-          "unlimited": true,
+          "max": 3,
+          "hardCap": 3,
+          "unlimited": false,
           "memoryPressure": "normal",
           "memoryPressureLimit": "critical",
           "loadPerCore": 0,
@@ -1379,9 +1379,9 @@
           "os": "PLATFORM",
           "arch": "ARCH",
           "used": 0,
-          "max": 1,
-          "hardCap": null,
-          "unlimited": true,
+          "max": 3,
+          "hardCap": 3,
+          "unlimited": false,
           "memoryPressure": "normal",
           "memoryPressureLimit": "critical",
           "loadPerCore": 0,
@@ -1996,7 +1996,7 @@
       "state/attention.json": "{\"failed:t-20261010-190000-0001\":{\"since\":1791633600},\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
       "state/pause.json": "{\"until\":1791633690,\"reason\":\"fixture pause\",\"by\":\"human\"}",
       "link/latest.json": "{\"v\":1,\"seq\":0,\"at\":1791633600,\"budget\":{\"generatedAt\":100000,\"strategy\":\"test\",\"planner\":\"claude-code\",\"mode\":\"normal\",\"providers\":[{\"id\":\"claude-code\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"cursor\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"opencode#opencode\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex@devbox\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false}],\"ranked\":[{\"id\":\"codex\",\"verdict\":\"BEHIND\"}]},\"mode\":null,\"tasks\":[],\"alerts\":[],\"console\":null}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "3.0.0",
@@ -2822,7 +2822,7 @@
       "state/attention.json": "{\"failed:t-20261010-190000-0001\":{\"since\":1791633600},\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
       "state/pause.json": "{\"until\":1791633690,\"reason\":\"fixture pause\",\"by\":\"human\"}",
       "link/latest.json": "{\"v\":1,\"seq\":0,\"at\":1791633600,\"budget\":{\"generatedAt\":100000,\"strategy\":\"test\",\"planner\":\"claude-code\",\"mode\":\"normal\",\"providers\":[{\"id\":\"claude-code\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"cursor\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"opencode#opencode\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex@devbox\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false}],\"ranked\":[{\"id\":\"codex\",\"verdict\":\"BEHIND\"}]},\"mode\":null,\"tasks\":[],\"alerts\":[],\"console\":null}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "2.8.0",
@@ -3509,7 +3509,7 @@
       "state/attention.json": "{\"failed:t-20261010-190000-0001\":{\"since\":1791633600},\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
       "state/pause.json": "{\"until\":1791633690,\"reason\":\"fixture pause\",\"by\":\"human\"}",
       "link/latest.json": "{\"v\":1,\"seq\":0,\"at\":1791633600,\"budget\":{\"generatedAt\":100000,\"strategy\":\"test\",\"planner\":\"claude-code\",\"mode\":\"normal\",\"providers\":[{\"id\":\"claude-code\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"cursor\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"opencode#opencode\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex@devbox\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false}],\"ranked\":[{\"id\":\"codex\",\"verdict\":\"BEHIND\"}]},\"mode\":null,\"tasks\":[],\"alerts\":[],\"console\":null}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "3.0.0",
@@ -4225,7 +4225,7 @@
       "state/attention.json": "{\"failed:t-20261010-190000-0001\":{\"since\":1791633600},\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
       "state/pause.json": "{\"until\":1791633690,\"reason\":\"fixture pause\",\"by\":\"human\"}",
       "link/latest.json": "{\"v\":1,\"seq\":0,\"at\":1791633600,\"budget\":{\"generatedAt\":100000,\"strategy\":\"test\",\"planner\":\"claude-code\",\"mode\":\"normal\",\"providers\":[{\"id\":\"claude-code\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"cursor\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"opencode#opencode\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex@devbox\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false}],\"ranked\":[{\"id\":\"codex\",\"verdict\":\"BEHIND\"}]},\"mode\":null,\"tasks\":[],\"alerts\":[],\"console\":null}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "3.0.0",
@@ -4939,7 +4939,7 @@
       "state/attention.json": "{\"failed:t-20261010-190000-0001\":{\"since\":1791633600},\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
       "state/pause.json": "{\"until\":1791633690,\"reason\":\"fixture pause\",\"by\":\"human\"}",
       "link/latest.json": "{\"v\":1,\"seq\":0,\"at\":1791633600,\"budget\":{\"generatedAt\":100000,\"strategy\":\"test\",\"planner\":\"claude-code\",\"mode\":\"normal\",\"providers\":[{\"id\":\"claude-code\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"cursor\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"opencode#opencode\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex@devbox\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false}],\"ranked\":[{\"id\":\"codex\",\"verdict\":\"BEHIND\"}]},\"mode\":null,\"tasks\":[],\"alerts\":[],\"console\":null}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "3.0.0",
@@ -5650,7 +5650,7 @@
       "state/attention.json": "{\"failed:t-20261010-190000-0001\":{\"since\":1791633600},\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
       "state/pause.json": "{\"until\":1791633690,\"reason\":\"fixture pause\",\"by\":\"human\"}",
       "link/latest.json": "{\"v\":1,\"seq\":0,\"at\":1791633600,\"budget\":{\"generatedAt\":100000,\"strategy\":\"test\",\"planner\":\"claude-code\",\"mode\":\"normal\",\"providers\":[{\"id\":\"claude-code\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"cursor\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"opencode#opencode\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex@devbox\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false}],\"ranked\":[{\"id\":\"codex\",\"verdict\":\"BEHIND\"}]},\"mode\":null,\"tasks\":[],\"alerts\":[],\"console\":null}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "2.8.0",
@@ -6452,7 +6452,7 @@
       "state/attention.json": "{\"failed:t-20261010-190000-0001\":{\"since\":1791633600},\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
       "state/pause.json": "{\"until\":1791633690,\"reason\":\"fixture pause\",\"by\":\"human\"}",
       "link/latest.json": "{\"v\":1,\"seq\":0,\"at\":1791633600,\"budget\":{\"generatedAt\":100000,\"strategy\":\"test\",\"planner\":\"claude-code\",\"mode\":\"normal\",\"providers\":[{\"id\":\"claude-code\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"cursor\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"opencode#opencode\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false},{\"id\":\"codex@devbox\",\"verdict\":\"BEHIND\",\"usedPct\":63,\"pacePct\":77,\"resetsAt\":200000,\"window\":\"week\",\"stale\":false}],\"ranked\":[{\"id\":\"codex\",\"verdict\":\"BEHIND\"}]},\"mode\":null,\"tasks\":[],\"alerts\":[],\"console\":null}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "2.8.0",
@@ -7167,9 +7167,9 @@
           "os": "PLATFORM",
           "arch": "ARCH",
           "used": 0,
-          "max": 1,
-          "hardCap": null,
-          "unlimited": true,
+          "max": 3,
+          "hardCap": 3,
+          "unlimited": false,
           "memoryPressure": "normal",
           "memoryPressureLimit": "critical",
           "loadPerCore": 0,
@@ -7641,7 +7641,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "2.8.0",
@@ -8096,7 +8096,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "3.0.0",
@@ -8627,7 +8627,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "2.8.0",
@@ -9086,7 +9086,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "3.0.0",
@@ -9645,7 +9645,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "2.8.0",
@@ -10173,7 +10173,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "3.0.0",
@@ -10820,7 +10820,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "2.8.0",
@@ -11421,7 +11421,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "3.0.0",
@@ -12070,7 +12070,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "2.8.0",
@@ -12646,7 +12646,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "3.0.0",
@@ -13292,7 +13292,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "2.8.0",
@@ -13866,7 +13866,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "3.0.0",
@@ -14517,7 +14517,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "2.8.0",
@@ -15096,7 +15096,7 @@
     },
     "files": {
       "state/attention.json": "{\"setup:connect\":{\"since\":1791633600},\"setup:planner\":{\"since\":1791633600},\"setup:service\":{\"since\":1791633600}}",
-      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n"
+      "strategy.yaml": "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nexecution:\n  local_max_tasks: unlimited\n"
     },
     "expected": {
       "protocol": "3.0.0",

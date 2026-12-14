@@ -524,7 +524,12 @@ impl ReadModel {
                 .count();
             host["running"] = json!(running);
         }
-        let cap = strategy["execution"]["local_max_tasks"].clone();
+        // Unset is the default cap (DEFAULT_LOCAL_MAX_TASKS); "unlimited" is no cap, as in machineCap.
+        let cap = match &strategy["execution"]["local_max_tasks"] {
+            Value::Null => json!(3),
+            v if v == "unlimited" => Value::Null,
+            v => v.clone(),
+        };
         let mut machine = object();
         // Key order must match the TS owner (src/api/read-model/index.ts), which
         // places agentSessionsRevision first. `revision` is captured verbatim;

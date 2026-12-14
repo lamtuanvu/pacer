@@ -35,11 +35,12 @@ const calm = () => setMachineReaders({pressure: () => 1, load: () => ({avg1: 0, 
 afterEach(calm);
 const signals = (memoryPressure: MachineSignals["memoryPressure"], loadPerCore: number | null = 0): MachineSignals => ({memoryPressure, loadPerCore, sampledAt: 0});
 
-test("no fixed local cap by default; an explicit cap still applies", () => {
+test("a local cap of 3 by default; unlimited lifts it and an explicit cap still applies", () => {
   const s = strategy();
-  expect(slotLimit(s, "codex")).toEqual({executor: 1, host: null, local: null});
+  expect(slotLimit(s, "codex")).toEqual({executor: 1, host: null, local: 3});
   const many = Array.from({length: 30}, (_, i) => task(`other-${i}`));
-  expect(slotBlock(s, "codex", slotUse(many))).toBeNull();
+  expect(slotBlock(s, "codex", slotUse(many.slice(0, 2)))).toBeNull();
+  expect(slotBlock(s, "codex", slotUse(many.slice(0, 3)))).toBe("this machine busy (3/3)");
   const capped = strategy({execution: {local_max_tasks: 3}});
   expect(slotBlock(capped, "codex", slotUse(many.slice(0, 3)))).toBe("this machine busy (3/3)");
   expect(slotBlock(strategy({execution: {local_max_tasks: "unlimited"}}), "codex", slotUse(many))).toBeNull();

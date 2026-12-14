@@ -38,9 +38,8 @@ test('v2 preserves pre-upgrade goldens while allowing additive snapshot fields',
    expect(current.attention.find((a:any)=>a.taskId==='t-20261010-190000-0003')).toMatchObject({kind:'failed',severity:'problem'});
    expect(current.counts).toMatchObject({review:0,attention:5,problems:5});
    expect(value).toMatchObject(golden);
-   // The default local cap changed from 2 to none; 2.x clients still get a numeric max,
-   // the effective ceiling from the local executors' own limits.
-   expect(value).toMatchObject({snapshot:{machine:{used:1,max:1}}});
+   // The default local cap is 3 (it was 2, then none); 2.x clients read it as a numeric max.
+   expect(value).toMatchObject({snapshot:{machine:{used:1,max:3}}});
   } else if (name === 'hello') {
    const live=value as any;
    const additive=['task.request_review','task.send'];
