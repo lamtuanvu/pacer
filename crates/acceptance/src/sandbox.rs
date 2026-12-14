@@ -366,6 +366,7 @@ impl Sandbox {
             ),
             ("PACER_CORE_ARGV".into(), core_argv.to_string()),
             ("PACER_DISCOVERY".into(), "off".into()),
+            ("PACER_LOGIN_ENV".into(), "off".into()),
             ("PACER_NO_SELF_REPAIR".into(), "1".into()),
             // Nothing in a sandbox contacts the release host; a scenario that points
             // PACER_RELEASE_BASE at a fixture sets this to "0".
@@ -423,6 +424,15 @@ impl Sandbox {
             "allow_core_reach needs the exact text of the skip it allows"
         );
         self.allowed_skips.push(what.to_owned());
+    }
+
+    /// Every stderr line the sandbox's long-running children have written so far.
+    pub fn stderr_lines(&self) -> Vec<String> {
+        let logs = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        logs.iter()
+            .filter_map(|path| std::fs::read_to_string(path).ok())
+            .flat_map(|text| text.lines().map(str::to_owned).collect::<Vec<_>>())
+            .collect()
     }
 
     /// The core-off skip lines the sandbox's long-running children have written so far.
@@ -517,6 +527,32 @@ impl Sandbox {
             pid,
             child,
         }
+    }
+
+    /// Start a native service and wait for the first successful status refresh.
+    /// The old core-skip trace is absent when status is native; `/health` exposes
+    /// the actual scheduler completion. No core reach is allowed by this helper.
+    pub fn serve_ready(&self) -> Service {
+        let service = self.serve();
+        self.wait_status_ready(&service);
+        service
+    }
+
+    /// Wait for this service's first successful native status tick, without allowing
+    /// any core-off reach as a side effect of waiting.
+    pub fn wait_status_ready(&self, service: &Service) {
+        assert!(
+            self.wait_until(Duration::from_secs(30), || {
+                let reply = self.http_raw(service, "GET", "/health");
+                let health = reply.json();
+                let status = &health["runtime"]["loops"]["status"];
+                reply.status == 200
+                    && health["runtime"]["pid"] == service.pid
+                    && status["ok"] == true
+                    && status["ticks"].as_u64().is_some_and(|n| n > 0)
+            }),
+            "native status did not complete its first successful refresh"
+        );
     }
 
     /// `pacer api --stdio`, with its stdin and stdout piped.
@@ -640,6 +676,35 @@ impl Sandbox {
     /// Runs one CLI invocation to completion.
     pub fn cli(&self, args: &[&str]) -> Output {
         self.cli_in(&self.repo(), args)
+    }
+
+    /// Drives a real terminal using the endpoint oracle's Python PTY helper. Every
+    /// prompt has a deadline and the helper reaps its own child process group.
+    pub fn cli_pty(&self, args: &[&str], steps: &[(&str, &str)]) -> Output {
+        self.cli_pty_in(&self.repo(), args, steps)
+    }
+
+    /// Drives a terminal in a selected caller directory.
+    pub fn cli_pty_in(&self, cwd: &Path, args: &[&str], steps: &[(&str, &str)]) -> Output {
+        let output = Command::new("/usr/bin/python3")
+            .args([
+                "-c",
+                include_str!("cli_pty.py"),
+                &serde_json::to_string(steps).unwrap_or_default(),
+            ])
+            .arg(&self.pacer)
+            .args(args)
+            .env_clear()
+            .envs(self.env())
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap_or_else(|e| panic!("cannot run terminal helper: {e}"));
+        Output {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
     }
 
     /// Runs one CLI invocation to completion from `cwd`.

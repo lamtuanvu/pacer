@@ -99,6 +99,8 @@ layer = 2
 layer = 2
 [crates.pacer-config]
 layer = 3
+[crates.pacer-endpoints]
+layer = 4
 [crates.pacer-messaging-ops]
 layer = 4
 [crates.pacer-message-turns]
@@ -242,6 +244,10 @@ forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 
 [crates.pacer-desktop-update]
 layer = 7
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-runner-check]
+layer = 8
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 
 [crates.pacer-runtime]

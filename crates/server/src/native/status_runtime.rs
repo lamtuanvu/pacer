@@ -46,6 +46,13 @@ pub(crate) fn broker_parts(rt: &Arc<StatusRuntime>, ctx: Ctx, params: Value) -> 
     Box::pin(async move { pacer_status::parts::broker_parts(&ctx, params, &rt).await })
 }
 
+/// The per-account reads `account.list` composes its rows over, computed natively for one
+/// request (no Core round-trip).
+pub(crate) fn account_list_parts(rt: &Arc<StatusRuntime>, ctx: Ctx) -> OpFuture<'static> {
+    let rt = Arc::clone(rt);
+    Box::pin(async move { pacer_status::parts::account_list_parts(&ctx, &rt).await })
+}
+
 /// Adds `status` (or `statusError`, or `statusCached: true`) to the snapshot
 /// probe's parts. The front door asks TypeScript only for the non-status parts;
 /// status is computed read-only here, and only when the read model's 60 s

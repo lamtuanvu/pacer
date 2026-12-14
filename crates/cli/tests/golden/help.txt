@@ -54,7 +54,7 @@ Core loop
                                                             live interactive terminal dashboard
 
 Accounts and plugins
-  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]
+  account list [--json] | add <kind> <name> [options] | models <name> [--refresh] | test <name> | edit <name> | signin <name> | rm <name> [--delete-home]
                                                             accounts
   runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>
                                                             runners

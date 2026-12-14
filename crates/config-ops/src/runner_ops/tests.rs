@@ -154,6 +154,62 @@ fn add_forwards_check_jobs_terminals_invalid_params_and_unparsable_strategies() 
     ));
 }
 
+#[tokio::test]
+async fn add_with_a_check_edits_like_without_and_the_interactive_form_names_its_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir, &[("PACER_BIN", "/opt/pacer bin/pacer")]);
+    fs::write(dir.path().join("strategy.yaml"), STRATEGY).unwrap();
+    assert!(add_starts_check(&json!({"agent":"codex"})));
+    assert!(add_starts_check(&json!({"agent":"codex","test":true})));
+    assert!(!add_starts_check(&json!({"agent":"codex","test":false})));
+    assert!(!add_starts_check(&json!({"agent":"nope"})));
+    // The edit itself does not depend on the check: the service starts the job.
+    let reply = runner_add(&c, json!({"agent":"cursor","test":true})).await;
+    assert_eq!(
+        reply.unwrap_err().message,
+        "agent/account pairing not allowed or account not found"
+    );
+    let reply = runner_add(&c, json!({"interactive":"runner-add","worktree":"/w"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        reply,
+        json!({"opened":false,"target":"none","command":"'/opt/pacer bin/pacer' runner add"})
+    );
+    // An invalid interactive form is not an interactive form: the add schema applies.
+    assert!(runner_stays_forwarded(
+        &c,
+        "runner.add",
+        &json!({"interactive":"runner-add","worktree":""})
+    ));
+}
+
+#[tokio::test]
+async fn orca_requests_are_refused_and_never_forwarded() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir, &[]);
+    fs::write(dir.path().join("strategy.yaml"), STRATEGY).unwrap();
+    for params in [
+        json!({"agent":"codex","orca":"id-1"}),
+        json!({"agent":"codex","test":false,"source":"orca"}),
+        json!({"interactive":"account-add-orca"}),
+        json!({"interactive":"runner-add","orca":true}),
+    ] {
+        assert!(
+            !runner_stays_forwarded(&c, "runner.add", &params),
+            "{params}"
+        );
+        let error = runner_add(&c, params.clone()).await.unwrap_err();
+        assert_eq!(error.code, Code::NotAllowed, "{params}");
+        assert_eq!(error.message, "orca not available in this build");
+    }
+    assert!(
+        !fs::read_to_string(dir.path().join("strategy.yaml"))
+            .unwrap()
+            .contains("orca")
+    );
+}
+
 const MODELS: &str = "planner: claude-code
 accounts:
   claude: {kind: claude}

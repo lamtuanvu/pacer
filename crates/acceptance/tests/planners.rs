@@ -260,6 +260,7 @@ fn s4_4_4_a_strategy_account_folder_is_the_target() {
     );
     assert!(!sb.home().join("work-codex/skills/pacer/SKILL.md").exists());
     assert_eq!(text(&sb, "work-codex/config.toml"), "model = \"mine\"\n");
+    sb.wait_status_ready(&service);
     // S1.5 computes status natively; no plugin core link is reached.
     assert!(sb.core_skips().is_empty());
 }

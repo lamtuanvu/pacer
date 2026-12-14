@@ -13,7 +13,7 @@ default = ["core"]
 core = []
 test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops"]
 # Fault-injection loops for the acceptance harness (`PACER_TEST_SEAM_*`). Never in a release build.
-test-seams = ["pacer-plugin-registry/test-seams", "pacer-runtime/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-doctor/test-seams", "pacer-setup/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-events/test-seams", "pacer-cleanup/test-seams", "pacer-messaging-ops/test-seams"]
+test-seams = ["pacer-plugin-registry/test-seams", "pacer-runtime/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-doctor/test-seams", "pacer-setup/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-events/test-seams", "pacer-cleanup/test-seams", "pacer-messaging-ops/test-seams", "pacer-endpoints/test-seams"]
 
 [dependencies]
 pacer-setup = { path = "../setup" }
@@ -56,6 +56,7 @@ pacer-planners = { path = "../planners" }
 pacer-update = { path = "../update" }
 pacer-cleanup = { path = "../cleanup" }
 pacer-jobs = { path = "../jobs" }
+pacer-runner-check = { path = "../runner-check" }
 pacer-redact = { path = "../redact" }
 pacer-runtime = { path = "../runtime" }
 pacer-runner = { path = "../runner" }
@@ -67,6 +68,7 @@ pacer-desktop-capture = { path = "../desktop-capture" }
 pacer-discovery-ops = { path = "../discovery-ops" }
 pacer-doctor = { path = "../doctor" }
 pacer-account-ops = { path = "../account-ops" }
+pacer-endpoints = { path = "../endpoints" }
 pacer-mdns = { path = "../mdns" }
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
 

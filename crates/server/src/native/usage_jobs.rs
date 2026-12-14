@@ -20,7 +20,7 @@ pub(crate) fn set_status(rt: &Arc<StatusRuntime>) {
     *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(rt));
 }
 
-fn status() -> Result<Arc<StatusRuntime>, CoreError> {
+pub(crate) fn status() -> Result<Arc<StatusRuntime>, CoreError> {
     STATUS
         .lock()
         .unwrap_or_else(|e| e.into_inner())

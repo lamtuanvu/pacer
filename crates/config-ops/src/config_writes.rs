@@ -71,7 +71,8 @@ pub(crate) fn settings_error(error: SettingsError) -> CoreError {
 pub fn area(op: &str) -> Option<&'static str> {
     match op {
         "strategy.use" | "strategy.save" | "strategy.remove" => Some("strategy"),
-        "account.add" | "account.edit" | "account.adopt" | "account.remove" => Some("accounts"),
+        "account.add" | "account.edit" | "account.adopt" | "account.remove" | "account.set"
+        | "account.test" => Some("accounts"),
         "runner.add"
         | "runner.set"
         | "runner.reorder"
@@ -117,23 +118,30 @@ pub fn syncs_endpoints(op: &str) -> bool {
     )
 }
 
-/// Whether `op` must reach the endpoint plugin bridge to complete. The S1 config ops have
-/// nothing to sync only when the core is switched off (there is no endpoint plugin to inform;
-/// the next core start reads the strategy). With a core expected and unreachable they still fail
-/// as `unavailable`, so no write leaves an endpoint out of sync unannounced.
+/// Whether `op` must reach the endpoint plugin bridge to complete. With the core switched off
+/// nothing does: the Rust endpoint store renders `opencode.json` itself ([`sync_endpoints_native`]).
+/// With a core expected and unreachable the write still fails as `unavailable`, so no write
+/// leaves an endpoint out of sync unannounced.
 pub fn endpoint_sync_required(op: &str) -> bool {
-    syncs_endpoints(op)
-        && !(pacer_foundation::core_off::is_off()
-            && matches!(
-                op,
-                "runner.set"
-                    | "runner.reorder"
-                    | "runner.remove"
-                    | "routing.set"
-                    | "runner.models.set"
-                    | "runner.models.set_many"
-                    | "dispatch.tierTargets.set"
-            ))
+    syncs_endpoints(op) && !pacer_foundation::core_off::is_off()
+}
+
+/// The direct call that replaces the endpoint plugin sync when the core is off: re-render
+/// `opencode/opencode.json` from the strategy just written. A home with no loadable strategy has no
+/// endpoints to render. The message holds no path or key.
+#[allow(clippy::result_large_err)]
+pub fn sync_endpoints_native(ctx: &Ctx) -> Result<(), CoreError> {
+    // No loadable strategy means no endpoints to render; a write that already committed (a host
+    // edit with a broken strategy beside it) must not report failure for that.
+    if pacer_config::strategy::load_strategy(&ctx.pacer_home).is_err() {
+        return Ok(());
+    }
+    pacer_endpoints::sync_config(ctx).map(|_| ()).map_err(|_| {
+        CoreError::new(
+            Code::Internal,
+            "endpoint configuration could not be written",
+        )
+    })
 }
 
 /// A model check that needs model discovery from the core process, which arrives with the
@@ -158,6 +166,10 @@ pub fn finish(ctx: &Ctx, op: &str, result: &Value) -> Result<(), CoreError> {
                 json!({"type":"alert","data":{"key":"strategy-switch","level":"info","title":format!("Switched to strategy {name}"),"body":"Nothing to do.","notification":{"kind":"strategy","strategy":name},"at":ctx.now}}),
             ],
         ));
+    }
+    // The interactive `runner.add` opens a terminal (or names the command) and edits nothing.
+    if op == "runner.add" && result.get("opened").is_some() {
+        return Ok(());
     }
     match area(op) {
         Some(area) => publish(ctx, area),
@@ -337,7 +349,7 @@ fn run<'a>(ctx: &'a Ctx, op: &'static str, params: Value) -> OpFuture<'a> {
                     .collect::<Vec<_>>(),
             ),
             "runner.remove" => config_writes::remove_runner(home, id).map(|value| {
-                let mut result = json!({"removed":true});
+                let mut result = json!({"removed":true,"id":value["id"],"diff":value["diff"]});
                 if let Some(migrated) = value.get("migrated") {
                     result["migrated"] = migrated.clone();
                 }

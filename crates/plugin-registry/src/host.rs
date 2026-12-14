@@ -17,6 +17,7 @@ use crate::{
     seal::{CallSeal, NoSeal, Sealer},
     seams::{Lifecycle, LifecycleObserver, Observations, Silent},
     session::{Opening, Session},
+    staging::{HOST_BUDGET, StagingBudget},
 };
 use pacer_foundation::{
     Ctx,
@@ -107,6 +108,7 @@ pub struct Host {
     pub(crate) feeds: Feeds,
     pub(crate) pumping: std::sync::atomic::AtomicBool,
     pub(crate) me: std::sync::Weak<Host>,
+    budget: Arc<StagingBudget>,
 }
 
 fn core_error(code: Code, message: impl Into<String>) -> CoreError {
@@ -155,6 +157,7 @@ impl Host {
             feeds: Feeds::default(),
             pumping: std::sync::atomic::AtomicBool::new(false),
             me: me.clone(),
+            budget: StagingBudget::new(HOST_BUDGET),
         })
     }
 
@@ -756,6 +759,7 @@ impl Host {
             config,
             seal,
             deadline: std::time::Instant::now() + left,
+            budget: self.budget.clone(),
         })
         .map_err(|why| CallError::Refused(format!("plugin {id}: the call seal was refused: {why}")))
     }

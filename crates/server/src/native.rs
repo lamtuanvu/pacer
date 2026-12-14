@@ -3,15 +3,9 @@ pub(crate) mod extension_calls;
 pub(crate) mod forward;
 pub(crate) mod pairing;
 pub(crate) mod register;
-use pacer_assistant_ops::assistant_ops;
-use pacer_foundation::{
-    Ctx,
-    api::{CoreError, NativeOp, Registry},
-};
-use serde_json::Value;
-pub(crate) mod account_list_sync;
 pub(crate) use account_list_ops::needs_account_list_bridge;
 use pacer_account_ops::account_list_ops;
+use pacer_assistant_ops::assistant_ops;
 use pacer_config_ops::config_writes;
 pub(crate) use pacer_core_bridge::config_sync;
 pub(crate) use pacer_core_bridge::core_bridge_sync;
@@ -23,6 +17,11 @@ pub(crate) use pacer_dispatch_ops::preview_ops;
 use pacer_setup::doctor_ops;
 pub(crate) mod preview_bridge;
 pub use preview_bridge::dispatch_preview_stays_forwarded;
+use pacer_foundation::{
+    Ctx,
+    api::{CoreError, NativeOp, Registry},
+};
+use serde_json::Value;
 pub(crate) mod dispatch_enforcement_sync;
 pub use dispatch_enforcement_sync::dispatch_enforcement_stays_forwarded;
 pub(crate) use pacer_dispatch_ops::enforcement_ops;
@@ -39,6 +38,7 @@ pub(crate) mod install_apply_sync;
 pub(crate) use pacer_machine_ops::client_ops;
 use pacer_machine_ops::machine_identity;
 pub(crate) use pacer_task_ops::session_lifecycle_ops;
+mod local_lists;
 mod meta_ops;
 pub(crate) mod op_slice;
 pub(crate) use pacer_config_ops::p8_bridge_ops;
@@ -53,6 +53,8 @@ pub(crate) mod setup_doctor_sync;
 pub(crate) use pacer_core_bridge::snapshot_sync;
 pub(crate) mod doctor_fix;
 pub(crate) mod enforcement_jobs;
+pub(crate) mod runner_jobs;
+pub(crate) mod signin_jobs;
 pub(crate) mod status_runtime;
 pub(crate) mod usage_jobs;
 pub(crate) use pacer_core_bridge::task_review_sync;
@@ -161,18 +163,31 @@ pub(crate) fn plugin_gate_exe() -> Option<std::path::PathBuf> {
 /// each door composes over its own private Core channel. `PACER_FORWARD_OPS`
 /// (the `forward` list) keeps any of them, plugin ops included, in TypeScript.
 pub fn service_registry(forward: &str) -> Registry<'static> {
-    static ALL: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
+    // The tool and command operations are the Rust registry's only when the TypeScript core
+    // is off; with a core they stay in TypeScript. Both doors set the flag before this runs.
+    static WITH_CORE: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
+    static CORE_OFF: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
+    let off = pacer_foundation::core_off::is_off();
+    let build = || {
+        let mut ops: Vec<NativeOp> = register::native_ops()
+            .iter()
+            .map(|op| NativeOp {
+                name: op.name,
+                call: op.call,
+            })
+            .chain(plugins::operations())
+            .collect();
+        if off {
+            ops.extend(plugins::tool_operations());
+        }
+        ops
+    };
     Registry::new(
-        ALL.get_or_init(|| {
-            register::native_ops()
-                .iter()
-                .map(|op| NativeOp {
-                    name: op.name,
-                    call: op.call,
-                })
-                .chain(plugins::operations())
-                .collect()
-        }),
+        if off {
+            CORE_OFF.get_or_init(build)
+        } else {
+            WITH_CORE.get_or_init(build)
+        },
         forward,
     )
 }
@@ -350,6 +365,9 @@ pub async fn call_native(
             "task.review" => task_review_ops::task_review(ctx, params, probe, effects).await?,
             _ => unreachable!("needs_task_review_bridge"),
         }
+    } else if op.name == "account.add" && core_bridge_sync.is_none() {
+        // Without list parts an endpoint add still answers; a Claude or Codex add reports them missing.
+        (op.call)(ctx, params).await?
     } else if needs_account_list_bridge(op.name) {
         let parts = core_bridge_sync.ok_or_else(|| {
             CoreError::new(
@@ -357,7 +375,10 @@ pub async fn call_native(
                 "account list bridge unavailable",
             )
         })?;
-        account_list_ops::account_list(ctx, params, parts).await?
+        match op.name {
+            "account.add" => pacer_account_ops::account_add_with_parts(ctx, params, parts).await?,
+            _ => account_list_ops::account_list(ctx, params, parts).await?,
+        }
     } else if op.name == "doctor.run" && pacer_foundation::core_off::is_off() {
         // No core to supply checks: the doctor crate's registry answers and stores the report.
         pacer_doctor::ops::doctor_run(ctx, params).await?
@@ -396,6 +417,18 @@ pub async fn call_native(
     };
     // The post-write sync is skipped exactly when the pre-check waived it (core off), so a door
     // that always supplies the sink cannot report failure for a write that already happened.
+    if config_writes::syncs_endpoints(op.name) && pacer_foundation::core_off::is_off() {
+        // The render takes a blocking file lock: keep it off the async workers.
+        let sync_ctx = ctx.clone();
+        tokio::task::spawn_blocking(move || config_writes::sync_endpoints_native(&sync_ctx))
+            .await
+            .map_err(|_| {
+                CoreError::new(
+                    pacer_foundation::api::Code::Internal,
+                    "endpoint configuration could not be written",
+                )
+            })??;
+    }
     if config_writes::endpoint_sync_required(op.name)
         && let Some(sync) = endpoint_sync
     {

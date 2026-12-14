@@ -946,7 +946,8 @@ async fn forward_input<
                         }
                     }
                 }
-                let result = if crate::native::needs_usage_broker(op.name) {
+                let add_params = (op.name == "account.add").then(|| params.clone());
+                let mut result = if crate::native::needs_usage_broker(op.name) {
                     let broker_params = crate::native::usage_broker_params(op.name, &params);
                     let status_op = call_native(
                         &request_ctx,
@@ -1080,8 +1081,10 @@ async fn forward_input<
                         None,
                     )
                     .await
-                } else if crate::native::needs_account_list_bridge(op.name) {
-                    call_native(
+                } else if op.name == "account.list" {
+                    // The parts are computed natively; the status computation makes plugin
+                    // calls, so keep pumping core frames while it waits.
+                    let list_op = call_native(
                         &request_ctx,
                         op,
                         params,
@@ -1092,16 +1095,23 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        Some(Box::pin(crate::native::account_list_sync::stdio(
-                            &mut core, sync.0, sync.1, sync.2,
+                        Some(Box::pin(crate::native::status_runtime::account_list_parts(
+                            &status,
+                            request_ctx.clone(),
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
                         None,
                         None,
                         None,
                         None,
+                    );
+                    crate::native::status_runtime::pump_frames(
+                        list_op,
+                        &mut plugins.frames,
+                        &mut core,
                     )
                     .await
+                    .unwrap_or_else(pump_failed)
                 } else if crate::native::needs_core_bridge(op.name) {
                     match crate::native::p8_bridge_ops::bridge_params(op.name, &params) {
                         Ok(bridge_params) => {
@@ -1159,6 +1169,32 @@ async fn forward_input<
                     )
                     .await
                 };
+                // A Claude or Codex add replies with its list row. The row is read in a second
+                // step, after the add and its endpoint sync, so that the status computation can
+                // pump core frames while it waits (the sync future held `core` until now).
+                if let (Some(params), Ok(reply)) = (add_params.as_ref(), result.as_mut())
+                    && pacer_account_ops::account_add_needs_row(params)
+                {
+                    let row = pacer_account_ops::account_add_row(
+                        &request_ctx,
+                        reply.take(),
+                        Box::pin(crate::native::status_runtime::account_list_parts(
+                            &status,
+                            request_ctx.clone(),
+                        )),
+                    );
+                    match crate::native::status_runtime::pump_frames(
+                        row,
+                        &mut plugins.frames,
+                        &mut core,
+                    )
+                    .await
+                    .unwrap_or_else(pump_failed)
+                    {
+                        Ok(done) => *reply = done,
+                        Err(error) => result = Err(error),
+                    }
+                }
                 if let Some(id) = request.get("id") {
                     let response = match result {
                         Ok(value) => json!({"jsonrpc":"2.0", "id":id, "result":value}),

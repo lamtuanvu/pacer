@@ -69,6 +69,29 @@ pub(super) fn operations() -> Vec<NativeOp> {
         .collect()
 }
 
+/// The operations that call plugin tools and commands (S2.14). Registered only when the
+/// Rust registry is the plugin owner (the TypeScript core off).
+pub(crate) const TOOL_OPERATIONS: &[&str] = &[
+    "plugin.tool.list",
+    "plugin.tool.call",
+    "plugin.tool.allow",
+    "plugin.command.run",
+];
+
+pub(crate) fn is_tool_op(op: &str) -> bool {
+    TOOL_OPERATIONS.contains(&op)
+}
+
+pub(super) fn tool_operations() -> Vec<NativeOp> {
+    TOOL_OPERATIONS
+        .iter()
+        .map(|name| NativeOp {
+            name,
+            call: requires_owner,
+        })
+        .collect()
+}
+
 pub(crate) fn is_mutation(op: &str) -> bool {
     MUTATION_OPERATIONS.contains(&op)
 }
@@ -111,14 +134,16 @@ pub struct Service {
     rpc: ProcessRpc,
     /// The Rust registry (S2.11), set when there is no TypeScript core. Every plugin
     /// operation is then answered here, with no Core link; the surfaces S2.14 owns
-    /// (tools, commands, UI epochs) are not served by it yet.
+    /// (tools, commands) are served by `tools`; the UI epochs by `refresh_epochs`.
     native: Option<Arc<pacer_plugin_registry::Host>>,
+    tools: Option<pacer_plugin_registry::Tools>,
 }
 
 impl Service {
     /// Plugin operations answered by the Rust registry (core off).
     pub fn with_registry(host: Arc<pacer_plugin_registry::Host>) -> Self {
         Self {
+            tools: Some(pacer_plugin_registry::Tools::new(Arc::clone(&host))),
             native: Some(host),
             ..Self::default()
         }
@@ -131,12 +156,46 @@ impl Service {
         op: &str,
         params: Value,
     ) -> Result<Value, CoreError> {
+        // A rendered surface is cached per plugin. When a plugin's manifest, version or grant
+        // changes (an update, a re-grant), what it rendered before is not served again.
+        if op.starts_with("plugin.ui.") || is_mutation(op) {
+            self.refresh_epochs(host, ctx).await;
+        }
         let mut runtime = pacer_plugin_registry::NativeRuntime::new(Arc::clone(host));
         if is_mutation(op) {
             self.ops.call(ctx, &mut runtime, op, params).await
         } else {
             self.reads.call(ctx, &mut runtime, op, params).await
         }
+    }
+
+    /// Drop the cached renders of every plugin whose identity changed since the last operation.
+    async fn refresh_epochs(&self, host: &Arc<pacer_plugin_registry::Host>, ctx: &Ctx) {
+        let Ok(entries) = host.snapshot(ctx) else {
+            return;
+        };
+        let now: HashMap<String, String> = entries
+            .iter()
+            .map(|e| {
+                let manifest = e.manifest.as_ref().map_or(String::new(), Value::to_string);
+                let digest = <sha2::Sha256 as sha2::Digest>::digest(
+                    format!("{manifest}\0{}", e.grant).as_bytes(),
+                );
+                (e.id.clone(), hex::encode(&digest[..12]))
+            })
+            .collect();
+        let mut state = self.epochs.lock().await;
+        let changed: Vec<String> = state
+            .epochs
+            .keys()
+            .chain(now.keys())
+            .filter(|id| state.epochs.get(*id) != now.get(*id))
+            .cloned()
+            .collect();
+        for id in changed {
+            self.ops.invalidate(&id, None);
+        }
+        state.epochs = now;
     }
 
     pub fn with_native_owner(owner: SharedOwner) -> Self {
@@ -280,6 +339,16 @@ impl Service {
         op: &str,
         params: Value,
     ) -> Result<Value, CoreError> {
+        if let Some(tools) = &self.tools
+            && is_tool_op(op)
+        {
+            return match op {
+                "plugin.tool.list" => tools.list(ctx, &params),
+                "plugin.tool.allow" => tools.allow(ctx, &params),
+                "plugin.tool.call" => tools.call(ctx, &params).await,
+                _ => tools.command(ctx, &params).await,
+            };
+        }
         if let Some(host) = &self.native {
             return self.call_registry(host, ctx, op, params).await;
         }

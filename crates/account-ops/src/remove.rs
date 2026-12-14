@@ -17,7 +17,7 @@ use pacer_foundation::{
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const HINT: &str = "Check the account name, options and configured accounts.";
+pub(crate) const HINT: &str = "Check the account name, options and configured accounts.";
 
 pub(crate) fn stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
     match params::remove(params) {
@@ -26,12 +26,12 @@ pub(crate) fn stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
     }
 }
 
-fn refuse(message: impl Into<String>) -> CoreError {
+pub(crate) fn refuse(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::InvalidInput, message).hint(HINT)
 }
 
 /// Errors before the edit keep the account hint; the edit adds the strategy hint.
-fn load_error(error: StrategyError) -> CoreError {
+pub(crate) fn load_error(error: StrategyError) -> CoreError {
     let message = error.to_string();
     if message == SETTINGS_CONFLICT {
         return CoreError::new(Code::Conflict, message).hint(HINT);
@@ -39,7 +39,7 @@ fn load_error(error: StrategyError) -> CoreError {
     refuse(message)
 }
 
-fn edit_error(error: StrategyError) -> CoreError {
+pub(crate) fn edit_error(error: StrategyError) -> CoreError {
     let message = error.to_string();
     if message == SETTINGS_CONFLICT || message.contains("changed during edit") {
         return CoreError::new(Code::Conflict, SETTINGS_CONFLICT).hint(HINT);
@@ -124,12 +124,15 @@ pub(crate) fn remove(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     } else {
         None
     };
-    edit(home, |doc, _| {
+    let diff = edit(home, |doc, _| {
         doc.remove_mapping_entry("accounts", &name)
             .map_err(|e| StrategyError::Other(e.to_string()))
     })
     .map_err(edit_error)?;
-    evidence::retire(ctx, &evidence_identity(&account, &s["hosts"]), &name).map_err(refuse)?;
+    let identity = evidence_identity(&account, &s["hosts"]);
+    evidence::retire(ctx, &identity, &name).map_err(refuse)?;
+    // The account is already gone; a cache file that cannot be removed is harmless.
+    let _ = evidence::delete_usage_store(ctx, &identity);
     if let Some(folder) = folder {
         match std::fs::remove_dir_all(&folder) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -138,7 +141,16 @@ pub(crate) fn remove(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             _ => {}
         }
     }
-    let mut result = json!({"removed": true});
+    if params["delete_key"] == true
+        && let Some(source) = account["connection"]["key"]
+            .as_str()
+            .filter(|s| matches!(*s, "file" | "keychain"))
+    {
+        pacer_endpoints::KeyStore::from_ctx(ctx)
+            .delete(&name, source)
+            .map_err(|e| refuse(e.to_string()))?;
+    }
+    let mut result = json!({"removed": true, "diff":diff});
     if let Some(migrated) = migrated {
         result["migrated"] = migrated;
     }

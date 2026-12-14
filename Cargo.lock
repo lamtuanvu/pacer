@@ -1488,9 +1488,14 @@ name = "pacer-account-ops"
 version = "0.0.0"
 dependencies = [
  "pacer-config",
+ "pacer-endpoints",
  "pacer-engine",
+ "pacer-exec",
  "pacer-foundation",
+ "pacer-models",
+ "rand 0.9.5",
  "regex",
+ "rustix",
  "ryu-js",
  "serde_json",
  "sha2",
@@ -1613,20 +1618,29 @@ dependencies = [
  "flate2",
  "jiff",
  "nix 0.31.4",
+ "pacer-account-ops",
  "pacer-agent-connect",
  "pacer-agents",
+ "pacer-cleanup",
  "pacer-config",
  "pacer-config-ops",
  "pacer-doctor",
  "pacer-exec",
  "pacer-foundation",
  "pacer-install",
+ "pacer-js-json",
  "pacer-lifecycle",
+ "pacer-messaging-ops",
  "pacer-planners",
+ "pacer-routing",
  "pacer-server",
  "pacer-session-host",
  "pacer-setup",
+ "pacer-status",
+ "pacer-store",
  "pacer-update",
+ "regex",
+ "rusqlite",
  "serde_json",
  "sha2",
  "tempfile",
@@ -1686,6 +1700,7 @@ dependencies = [
  "icu_collator",
  "pacer-account-ops",
  "pacer-config",
+ "pacer-endpoints",
  "pacer-engine",
  "pacer-foundation",
  "pacer-js-json",
@@ -1880,6 +1895,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-endpoints"
+version = "0.0.0"
+dependencies = [
+ "hex",
+ "nix 0.31.4",
+ "pacer-config",
+ "pacer-endpoints",
+ "pacer-foundation",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ureq",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "pacer-engine"
 version = "0.1.0"
 dependencies = [
@@ -1991,7 +2025,7 @@ dependencies = [
 name = "pacer-jobs"
 version = "0.0.0"
 dependencies = [
- "nix 0.31.3",
+ "nix 0.31.4",
  "pacer-foundation",
  "pacer-lifecycle",
  "pacer-store",
@@ -2334,20 +2368,26 @@ name = "pacer-plugin-registry"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
- "nix 0.31.3",
+ "libc",
+ "nix 0.31.4",
  "pacer-exec",
  "pacer-foundation",
  "pacer-lifecycle",
+ "pacer-messaging-ops",
  "pacer-plugin-capabilities",
  "pacer-plugin-host",
  "pacer-plugin-ops",
  "pacer-plugin-protocol",
  "pacer-plugin-runtime",
  "pacer-store",
+ "rusqlite",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "unicode-normalization",
+ "uuid",
 ]
 
 [[package]]
@@ -2464,6 +2504,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-runner-check"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "pacer-account-ops",
+ "pacer-config",
+ "pacer-endpoints",
+ "pacer-engine",
+ "pacer-exec",
+ "pacer-foundation",
+ "pacer-jobs",
+ "pacer-lifecycle",
+ "pacer-models",
+ "pacer-planners",
+ "pacer-status",
+ "rand 0.9.5",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "pacer-runtime"
 version = "0.0.0"
 dependencies = [
@@ -2517,6 +2579,7 @@ dependencies = [
  "pacer-discovery-ops",
  "pacer-dispatch-ops",
  "pacer-doctor",
+ "pacer-endpoints",
  "pacer-engine",
  "pacer-events",
  "pacer-exec",
@@ -2541,6 +2604,7 @@ dependencies = [
  "pacer-redact",
  "pacer-routing",
  "pacer-runner",
+ "pacer-runner-check",
  "pacer-runtime",
  "pacer-session-ops",
  "pacer-sessions",
@@ -2678,6 +2742,7 @@ dependencies = [
  "hex",
  "nix 0.31.4",
  "pacer-config",
+ "pacer-endpoints",
  "pacer-engine",
  "pacer-foundation",
  "pacer-js-json",
@@ -2730,6 +2795,8 @@ version = "0.0.0"
 dependencies = [
  "chrono-tz",
  "nix 0.31.4",
+ "pacer-admission",
+ "pacer-cleanup",
  "pacer-config",
  "pacer-config-ops",
  "pacer-dispatch-ops",

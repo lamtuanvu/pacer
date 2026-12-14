@@ -36,6 +36,16 @@ pub struct CoreProcess {
     pub cwd: PathBuf,
 }
 
+impl CoreProcess {
+    /// A process description from an already-filtered environment and a directory.
+    pub fn new(env: impl IntoIterator<Item = (String, String)>, cwd: PathBuf) -> Self {
+        Self {
+            env: env.into_iter().map(|(k, v)| (k.into(), v.into())).collect(),
+            cwd,
+        }
+    }
+}
+
 static CORE_PROCESS: RwLock<Option<Arc<CoreProcess>>> = RwLock::new(None);
 
 /// Record (or clear) the core child's environment and working directory.
@@ -120,7 +130,7 @@ pub(crate) async fn run_capped(
 }
 
 /// `execProcess` for `argv` as Core's `ctx.run` runs it (see [`run_models`]).
-pub(crate) async fn run_program(
+pub async fn run_program(
     process: &CoreProcess,
     argv: &[&str],
     timeout: Duration,
@@ -130,7 +140,7 @@ pub(crate) async fn run_program(
 }
 
 /// Version commands can write their public banner to stderr. Only these probes capture it.
-pub(crate) async fn capture_program(
+pub async fn capture_program(
     process: &CoreProcess,
     argv: &[&str],
     timeout: Duration,

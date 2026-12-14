@@ -198,3 +198,59 @@ fn an_unreadable_working_directory_is_refused_unless_the_role_already_says_execu
         Policy::Allow
     );
 }
+
+#[test]
+fn local_human_requires_a_terminal_and_excludes_each_automated_identity() {
+    use pacer_cli::caller_policy::local_human;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    assert!(local_human(&env(home, &[], false), home, true));
+    assert!(!local_human(&env(home, &[], false), home, false));
+    assert!(!local_human(&env(home, &[], false), &worktree(home), true));
+    for pair in [
+        ("CODEX_THREAD_ID", "thread"),
+        ("CODEX_SANDBOX", "1"),
+        ("CLAUDECODE", "1"),
+        ("CURSOR_AGENT", "1"),
+        ("OPENCODE", "1"),
+        ("AI_AGENT", "1"),
+        ("PACER_PLANNER_SESSION", "codex:thread"),
+        ("PACER_ROLE", "executor"),
+        ("PACER_ROLE", "orchestrator"),
+        ("PACER_WORK_GRANT", "pwg_x"),
+        ("PACER_RUN_GRANT", "prg_x"),
+    ] {
+        assert!(
+            !local_human(&env(home, &[pair], false), home, true),
+            "{pair:?}"
+        );
+    }
+    // Mere tool configuration and non-session marker values do not identify a planner.
+    assert!(local_human(
+        &env(
+            home,
+            &[("CODEX_HOME", "/tmp/config"), ("CLAUDECODE", "0")],
+            false
+        ),
+        home,
+        true
+    ));
+}
+
+#[test]
+fn paid_overflow_api_policy_blocks_enabling_but_allows_disabling_from_a_task_cwd() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let caller = env(home, &[], false);
+    let enabling = params(json!({"name":"claude","allow_paid":true}));
+    assert!(check(&caller, "account.set", &enabling, Some(&worktree(home))).is_err());
+    assert_eq!(
+        check(&caller, "account.set", &enabling, Some(home)).unwrap(),
+        Policy::Allow
+    );
+    let disabling = params(json!({"name":"claude","allow_paid":false}));
+    assert_eq!(
+        check(&caller, "account.set", &disabling, Some(&worktree(home))).unwrap(),
+        Policy::Allow
+    );
+}

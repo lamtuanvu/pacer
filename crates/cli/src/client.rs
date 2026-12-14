@@ -214,6 +214,13 @@ impl Client {
         }
     }
 
+    pub fn human_call(&self, op: &str, params: Value) -> Result<Value, CliError> {
+        match &self.via {
+            Via::Http(http) => http.human_call(op, &params, self.timeout(op)),
+            Via::Local { .. } => Err(service_only()),
+        }
+    }
+
     pub fn call(&self, op: &str, params: Value) -> Result<Value, CliError> {
         match &self.via {
             Via::Http(http) => http.call(op, &params, self.timeout(op)),

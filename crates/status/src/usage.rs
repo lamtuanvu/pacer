@@ -87,6 +87,46 @@ struct Inner {
     automatic_at: Mutex<HashMap<String, f64>>,
 }
 
+/// Removes a `refresh_pending` entry when its owner finishes or is dropped.
+struct PendingEntry {
+    inner: Arc<Inner>,
+    key: String,
+}
+
+impl Drop for PendingEntry {
+    fn drop(&mut self) {
+        self.inner
+            .refresh_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.key);
+    }
+}
+
+/// Clears a source's pending read when the owner is dropped before the read finished.
+struct PendingRead {
+    inner: Arc<Inner>,
+    key: Option<String>,
+}
+
+impl Drop for PendingRead {
+    fn drop(&mut self) {
+        let Some(key) = self.key.take() else { return };
+        if let Some(entry) = self
+            .inner
+            .sources
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&key)
+        {
+            entry.pending = None;
+            entry.refreshing = false;
+            // Ask again at once rather than trusting a memo of the abandoned attempt.
+            entry.at = f64::NEG_INFINITY;
+        }
+    }
+}
+
 /// The process-wide implementation: the TypeScript `sources` memo, `pending`
 /// and `automaticAt` maps. Held behind an `Arc` so a shared pending read outlives
 /// the caller that started it.
@@ -442,15 +482,26 @@ impl NativeUsage {
             let this = NativeUsage {
                 inner: self.inner.clone(),
             };
+            let read_key = key.clone();
             let future: BoxFuture<'static, Value> = Box::pin(async move {
-                this.read_once(ctx, cfg, account, hosts, source, key, mode, hit, last_good)
-                    .await
+                this.read_once(
+                    ctx, cfg, account, hosts, source, read_key, mode, hit, last_good,
+                )
+                .await
             });
             let shared = future.shared();
             entry.pending = Some(shared.clone());
             shared
         };
-        shared.await
+        // A cancelled owner stops driving the read; leaving it registered would make every
+        // later read of the source wait on a future nobody polls.
+        let mut guard = PendingRead {
+            inner: self.inner.clone(),
+            key: Some(key),
+        };
+        let value = shared.await;
+        guard.key = None;
+        value
     }
 }
 
@@ -783,13 +834,13 @@ impl NativeUsage {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(key.clone(), shared.clone());
-        let value = shared.await;
-        self.inner
-            .refresh_pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&key);
-        Ok(value)
+        // The entry goes even when this owner is cancelled mid-read: a stale entry would hand
+        // every later refresh of the account the first call's result.
+        let _entry = PendingEntry {
+            inner: self.inner.clone(),
+            key,
+        };
+        Ok(shared.await)
     }
 }
 

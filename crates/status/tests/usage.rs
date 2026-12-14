@@ -718,3 +718,39 @@ async fn a_missing_core_link_is_not_memoized_or_saved() {
     assert_eq!(second["windows"][0]["usedPct"], 20.0);
     assert_eq!(inner.lock().unwrap().calls.len(), 2);
 }
+
+#[tokio::test]
+async fn a_cancelled_refresh_owner_leaves_no_pending_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    strategy(
+        dir.path(),
+        json!({"claude": {"name": "claude", "kind": "claude", "source": "default", "usage": "quota", "usageSource": "native"}}),
+        json!({}),
+    );
+    let (usage, inner) = harness(
+        vec![Reply::Hang, reply(reading(1100.0, 30.0))],
+        vec![usage_plugin()],
+    );
+    let c = ctx(dir.path(), 1000.0);
+    let one = usage.clone();
+    let owner = tokio::spawn(async move { one.refresh_account_usage(&c, "claude", false).await });
+    while inner.lock().unwrap().calls.is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    owner.abort();
+    let _ = owner.await;
+    // A leftover entry would hand this caller the hung read; it must make its own.
+    let waited = tokio::time::timeout(
+        Duration::from_secs(5),
+        usage.refresh_account_usage(&ctx(dir.path(), 1000.0), "claude", false),
+    )
+    .await;
+    // A later refresh must not wait on the cancelled owner.
+    assert!(
+        waited.is_ok(),
+        "a later refresh waited on the cancelled owner"
+    );
+    let next = waited.unwrap().unwrap();
+    assert_eq!(next["outcome"], "updated", "{next}");
+    assert_eq!(inner.lock().unwrap().calls.len(), 2);
+}

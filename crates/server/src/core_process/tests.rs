@@ -88,3 +88,26 @@ fn stdio_applies_the_host_socket_decision() {
     );
     assert!(!set.contains_key(OsStr::new("PACER_HOST_SOCKET_KEY")));
 }
+
+#[test]
+fn model_listings_run_without_what_an_agent_must_never_see() {
+    let env: Env = os(&[
+        ("PATH", "/usr/bin"),
+        ("HOME", "/home/x"),
+        ("PACER_AUTH_TOKEN", "t"),
+        ("PACER_HOST_SOCKET", "s"),
+        ("PACER_INTERNAL_PARENT_PIPE", "1"),
+        ("PACER_RUN_GRANT", "g"),
+        ("CLAUDECODE", "1"),
+        ("OPENCODE_CONFIG_CONTENT", "{}"),
+    ])
+    .into_iter()
+    .collect();
+    let kept = super::without_withheld(env);
+    assert_eq!(
+        keys(&kept),
+        ["HOME", "OPENCODE_CONFIG_CONTENT", "PATH"]
+            .map(OsStr::new)
+            .to_vec()
+    );
+}

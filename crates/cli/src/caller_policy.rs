@@ -160,6 +160,16 @@ pub fn check(
         return Ok(Policy::Allow);
     }
     let grant = env.work_grant.is_some();
+    if op == "account.set"
+        && params
+            .get("allow_paid")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    {
+        return Err(refuse(
+            "PACER_ROLE=executor: enabling allow_paid can spend paid credits; ask the user to run it outside a delegated task.",
+        ));
+    }
     if is_upgrade(op) {
         return Err(refuse(
             "PACER_ROLE=executor: upgrades are not allowed from a delegated task.",
@@ -279,4 +289,34 @@ pub fn check(
         ));
     }
     Ok(Policy::Allow)
+}
+
+/// Full executor detection shared with the native account mutation boundary.
+pub fn executor_session_by_role(env: &CliEnv, cwd: &Path) -> bool {
+    let ctx = Ctx::with(
+        env.home.clone(),
+        env.pacer_home.clone(),
+        env.vars.clone(),
+        pacer_foundation::ctx::unix_now(),
+    );
+    pacer_account_ops::caller_policy::executor_session_by_role(&ctx, cwd)
+}
+
+/// TypeScript `localHuman`: only an interactive, unmarked local person may
+/// exchange operator credentials for human cookie authority.
+pub fn local_human(env: &CliEnv, cwd: &Path, tty: bool) -> bool {
+    let present = |key: &str| env.vars.get(key).is_some_and(|v| !v.is_empty());
+    tty && !env.orchestrator()
+        && !executor_session_by_role(env, cwd)
+        && ![
+            "CURSOR_AGENT",
+            "OPENCODE",
+            "AI_AGENT",
+            "CODEX_THREAD_ID",
+            "CODEX_SANDBOX",
+            "PACER_PLANNER_SESSION",
+        ]
+        .iter()
+        .any(|key| present(key))
+        && env.vars.get("CLAUDECODE").map(String::as_str) != Some("1")
 }
