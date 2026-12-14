@@ -81,3 +81,45 @@ pub fn task_wait(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         Ok(summarize_api_task(&task))
     })
 }
+
+/// `task.wait` with the core off (R53): returns the task once it has settled, or as it stands at
+/// the deadline (default 600 s). The wait wakes when another connection commits (`PRAGMA
+/// data_version`) and re-reads at least every two seconds; it never holds the writer.
+pub fn task_wait_native(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = object(&params)?;
+        let id = require_task_id(p, "id")?;
+        optional_timeout_s(p)?;
+        let timeout = p.get("timeout_s").and_then(Value::as_f64).unwrap_or(600.0);
+        let internal = |e: &dyn ToString| CoreError::new(Code::Internal, e.to_string());
+        let mut store = TaskStore::open(&ctx.pacer_home).map_err(|e| internal(&e))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(timeout);
+        let mut seen: Option<i64> = None;
+        let mut last_read = std::time::Instant::now();
+        loop {
+            let version = store.connection().ok().and_then(|db| {
+                db.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
+                    .ok()
+            });
+            let due = seen.is_none()
+                || version != seen
+                || last_read.elapsed() >= std::time::Duration::from_secs(2);
+            if due {
+                seen = version;
+                last_read = std::time::Instant::now();
+                let task = store.read(&id).map_err(|e| internal(&e))?.ok_or_else(|| {
+                    CoreError::new(Code::UnknownTask, format!("unknown task {id}"))
+                })?;
+                if task_wait_settled(&task, false, false) || std::time::Instant::now() >= deadline {
+                    return Ok(summarize_api_task(&task));
+                }
+            } else if std::time::Instant::now() >= deadline {
+                let task = store.read(&id).map_err(|e| internal(&e))?.ok_or_else(|| {
+                    CoreError::new(Code::UnknownTask, format!("unknown task {id}"))
+                })?;
+                return Ok(summarize_api_task(&task));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+}

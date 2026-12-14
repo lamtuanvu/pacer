@@ -103,6 +103,9 @@ fn hook_child() {
         Outcome::Done(code) => code,
         Outcome::Pass => 99,
     };
+    // Production faults return without awaiting diagnostic I/O. Keep this test
+    // child alive briefly so regular-file logging can be asserted independently.
+    std::thread::sleep(Duration::from_millis(50));
     std::process::exit(code);
 }
 
@@ -145,9 +148,21 @@ fn service(mode: &'static str) -> (u16, Arc<AtomicUsize>) {
         for mut stream in listener.incoming().flatten() {
             seen.fetch_add(1, Ordering::SeqCst);
             std::thread::spawn(move || {
+                // TCP may split even a small request across reads. Wait for the
+                // complete header before deciding whether this is /health.
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut bytes = Vec::new();
                 let mut buf = [0u8; 4096];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                while bytes.len() < 16384 && !bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&buf[..n]);
+                }
+                let head = String::from_utf8_lossy(&bytes).into_owned();
                 let respond = |stream: &mut std::net::TcpStream,
                                status: u16,
                                extra: &str,

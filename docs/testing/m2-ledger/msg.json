@@ -5,7 +5,7 @@
       "name": "msg.close",
       "status": "selective",
       "slice": "M2 message writes",
-      "reason": "Rust checks parent, tree-origin or human authorization (`parentOf`, `rootOf` over `work_nodes` and task origins) and sets `msgClosed` on the task record (locked update, `rev` + 1); no review verdict. The best-effort `autoCleanTask` worktree release selectively forwards through the existing task auto-clean bridge (`/_internal/task-auto-clean`, `_internal.task-auto-clean`). Parity: `test/native-msg-writes-parity.test.ts`."
+      "reason": "Rust checks parent, tree-origin or human authorization (`parentOf`, `rootOf` over `work_nodes` and task origins) and sets `msgClosed` on the task record (locked update, `rev` + 1); no review verdict. The best-effort `autoCleanTask` worktree release runs natively (`pacer-cleanup`, S1.12) and honours `execution.auto_clean` on every door. Parity: `test/native-msg-writes-parity.test.ts`."
     },
     {
       "name": "msg.confirm",

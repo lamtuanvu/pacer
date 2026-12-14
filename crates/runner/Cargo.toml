@@ -18,6 +18,7 @@ pacer-lifecycle = { path = "../lifecycle" }
 pacer-routing = { path = "../routing" }
 pacer-exec = { path = "../exec" }
 pacer-agents = { path = "../agents" }
+rand = "0.9"
 pacer-repos = { path = "../repos" }
 pacer-hooks = { path = "../hooks" }
 serde.workspace = true

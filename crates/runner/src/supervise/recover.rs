@@ -264,7 +264,10 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
             match plan {
                 Plan::StoppedBeforeRun => {
                     match settle::settle_stopped_without_run(&inner.home, &id, None) {
-                        Ok(()) => report.stopped.push(id),
+                        Ok(()) => {
+                            crate::attempt::run_ended(inner, &id);
+                            report.stopped.push(id)
+                        }
                         Err(_) => report.kept.push(id),
                     }
                 }
@@ -339,10 +342,7 @@ fn attach(
     let ready = match ready_from(runner, ctx, task, dir, wrapper) {
         Ok(r) => r,
         Err(e) => {
-            let _ = pacer_store::append_activity(
-                ctx,
-                json!({"type": "attempt_recovery_failed", "task": id, "text": e}),
-            );
+            crate::activity::record(ctx, crate::activity::Note::RecoveryFailed, &id, &e);
             report.kept.push(id);
             return;
         }
@@ -437,10 +437,7 @@ fn settle_gone(
     let ready = match ready_from(runner, ctx, task, dir, wrapper) {
         Ok(r) => r,
         Err(e) => {
-            let _ = pacer_store::append_activity(
-                ctx,
-                json!({"type": "attempt_recovery_failed", "task": id, "text": e}),
-            );
+            crate::activity::record(ctx, crate::activity::Note::RecoveryFailed, &id, &e);
             report.kept.push(id);
             return;
         }
@@ -482,6 +479,7 @@ fn settle_gone(
     }
     drop(guard);
     if ok {
+        crate::attempt::run_ended(inner, &id);
         report.settled.push(id);
     } else {
         report.kept.push(id);

@@ -51,8 +51,10 @@ pub(crate) use pacer_core_bridge::setup_effects_sync;
 pub(crate) use pacer_task_ops::session_ops;
 pub(crate) mod setup_doctor_sync;
 pub(crate) use pacer_core_bridge::snapshot_sync;
+pub(crate) mod doctor_fix;
+pub(crate) mod enforcement_jobs;
 pub(crate) mod status_runtime;
-pub(crate) use pacer_core_bridge::task_clean_sync;
+pub(crate) mod usage_jobs;
 pub(crate) use pacer_core_bridge::task_review_sync;
 use pacer_task_ops::snapshot_get_ops;
 pub(crate) use pacer_task_ops::status_ops;
@@ -107,10 +109,34 @@ pub(crate) fn usage_broker_params(op: &str, params: &Value) -> Value {
 
 /// `mode.hold`, `routing.route` and `task.retry_options` inputs only TypeScript answers.
 pub use forward::status::stays_forwarded as status_residue_stays_forwarded;
-pub(crate) use task_dismiss_ops::{needs_task_clean_bridge, workflow_hold_stays_forwarded};
+pub(crate) use task_dismiss_ops::workflow_hold_stays_forwarded;
 pub(crate) use task_review_ops::needs_task_review_bridge;
 pub(crate) use task_stop_ops::needs_task_stop_bridge;
 pub(crate) use task_stop_ops::task_stop_native;
+
+/// Operations whose core-off answer is native on every door (S1.11): wait and review, and the
+/// attention actions (answer, dismiss and request-review take their own routes).
+pub(crate) fn core_off_lifecycle(op: &str) -> bool {
+    matches!(
+        op,
+        "task.wait" | "task.review" | "attention.dismiss" | "attention.snooze"
+    )
+}
+
+#[allow(clippy::result_large_err)]
+pub(crate) async fn core_off_lifecycle_call(
+    ctx: &Ctx,
+    op: &str,
+    params: Value,
+) -> Result<Value, pacer_foundation::api::CoreError> {
+    match op {
+        "task.wait" => pacer_task_ops::task_wait_ops::task_wait_native(ctx, params).await,
+        "task.review" => {
+            pacer_task_ops::task_review_native::task_review_core_off(ctx, params).await
+        }
+        _ => pacer_task_ops::attention_ops::attention_core_off(ctx, op, params).await,
+    }
+}
 
 /// Operations a front door answers without a Core plugin channel (examples, parity tools).
 pub fn registry(forward: &str) -> Registry<'static> {
@@ -151,6 +177,30 @@ pub fn service_registry(forward: &str) -> Registry<'static> {
     )
 }
 
+/// The ops a scoped caller (work grant or enforcement identity) answers natively with the core
+/// off: the managed-dispatch lifecycle and the strict attempt's denial report (S1.14).
+pub(crate) fn scoped_native(name: &str) -> bool {
+    pacer_dispatch_ops::lifecycle_ops::LIFECYCLE_OPS.contains(&name)
+        || name == "dispatch.enforcement.denied"
+        // S5.6: a work grant's messages; its identity is the task the grant is bound to.
+        || msg_ops::is_msg_caller_op(name)
+        || matches!(name, "msg.policy" | "tree.status")
+}
+
+/// The forward list of a scoped session: everything except [`scoped_native`] while the core is
+/// off, everything otherwise (the core alone authorizes a scoped session when it runs).
+pub fn scoped_forward(core_off: bool) -> String {
+    if !core_off {
+        return "*".into();
+    }
+    service_registry("")
+        .names()
+        .into_iter()
+        .filter(|name| !scoped_native(name))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 #[allow(clippy::result_large_err, clippy::too_many_arguments)]
 pub async fn call_native(
     ctx: &Ctx,
@@ -162,7 +212,6 @@ pub async fn call_native(
     session_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     task_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     snapshot_sync: Option<pacer_foundation::api::OpFuture<'_>>,
-    task_clean_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     host_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     core_bridge_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     task_stop_probe: Option<Value>,
@@ -185,12 +234,6 @@ pub async fn call_native(
         return Err(CoreError::new(
             pacer_foundation::api::Code::Unavailable,
             "endpoint synchronization bridge unavailable",
-        ));
-    }
-    if needs_task_clean_bridge(op.name) && task_clean_sync.is_none() {
-        return Err(CoreError::new(
-            pacer_foundation::api::Code::Unavailable,
-            "task clean bridge unavailable",
         ));
     }
     if needs_task_stop_bridge(op.name) && (task_stop_probe.is_none() || task_stop_effects.is_none())
@@ -272,17 +315,6 @@ pub async fn call_native(
             "host.list" => host_read_ops::host_list(ctx, params, parts).await?,
             "host.get" => host_read_ops::host_get(ctx, params, parts).await?,
             _ => unreachable!("needs_host_read_bridge"),
-        }
-    } else if needs_task_clean_bridge(op.name) {
-        let clean = task_clean_sync.ok_or_else(|| {
-            CoreError::new(
-                pacer_foundation::api::Code::Unavailable,
-                "task clean bridge unavailable",
-            )
-        })?;
-        match op.name {
-            "task.dismiss" => task_dismiss_ops::task_dismiss(ctx, params, clean).await?,
-            _ => unreachable!("needs_task_clean_bridge"),
         }
     } else if needs_task_stop_bridge(op.name) {
         let probe = task_stop_probe.ok_or_else(|| {

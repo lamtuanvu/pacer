@@ -22,7 +22,7 @@ use pacer_store::{TaskStore, is_task_id};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
-mod native;
+pub(crate) mod native;
 use super::files_search_ops::providers;
 use super::lifecycle_ops::{invalid, type_name};
 use super::session_context_ops::authorize;

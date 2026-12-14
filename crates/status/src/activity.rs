@@ -4,8 +4,8 @@
 //! `load_activity` reads the cached profile; `build_activity` rescans the
 //! logs with an in-process cursor store keyed by file path. Rebuilds are
 //! gated by an `activity.lock` file whose byte layout is fixed so the
-//! TypeScript and Rust implementations exclude each other. There is no
-//! `pacer _activity` child here: the rebuild runs on a blocking thread.
+//! TypeScript and Rust implementations exclude each other. Long-lived callers
+//! use a blocking thread; short-lived hooks supply a detached child trigger.
 
 use chrono::{Datelike, TimeZone, Timelike};
 use chrono_tz::Tz;
@@ -550,6 +550,21 @@ fn write_activity(ctx: &Ctx, profile: &Value) {
 /// `rebuildActivity` (activity.ts:195-203): rescan, write the cache, then
 /// release the lock this process holds.
 pub async fn rebuild_activity(ctx: &Ctx) -> Result<Value, CoreError> {
+    #[cfg(feature = "test-seams")]
+    match ctx
+        .env
+        .get("PACER_TEST_ACTIVITY_FAILURE")
+        .map(String::as_str)
+    {
+        Some("panic-rebuild") => panic!("injected activity rebuild panic"),
+        Some("rebuild-error") => {
+            return Err(CoreError::new(
+                pacer_foundation::api::Code::Internal,
+                "injected activity rebuild error",
+            ));
+        }
+        _ => {}
+    }
     let built = build_activity(ctx, 28.0, 0.2, false).await;
     if let Ok(p) = &built {
         write_activity(ctx, p);
@@ -573,17 +588,18 @@ impl Drop for RebuildGuard {
     }
 }
 
-/// In-process replacement for `backgroundRebuild` (activity.ts:207-229): runs
-/// the rebuild on a blocking thread (no `pacer _activity` child), then
-/// releases the lock held by the caller.
+/// Rebuild strategy for `backgroundRebuild` (activity.ts:207-229). Services
+/// use a blocking thread; hooks supply their native child launcher.
 pub struct ActivityRebuilds {
     running: AtomicBool,
+    trigger: Option<fn(Ctx)>,
 }
 
 impl ActivityRebuilds {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             running: AtomicBool::new(false),
+            trigger: None,
         })
     }
 
@@ -593,11 +609,24 @@ impl ActivityRebuilds {
     pub fn quiet() -> Arc<Self> {
         Arc::new(Self {
             running: AtomicBool::new(true),
+            trigger: None,
+        })
+    }
+
+    /// Short-lived callers supply a worker that survives their process exit.
+    pub fn with_trigger(trigger: fn(Ctx)) -> Arc<Self> {
+        Arc::new(Self {
+            running: AtomicBool::new(false),
+            trigger: Some(trigger),
         })
     }
 
     pub fn trigger(self: &Arc<Self>, ctx: Ctx) {
         if self.running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Some(trigger) = self.trigger {
+            trigger(ctx);
             return;
         }
         let this = self.clone();

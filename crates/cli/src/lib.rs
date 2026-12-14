@@ -2,6 +2,7 @@
 pub mod args;
 pub mod caller_policy;
 pub mod client;
+mod commands;
 pub mod core_exec;
 mod dispatch;
 pub mod env;

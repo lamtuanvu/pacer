@@ -10,7 +10,11 @@ use crate::{
     router::execute,
     table::{HookKind, Verb},
 };
-use std::{io::Write, os::unix::fs::OpenOptionsExt, time::Duration};
+use std::{
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
+    time::{Duration, Instant},
+};
 
 /// The longest a hook command may take in total.
 pub const BUDGET: Duration = Duration::from_millis(1500);
@@ -19,26 +23,39 @@ const CALL_CAP: Duration = Duration::from_millis(1200);
 const LOG_LIMIT: u64 = 256 * 1024;
 
 /// Best effort: the fault goes to `logs/hooks.log`, never to stdout or stderr.
-fn log(env: &CliEnv, verb: &Verb, what: &str) {
+fn log_until(env: &CliEnv, verb: &Verb, what: &str, deadline: Instant) {
+    if Instant::now() >= deadline {
+        return;
+    }
     let dir = env.pacer_home.join("logs");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
     let path = dir.join("hooks.log");
     // A link planted at the log path is not followed.
-    let too_big = std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT);
     let mut options = std::fs::OpenOptions::new();
     options
         .create(true)
         .write(true)
-        .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
-    if too_big {
-        options.truncate(true);
-    } else {
-        options.append(true);
-    }
+        .custom_flags((nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits());
+    options.append(true);
     options.mode(0o600);
+    if Instant::now() >= deadline {
+        return;
+    }
     if let Ok(mut file) = options.open(path) {
+        let Ok(metadata) = file.metadata() else {
+            return;
+        };
+        if !metadata.is_file() || Instant::now() >= deadline {
+            return;
+        }
+        if metadata.len() > LOG_LIMIT && file.set_len(0).is_err() {
+            return;
+        }
+        if Instant::now() >= deadline {
+            return;
+        }
         let _ = writeln!(
             file,
             "{} {}: {what}",
@@ -46,6 +63,17 @@ fn log(env: &CliEnv, verb: &Verb, what: &str) {
             env.vars.get("PACER_ROLE").map_or("", String::as_str)
         );
     }
+}
+
+// Diagnostics never sit on the hook's return path, even on a stalled filesystem.
+fn log(env: &CliEnv, verb: &Verb, what: &str) {
+    let env = env.clone();
+    let verb = *verb;
+    let what = what.to_owned();
+    let deadline = Instant::now() + Duration::from_millis(25);
+    let _ = std::thread::Builder::new()
+        .name("hook-fault".into())
+        .spawn(move || log_until(&env, &verb, &what, deadline));
 }
 
 /// A hook command that could not do its job (a refusal, a usage error, a fault): logged, and it
@@ -99,5 +127,30 @@ pub fn run_fail_open(verb: &'static Verb, parsed: Parsed, env: &CliEnv) -> i32 {
         Ok((_, Err(error), _)) => faulted(&error.message),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => faulted("timed out"),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => faulted("panicked"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    #[test]
+    fn expired_fault_log_does_not_create_or_write_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = CliEnv::from_vars(Default::default());
+        env.pacer_home = tmp.path().into();
+        let verb = crate::table::VERBS
+            .iter()
+            .find(|v| v.name() == "statusline")
+            .unwrap();
+        log_until(&env, verb, "late", Instant::now() - Duration::from_secs(1));
+        assert!(!tmp.path().join("logs").exists());
+        std::fs::create_dir_all(tmp.path().join("logs")).unwrap();
+        std::fs::write(tmp.path().join("logs/hooks.log"), "before").unwrap();
+        log_until(&env, verb, "late", Instant::now() - Duration::from_secs(1));
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("logs/hooks.log")).unwrap(),
+            "before"
+        );
     }
 }

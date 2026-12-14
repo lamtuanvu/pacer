@@ -45,6 +45,9 @@ pub fn main(argv: Vec<String>) -> i32 {
     {
         return guard::run(&args[1..]);
     }
+    if let Some(code) = crate::commands::hooks::dispatch(args) {
+        return code;
+    }
     let exe = match std::env::current_exe().and_then(|p| p.canonicalize()) {
         Ok(exe) => exe,
         Err(error) => {
