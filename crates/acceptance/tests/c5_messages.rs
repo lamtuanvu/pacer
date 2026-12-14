@@ -7,46 +7,145 @@ mod oracle;
 
 #[test]
 fn messages_keep_the_senders_local_identity_and_timeout_exits_two() {
-    let mut sb = Sandbox::new(Opts::core_off());
-    sb.set_env("PACER_PLANNER_SESSION", "c5-sender");
-    let out = sb.cli(&[
-        "msg",
-        "send",
-        "external:c5-reader",
-        "hello",
-        "--request-id",
-        "c5-send",
-        "--json",
-    ]);
-    assert_eq!(out.code, 0, "{out:?}");
-    let sent: Value = serde_json::from_str(&out.stdout).unwrap();
-    assert!(
-        sent["message"]["from"]
-            .as_str()
-            .unwrap()
-            .contains("c5-sender"),
-        "{sent}"
-    );
-    let waited = sb.cli(&[
-        "msg",
-        "send",
-        "external:c5-reader",
-        "no reply",
-        "--wait",
-        "--timeout",
-        "1",
-        "--json",
-    ]);
-    assert_eq!(waited.code, 2, "{waited:?}");
-    assert_eq!(
-        serde_json::from_str::<Value>(&waited.stdout).unwrap_or_else(|e| panic!("{e}: {waited:?}"))
-            ["reply"]["timedOut"],
-        true
-    );
-    let log = sb.cli(&["msg", "inbox", "--json"]);
-    assert_eq!(log.code, 0, "{log:?}");
-    let policy = sb.cli(&["msg", "policy", "--json"]);
-    assert_eq!(policy.code, 0, "{policy:?}");
+    for core in [false, true] {
+        let mut sb = Sandbox::new(if core {
+            Opts::core_on()
+        } else {
+            Opts::core_off()
+        });
+        if core {
+            oracle::ts_core(&mut sb);
+        }
+        sb.set_env("PACER_PLANNER_SESSION", "c5-sender");
+        let out = sb.cli(&[
+            "msg",
+            "send",
+            "external:c5-reader",
+            "hello",
+            "--request-id",
+            "c5-send",
+            "--json",
+        ]);
+        assert_eq!(out.code, 0, "{out:?}");
+        let sent: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert!(
+            sent["message"]["from"]
+                .as_str()
+                .unwrap()
+                .contains("c5-sender"),
+            "{sent}"
+        );
+        for json_output in [false, true] {
+            let mut args = vec![
+                "msg",
+                "send",
+                "external:c5-reader",
+                "no reply",
+                "--wait",
+                "--timeout",
+                "1",
+            ];
+            if json_output {
+                args.push("--json");
+            }
+            let waited = sb.cli(&args);
+            assert_eq!(
+                waited.code, 2,
+                "core={core}, json={json_output}: {waited:?}"
+            );
+            if json_output {
+                let result: Value = serde_json::from_str(&waited.stdout)
+                    .unwrap_or_else(|e| panic!("core={core}: {e}: {waited:?}"));
+                assert_eq!(result["reply"]["timedOut"], true, "{waited:?}");
+                assert_eq!(result["sent"]["message"]["from"], "external:c5-sender");
+                assert_eq!(result["sent"]["message"]["body"], "no reply");
+            } else {
+                assert_eq!(waited.stdout.trim(), "(no messages)");
+            }
+        }
+        let log = sb.cli(&["msg", "inbox", "--json"]);
+        assert_eq!(log.code, 0, "{log:?}");
+        let policy = sb.cli(&["msg", "policy", "--json"]);
+        assert_eq!(policy.code, 0, "{policy:?}");
+    }
+}
+
+#[test]
+fn replied_message_waits_exit_zero_in_both_core_modes() {
+    use std::time::{Duration, Instant};
+    for core in [false, true] {
+        for json_output in [false, true] {
+            let mut sb = Sandbox::new(if core {
+                Opts::core_on()
+            } else {
+                Opts::core_off()
+            });
+            if core {
+                oracle::ts_core(&mut sb);
+            }
+            sb.set_env("PACER_PLANNER_SESSION", "c5-sender");
+            // Initialize the shared schema before starting the concurrent sender.
+            assert_eq!(sb.cli(&["msg", "inbox", "--json"]).code, 0);
+            std::thread::scope(|scope| {
+                let sender = scope.spawn(|| {
+                    let mut args = vec![
+                        "msg",
+                        "send",
+                        "external:c5-reader",
+                        "please reply",
+                        "--wait",
+                        "--timeout",
+                        "10",
+                    ];
+                    if json_output {
+                        args.push("--json");
+                    }
+                    sb.cli(&args)
+                });
+                let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+                let deadline = Instant::now() + Duration::from_secs(8);
+                let message = loop {
+                    let inbox =
+                        pacer_store::messages::inbox(&mut store, "external:c5-reader", false, None)
+                            .unwrap();
+                    if let Some(message) = inbox.first() {
+                        break message.clone();
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "sender never delivered its message"
+                    );
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                assert_eq!(message["from"], "external:c5-sender");
+                pacer_store::messages::insert(
+                    &mut store,
+                    &pacer_store::messages::NewMessage {
+                        task_id: None,
+                        root_id: message["rootId"].as_str().unwrap(),
+                        from: "external:c5-reader",
+                        to: "external:c5-sender",
+                        kind: "answer",
+                        body: "reader replied",
+                        reply_to: message["id"].as_str(),
+                        request_id: None,
+                        held: false,
+                    },
+                    pacer_foundation::ctx::unix_now(),
+                )
+                .unwrap();
+                let out = sender.join().unwrap();
+                assert_eq!(out.code, 0, "core={core}, json={json_output}: {out:?}");
+                if json_output {
+                    let result: Value = serde_json::from_str(&out.stdout).unwrap();
+                    assert_eq!(result["reply"]["timedOut"], false, "{out:?}");
+                    assert_eq!(result["reply"]["messages"][0]["body"], "reader replied");
+                } else {
+                    assert!(out.stdout.contains("reader replied"), "{out:?}");
+                }
+            });
+        }
+    }
 }
 
 #[test]

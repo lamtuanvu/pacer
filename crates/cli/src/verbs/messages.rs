@@ -134,6 +134,66 @@ fn output(inv: &mut Invocation<'_>, value: Value, text: String) -> Result<i32, C
     });
     Ok(0)
 }
+/// The core still owns caller resolution and delivery in coexistence mode. Request
+/// its structured command result so the front door can apply the wait exit contract
+/// for both text and JSON callers. Inherited stdin preserves localHuman detection.
+pub(crate) fn forward_wait(
+    args: &[String],
+    json: bool,
+    env: &crate::env::CliEnv,
+    io: &mut crate::output::Io,
+) -> Result<i32, CliError> {
+    use std::{
+        os::unix::process::ExitStatusExt,
+        process::{Command, Stdio},
+    };
+    let exe = std::env::current_exe().map_err(|e| CliError::invalid(e.to_string()))?;
+    let core = crate::core_exec::resolve_core(&env.vars, &exe)
+        .map_err(|e| CliError::invalid(e.to_string()))?;
+    let Some((program, prefix)) = core.split_first() else {
+        return Err(CliError::invalid("empty core argv"));
+    };
+    // Keep existing JSON flags intact: the core rejects duplicate options.
+    let result = Command::new(program)
+        .args(prefix)
+        .args(["msg", "send"])
+        .args((!json).then_some("--json"))
+        .args(&args[1..])
+        .env_clear()
+        .envs(crate::core_exec::child_env(&env.vars, &exe))
+        .stdin(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| CliError::invalid(format!("could not start pacer-core: {e}")))?;
+    let code = result
+        .status
+        .code()
+        .unwrap_or_else(|| 128 + result.status.signal().unwrap_or(1));
+    if code != 0 {
+        io.out.extend(result.stdout);
+        return Ok(code);
+    }
+    let value: Value = serde_json::from_slice(&result.stdout)
+        .map_err(|e| CliError::invalid(format!("invalid pacer-core message result: {e}")))?;
+    if json {
+        io.out.extend(result.stdout);
+    } else if let Some(reason) = value["reason"].as_str() {
+        // The core includes the delivery prefix in the structured reason.
+        let reason = reason.split_once(": ").map_or(reason, |(_, reason)| reason);
+        io.line(&format!(
+            "sent {} ({}); not waiting: {reason}",
+            text(&value["sent"]["message"], "id"),
+            text(&value["sent"], "delivery")
+        ));
+    } else {
+        io.line(&show(&value["reply"]["messages"]));
+    }
+    Ok(if value["reply"]["timedOut"] == true {
+        2
+    } else {
+        0
+    })
+}
 fn hold(reason: &str) -> String {
     if reason
         == "this task is a workflow planner, which takes no messages; only the person's answers to its own questions reach it"

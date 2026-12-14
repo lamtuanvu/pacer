@@ -235,6 +235,26 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
     if verb.run.is_none() {
         return Outcome::Pass;
     }
+    // Inspect waited-send results while retaining the core's caller identity and delivery.
+    if verb.path == ["msg"]
+        && env.core
+        && let Parse::Ok(parsed) = args::parse(verb, &rest)
+        && rest.first().is_some_and(|s| s == "send")
+        && parsed.has("wait")
+    {
+        let code =
+            match crate::verbs::messages::forward_wait(&rest, parsed.has("json"), env, &mut io) {
+                Ok(code) => code,
+                Err(error) => {
+                    print_error(&mut io, verb, &error, &[], parsed.has("json"));
+                    error.exit.unwrap_or(exit::FAILURE)
+                }
+            };
+        return Outcome::Done(match io.flush() {
+            0 => code,
+            failed => failed,
+        });
+    }
     // S5.12 is still TypeScript-owned. Message coexistence also keeps the core
     // caller resolver and live delivery effects (grants, worktrees and receipts).
     if matches!(verb.path, ["question"] | ["msg"] | ["tree"]) && env.core {
