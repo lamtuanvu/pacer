@@ -33,6 +33,24 @@ pub(crate) fn adopt<S: Store>(
     db: &mut Connection,
     parent: &RunRow,
 ) -> Result<bool, CoreError> {
+    adopt_inner::<S>(ctx, db, parent, false)
+}
+
+/// Explicit publication and approval must preserve the adoption error class.
+pub(crate) fn require_adoption<S: Store>(
+    ctx: &Ctx,
+    db: &mut Connection,
+    parent: &RunRow,
+) -> Result<(), CoreError> {
+    adopt_inner::<S>(ctx, db, parent, true).map(|_| ())
+}
+
+fn adopt_inner<S: Store>(
+    ctx: &Ctx,
+    db: &mut Connection,
+    parent: &RunRow,
+    require_complete: bool,
+) -> Result<bool, CoreError> {
     let mut all = true;
     for child in pending::<S>(db, parent)? {
         let result = (|| {
@@ -151,6 +169,9 @@ pub(crate) fn adopt<S: Store>(
                 }
             }
             db.execute("UPDATE workflow_steps SET result=? WHERE run_id=? AND step_id=? AND attempt=? AND branch=?",params![Value::Object(result_value).to_string(),row.key.run_id,row.key.step_id,row.key.attempt,row.key.branch]).map_err(internal)?;
+        }
+        if require_complete {
+            result?;
         }
     }
     Ok(all)

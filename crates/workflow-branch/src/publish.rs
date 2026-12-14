@@ -502,7 +502,7 @@ pub fn publish<S: Store>(ctx: &Ctx, id: &str, input: &Input) -> Result<Value, Co
             format!("conflict: run {id} changed since rev {}", input.expect_rev),
         ));
     }
-    crate::publish_adopt::adopt::<S>(ctx, &mut db, &asked)?;
+    crate::publish_adopt::require_adoption::<S>(ctx, &mut db, &asked)?;
     let run = branch::owner::<S>(&db, &S::require_run(&db, &asked.id)?)?;
     branch::prune_abandoned::<S>(ctx, &mut db, &run)?;
     branch::with_merge_lock(ctx, &run.id, || {
@@ -651,7 +651,7 @@ pub fn adopt_for_answer<S: Store>(
     if generated::<S>(db, run)? {
         return Ok(());
     }
-    if S::load_def(db, run)?.is_some_and(|d| matches!(d.steps.get(step), Some(pacer_workflow::schema::StepDef::Human(h)) if h.approves.as_deref()==Some("publish") && (answer=="approve" || (h.question.kind==pacer_workflow::schema::QuestionKind::YesNo && answer.trim().eq_ignore_ascii_case("yes"))))) { adopt_generated::<S>(ctx, db, run)?; }
+    if S::load_def(db, run)?.is_some_and(|d| matches!(d.steps.get(step), Some(pacer_workflow::schema::StepDef::Human(h)) if h.approves.as_deref()==Some("publish") && (answer=="approve" || (h.question.kind==pacer_workflow::schema::QuestionKind::YesNo && answer.trim().eq_ignore_ascii_case("yes"))))) { crate::publish_adopt::require_adoption::<S>(ctx, db, run)?; }
     Ok(())
 }
 
