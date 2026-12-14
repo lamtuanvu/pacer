@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "planners": {
+    "claude-code": {
+      "planner": "claude-code",
+      "installedAt": "$AT",
+      "pacerArgv": [
+        "$BIN/pacer"
+      ],
+      "files": [
+        {
+          "path": "$HOME/.claude/settings.json",
+          "action": "edited",
+          "exact": true,
+          "afterHash": "476e05ec043009a32a0f624e6b1976be52c3ed3c594c286d81fe259de5bda701",
+          "undo": []
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "TS release fixture"
+      ],
+      "undoConnect": {
+        "at": "$AT",
+        "revision": "rev-ts-upgrade",
+        "size": 17,
+        "files": [
+          {
+            "path": "$HOME/.claude/settings.json",
+            "beforeHash": "057c817c6a65ba4c95e68d754eaf8323b5714e95d5ecb624049f5afe95e47ba4",
+            "afterHash": "476e05ec043009a32a0f624e6b1976be52c3ed3c594c286d81fe259de5bda701",
+            "size": 17,
+            "copy": "f-0"
+          }
+        ]
+      }
+    }
+  }
+}

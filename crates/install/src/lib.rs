@@ -19,6 +19,7 @@ pub mod roots;
 pub mod service;
 pub mod service_manager;
 pub mod uninstall;
+pub mod upgrade;
 pub mod work;
 
 use std::path::Path;

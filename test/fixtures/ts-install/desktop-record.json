@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "installationId": "ts-fixture",
+  "revision": 0,
+  "phase": "idle",
+  "candidate": null,
+  "transactionId": null,
+  "requestId": null,
+  "requestedBy": null,
+  "requesterBootId": null,
+  "autoDownload": true,
+  "checkedAt": null,
+  "blockers": [],
+  "downloadedBytes": 0,
+  "totalBytes": null,
+  "failedVersion": null,
+  "error": null,
+  "requestHistory": []
+}

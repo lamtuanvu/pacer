@@ -1047,3 +1047,76 @@ fn unit_migration_reload_failure_does_not_restart() {
     assert!(svc.restart().is_err());
     assert!(!r.manager.events().contains(&"restart".into()));
 }
+
+#[test]
+fn ts_registration_migration_is_owned_idempotent_and_rolls_back() {
+    let r = rig();
+    let old = render::render_plist(&def_for(&r, r.w.roots.pacer_home.to_str().unwrap(), None))
+        .unwrap()
+        .replace("<string>Standard</string>", "<string>Background</string>");
+    let probe = healthy(4242);
+    let svc = service(&r, &probe);
+    fs::create_dir_all(svc.file().parent().unwrap()).unwrap();
+    fs::write(svc.file(), &old).unwrap();
+    r.manager.load(&svc.file(), 4242);
+    r.manager.fail_next("bootstrap");
+    assert!(svc.migrate_registration().is_err());
+    assert_eq!(
+        fs::read_to_string(svc.file()).unwrap(),
+        svc.reregistered(&old).unwrap()
+    );
+    // Existing rollback normalizes policy while preserving the old argv/environment.
+    fs::write(svc.file(), &old).unwrap();
+    assert!(svc.migrate_registration().unwrap());
+    let events = r.manager.events();
+    assert!(!svc.migrate_registration().unwrap());
+    assert_eq!(r.manager.events(), events);
+}
+
+#[test]
+fn ts_registration_migration_preserves_foreign_home_and_core_argv_is_repaired() {
+    let r = rig();
+    let probe = healthy(4242);
+    let svc = service(&r, &probe);
+    fs::create_dir_all(svc.file().parent().unwrap()).unwrap();
+    let mut def = def_for(&r, "/tmp/foreign-pacer-fixture", None);
+    def.argv[0] = r.exe.with_file_name("pacer-core").display().to_string();
+    let old = render::render_plist(&def).unwrap();
+    fs::write(svc.file(), &old).unwrap();
+    assert!(matches!(
+        svc.migrate_registration(),
+        Err(Failure::Conflict(_))
+    ));
+    assert_eq!(fs::read_to_string(svc.file()).unwrap(), old);
+    def.env.insert(
+        "PACER_HOME".into(),
+        r.w.roots.pacer_home.display().to_string(),
+    );
+    fs::write(svc.file(), render::render_plist(&def).unwrap()).unwrap();
+    assert!(svc.migrate_registration().unwrap());
+    assert_eq!(
+        render::parse_plist(&fs::read_to_string(svc.file()).unwrap())
+            .unwrap()
+            .argv,
+        vec![r.exe.display().to_string(), "serve".into()]
+    );
+}
+
+#[test]
+fn ts_linux_recording_reregisters_through_fake_on_either_platform() {
+    let mut r = rig();
+    r.manager = Scripted::of("systemd", 4242);
+    let probe = healthy(4242);
+    let svc = service(&r, &probe);
+    let text = include_str!("../../../../test/fixtures/ts-install/service-linux.service")
+        .replace("$PACER_HOME", r.w.roots.pacer_home.to_str().unwrap())
+        .replace("$HOME", r.w.roots.home.to_str().unwrap())
+        .replace("$BIN", r.exe.parent().unwrap().to_str().unwrap())
+        .replace("$PORT", "4317");
+    fs::create_dir_all(svc.file().parent().unwrap()).unwrap();
+    fs::write(svc.file(), text).unwrap();
+    r.manager.load(&svc.file(), 4242);
+    assert!(svc.migrate_registration().unwrap());
+    assert!(render::parse_unit(&fs::read_to_string(svc.file()).unwrap()).is_ok());
+    assert!(!svc.migrate_registration().unwrap());
+}

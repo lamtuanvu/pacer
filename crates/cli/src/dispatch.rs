@@ -120,6 +120,15 @@ pub fn main(argv: Vec<String>) -> i32 {
             }
         }
     }
+    if !cfg!(feature = "core")
+        && mode == CoreMode::Off
+        && (args.first().is_some_and(|a| a == "serve")
+            || args.starts_with(&["integrations".into(), "refresh".into()]))
+        && let Err(error) = pacer_install::upgrade::first_start(&env, &exe)
+    {
+        eprintln!("pacer: upgrade migration: {error}");
+        return 1;
+    }
     // S4 verbs share their native implementation with and without the companion core.
     // Installation ownership must be checked before any fallback or self-repair.
     if let Some(code) = pacer_install::cli::run(args, &env, &exe) {

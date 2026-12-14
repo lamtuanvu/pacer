@@ -162,7 +162,7 @@ impl Native<'_> {
         let def = if file.extension().is_some_and(|e| e == "plist") {
             pacer_install::render::parse_plist(&text)
         } else {
-            pacer_install::render::parse_unit(&text)
+            pacer_install::render::parse_unit_lenient(&text, &setup.roots.service_label)
         }
         .map_err(|e| e.to_string())?;
         if !def.argv.first().is_some_and(|exe| {

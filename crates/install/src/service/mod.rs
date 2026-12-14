@@ -689,10 +689,36 @@ impl<'a> Service<'a> {
         Ok(())
     }
 
+    /// Repair only an owned TS registration. Foreign jobs and unknown formats are never
+    /// taken over. `install(false)` retains its backup, lock and activation rollback.
+    pub fn migrate_registration(&self) -> Result<bool, Failure> {
+        let Some((text, Some(def))) = self.existing()? else {
+            return Ok(false);
+        };
+        let exe = self.executable()?;
+        let core = exe.with_file_name("pacer-core");
+        let ours = def
+            .argv
+            .first()
+            .is_some_and(|p| same_path(Path::new(p), &exe) || same_path(Path::new(p), &core));
+        let stale = def.argv != vec![exe.display().to_string(), "serve".into()]
+            || text.contains("<string>Background</string>")
+            || (!self.plist() && render::parse_unit(&text).is_err());
+        if !ours || !stale {
+            return Ok(false);
+        }
+        self.check_owner(Some(&(text, Some(def))), false)?;
+        self.install(false)?;
+        Ok(true)
+    }
+
     pub fn restart(&self) -> Result<(), Failure> {
         self.guard
             .check_label(self.label(), "restart a service")
             .map_err(ServiceError::from)?;
+        if self.migrate_registration()? {
+            return Ok(());
+        }
         if !self.plist() {
             let file = self.file();
             match fs::read_to_string(&file) {

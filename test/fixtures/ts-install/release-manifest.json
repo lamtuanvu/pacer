@@ -1,0 +1,97 @@
+{
+  "version": "0.22.0",
+  "assets": [
+    {
+      "os": "darwin",
+      "arch": "arm64",
+      "file": "pacer-darwin-arm64",
+      "sha256": "$SHA256",
+      "size": 1,
+      "companions": [
+        {
+          "file": "pacer-core-darwin-arm64",
+          "sha256": "$CORE_SHA256",
+          "size": 1,
+          "name": "pacer-core"
+        }
+      ],
+      "nativePlugins": [
+        {
+          "name": "pacer-assistant-pacer",
+          "file": "pacer-assistant-pacer-darwin-arm64",
+          "sha256": "$PLUGIN_SHA256",
+          "size": 1
+        }
+      ]
+    },
+    {
+      "os": "darwin",
+      "arch": "x64",
+      "file": "pacer-darwin-x64",
+      "sha256": "$SHA256",
+      "size": 1,
+      "companions": [
+        {
+          "file": "pacer-core-darwin-x64",
+          "sha256": "$CORE_SHA256",
+          "size": 1,
+          "name": "pacer-core"
+        }
+      ],
+      "nativePlugins": [
+        {
+          "name": "pacer-assistant-pacer",
+          "file": "pacer-assistant-pacer-darwin-x64",
+          "sha256": "$PLUGIN_SHA256",
+          "size": 1
+        }
+      ]
+    },
+    {
+      "os": "linux",
+      "arch": "arm64",
+      "file": "pacer-linux-arm64",
+      "sha256": "$SHA256",
+      "size": 1,
+      "companions": [
+        {
+          "file": "pacer-core-linux-arm64",
+          "sha256": "$CORE_SHA256",
+          "size": 1,
+          "name": "pacer-core"
+        }
+      ],
+      "nativePlugins": [
+        {
+          "name": "pacer-assistant-pacer",
+          "file": "pacer-assistant-pacer-linux-arm64",
+          "sha256": "$PLUGIN_SHA256",
+          "size": 1
+        }
+      ]
+    },
+    {
+      "os": "linux",
+      "arch": "x64",
+      "file": "pacer-linux-x64",
+      "sha256": "$SHA256",
+      "size": 1,
+      "companions": [
+        {
+          "file": "pacer-core-linux-x64",
+          "sha256": "$CORE_SHA256",
+          "size": 1,
+          "name": "pacer-core"
+        }
+      ],
+      "nativePlugins": [
+        {
+          "name": "pacer-assistant-pacer",
+          "file": "pacer-assistant-pacer-linux-x64",
+          "sha256": "$PLUGIN_SHA256",
+          "size": 1
+        }
+      ]
+    }
+  ]
+}
