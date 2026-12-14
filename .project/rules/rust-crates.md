@@ -102,6 +102,7 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 8 | `pacer-setup` (`crates/setup`) | Setup checklist and health gate, native setup facts and onboarding scratch repository (S4.8); setup.init retains the config-ops implementation | ≤ 3,500 | none |
 | 8 | `pacer-assistant-ops` (`crates/assistant-ops`) | Native assistant settings and history operation handlers (`assistant.status`, `assistant.settings.*`, `assistant.candidates`, `assistant.conversations`, `assistant.conversation`, `assistant.turn`, `assistant.delete`, `assistant.card.*`) | ≤ 1,000 | none |
 | 8 | `pacer-runtime` (`crates/runtime`) | The service's one supervised scheduler: the `Loop` contract, single-flight ticks on the blocking pool with deadlines, restart backoff, per-loop health, phased shutdown, the `run/runtime.lock` lease and file-lock keep-alives; S1 loops register with it from `pacer-server` | ≤ 1,500 | none |
+| 8 | `pacer-core-bridge` (`crates/core-bridge`) | HTTP and effects clients for the TypeScript core. Deleted at S8.1 with `pacer-core-stdio` | ≤ 2,000 | `axum`, `hyper` |
 | 8 | `pacer-task-ops` (`crates/task-ops`) | Native task, session, snapshot and shared job operation handlers (reads, list, detail, review, stop, dismiss, diff, wait, `job.*`) | ≤ 2,500 | none |
 | 8 | `pacer-tui` (`crates/tui`) | Dashboard (an API client: ARCH-1) | 1,000–1,200 | `ratatui`, `crossterm` |
 | 8 | `pacer-bundled` (`crates/bundled`) | Table of bundled plugins (manifest text and entry function), from M3 plan 1 | ≤ 300 | none (depends on `plugins-rs/*`) |
@@ -110,11 +111,13 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 9 | `pacer-workflow-branch` (`crates/workflow-branch`) | Run branch Git, merge lock, registered Git helper, review gate; later publish/PR recovery and cleanup. Split from pacer-workflow-run, S6.WS, maintainer decision 2026-12-14; layers above 8 shifted up by one | ≤ 5,000 | none |
 | 9 | `pacer-workflow-orchestration` (`crates/workflow-orchestration`) | Orchestrator turns, budgets, pacing, priority, planner controls/prompt/guard/hold and wakeups. Split from pacer-workflow-run, S6.WS, maintainer decision 2026-12-14; layers above 8 shifted up by one | ≤ 5,000 | none |
 | 10 | `pacer-workflow-run` (`crates/workflow-run`) | Workflow run engine (S6.W2 onward): runs and step instances in `state/tasks.db`, the run operations, the loop body and its start-up reconcile, and the drain and list-filter hooks; depends on `pacer-workflow` for definitions. Split from `pacer-workflow` before S6.W3 (CRATE-1; S6.W2 review N10); transactional run store, model, engine and operation dispatch; branch and orchestration domains extracted in S6.WS | ≤ 8,000 | none |
-| 11 | `pacer-server` (`crates/server`) | Op registry assembly, HTTP, SSE, WebSocket, stdio, MCP, bridge, embedded app assets | 2,000–2,500 | `axum`, `hyper`, `rmcp` |
-| 12 | `pacer-cli-kit` (`crates/cli-kit`) | CLI client, argument and row types, output, help rendering and invocation context | ≤ 5,000 | none |
-| 13 | `pacer-cli-verbs` (`crates/cli-verbs`) | Native verb handlers and argument registry; warning band accepted for accounts and canvas, the next split if it grows | ≤ 10,000 | none |
-| 14 | `pacer-cli` (`crates/cli`) | Front door, router, dispatch, hook commands, status line and self-repair | ≤ 5,000 | none |
-| 15 | `pacer` (`crates/pacer`) | Binary | ≤ 500 | none |
+| 11 | `pacer-server-ops` (`crates/server-ops`) | Native operation dispatch for the HTTP and stdio doors; depends on the existing `pacer-core-bridge` HTTP/effects clients | ≤ 8,000 | none |
+| 12 | `pacer-core-stdio` (`crates/core-stdio`) | Stdio JSON-RPC door, supervised TypeScript core child, plugin line, secrets and HttpIpc. Deleted at S8.1 with `pacer-core-bridge` | ≤ 5,000 | `axum`, `hyper` |
+| 13 | `pacer-server` (`crates/server`) | HTTP, SSE, WebSocket, MCP, embedded app assets. Warning band after S6.SS: native dispatch and the stdio door moved out; remaining HTTP door measured 11,456 LOC | ≤ 12,000 | `axum`, `hyper`, `rmcp` |
+| 14 | `pacer-cli-kit` (`crates/cli-kit`) | CLI client, argument and row types, output, help rendering and invocation context | ≤ 5,000 | none |
+| 15 | `pacer-cli-verbs` (`crates/cli-verbs`) | Native verb handlers and argument registry; warning band accepted for accounts and canvas, the next split if it grows | ≤ 10,000 | none |
+| 16 | `pacer-cli` (`crates/cli`) | Front door, router, dispatch, hook commands, status line and self-repair | ≤ 5,000 | none |
+| 17 | `pacer` (`crates/pacer`) | Binary | ≤ 500 | none |
 | SDK | `pacer-plugin` (`crates/plugin-sdk`) | Rust plugin SDK; features `testing`, `install`, `exec`, `wasm`; depends on the plugin protocol crates (`pacer-plugin-protocol`, `pacer-plugin-decision-protocol`, `pacer-plugin-agent-session-protocol`) only; `pacer_plugin::types` re-exports all three | 1,200 core, 3,500–4,000 with features | `wit-bindgen` (feature `wasm`) |
 | SDK | `pacer-fixtures` (`crates/fixtures`) | Conformance fixture plugins | 300–400 | none |
 | Plugins | `plugins-rs/<id>` | One bundled plugin each | 100–2,500 each | per plugin, listed in `xtask/crates.toml` |

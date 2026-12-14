@@ -11,7 +11,7 @@ import { createOtaRequestTrace, emitOtaRequestTrace } from "./ota-request-trace"
 import { CONFIG_KEYS } from "@pacer/protocol-schema/client/params/core-config";
 
 /** The registered operation names: the keys of the Rust server's operation catalog, the one source of the registry. */
-const OPS: Readonly<Record<string, unknown>> = JSON.parse(readFileSync(join(import.meta.dir, "../../crates/server/src/op_catalog.json"), "utf8"));
+const OPS: Readonly<Record<string, unknown>> = JSON.parse(readFileSync(join(import.meta.dir, "../../crates/server-ops/src/op_catalog.json"), "utf8"));
 
 /** D8 policy source of truth; the procedure table is checked against these rows. */
 export const BLOCKED_OPS: Readonly<Record<string, string>> = {

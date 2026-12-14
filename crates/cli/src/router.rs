@@ -11,7 +11,8 @@ use crate::{
     roles::{self, Gate},
     table::{Stage, Verb},
 };
-pub use pacer_cli_kit::invocation::{Invocation, execute, find};
+pub(crate) use pacer_cli_kit::invocation::execute;
+pub use pacer_cli_kit::invocation::{Invocation, find};
 use serde_json::json;
 
 #[derive(Debug, PartialEq, Eq)]

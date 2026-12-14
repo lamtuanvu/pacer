@@ -48,7 +48,7 @@ test("M1 suite shards partition the suite exactly as CI does", () => {
 });
 
 test("M1 gate requires test operations to remain feature-gated", () => {
-  const source = readFileSync(join(import.meta.dir, "../crates/server/src/native.rs"), "utf8");
+  const source = readFileSync(join(import.meta.dir, "../crates/server-ops/src/native.rs"), "utf8");
   expect(() => validateNativeRegistry(source)).not.toThrow();
   for (const name of ["test.echo", "_debug.native"]) {
     const entry = `#[cfg(feature = "test-ops")]\n    NativeOp {\n        name: "${name}"`;

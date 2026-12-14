@@ -8,7 +8,7 @@
 // Method (the `forward_terms` row of scripts/gate/m3.ts):
 //
 // 1. Doors. Only the two operation routers are read: crates/server/src/serve/mod.rs (HTTP) and
-//    crates/server/src/stdio_proxy.rs (stdio). `#[cfg(test)]` items, comments and string literals are
+//    crates/core-stdio/src/stdio_proxy.rs (stdio). `#[cfg(test)]` items, comments and string literals are
 //    blanked first, keeping offsets, so braces and parentheses can be matched.
 // 2. Sinks. A primitive sink is a place where the request leaves for TypeScript: `proxy::forward(`,
 //    `proxy::unavailable(` (Core is required but not running; `use .. as` aliases of `proxy` and of both
@@ -33,8 +33,8 @@
 //    `Some(..)` are not predicates), each `module::SCREAMING_CONSTANT` it compares against
 //    (`FORWARD_TO_CORE`), and each `Enum::Core` arm (`Admission::Core`), keyed by the module the
 //    enum is imported from.
-// 5. Expansion. A call that resolves to a function defined in crates/server/src/native.rs or under
-//    crates/server/src/native/forward/ is replaced by the terms of that function's body; a `static`
+// 5. Expansion. A call that resolves to a function defined in crates/server-ops/src/native.rs or under
+//    crates/server-ops/src/native/forward/ is replaced by the terms of that function's body; a `static`
 //    or `const` table of function paths that the body reads (the per-area `AREAS` table) is expanded
 //    the same way. This makes the inline chain on main and the per-area layout of
 //    `native::forward::stays_forwarded` produce the same leaves. Calls into other modules and crates
@@ -62,11 +62,11 @@ export class GateError extends Error {}
 
 export interface Term { key: string; file: string; line: number; text: string }
 
-const DOORS = ["crates/server/src/serve/mod.rs", "crates/server/src/stdio_proxy.rs"];
+const DOORS = ["crates/server/src/serve/mod.rs", "crates/core-stdio/src/stdio_proxy.rs"];
 const EXPAND = (rel: string) =>
-  rel === "crates/server/src/native.rs"
-  || rel === "crates/server/src/native/forward.rs"
-  || rel.startsWith("crates/server/src/native/forward/");
+  rel === "crates/server-ops/src/native.rs"
+  || rel === "crates/server-ops/src/native/forward.rs"
+  || rel.startsWith("crates/server-ops/src/native/forward/");
 const SERVER = "crates/server";
 const SERVER_SRC = `${SERVER}/src`;
 
@@ -81,14 +81,22 @@ const OUTPUT_WRITERS = new Set(["out", "output", "stdout", "stderr"]);
 const PRIMITIVES = new Set(["forward", "unavailable"]);
 
 /** Server-crate `.rs` files outside tests directories, as paths relative to the root. */
+function crateSrcFiles(root: string, src: string): string[] {
+  const base = join(root, src);
+  if (!existsSync(base)) return [];
+  return (readdirSync(base, { recursive: true }) as string[])
+    .map(f => f.split("\\").join("/"))
+    .filter(f => f.endsWith(".rs") && !f.split("/").includes("tests") && !/(^|\/)tests\.rs$/.test(f))
+    .map(f => `${src}/${f}`);
+}
+
+/** Server, native-ops and stdio crate `.rs` files outside tests directories. */
 function serverFiles(root: string): string[] {
-  const base = join(root, SERVER_SRC);
-  const found = existsSync(base)
-    ? (readdirSync(base, { recursive: true }) as string[])
-        .map(f => f.split("\\").join("/"))
-        .filter(f => f.endsWith(".rs") && !f.split("/").includes("tests") && !/(^|\/)tests\.rs$/.test(f))
-        .map(f => `${SERVER_SRC}/${f}`)
-    : [];
+  const found = [
+    ...crateSrcFiles(root, SERVER_SRC),
+    ...crateSrcFiles(root, "crates/server-ops/src"),
+    ...crateSrcFiles(root, "crates/core-stdio/src"),
+  ];
   return [...new Set([...found, ...DOORS.filter(d => existsSync(join(root, d)))])].sort();
 }
 

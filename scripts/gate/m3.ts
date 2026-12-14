@@ -504,7 +504,7 @@ function tsServiceTimers(root: string): Counted {
   return perHit(hits);
 }
 
-const CATALOG = "crates/server/src/stdio_hello.json";
+const CATALOG = "crates/core-stdio/src/stdio_hello.json";
 
 /** Names Rust registers: `NativeOp { name: ".." }` literals and the plugin operation lists. */
 function nativeNames(root: string): Set<string> {
@@ -763,7 +763,7 @@ function ratchetAgainst(root: string, ref: string, rows: Row[], options: Ratchet
 /** Operations that still reach the TypeScript core, by delivery slice (S1..S7; `meta` is a bucket for the registry ops). */
 export interface SliceCount { slice: string; forwarded: number; selective: number; ops: string[] }
 
-const SLICE_TABLE = "crates/server/src/op_slices.json";
+const SLICE_TABLE = "crates/server-ops/src/op_slices.json";
 export const SLICE_NAMES = ["S1", "S2", "S3", "S4", "S5", "S6", "S7"];
 
 /**

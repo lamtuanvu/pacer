@@ -171,7 +171,7 @@ async function gate(dir: string, suite: BunSuite = "all"): Promise<number> {
     });
     await step("released transport parity", () => command([process.execPath, "test", "test/transport-parity.test.ts"], { PACER_TEST_FRONT_DOOR: front }));
     await step("native operation parity coverage", async () => {
-      const source = readFileSync(join(root, "crates/server/src/native.rs"), "utf8");
+      const source = readFileSync(join(root, "crates/server-ops/src/native.rs"), "utf8");
       validateNativeRegistry(source);
     });
     await step("Rust workspace", () => command(["cargo", "test", "--workspace", "--locked", "--no-fail-fast"]));

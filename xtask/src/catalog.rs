@@ -1,12 +1,12 @@
 //! The client protocol schema bundle is derived from the op catalog (P1).
 //!
-//! `crates/server/src/op_catalog.json` is the hand-owned source: one entry per operation with its
+//! `crates/server-ops/src/op_catalog.json` is the hand-owned source: one entry per operation with its
 //! description and params JSON Schema. `docs/protocol.schema.json` is the bundle `cargo xtask gen`
 //! turns into Rust, so it must be a pure function of the catalog. Nothing here reads TypeScript.
 use serde_json::{Map, Value, json};
 use std::{fs, path::Path};
 
-pub const CATALOG: &str = "crates/server/src/op_catalog.json";
+pub const CATALOG: &str = "crates/server-ops/src/op_catalog.json";
 pub const SCHEMA: &str = "docs/protocol.schema.json";
 /// The client protocol version. Rust owns it; the schema file must carry exactly this value.
 pub const PROTOCOL_VERSION: &str = "3.0.0";

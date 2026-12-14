@@ -2,7 +2,7 @@
 //! public `task.get`, `task.list` and event operations use. Engine-owned kinds are hidden
 //! from plugins, as in the TypeScript host.
 
-use crate::stdio_events::{local_zone, pid_alive};
+use pacer_core_stdio::stdio_events::{local_zone, pid_alive};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},

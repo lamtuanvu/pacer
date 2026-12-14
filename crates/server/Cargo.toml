@@ -10,10 +10,10 @@ rust-version.workspace = true
 default = ["core"]
 # The TypeScript core: its child process, its bridge clients and its forwarding hop.
 # Off, the door never spawns it; S8 deletes the feature.
-core = []
-test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops"]
+core = ["pacer-server-ops/core", "pacer-core-stdio/core"]
+test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops", "pacer-server-ops/test-ops", "pacer-core-stdio/test-ops"]
 # Fault-injection loops for the acceptance harness (`PACER_TEST_SEAM_*`). Never in a release build.
-test-seams = ["pacer-plugin-registry/test-seams", "pacer-runtime/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-doctor/test-seams", "pacer-setup/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-events/test-seams", "pacer-cleanup/test-seams", "pacer-messaging-ops/test-seams", "pacer-endpoints/test-seams", "pacer-update/test-seams", "pacer-assistant-ops/test-seams", "pacer-session-ops/test-seams", "pacer-canvas/test-seams", "pacer-workflow-run/test-seams"]
+test-seams = ["pacer-server-ops/test-seams", "pacer-core-stdio/test-seams", "pacer-plugin-registry/test-seams", "pacer-runtime/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-doctor/test-seams", "pacer-setup/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-events/test-seams", "pacer-cleanup/test-seams", "pacer-messaging-ops/test-seams", "pacer-endpoints/test-seams", "pacer-update/test-seams", "pacer-assistant-ops/test-seams", "pacer-session-ops/test-seams", "pacer-canvas/test-seams", "pacer-workflow-run/test-seams"]
 
 [dependencies]
 pacer-setup = { path = "../setup" }
@@ -25,6 +25,8 @@ serde.workspace = true
 ryu-js = "1"
 pacer-mcp = { path = "../mcp" }
 pacer-core-bridge = { path = "../core-bridge" }
+pacer-server-ops = { path = "../server-ops" }
+pacer-core-stdio = { path = "../core-stdio" }
 pacer-foundation = { path = "../foundation" }
 pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-plugin-host = { path = "../plugin-host" }

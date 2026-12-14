@@ -260,7 +260,7 @@ async fn secrets_frame_follows_only_the_ack_and_survives_one_byte_receipt() {
         return;
     }
     use nix::sys::socket::{ControlMessageOwned, MsgFlags, UnixAddr, recv, recvmsg};
-    let frame = crate::core_secrets::CoreSecrets {
+    let frame = pacer_core_stdio::core_secrets::CoreSecrets {
         internal_token: Some("a".repeat(64)),
         owner_key: Some("b".repeat(64)),
         native_config_sync_key: None,

@@ -431,7 +431,7 @@ fn http_gate_distinguishes_a_dead_bearer_from_a_refused_op() {
         .unwrap();
 }
 
-#[path = "store_tests.rs"]
+#[path = "tests/store.rs"]
 mod store_tests;
 
 fn step_fake() -> (Fake, String, String) {

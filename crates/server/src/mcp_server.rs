@@ -218,7 +218,7 @@ impl NativeBackend {
                 Some(&self.instance),
             );
             // S1's send bridge retains the live-worker check and shared lease.
-            let mut bridge = native::task_send_sync::HttpBridge {
+            let mut bridge = crate::http_bridges::TaskSendHttpBridge {
                 target: None,
                 ctx: ctx.clone(),
             };

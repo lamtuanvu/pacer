@@ -55,7 +55,7 @@ fn paths_are_unique_and_rows_are_complete() {
 #[test]
 fn every_call_op_exists_in_the_catalog() {
     let catalog: serde_json::Value =
-        serde_json::from_str(include_str!("../../server/src/op_catalog.json")).unwrap();
+        serde_json::from_str(include_str!("../../server-ops/src/op_catalog.json")).unwrap();
     for verb in VERBS {
         if let Op::Call(name) = verb.op {
             assert!(

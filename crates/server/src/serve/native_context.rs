@@ -170,6 +170,18 @@ fn bootstrap(front: &Path, version: &str, argv: &[String], port: u16) -> io::Res
     }
     Ok(serde_json::json!({"schema":1,"argv":argv,"frontVersion":version}).to_string())
 }
+
+#[cfg(target_os = "macos")]
+impl pacer_core_stdio::NativeStart for NativeContext {
+    fn start(
+        &self,
+        command: &mut Command,
+        secrets: Vec<u8>,
+    ) -> io::Result<(Child, JoinHandle<()>)> {
+        NativeContext::start(self, command, secrets)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]

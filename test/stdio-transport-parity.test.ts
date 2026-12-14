@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { helloBody } from "../src/api/protocol";
 
 test("Rust stdio hello inventory matches the TypeScript protocol", () => {
-  const generated = JSON.parse(readFileSync(join(import.meta.dir, "../crates/server/src/stdio_hello.json"), "utf8"));
+  const generated = JSON.parse(readFileSync(join(import.meta.dir, "../crates/core-stdio/src/stdio_hello.json"), "utf8"));
   // coreBuild describes the running core, so the Rust proxy asks the core for it at runtime.
   // pacer changes with every release, so the Rust proxy uses its own build version.
   const { coreBuild: _coreBuild, pacer: _v3Pacer, ...v3 } = helloBody();

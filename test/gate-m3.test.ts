@@ -46,7 +46,7 @@ const CASES: [RowId, Record<string, string>, number][] = [
   ["selective", { "docs/testing/m2-ledger.md": "x\nSelective operations: `a.b`, `c.d`, `e`.\n" }, 3],
   ["forward_terms", {
     "crates/server/src/serve/mod.rs": "fn h(){ if crate::native::a_gate(&c) || crate::native::b_gate(&c) || crate::native::a_gate(&c) { return proxy::forward(r); } }\n#[cfg(test)]\nmod tests { fn t(){ if c_gate() { proxy::forward(r); } } }\n",
-    "crates/server/src/stdio_proxy.rs": "fn f(){ core.write_all(&line); }\n",
+    "crates/core-stdio/src/stdio_proxy.rs": "fn f(){ core.write_all(&line); }\n",
   }, 2],
   ["proxy_forward", {
     "crates/server/src/serve/mod.rs": "proxy::forward(a);\nproxy::forward(b);\n#[cfg(test)]\n#[path = \"tests/x.rs\"]\nmod x_tests;\n",
@@ -68,7 +68,7 @@ const CASES: [RowId, Record<string, string>, number][] = [
   }, 3],
   ["core_child_spawn", {
     "crates/server/src/serve/mod.rs": "let a = core_child::CoreChild::spawn(c);\nlet b = core_child::CoreChild::spawn_native(c);\n",
-    "crates/server/src/serve/core_child.rs": "#[cfg(test)]\nmod tests {\n  fn t(){ CoreChild::spawn(x); }\n}\n",
+    "crates/core-stdio/src/core_child.rs": "#[cfg(test)]\nmod tests {\n  fn t(){ CoreChild::spawn(x); }\n}\n",
   }, 2],
   ["bundled_ts", { "plugins/bundled.ts": '[{main:()=>import("./a")},{ main: () => import("./b") },{ executable: "x" }]\n' }, 2],
   ["app_src_imports", {
@@ -90,8 +90,8 @@ const CASES: [RowId, Record<string, string>, number][] = [
   }, 4],
   ["ts_service_timers", { "src/serve/http.ts": "setInterval(a, 1); setInterval(b, 2);\nnew Worker(u);\n" }, 3],
   ["catalog_unregistered", {
-    "crates/server/src/stdio_hello.json": JSON.stringify({ v3: { ops: ["a.native", "b.plugin", "c.ts", "d.ts"] } }),
-    "crates/server/src/native.rs": "static OPS: &[NativeOp] = &[\n    NativeOp {\n        name: \"a.native\",\n        call: a,\n    },\n];\n",
+    "crates/core-stdio/src/stdio_hello.json": JSON.stringify({ v3: { ops: ["a.native", "b.plugin", "c.ts", "d.ts"] } }),
+    "crates/server-ops/src/native.rs": "static OPS: &[NativeOp] = &[\n    NativeOp {\n        name: \"a.native\",\n        call: a,\n    },\n];\n",
     "crates/plugin-ops/src/public.rs": "pub const OPERATIONS: &[&str] = &[\n    \"b.plugin\",\n];\n",
   }, 2],
   ["src_ts_lines", { "src/a.ts": "a\nb\n", "src/x/b.ts": "c", "src/c.tsx": "d\n", "app/d.ts": "e\n" }, 3],
@@ -260,13 +260,13 @@ test("the repository counts forward terms and has no row in error", () => {
 const FWD = "fn h(){ if crate::native::a_gate(&c) { return proxy::forward(r); } }\n";
 const STDIO = "async fn f(){ if !crate::native::b_gate(&c) { foo(); } core.write_all(&line).await?; }\n";
 const doors = (mod: string, stdio: string, extra: Record<string, string> = {}) => tree({
-  "crates/server/src/serve/mod.rs": mod, "crates/server/src/stdio_proxy.rs": stdio, ...extra,
+  "crates/server/src/serve/mod.rs": mod, "crates/core-stdio/src/stdio_proxy.rs": stdio, ...extra,
 });
 
 test("forward_terms is an error when a door file is missing from a tree with crates/server", () => {
   const root = tree({ "crates/server/src/serve/mod.rs": FWD });
   const row = rowOf(root, "forward_terms");
-  expect(row.error).toContain("crates/server/src/stdio_proxy.rs");
+  expect(row.error).toContain("crates/core-stdio/src/stdio_proxy.rs");
   expect(main(["--report", "--root", root])).toBe(1);
   expect(rowOf(tree({}), "forward_terms").error).toBeUndefined();
 });
@@ -598,10 +598,10 @@ test("--ratchet --against reports TS and heuristic rows; --ratchet-ts and --ratc
 
 test("heuristic rows rising do not fail --ratchet but fail with --ratchet-heuristic", () => {
   const root = repo();
-  commit(root, "doors", { "crates/server/src/serve/mod.rs": HTTP, "crates/server/src/stdio_proxy.rs": STDIO });
+  commit(root, "doors", { "crates/server/src/serve/mod.rs": HTTP, "crates/core-stdio/src/stdio_proxy.rs": STDIO });
   git(root, "branch", "-f", "main", "HEAD");
   commit(root, "another gate", {
-    "crates/server/src/stdio_proxy.rs": STDIO.replace("!crate::native::b_gate(&c)", "!crate::native::b_gate(&c) && !crate::native::c_gate(&c)"),
+    "crates/core-stdio/src/stdio_proxy.rs": STDIO.replace("!crate::native::b_gate(&c)", "!crate::native::b_gate(&c) && !crate::native::c_gate(&c)"),
   });
   expect(count(root, "forward_terms")).toBeGreaterThan(0);
   expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
@@ -630,7 +630,7 @@ test("a squash message with a mid-body raise is accepted on the push path only",
 });
 
 const ledgerTree = (slices: Record<string, string>, ops: { name: string; status: string }[]) => tree({
-  "crates/server/src/op_slices.json": JSON.stringify(slices),
+  "crates/server-ops/src/op_slices.json": JSON.stringify(slices),
   "docs/testing/m2-ledger/area.json": JSON.stringify({ area: "x", operations: ops }),
 });
 const zero = (slice: string) => ({ slice, forwarded: 0, selective: 0, ops: [] as string[] });
@@ -683,8 +683,8 @@ test("an operation with no slice is a gate error", () => {
 
 test("the checked-in slice table covers every catalog operation, placed in a real slice", () => {
   const counts = sliceForwards(REPO);
-  const table = JSON.parse(readFileSync(join(REPO, "crates/server/src/op_slices.json"), "utf8")) as Record<string, string>;
-  const catalog = JSON.parse(readFileSync(join(REPO, "crates/server/src/op_catalog.json"), "utf8")) as Record<string, unknown>;
+  const table = JSON.parse(readFileSync(join(REPO, "crates/server-ops/src/op_slices.json"), "utf8")) as Record<string, string>;
+  const catalog = JSON.parse(readFileSync(join(REPO, "crates/server-ops/src/op_catalog.json"), "utf8")) as Record<string, unknown>;
   expect(Object.keys(table).sort()).toEqual(Object.keys(catalog).sort());
   expect(counts.map(c => c.slice)).toEqual(["meta", "S1", "S2", "S3", "S4", "S5", "S6", "S7"]);
 });

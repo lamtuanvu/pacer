@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { opJsonSchemas } from "../src/api/ops";
 
-const catalog = () => JSON.parse(readFileSync(join(import.meta.dir, "..", "crates/server/src/op_catalog.json"), "utf8"));
+const catalog = () => JSON.parse(readFileSync(join(import.meta.dir, "..", "crates/server-ops/src/op_catalog.json"), "utf8"));
 
 
 // docs/protocol.schema.json is derived from the op catalog by `cargo xtask gen`; `gen --check` guards it.
@@ -24,6 +24,6 @@ test("every registered operation has a Params definition in the checked-in schem
 });
 
 // The catalog is the protocol source (cargo xtask gen); until the TS server is removed, its zod op params must match it.
-test("crates/server/src/op_catalog.json matches the TypeScript opJsonSchemas()", () => {
+test("crates/server-ops/src/op_catalog.json matches the TypeScript opJsonSchemas()", () => {
   expect(catalog()).toEqual(opJsonSchemas());
 });

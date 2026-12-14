@@ -19,7 +19,7 @@ mod canvas_report;
 pub mod capture_routes;
 mod certify_loop;
 mod cleanup_loops;
-pub mod core_child;
+pub use pacer_core_stdio::core_child;
 pub mod discovery;
 #[cfg(feature = "test-seams")]
 mod discovery_link;
@@ -571,7 +571,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             && pacer_assistant_ops::assistant_ops::turn::bridges(&ctx, op.name, &params)
         {
             crate::native::msg_write_sync::trace(op.name, None);
-            let mut bridge = crate::native::assistant_turn_sync::HttpBridge {
+            let mut bridge = crate::http_bridges::AssistantTurnHttpBridge {
                 target: state.core.target().await,
             };
             let result =
@@ -588,7 +588,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 header_value(&parts.headers, "x-pacer-client").as_deref(),
                 header_value(&parts.headers, "x-pacer-client-instance").as_deref(),
             );
-            let mut bridge = crate::native::task_send_sync::HttpBridge {
+            let mut bridge = crate::http_bridges::TaskSendHttpBridge {
                 ctx: ctx.clone(),
                 target: state.core.target().await,
             };
@@ -831,7 +831,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             let state = Arc::clone(&state);
             let name = op.name;
             match tokio::spawn(async move {
-                let core = crate::native::plugins::http_link(&state.core);
+                let core = pacer_core_stdio::http_link(&state.core);
                 state.plugins.call(&ctx, core, name, params).await
             })
             .await
@@ -1519,7 +1519,7 @@ pub async fn run_serve(
     if std::env::var("PACER_SERVE_ANNOUNCE").as_deref() == Ok("1") {
         println!("{}", serde_json::json!({"port":port}));
     }
-    crate::core_process::record_serve(&env);
+    pacer_core_stdio::core_process::record_serve(&env);
     let core = Arc::new(match core {
         None => core_child::CoreChild::off(),
         #[cfg(feature = "core")]
@@ -1543,7 +1543,7 @@ pub async fn run_serve(
         let core = core.clone();
         let link = move || {
             let core = core.clone();
-            async move { crate::native::plugins::http_link(&core).await }
+            async move { pacer_core_stdio::http_link(&core).await }
         };
         tokio::spawn(crate::native::plugins::deliver_crashes(
             host.crash_reports(),
