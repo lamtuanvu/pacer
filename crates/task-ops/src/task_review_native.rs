@@ -9,7 +9,7 @@
 use crate::lifecycle_ops::{invalid, object, optional_expect_rev, project_api_task};
 use crate::task_delegation_ops::native::retry_with_feedback;
 use crate::task_review_ops::{TASK_REVIEW_REFUSAL, is_executor_session};
-use pacer_admission::{Blocker, BlockerKind, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, begin_work};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
@@ -260,12 +260,12 @@ struct Lease(pacer_admission::WorkLease);
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        let _ = self.0.finish_unlaunched();
+        let _ = self.0.finish();
     }
 }
 
 fn lease(ctx: &Ctx) -> Result<Lease, CoreError> {
-    let lease = begin_blocker(
+    let lease = begin_work(
         &ctx.pacer_home,
         Blocker {
             kind: BlockerKind::Operation,

@@ -28,7 +28,6 @@ fn planner_catalog_schemas_and_native_operations() {
             .find(|t| t["name"] == tool["name"])
             .unwrap();
         assert_eq!(tool, reference);
-        assert!(!tool["name"].as_str().unwrap().starts_with("canvas_"));
     }
     let inbox = call(&mut rpc, "msg_inbox", json!({"unexpected":"stripped"}));
     assert_eq!(inbox["structuredContent"]["participant"], "external:mcp");

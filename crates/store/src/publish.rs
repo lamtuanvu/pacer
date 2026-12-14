@@ -62,7 +62,19 @@ pub fn publish_with_hooks(
     before_append: Option<BeforeAppend<'_>>,
     after_append: Option<BeforeAppend<'_>>,
 ) -> PublishReport {
+    publish_from(ctx, || Ok(events.to_vec()), before_append, after_append)
+}
+
+/// Builds events under the outbox lock. The callback must not acquire the link lock.
+/// Used by disk scanners so concurrent publishers cannot append stale state.
+pub fn publish_from(
+    ctx: &Ctx,
+    build: impl FnOnce() -> io::Result<Vec<Value>>,
+    before_append: Option<BeforeAppend<'_>>,
+    after_append: Option<BeforeAppend<'_>>,
+) -> PublishReport {
     let mut report = PublishReport::default();
+    let mut had_events = false;
     let options = LockOptions {
         timeout: Duration::from_secs(5),
         ..LockOptions::default()
@@ -81,8 +93,10 @@ pub fn publish_with_hooks(
                 pending["at"].as_f64().unwrap_or(ctx.now),
             );
         }
+        let events = build()?;
+        had_events = !events.is_empty();
         let mut entries = Vec::new();
-        for event in events {
+        for event in &events {
             snapshot = reduce(&snapshot, event, ctx.now);
             entries.push(json!({"seq":snapshot["seq"],"at":js_number(ctx.now),"envelope":event}));
         }
@@ -103,7 +117,7 @@ pub fn publish_with_hooks(
         Ok(Ok(seq)) => {
             report.seq = seq;
             report.transports.push("outbox");
-            if !events.is_empty() {
+            if had_events {
                 notify_published();
             }
         }

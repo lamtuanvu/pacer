@@ -24,6 +24,15 @@ pub(super) fn start(
         Some(health_path(&ctx.pacer_home, core_off)),
     );
     let runtime = Runtime::new(opts);
+    let mut loops = loops;
+    if core_off {
+        loops.push(Arc::new(pacer_canvas::watch::CanvasLoop::new(ctx.clone())));
+        match pacer_canvas::delivery_host::DeliveryLoop::new(ctx.clone()) {
+            Ok(delivery) => loops.push(Arc::new(delivery)),
+            Err(e) => eprintln!("pacer: canvas delivery loop: {e}"),
+        }
+        loops.push(Arc::new(pacer_canvas::check::CheckLoop::new(ctx.clone())));
+    }
     register(&runtime, ctx, loops, status, core_off, Some(ctx.clone()));
     pacer_jobs::engine(ctx).set_daemon(true);
     if core_off {

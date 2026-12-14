@@ -621,19 +621,32 @@ async fn forward_input<
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     let by =
                         crate::native::task_send_ops::caller_identity(&request_ctx, None, None);
-                    let mut bridge = crate::native::task_send_sync::StdioBridge {
-                        core: &mut core,
-                        prefix: sync.0,
-                        key: sync.1,
-                        replies: &mut *sync.2,
+                    let result = if pacer_foundation::core_off::is_off() {
+                        let mut bridge = crate::native::task_send_ops::NativeBridge {
+                            ctx: request_ctx.clone(),
+                        };
+                        crate::native::task_send_ops::task_send(
+                            &request_ctx,
+                            params,
+                            by,
+                            &mut bridge,
+                        )
+                        .await
+                    } else {
+                        let mut bridge = crate::native::task_send_sync::StdioBridge {
+                            core: &mut core,
+                            prefix: sync.0,
+                            key: sync.1,
+                            replies: &mut *sync.2,
+                        };
+                        crate::native::task_send_ops::task_send(
+                            &request_ctx,
+                            params,
+                            by,
+                            &mut bridge,
+                        )
+                        .await
                     };
-                    let result = crate::native::task_send_ops::task_send(
-                        &request_ctx,
-                        params,
-                        by,
-                        &mut bridge,
-                    )
-                    .await;
                     if let Some(id) = request.get("id") {
                         write_line(out, &rpc_line(id, result)?).await?;
                     }
@@ -1070,7 +1083,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                     );
                     crate::native::status_runtime::pump_frames(
                         status_op,
@@ -1102,7 +1114,6 @@ async fn forward_input<
                                     as pacer_foundation::api::OpFuture<'_>,
                             )
                                 as pacer_foundation::api::OpFuture<'_>),
-                            None,
                             None,
                             None,
                             None,
@@ -1214,7 +1225,6 @@ async fn forward_input<
                             &mut core, sync.0, sync.1, op.name, sync.2,
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
-                        None,
                         None,
                         None,
                         None,

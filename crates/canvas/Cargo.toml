@@ -1,0 +1,46 @@
+[package]
+name = "pacer-canvas"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+test-seams = ["pacer-foundation/test-seams"]
+
+[dependencies]
+tokio.workspace = true
+futures-util = "0.3"
+pacer-plugin-registry = { path = "../plugin-registry" }
+pacer-machine-ops = { path = "../machine-ops" }
+regex = "1"
+pacer-js-json = { path = "../js-json" }
+pacer-foundation = { path = "../foundation", features = ["async"] }
+pacer-message-turns = { path = "../message-turns" }
+pacer-task-ops = { path = "../task-ops" }
+pacer-messaging-ops = { path = "../messaging-ops" }
+pacer-store = { path = "../store" }
+pacer-canvas-protocol = { path = "../canvas-protocol" }
+pacer-repos = { path = "../repos" }
+pacer-config-ops = { path = "../config-ops" }
+pacer-runtime = { path = "../runtime" }
+serde.workspace = true
+serde_json.workspace = true
+rusqlite = { version = "0.41", features = ["bundled"] }
+sha2 = "0.10"
+subtle = "2"
+percent-encoding = "2"
+form_urlencoded = "1"
+lol_html = "2"
+rand = "0.9"
+libc = "0.2"
+notify = "8"
+nix = { version = "0.31", features = ["dir", "fs", "signal"] }
+
+[dev-dependencies]
+pacer-read-model = { path = "../read-model" }
+tempfile = "3"
+
+[lints]
+workspace = true

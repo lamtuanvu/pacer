@@ -6,7 +6,7 @@ use pacer_foundation::{
     api::{Code, CoreError, OpFuture},
 };
 use serde_json::Value;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 use crate::host_read_ops::{invalid, object, type_name};
 
@@ -17,15 +17,24 @@ pub trait RepoHolds: Send + Sync {
     fn hold(&self, ctx: &Ctx, key: &str) -> Option<String>;
 }
 
-static HOLDS: OnceLock<Box<dyn RepoHolds>> = OnceLock::new();
+static HOLDS: OnceLock<RwLock<Vec<Box<dyn RepoHolds>>>> = OnceLock::new();
 
-/// Registers the hold check once; later calls are ignored.
+/// Registers a repository hold check.
 pub fn set_repo_holds(holds: Box<dyn RepoHolds>) {
-    let _ = HOLDS.set(holds);
+    HOLDS
+        .get_or_init(Default::default)
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(holds);
 }
 
 fn held(ctx: &Ctx, key: &str) -> Option<String> {
-    HOLDS.get()?.hold(ctx, key)
+    HOLDS
+        .get()?
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find_map(|holder| holder.hold(ctx, key))
 }
 
 fn unusable_registry(ctx: &Ctx) -> CoreError {
@@ -78,6 +87,12 @@ mod tests {
     use serde_json::json;
 
     struct HoldA;
+    struct HoldB;
+    impl RepoHolds for HoldB {
+        fn hold(&self, _: &Ctx, key: &str) -> Option<String> {
+            (key == "github.com/b/held").then(|| "second workflow holds this repository".to_owned())
+        }
+    }
     impl RepoHolds for HoldA {
         fn hold(&self, _: &Ctx, key: &str) -> Option<String> {
             (key == "github.com/a/held").then(|| "a workflow holds this repository".to_owned())
@@ -87,6 +102,7 @@ mod tests {
     #[tokio::test]
     async fn a_held_repository_is_a_conflict_and_the_registry_is_untouched() {
         set_repo_holds(Box::new(HoldA));
+        set_repo_holds(Box::new(HoldB));
         let dir = tempfile::tempdir().unwrap();
         let ctx = Ctx::with(
             dir.path().into(),
@@ -99,6 +115,12 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, Code::Conflict);
         assert_eq!(error.message, "a workflow holds this repository");
+        assert!(!dir.path().join("state").exists());
+        let second = repo_remove(&ctx, json!({"key": "github.com/b/held"}))
+            .await
+            .unwrap_err();
+        assert_eq!(second.code, Code::Conflict);
+        assert_eq!(second.message, "second workflow holds this repository");
         assert!(!dir.path().join("state").exists());
         let free = repo_remove(&ctx, json!({"key": "github.com/a/free"}))
             .await

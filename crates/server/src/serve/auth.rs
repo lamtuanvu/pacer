@@ -164,6 +164,21 @@ fn normalized(path: &str) -> bool {
 }
 
 pub fn classify<B>(req: &Request<B>, port: u16, token: &str, ctx: &Ctx) -> Decision {
+    // The listener binds loopback; also reject a non-loopback source before a
+    // hostile preview reaches either the native route or the TypeScript proxy.
+    let path = req.uri().path();
+    if (path == "/canvas-preview" || path.starts_with("/canvas-preview/"))
+        && req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .is_some_and(|peer| !peer.0.ip().is_loopback())
+    {
+        return reject(
+            StatusCode::MISDIRECTED_REQUEST,
+            "misdirected request\n",
+            None,
+        );
+    }
     let header = |name: &str| super::header_value(req.headers(), name);
     let hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
     if !hosts
@@ -177,18 +192,25 @@ pub fn classify<B>(req: &Request<B>, port: u16, token: &str, ctx: &Ctx) -> Decis
         );
     }
     let path = req.uri().path();
-    // The core routes on the normalized path, so every check here must see that same path.
-    if !normalized(path) {
-        return reject(StatusCode::BAD_REQUEST, "bad request\n", None);
-    }
-    // Board previews carry no credentials: the core checks the per-project path token.
-    if path.starts_with("/canvas-preview/") {
+    // Preview refusals have one wire representation, including malformed paths.
+    // Host has already been checked; no cookie, bearer or operation identity is read.
+    if path == "/canvas-preview" || path.starts_with("/canvas-preview/") {
+        if !normalized(path) {
+            return Decision::Reject(super::canvas_preview::response(
+                pacer_canvas::preview::empty(404),
+            ));
+        }
         if req.method() != "GET" && req.method() != "HEAD" {
-            return reject(StatusCode::METHOD_NOT_ALLOWED, "method not allowed\n", None);
+            return Decision::Reject(super::canvas_preview::response(
+                pacer_canvas::preview::empty(405),
+            ));
         }
         return Decision::Forward {
             auth: AuthKind::Preview,
         };
+    }
+    if !normalized(path) {
+        return reject(StatusCode::BAD_REQUEST, "bad request\n", None);
     }
     if path.starts_with("/_internal/") {
         return reject(StatusCode::NOT_FOUND, "not found\n", None);
@@ -573,6 +595,31 @@ mod tests {
     }
 
     #[test]
+    fn a_non_loopback_preview_peer_is_rejected_before_token_lookup() {
+        let mut request = Request::builder()
+            .uri(format!("/canvas-preview/{HEX}/base/a.html"))
+            .header("host", format!("127.0.0.1:{PORT}"))
+            .body(())
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [192, 0, 2, 1],
+                1234,
+            ))));
+        let ctx = Ctx::with(
+            "/nonexistent".into(),
+            "/nonexistent".into(),
+            HashMap::new(),
+            1.0,
+        );
+        let Decision::Reject(reply) = classify(&request, PORT, SERVICE_TOKEN, &ctx) else {
+            panic!("non-loopback peer reached route");
+        };
+        assert_eq!(reply.status(), StatusCode::MISDIRECTED_REQUEST);
+    }
+
+    #[test]
     fn a_preview_with_another_method_is_405() {
         let host = format!("127.0.0.1:{PORT}");
         let path = format!("/canvas-preview/{HEX}/base/a.html");
@@ -604,7 +651,7 @@ mod tests {
             let Decision::Reject(response) = preview(Method::GET, &path, &host) else {
                 panic!("{path} was forwarded");
             };
-            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         }
     }
 

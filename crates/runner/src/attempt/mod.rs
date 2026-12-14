@@ -35,7 +35,7 @@ impl AttemptConfig {
     pub fn new(exe: PathBuf) -> Self {
         Self {
             exe,
-            version: String::new(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
             hooks: pacer_hooks::Hooks::default(),
         }
     }

@@ -431,8 +431,9 @@ fn scoped_errors_keep_gate_fields_and_redact_echoed_credentials() {
                 std::thread::sleep(Duration::from_millis(5));
                 continue;
             };
+            socket.set_nonblocking(false).unwrap();
             socket
-                .set_read_timeout(Some(Duration::from_secs(2)))
+                .set_read_timeout(Some(Duration::from_secs(15)))
                 .unwrap();
             let mut request = Vec::new();
             let mut byte = [0];

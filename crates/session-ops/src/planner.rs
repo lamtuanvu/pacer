@@ -9,7 +9,7 @@
 //! `link/sessions`; this reads it back, so a caller never supplies a command.
 #![allow(clippy::result_large_err)]
 use crate::opener::{OpenTarget, TerminalRequest, open_terminal};
-use pacer_admission::{Blocker, BlockerKind, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, begin_work};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
@@ -110,7 +110,7 @@ pub async fn open_planner_terminal(ctx: &Ctx, request: &Value) -> Result<Value, 
     let prompt = std::fs::read_to_string(&file)
         .map_err(|e| CoreError::new(Code::Internal, format!("strategy prompt unavailable: {e}")))?;
     let argv = planner_argv(ctx, agent, &prompt, &file.to_string_lossy())?;
-    let lease = begin_blocker(
+    let lease = begin_work(
         &ctx.pacer_home,
         Blocker {
             kind: BlockerKind::Operation,

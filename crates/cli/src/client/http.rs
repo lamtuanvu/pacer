@@ -134,6 +134,64 @@ impl Http {
             .map_err(|_| failed())?
     }
 
+    pub fn call_as_human(
+        &self,
+        op: &str,
+        params: &Value,
+        timeout: Duration,
+    ) -> Result<Value, CliError> {
+        let exchange = agent(timeout)
+            .post(format!("{}/v3/session/exchange?for=terminal", self.base))
+            .header("authorization", format!("Bearer {}", self.bearer))
+            .send("");
+        let session = exchange
+            .ok()
+            .filter(|r| r.status().is_success())
+            .and_then(|r| {
+                let cookie = r.headers().get("set-cookie")?.to_str().ok()?;
+                let tail = cookie.split("pacer_session=").nth(1)?;
+                let token = tail.get(..64)?;
+                token
+                    .bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+                    .then(|| token.to_owned())
+            });
+        let result = self.call_session(op, params, agent(timeout), session.as_deref());
+        if let Some(session) = session {
+            let _ = agent(Duration::from_secs(5))
+                .post(format!("{}/v3/session/end", self.base))
+                .header("authorization", format!("Bearer {}", self.bearer))
+                .header("x-pacer-session", session)
+                .send("");
+        }
+        result
+    }
+
+    fn call_session(
+        &self,
+        op: &str,
+        params: &Value,
+        agent: ureq::Agent,
+        session: Option<&str>,
+    ) -> Result<Value, CliError> {
+        let body = serde_json::to_string(params).map_err(|_| failed())?;
+        let mut request = agent.post(format!("{}/v3/ops/{}", self.base, encode(op)));
+        if let Some(session) = session {
+            request = request.header("x-pacer-session", session);
+        }
+        let response = request
+            .header("authorization", format!("Bearer {}", self.bearer))
+            .header("x-pacer-client", "cli")
+            .content_type("application/json")
+            .send(&body)
+            .map_err(|_| failed())?;
+        let mut value = Self::finish(response)?;
+        Ok(value
+            .get_mut("result")
+            .map(Value::take)
+            .unwrap_or(Value::Null))
+    }
+
     /// Derive a local-human session using the existing bearer-authenticated exchange.
     /// Keep it in memory for this one explicit human action; never grant a task this route.
     pub fn human_call(

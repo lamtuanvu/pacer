@@ -13,6 +13,8 @@ mod assistant_tool;
 pub mod attachment_routes;
 pub mod auth;
 mod broker_loop;
+mod canvas_preview;
+mod canvas_report;
 pub mod capture_routes;
 mod certify_loop;
 mod cleanup_loops;
@@ -267,8 +269,21 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         auth::Decision::Forward { auth } => auth,
     };
-    // A board preview goes straight to the core, which owns the token check.
+    // Core-on parity: TS owns canvas operations and preview state. Core-off serves natively.
     if auth == auth::AuthKind::Preview {
+        if state.core_off {
+            let method = req.method().as_str().to_owned();
+            let path = req.uri().path().to_owned();
+            let query = req.uri().query().unwrap_or_default().to_owned();
+            return match tokio::task::spawn_blocking(move || {
+                pacer_canvas::preview::handle(&ctx, &method, &path, &query, usize::MAX)
+            })
+            .await
+            {
+                Ok(reply) => canvas_preview::response(reply),
+                Err(_) => canvas_preview::response(pacer_canvas::preview::empty(404)),
+            };
+        }
         let Some(target) = state.core.target().await else {
             return proxy::unavailable(false);
         };
@@ -325,6 +340,9 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         let name = name.to_owned();
         return scoped::handle(&state, req, ctx, &name).await;
     }
+    if state.core_off && canvas_report::matches(req.uri().path()) {
+        return canvas_report::handle(req, &ctx).await;
+    }
     // The core remains authoritative for task grants and scoped work sessions.
     // A work grant calls plugin tools through the front door itself when the TypeScript core
     // is off: the registry that checks the grant lives here. Every other scoped credential
@@ -357,6 +375,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name)
             || crate::native::plugins::is_tool_op(op.name)
+            || op.name.starts_with("canvas.")
         {
             let human_session = auth == auth::AuthKind::Bearer
                 && header_value(req.headers(), "x-pacer-session").is_some_and(|session| {
@@ -559,6 +578,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 header_value(&parts.headers, "x-pacer-client-instance").as_deref(),
             );
             let mut bridge = crate::native::task_send_sync::HttpBridge {
+                ctx: ctx.clone(),
                 target: state.core.target().await,
             };
             return match crate::native::task_send_ops::task_send(&ctx, params, by, &mut bridge)
@@ -1447,6 +1467,9 @@ pub async fn run_serve(
     let _policy_provider = plugin_registry
         .as_ref()
         .map(pacer_plugin_registry::policy::register);
+    if let Some(host) = &plugin_registry {
+        pacer_canvas::check::bind(&ctx, host);
+    }
     let plugins = match (&plugin_registry, &native_host) {
         (Some(registry), _) => crate::native::plugins::Service::with_registry(registry.clone()),
         (None, Some(host)) => crate::native::plugins::Service::with_native_owner(host.owner()),
@@ -1621,11 +1644,14 @@ pub async fn run_serve(
         .with_state(state.clone());
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            let _ = stopped.await;
+        })
+        .await
     });
     // Start the 60 s status refresher once the listener is up. The first tick
     // is immediate, so a cold reader either waits up to 300 ms or answers

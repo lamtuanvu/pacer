@@ -141,6 +141,10 @@ fn print_error(io: &mut Io, verb: &Verb, error: &CliError, secrets: &[String], j
 }
 
 fn usage_error(io: &mut Io, verb: &Verb, error: &args::UsageError, json: bool) {
+    if verb.path == ["canvas"] {
+        io.error_line(&format!("pacer: {}", error.problem));
+        return;
+    }
     if verb.json_errors && json {
         let body = json!({"error": {"code": "invalid_input", "message": error.problem, "hint": help::usage_body(verb).replacen("pacer ", "", 1)}});
         io.error_line(&body.to_string());
@@ -278,7 +282,12 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
         return Outcome::Pass;
     }
     let json = rest.iter().any(|a| a == "--json");
-    match args::parse(verb, &rest) {
+    let parsed = if verb.path == ["canvas"] {
+        crate::verbs::canvas::parse(&rest)
+    } else {
+        args::parse(verb, &rest)
+    };
+    match parsed {
         Parse::Help => {
             io.line(help::verb_help(verb).trim_end_matches('\n'));
             Outcome::Done(io.flush())
