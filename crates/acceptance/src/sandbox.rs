@@ -59,6 +59,34 @@ pub struct Output {
     pub stderr: String,
 }
 
+/// A long-running CLI process. Drop always stops and reaps its owned group.
+pub struct CliProcess {
+    child: Child,
+}
+impl CliProcess {
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+    pub fn wait(&mut self, timeout: Duration) -> Option<i32> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                release_group(self.child.id());
+                return Some(status.code().unwrap_or(-1));
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+impl Drop for CliProcess {
+    fn drop(&mut self) {
+        kill_group(&mut self.child);
+    }
+}
+
 /// A running `pacer serve`.
 pub struct Service {
     pub port: u16,
@@ -238,6 +266,17 @@ fn write_script(path: &Path, text: &str) {
 
 impl Sandbox {
     pub fn new(opts: Opts) -> Self {
+        Self::create(opts, false)
+    }
+
+    /// A sandbox for an in-process domain tick with injected effects. It keeps
+    /// the normal stubs and core tripwire, but never builds the service binary.
+    /// CLI/service methods are unavailable (their executable path is absent).
+    pub fn for_library(opts: Opts) -> Self {
+        Self::create(opts, true)
+    }
+
+    fn create(opts: Opts, library: bool) -> Self {
         let root = tempfile::tempdir().unwrap_or_else(|e| panic!("cannot make a sandbox: {e}"));
         let base = root.path();
         for dir in ["home", "pacer-home", "stubs", "repo", "origin.git"] {
@@ -259,6 +298,18 @@ impl Sandbox {
             &["remote", "add", "origin", &origin.to_string_lossy()],
         );
         git(&repo, &["push", "-u", "origin", "main"]);
+        // Never reach the real desktop notifier: recording stubs for every OS notification
+        // command sit first on the sandbox PATH. A scenario can overwrite them (`stub_script`).
+        let notify_log = base.join("os-notifications.log");
+        for name in ["osascript", "notify-send"] {
+            write_script(
+                &base.join("stubs").join(name),
+                &format!(
+                    "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\nexit 0\n",
+                    notify_log.display()
+                ),
+            );
+        }
         if let Some(yaml) = &opts.strategy_yaml {
             std::fs::write(base.join("pacer-home/strategy.yaml"), yaml)
                 .unwrap_or_else(|e| panic!("cannot write strategy.yaml: {e}"));
@@ -273,10 +324,15 @@ impl Sandbox {
                 marker.display()
             ),
         );
+        let pacer = if library {
+            base.join("no-service-binary")
+        } else {
+            locate_pacer()
+        };
         Self {
             root,
             mode: opts.mode,
-            pacer: locate_pacer(),
+            pacer,
             fake_core,
             stub_agent,
             marker,
@@ -380,6 +436,13 @@ impl Sandbox {
             env.push(("PACER_CORE".into(), "off".into()));
         }
         env.extend(self.extra_env.iter().cloned());
+        // The stub directory stays first even when a scenario sets its own PATH.
+        let stubs = stubs.display().to_string();
+        for (key, value) in &mut env {
+            if key == "PATH" && !value.starts_with(&format!("{stubs}:")) {
+                *value = format!("{stubs}:{value}");
+            }
+        }
         env
     }
 
@@ -528,6 +591,46 @@ impl Sandbox {
         Rpc::new(child)
     }
 
+    /// Newline-delimited JSON session I/O with a bounded timeout.
+    pub fn session_io(&self, id: &str) -> Rpc {
+        let child = self
+            .command(&["session", "io", id, "--json", "--timeout", "5"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(self.stderr_log("session-io"))
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot start session I/O: {e}"));
+        self.track(&child);
+        Rpc::new(child)
+    }
+
+    /// An owned CLI stream for cancellation and line-oriented protocol tests.
+    pub fn stream_cli(&self, args: &[&str]) -> Rpc {
+        self.mcp_args(args)
+    }
+
+    /// Native stdio MCP session, owned and stopped like an API session.
+    pub fn mcp(&self) -> Rpc {
+        self.mcp_args(&["mcp"])
+    }
+
+    /// One-turn assistant tool server, using the same owned stdio process guard.
+    pub fn assistant_mcp(&self) -> Rpc {
+        self.mcp_args(&["mcp", "--assistant"])
+    }
+
+    fn mcp_args(&self, args: &[&str]) -> Rpc {
+        let mut command = self.command(args);
+        let child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(self.stderr_log("mcp"))
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot start pacer mcp: {e}"));
+        self.track(&child);
+        Rpc::new(child)
+    }
+
     /// `POST /v3/ops/<op>` with `params` against a running service.
     pub fn http(&self, service: &Service, op: &str, params: Value) -> HttpReply {
         http::send(
@@ -582,10 +685,44 @@ impl Sandbox {
         SseReader::open(service.port, &service.token, &path)
     }
 
-    /// Runs one CLI invocation to completion.
-    pub fn cli(&self, args: &[&str]) -> Output {
+    /// Starts a terminal viewer with the supplied private PTY stdin. The returned
+    /// guard owns the process even when an assertion fails.
+    pub fn terminal_cli(&self, args: &[&str], input: Stdio) -> CliProcess {
+        let child = self
+            .command(args)
+            .stdin(input)
+            .stdout(Stdio::null())
+            .stderr(self.stderr_log("terminal-cli"))
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot start terminal CLI: {e}"));
+        self.track(&child);
+        CliProcess { child }
+    }
+
+    /// Runs a CLI with an owned input handle (for private-PTY caller tests).
+    pub fn cli_with_input(&self, args: &[&str], input: Stdio) -> Output {
         let output = self
             .command(args)
+            .stdin(input)
+            .output()
+            .unwrap_or_else(|e| panic!("cannot run CLI: {e}"));
+        Output {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
+    /// Runs one CLI invocation to completion.
+    pub fn cli(&self, args: &[&str]) -> Output {
+        self.cli_in(&self.repo(), args)
+    }
+
+    /// Runs one CLI invocation to completion from `cwd`.
+    pub fn cli_in(&self, cwd: &Path, args: &[&str]) -> Output {
+        let output = self
+            .command(args)
+            .current_dir(cwd)
             .stdin(Stdio::null())
             .output()
             .unwrap_or_else(|e| panic!("cannot run pacer {args:?}: {e}"));

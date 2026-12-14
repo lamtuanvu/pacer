@@ -246,7 +246,10 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
             match plan {
                 Plan::StoppedBeforeRun => {
                     match settle::settle_stopped_without_run(&inner.home, &id, None) {
-                        Ok(()) => report.stopped.push(id),
+                        Ok(()) => {
+                            crate::attempt::run_ended(inner, &id);
+                            report.stopped.push(id)
+                        }
                         Err(_) => report.kept.push(id),
                     }
                 }
@@ -450,6 +453,7 @@ fn settle_gone(
     let ok = settle::settle(inner, ctx, &current, &ready, seen, code, failure.as_deref());
     drop(guard);
     if ok {
+        crate::attempt::run_ended(inner, &id);
         report.settled.push(id);
     } else {
         report.kept.push(id);

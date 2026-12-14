@@ -1,0 +1,9 @@
+usage: pacer api list [--json] [--prefix <prefix>] [--search <text>]
+
+discover protocol v3 operations
+
+  --json             print JSON
+  --prefix <prefix>  only operations whose name starts with this
+  --search <text>    only operations whose name or description contains this
+
+Environment: PACER_HOME, PACER_PORT, PACER_API

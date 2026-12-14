@@ -18,6 +18,7 @@ fn every_variant_has_exactly_one_row_and_a_unique_name() {
         Transition::OwnerRestart,
         Transition::Reattach,
         Transition::SessionFail,
+        Transition::SessionResume,
         Transition::StepStart,
         Transition::StepStop,
         Transition::StepHold,
@@ -43,6 +44,7 @@ fn s1_and_the_owned_workflow_rows_are_enabled() {
     for row in TABLE {
         let expected = row.owner == "S1"
             || row.owner == "all"
+            || row.owner == "S5.8"
             || matches!(
                 row.transition,
                 Transition::StepStart | Transition::StepAsk | Transition::StepConflictAccept

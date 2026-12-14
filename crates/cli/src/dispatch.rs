@@ -1,4 +1,9 @@
 use crate::core_exec::{CoreMissing, CoreMode, child_env, core_mode, exec_core, resolve_core};
+use crate::{
+    env::CliEnv,
+    router::{Outcome, Unknown, route},
+    table::VERBS,
+};
 use std::collections::HashMap;
 
 mod guard;
@@ -61,6 +66,17 @@ pub fn main(argv: Vec<String>) -> i32 {
     {
         return pacer_exec::wrapper::main(cmd, &args[1..], &pacer_agents::registry());
     }
+    if args.first().is_some_and(|word| word == "mcp") {
+        if args.len() > 2 || args.get(1).is_some_and(|flag| flag != "--assistant") {
+            eprintln!("usage: pacer mcp [--assistant]");
+            return 2;
+        }
+        return pacer_server::mcp_server::run_mode_blocking(
+            child_env(&env, &exe),
+            version,
+            args.len() == 2,
+        );
+    }
     let mode = match core_mode(&env) {
         Ok(mode) => mode,
         Err(error) => {
@@ -68,6 +84,21 @@ pub fn main(argv: Vec<String>) -> i32 {
             return 2;
         }
     };
+    pacer_foundation::core_off::set_off(mode == CoreMode::Off);
+    // The table answers native rows, refuses a caller its role does not allow, and rejects an
+    // unknown verb when no core exists. Everything else passes to the paths below.
+    {
+        let unknown = if mode == CoreMode::Off {
+            Unknown::Refuse
+        } else {
+            Unknown::Pass
+        };
+        let mut cli_env = CliEnv::from_vars(env.clone());
+        cli_env.core = mode != CoreMode::Off;
+        if let Outcome::Done(code) = route(VERBS, args, &cli_env, unknown) {
+            return code;
+        }
+    }
     if mode == CoreMode::Off {
         return run_core_off(args, &env, &exe, version);
     }
@@ -191,6 +222,24 @@ fn run_core_off(
     exe: &std::path::Path,
     version: &str,
 ) -> i32 {
+    if let [msg, hook, stop, flag, planner] = args
+        && msg == "msg"
+        && hook == "hook"
+        && stop == "stop"
+        && flag == "--planner"
+        && ["claude-code", "codex"].contains(&planner.as_str())
+    {
+        use std::io::Read;
+        let mut input = String::new();
+        let _ = std::io::stdin()
+            .take(1024 * 1024)
+            .read_to_string(&mut input);
+        let output = pacer_server::messaging_hook::stop(planner, &input);
+        if !output.is_empty() {
+            println!("{output}");
+        }
+        return 0;
+    }
     // The installation owner decides first: a desktop-owned install defers `update` and
     // `service install|uninstall`, `--release-ownership` hands it back, `uninstall --all`
     // removes what was recorded.

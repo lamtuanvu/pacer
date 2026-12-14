@@ -1,6 +1,13 @@
 use super::{Backend, McpServer, rpc_error};
 use serde_json::Value;
-use std::{io, sync::Arc};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt},
     sync::mpsc,
@@ -10,7 +17,35 @@ use tokio::{
 /// Concurrent newline-delimited MCP JSON-RPC. EOF drains in-flight calls. A long
 /// task_wait/msg_wait never prevents another client request from being handled.
 /// Write failures cancel outstanding calls rather than leaving a silent server.
-pub async fn run_stdio<B, R, W>(server: McpServer<B>, input: R, mut output: W) -> io::Result<()>
+pub async fn run_stdio<B, R, W>(server: McpServer<B>, input: R, output: W) -> io::Result<()>
+where
+    B: Backend,
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    run_stdio_inner(server, input, output, false).await
+}
+
+/// Production connection lifetime: disconnect cancels pending waits and calls.
+pub async fn run_stdio_cancel_on_eof<B, R, W>(
+    server: McpServer<B>,
+    input: R,
+    output: W,
+) -> io::Result<()>
+where
+    B: Backend,
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    run_stdio_inner(server, input, output, true).await
+}
+
+async fn run_stdio_inner<B, R, W>(
+    server: McpServer<B>,
+    input: R,
+    mut output: W,
+    cancel_on_eof: bool,
+) -> io::Result<()>
 where
     B: Backend,
     R: AsyncBufRead + Unpin,
@@ -18,7 +53,8 @@ where
 {
     let server = Arc::new(server);
     let mut lines = input.lines();
-    let (tx, mut rx) = mpsc::channel::<Value>(32);
+    let (tx, mut rx) = mpsc::channel::<(Option<Value>, Option<String>, Arc<AtomicBool>)>(32);
+    let mut pending = Pending::default();
     let mut calls = JoinSet::new();
     let mut eof = false;
     loop {
@@ -26,30 +62,77 @@ where
             line = lines.next_line(), if !eof => match line? {
                 Some(line) if line.trim().is_empty() => {},
                 Some(line) => {
+                    let request = super::json::parse_json(&line);
+                    if let Ok(value) = &request
+                        && let Some(id) = super::cancelled_request_id(value)
+                    {
+                        pending.cancel(&stringify(id, None));
+                        continue;
+                    }
+                    let key = request.as_ref().ok().and_then(|r| r.get("id"))
+                        .filter(|id| id.is_string() || id.is_number()).map(|id| stringify(id, None));
+                    let cancelled = Arc::new(AtomicBool::new(false));
                     let server = Arc::clone(&server);
                     let tx = tx.clone();
-                    calls.spawn(async move {
-                        let reply = match super::json::parse_json(&line) {
-                            Ok(value) => server.handle(value).await,
+                    let flag = cancelled.clone();
+                    let response_key = key.clone();
+                    let abort = calls.spawn(async move {
+                        let reply = match request {
+                            Ok(value) => server.handle_cancellable(value, flag.clone()).await,
                             Err(_) => Some(rpc_error(Value::Null, -32700, "Parse error")),
                         };
-                        if let Some(reply) = reply { let _ = tx.send(reply).await; }
+                        let _ = tx.send((reply, response_key, flag)).await;
                     });
+                    if let Some(key) = key {
+                        pending.cancel(&key);
+                        pending.0.insert(key, (abort, cancelled));
+                    }
                 }
+                None if cancel_on_eof => { pending.cancel_all(); calls.abort_all(); while calls.join_next().await.is_some() {} return Ok(()); },
                 None => eof = true,
             },
-            Some(reply) = rx.recv() => {
-                output.write_all(stringify(&reply, None).as_bytes()).await?;
-                output.write_all(b"\n").await?;
-                output.flush().await?;
+            Some((reply, key, cancelled)) = rx.recv() => {
+                if !cancelled.load(Ordering::SeqCst) {
+                    if let Some(key) = key { pending.0.remove(&key); }
+                    if let Some(reply) = reply {
+                        output.write_all(stringify(&reply, None).as_bytes()).await?;
+                        output.write_all(b"\n").await?;
+                        output.flush().await?;
+                    }
+                }
             },
             Some(result) = calls.join_next(), if !calls.is_empty() => {
-                result.map_err(io::Error::other)?;
+                if let Err(error) = result && !error.is_cancelled() {
+                    return Err(io::Error::other(error));
+                }
             },
         }
         if eof && calls.is_empty() && rx.is_empty() {
             return Ok(());
         }
+    }
+}
+
+/// Also cancels on IO failure or when the transport future itself is dropped.
+#[derive(Default)]
+struct Pending(HashMap<String, (tokio::task::AbortHandle, Arc<AtomicBool>)>);
+impl Pending {
+    fn cancel_all(&mut self) {
+        for (task, flag) in self.0.values() {
+            flag.store(true, Ordering::SeqCst);
+            task.abort();
+        }
+    }
+    fn cancel(&mut self, key: &str) {
+        if let Some((task, flag)) = self.0.remove(key) {
+            flag.store(true, Ordering::SeqCst);
+            task.abort();
+        }
+    }
+}
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancel_all();
     }
 }
 

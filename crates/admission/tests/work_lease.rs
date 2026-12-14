@@ -435,3 +435,39 @@ fn mark_launch_started_and_finish_unlaunched_follow_typescript_rules() {
     lease.finish().unwrap();
     assert!(home.state()["leases"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn only_the_original_launcher_can_release_its_exact_failed_host_lease() {
+    let home = Home::new();
+    let dir = home.0.join("run");
+    std::fs::create_dir_all(&dir).unwrap();
+    let lease = WorkLease::begin(&home.0, "failed-launch", "fixture").unwrap();
+    lease.attach_run_evidence(&dir).unwrap();
+    lease.claim().unwrap();
+    let mut state = home.state();
+    state["leases"][0]["owner"] = json!(uuid::Uuid::new_v4().to_string());
+    let db = rusqlite::Connection::open(home.0.join("desktop-updates/admission.sqlite")).unwrap();
+    db.execute("UPDATE admission SET state=?", [state.to_string()])
+        .unwrap();
+    assert!(lease.finish().is_err());
+    assert!(
+        WorkLease::resume(&home.0, lease.id())
+            .finish_failed_launch(&dir, std::process::id())
+            .is_err()
+    );
+    assert!(
+        lease
+            .finish_failed_launch(&home.0.join("another-run"), std::process::id())
+            .is_err()
+    );
+    assert!(
+        lease
+            .finish_failed_launch(&dir, std::process::id() + 1)
+            .is_err()
+    );
+    assert_eq!(pacer_admission::lease_count(&home.0).unwrap(), 1);
+    lease
+        .finish_failed_launch(&dir, std::process::id())
+        .unwrap();
+    assert_eq!(pacer_admission::lease_count(&home.0).unwrap(), 0);
+}

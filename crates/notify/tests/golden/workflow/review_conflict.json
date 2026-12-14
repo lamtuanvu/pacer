@@ -1,0 +1,77 @@
+{
+  "sql": [
+    "INSERT INTO workflow_runs(\"id\",\"workflow\",\"version\",\"repo\",\"brief\",\"title\",\"status\",\"loops\",\"rev\",\"created_at\",\"updated_at\",\"branch\",\"origin\",\"letter\",\"priority\") VALUES('run_testxxxx','test',1,'/tmp/fixture','B','Ship','running','{}',3,10,20,'pacer/run_testxxxx','human','A','normal');",
+    "INSERT INTO workflow_defs(\"id\",\"version\",\"source\",\"def\",\"added_at\") VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);",
+    "UPDATE workflow_runs SET conflict='[{\"taskId\":\"t-20261213-000000-abcd\",\"resolutionTaskId\":\"t-20261213-000001-abcd\",\"branch\":\"pacer/task\"}]' WHERE id='run_testxxxx';",
+    "INSERT INTO workflow_steps(\"run_id\",\"step_id\",\"attempt\",\"branch\",\"status\",\"started_at\",\"ended_at\",\"error\",\"task_id\",\"result\") VALUES('run_testxxxx','build',1,'','waiting',15,30,'build failed','t-20261213-000000-abcd','{}');"
+  ],
+  "tasks": [
+    {
+      "id": "t-20261213-000000-abcd",
+      "rev": 2,
+      "state": "done",
+      "createdAt": 10,
+      "settledAt": 25,
+      "title": "Build",
+      "brief": {
+        "goal": "Build",
+        "repo": "/tmp/fixture"
+      },
+      "attempts": []
+    }
+  ],
+  "expected": [
+    {
+      "id": "run_review:t-20261213-000000-abcd",
+      "kind": "review",
+      "severity": "blocked",
+      "repo": null,
+      "taskId": "t-20261213-000000-abcd",
+      "title": "Merge conflict in step \"build\" · run A",
+      "detail": "Ship. Accepting hit a merge conflict, so nothing was merged. Merge the run branch in the task's worktree and commit, then accept.",
+      "gate": {
+        "kind": "step_conflict",
+        "recordId": "t-20261213-000001-abcd",
+        "commands": [
+          "git merge pacer/run_testxxxx",
+          "git commit",
+          "pacer review t-20261213-000000-abcd --accept"
+        ]
+      },
+      "raisedAt": 25,
+      "since": 25,
+      "notify": "important",
+      "actions": [
+        {
+          "label": "Accept",
+          "op": "task.review",
+          "params": {
+            "id": "t-20261213-000000-abcd",
+            "verdict": "accept",
+            "expect_rev": 2
+          },
+          "confirm": "Accept now? This merges the task's branch into the run branch.",
+          "style": "primary"
+        },
+        {
+          "label": "Reject",
+          "op": "task.review",
+          "params": {
+            "id": "t-20261213-000000-abcd",
+            "verdict": "reject",
+            "expect_rev": 2
+          },
+          "confirm": "Reject these changes? They are not merged and the step fails.",
+          "style": "danger"
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      }
+    }
+  ]
+}

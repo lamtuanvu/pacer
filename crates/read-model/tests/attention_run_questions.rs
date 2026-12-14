@@ -181,7 +181,7 @@ fn run_question_notify_follows_origin_and_caller_gone_window() {
         "nothing",
     );
 
-    let items = attention::run_question_items(&ctx);
+    let items = attention::run_question_items(&ctx).unwrap();
     let by_q = |id: &str| {
         items
             .iter()
@@ -212,7 +212,7 @@ fn run_question_notify_follows_origin_and_caller_gone_window() {
 #[test]
 fn missing_tables_yield_no_run_question_items() {
     let (_dir, ctx) = ctx();
-    assert!(attention::run_question_items(&ctx).is_empty());
+    assert!(attention::run_question_items(&ctx).unwrap().is_empty());
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn run_question_item_shape_matches_typescript() {
         1_700_000_000.0 - 10.0,
         "Ship?",
     );
-    let items = attention::run_question_items(&ctx);
+    let items = attention::run_question_items(&ctx).unwrap();
     assert_eq!(items.len(), 1);
     let item = &items[0];
     assert_eq!(text(&item["id"]), "question:q_abcdefghij");
@@ -287,6 +287,7 @@ fn ranking_prefers_run_over_branch_over_nothing_then_age() {
         "Older",
     );
     let ids: Vec<String> = attention::run_question_items(&ctx)
+        .unwrap()
         .into_iter()
         .map(|i| text(&i["id"]).to_string())
         .collect();
@@ -318,7 +319,7 @@ fn wire_json_is_stable() {
         1_699_999_990.0,
         "Ship?",
     );
-    let item = &attention::run_question_items(&ctx)[0];
+    let item = &attention::run_question_items(&ctx).unwrap()[0];
     let wire = stringify(item);
     let parsed: Value = serde_json::from_str(&wire).expect("parse");
     assert_eq!(&parsed, item);
@@ -352,7 +353,8 @@ fn r2_i3_suppresses_ordinary_question_item_for_open_structured_asker() {
         &json!({"items":[]}),
         &Value::Null,
         false,
-    );
+    )
+    .unwrap();
     let ids: Vec<&str> = items.iter().map(|i| text(&i["id"])).collect();
     assert!(
         ids.contains(&"question:q_abcdefghij"),
@@ -415,7 +417,8 @@ fn i4_blocks_nothing_orchestrator_does_not_suppress_ordinary_item() {
         &json!({"items":[]}),
         &Value::Null,
         false,
-    );
+    )
+    .unwrap();
     let ids: Vec<&str> = items.iter().map(|i| text(&i["id"])).collect();
     assert!(
         ids.contains(&"question:t-ask"),
@@ -483,7 +486,7 @@ fn a_publish_hold_question_also_offers_stop_run() {
          INSERT INTO workflow_steps VALUES ('run_plainxxxx', 'ask', 1, NULL);",
     )
     .expect("steps");
-    let items = attention::run_question_items(&ctx);
+    let items = attention::run_question_items(&ctx).unwrap();
     let actions = |q: &str| {
         items
             .iter()
@@ -526,7 +529,7 @@ fn a_publish_hold_on_a_chosen_child_stops_the_root() {
          INSERT INTO workflow_steps VALUES ('run_childxxxxx', 'ask', 1, 'publish-hold:run_childxxxxx/ask#1');",
     )
     .expect("child hold");
-    let items = attention::run_question_items(&ctx);
+    let items = attention::run_question_items(&ctx).unwrap();
     let held = items
         .iter()
         .find(|i| i["question"]["id"] == json!("q_childxxxxx"))
@@ -538,5 +541,129 @@ fn a_publish_hold_on_a_chosen_child_stops_the_root() {
     assert_eq!(
         serde_json::to_string(&held[1]).expect("json"),
         r#"{"label":"Stop run","op":"run.stop","params":{"id":"run_rootxxxxxx","expect_rev":3},"style":"danger","confirm":"Stop run \"Route\"? This also ends its chosen workflow \"Ship?\"."}"#
+    );
+}
+
+#[test]
+fn locked_workflow_read_fails_presentation_instead_of_showing_ordinary_question() {
+    let (_dir, ctx) = ctx();
+    seed_question(
+        &ctx,
+        "run_abcdefghij",
+        "q_abcdefghij",
+        "step",
+        ctx.now - 10.0,
+        "Ship?",
+    );
+    let tasks = [
+        json!({"id":"t-ask","title":"Asker","state":"needs_input","rev":1,
+        "updatedAt":ctx.now,"executor":"codex","question":{"text":"Ship?","at":ctx.now - 10.0}}),
+    ];
+    let setup = json!({"items":[]});
+    let raised = || attention::raised(&ctx, &tasks, &[], &[], &setup, &Value::Null, false);
+    let visible = || attention::derive(&ctx, &tasks, &[], &[], &setup, &Value::Null, false);
+    let items = raised().unwrap();
+    assert!(items.iter().any(|i| i["id"] == "question:q_abcdefghij"));
+    assert!(!items.iter().any(|i| i["id"] == "question:t-ask"));
+
+    let db = rusqlite::Connection::open(ctx.pacer_home.join("state/tasks.db")).unwrap();
+    db.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    for result in [raised(), visible()] {
+        assert!(
+            matches!(result, Err(pacer_read_model::Error::Sql(rusqlite::Error::SqliteFailure(ref e, _)))
+            if e.code == rusqlite::ErrorCode::DatabaseBusy),
+            "{result:?}"
+        );
+    }
+    db.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(raised().unwrap(), items);
+    assert!(
+        visible()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == "question:q_abcdefghij")
+    );
+}
+
+#[test]
+fn snapshot_propagates_failed_workflow_query_with_open_person_question() {
+    use pacer_read_model::{Probes, ReadModel, SnapshotInput, StatusInput};
+    let (_dir, ctx) = ctx();
+    let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).unwrap();
+    store
+        .insert(
+            &json!({"id":"t-20261114-000000-abcd","title":"Asker","state":"needs_input","rev":1,
+        "createdAt":ctx.now - 10.0,"executor":"codex","attempts":[],
+        "brief":{"goal":"Ship?","repo":"/tmp/repo"},
+        "repo":{"key":"fixture","path":"/tmp/repo","label":"fixture"},
+        "question":{"text":"Ship?","at":ctx.now - 10.0}}),
+            ctx.now,
+        )
+        .unwrap();
+    seed_question_for_asker(
+        &ctx,
+        "run_abcdefghij",
+        "q_abcdefghij",
+        "step",
+        ctx.now - 10.0,
+        "Ship?",
+        "t-20261114-000000-abcd",
+    );
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../test/fixtures/read-model/rust-cases.json"
+    ))
+    .unwrap();
+    let input = &cases[0]["input"];
+    let probes = Probes {
+        setup: input["setup"].clone(),
+        policy: input["policy"].clone(),
+        machine: input["machine"].clone(),
+        service: input["service"].clone(),
+        desktop_updates: vec![],
+        service_installed: false,
+        can_pair: false,
+        sessions: Default::default(),
+    };
+    let mut model = ReadModel::new();
+    let mut snapshot = || {
+        model.snapshot(
+            &ctx,
+            SnapshotInput::new(&probes, StatusInput::Provided(input["status"].clone())),
+            chrono_tz::UTC,
+            &|_| false,
+        )
+    };
+    let complete = snapshot().unwrap();
+    let items = complete.snapshot["attention"].as_array().unwrap();
+    assert!(
+        complete.snapshot["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == "t-20261114-000000-abcd")
+    );
+    assert!(items.iter().any(|i| i["id"] == "question:q_abcdefghij"));
+    assert!(
+        !items
+            .iter()
+            .any(|i| i["id"] == "question:t-20261114-000000-abcd")
+    );
+    let db = rusqlite::Connection::open(ctx.pacer_home.join("state/tasks.db")).unwrap();
+    // The workflow adapter's ORDER BY rowid fails, while task reads and the
+    // persisted open person question remain intact and independently readable.
+    db.execute_batch("CREATE TABLE workflow_steps(id TEXT PRIMARY KEY) WITHOUT ROWID")
+        .unwrap();
+    let error = snapshot()
+        .err()
+        .expect("failed workflow read must fail the snapshot");
+    assert!(
+        matches!(error, pacer_read_model::Error::Sql(_)),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("rowid"), "{error}");
+    db.execute_batch("DROP TABLE workflow_steps").unwrap();
+    assert_eq!(
+        snapshot().unwrap().snapshot["attention"],
+        complete.snapshot["attention"]
     );
 }

@@ -19,7 +19,7 @@ const BODY_LIMIT: usize = 256 * 1024;
 
 /// The ops a scoped bearer answers natively.
 pub(super) fn handles(name: &str) -> bool {
-    crate::native::scoped_native(name)
+    crate::native::scoped_native(name) || crate::caller_role::RUN_GRANT_OPS.contains(&name)
 }
 
 /// Answers a scoped POST to `/v3/ops/<name>`.
@@ -29,9 +29,6 @@ pub(super) async fn handle(
     ctx: pacer_foundation::Ctx,
     name: &str,
 ) -> Response {
-    let Some(op) = state.registry.get(name) else {
-        return native_error(CoreError::new(Code::UnknownOp, "unknown operation"));
-    };
     let bearer = req
         .headers()
         .get("authorization")
@@ -77,6 +74,15 @@ pub(super) async fn handle(
         Some(Err(error)) => return native_error(error),
         Some(Ok(())) => {}
     }
+    if !crate::native::scoped_native(name) {
+        return native_error(CoreError::new(
+            Code::Unavailable,
+            "Scoped operation is unavailable in this build",
+        ));
+    }
+    let Some(op) = state.registry.get(name) else {
+        return native_error(CoreError::new(Code::UnknownOp, "unknown operation"));
+    };
     let mut scoped = at;
     let slot = if bearer.starts_with("prg_") {
         "PACER_RUN_GRANT"
@@ -101,6 +107,18 @@ pub(super) async fn handle(
         }
     }
     scoped.env.insert(slot.to_owned(), bearer);
+    // Only the HTTP front door's own cookie or session check may say how a caller authenticated.
+    scoped.env.remove(crate::native::msg_ops::CALLER_AUTH_ENV);
+    if crate::native::msg_writes::uses_bridge(name) {
+        let mut bridge = pacer_message_turns::NativeBridge {
+            ctx: scoped.clone(),
+        };
+        return match crate::native::msg_writes::call(&scoped, name, params, &mut bridge).await {
+            Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result": result})),
+            Err(error) => native_error(error),
+        };
+    }
+    let params_id = params.get("id").and_then(Value::as_str).map(str::to_owned);
     let result = if crate::native::core_off_lifecycle(name) {
         crate::native::core_off_lifecycle_call(&scoped, name, params).await
     } else if name == "task.stop" {
@@ -109,7 +127,15 @@ pub(super) async fn handle(
         (op.call)(&scoped, params).await
     };
     match result {
-        Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result": result})),
+        Ok(mut result) => {
+            if name == "dispatch.tree" {
+                pacer_lifecycle::work_reads::scope_tree_for_grant(
+                    &mut result,
+                    params_id.as_deref().unwrap_or_default(),
+                );
+            }
+            native_json(StatusCode::OK, serde_json::json!({"result": result}))
+        }
         Err(error) => native_error(error),
     }
 }

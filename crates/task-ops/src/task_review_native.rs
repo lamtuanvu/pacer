@@ -17,12 +17,14 @@ use pacer_foundation::{
 use pacer_lifecycle::policy::{PolicyPoint, PolicyRefusal};
 use pacer_lifecycle::{
     RecordReviewError, TASK_KINDS, Turn, last_executor, record_review_verdict, resumable_session,
-    resume_turn,
 };
 use pacer_read_model::tasks::{full_title, ordinary_visibility, task_data};
 use pacer_store::{TaskStore, publish};
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
+mod cancellation;
+pub(crate) use cancellation::Cancellation;
+use cancellation::{CancelOnDrop, record_cancellable, resume_feedback_cancellable};
 
 const SETTLED: [&str; 6] = [
     "done",
@@ -234,11 +236,23 @@ pub fn record(
 
 /// [`review`] on the blocking pool: it waits on file locks, the policy hook and the clean.
 pub fn task_review_core_off(ctx: &Ctx, params: Value) -> pacer_foundation::api::OpFuture<'_> {
+    task_review_core_off_cancellable(ctx, params, Default::default())
+}
+
+/// A transport can signal this flag synchronously before aborting its async call.
+pub fn task_review_core_off_cancellable(
+    ctx: &Ctx,
+    params: Value,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> pacer_foundation::api::OpFuture<'_> {
     Box::pin(async move {
         let ctx = ctx.at_now();
-        tokio::task::spawn_blocking(move || review(&ctx, &params))
-            .await
-            .map_err(internal)?
+        let cancel = Cancellation::from_flag(cancelled);
+        let mut guard = CancelOnDrop::new(cancel.clone());
+        let result =
+            tokio::task::spawn_blocking(move || review_cancellable(&ctx, &params, &cancel)).await;
+        guard.disarm();
+        result.map_err(internal)?
     })
 }
 
@@ -279,6 +293,15 @@ fn active_retry(store: &mut TaskStore, task: &Value) -> Result<Option<String>, C
 
 /// `task.review`.
 pub fn review(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
+    review_cancellable(ctx, params, &Cancellation::default())
+}
+
+fn review_cancellable(
+    ctx: &Ctx,
+    params: &Value,
+    cancel: &Cancellation,
+) -> Result<Value, CoreError> {
+    cancel.check()?;
     if is_executor_session(ctx, &std::env::current_dir().unwrap_or_default()) {
         return Err(CoreError::new(Code::NotAllowed, TASK_REVIEW_REFUSAL));
     }
@@ -294,7 +317,7 @@ pub fn review(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
                 timeout: Duration::from_secs(120),
                 stale: Duration::from_secs(90),
             },
-            || review_unlocked(ctx, params),
+            || review_unlocked(ctx, params, cancel),
         )
         .map_err(|_| {
             CoreError::new(
@@ -303,10 +326,10 @@ pub fn review(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             )
         })?;
     }
-    review_unlocked(ctx, params)
+    review_unlocked(ctx, params, cancel)
 }
 
-fn review_unlocked(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
+fn review_unlocked(ctx: &Ctx, params: &Value, cancel: &Cancellation) -> Result<Value, CoreError> {
     if is_executor_session(ctx, &std::env::current_dir().unwrap_or_default()) {
         return Err(CoreError::new(Code::NotAllowed, TASK_REVIEW_REFUSAL));
     }
@@ -336,7 +359,9 @@ fn review_unlocked(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         return Err(conflict(ctx, &mut store, "task state changed", &task));
     }
     let executor = executor_of(&request, &task)?;
+    cancel.check()?;
     let _lease = lease(ctx)?;
+    cancel.check()?;
     apply_policy(ctx, &request, &task)?;
     // The policy may have taken a while: the task must still be what it was asked about.
     let current = store
@@ -346,9 +371,12 @@ fn review_unlocked(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     if current["rev"] != task["rev"] {
         return Err(conflict(ctx, &mut store, "task changed", &current));
     }
+    cancel.check()?;
     let rev = task["rev"].as_f64().unwrap_or_default();
     match request.verdict {
-        "send_back" | "retry" => send_back_or_retry(ctx, &mut store, &request, &task, executor),
+        "send_back" | "retry" => {
+            send_back_or_retry(ctx, &mut store, &request, &task, executor, cancel)
+        }
         _ => {
             let merge = request.verdict == "accept"
                 && crate::workflow_step_ops::retry_base(ctx, id)?.is_some();
@@ -372,7 +400,14 @@ fn review_unlocked(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
                     } else {
                         rev
                     };
-                    record(ctx, &mut store, &request, executor.as_deref(), revision)
+                    record_cancellable(
+                        ctx,
+                        &mut store,
+                        &request,
+                        executor.as_deref(),
+                        revision,
+                        cancel,
+                    )
                 },
             )?;
             if outcome["merge"] == "conflict" {
@@ -400,6 +435,7 @@ fn send_back_or_retry(
     request: &Request,
     task: &Value,
     executor: Option<String>,
+    cancel: &Cancellation,
 ) -> Result<Value, CoreError> {
     let id = request.id.as_str();
     if request.verdict == "send_back" && resumable_session(task).is_some() {
@@ -412,7 +448,10 @@ fn send_back_or_retry(
         let note = request.note.clone().unwrap_or_default();
         let rev = task["rev"].as_i64().unwrap_or_default();
         let locked = pacer_cleanup::with_clean_locks(ctx, &[id.to_owned()], || {
-            resume_turn(store, id, rev, &Turn::Feedback(note), ctx.now)
+            cancel.check()?;
+            Ok::<_, CoreError>(resume_feedback_cancellable(
+                store, id, rev, &note, ctx.now, cancel,
+            ))
         })
         .map_err(|e| {
             CoreError::new(
@@ -420,7 +459,7 @@ fn send_back_or_retry(
                 format!("could not lock {id} to resume: {e}"),
             )
         })?;
-        let queued = locked.map_err(|error| match error {
+        let queued = locked?.map_err(|error| match error {
             pacer_lifecycle::ResumeError::Conflict { message, task } => {
                 conflict(ctx, store, &message, &task)
             }
@@ -441,8 +480,15 @@ fn send_back_or_retry(
     let feedback = (request.verdict == "send_back")
         .then_some(request.note.as_deref())
         .flatten();
-    let (retry, of) =
-        retry_with_feedback(ctx, id, task["rev"].as_f64(), executor.as_deref(), feedback)?;
+    cancel.check()?;
+    let (retry, of) = retry_with_feedback(
+        ctx,
+        id,
+        task["rev"].as_f64(),
+        executor.as_deref(),
+        feedback,
+        cancel,
+    )?;
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     let rev = of["rev"].as_f64().unwrap_or_default();
     let reviewed = record(ctx, &mut store, request, executor.as_deref(), rev)?;
@@ -490,3 +536,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod cancellation_tests;

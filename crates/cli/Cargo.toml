@@ -18,19 +18,34 @@ thiserror.workspace = true
 pacer-workflow-run = { path = "../workflow-run" }
 pacer-foundation = { path = "../foundation" }
 pacer-install = { path = "../install" }
-ureq = { version = "3.4.2", default-features = false, features = ["rustls", "gzip", "brotli"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls", "gzip", "brotli"] }
 sha2 = "0.10"
 flate2 = "1"
 url = "2"
 tokio.workspace = true
+nix = { version = "0.31", features = ["user", "fs"] }
 jiff = "0.2.38"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+mime_guess = "2"
+tokio-tungstenite = "0.29"
+futures-util = { version = "0.3", features = ["sink"] }
 pacer-server = { path = "../server", default-features = false }
 pacer-session-host = { path = "../session-host" }
+pacer-sessions = { path = "../sessions" }
 pacer-exec = { path = "../exec" }
+pacer-lifecycle = { path = "../lifecycle" }
+pacer-config = { path = "../config" }
 pacer-agents = { path = "../agents" }
+pacer-messaging-ops = { path = "../messaging-ops" }
+pacer-message-turns = { path = "../message-turns" }
+pacer-remote = { path = "../remote" }
 
 [build-dependencies]
 serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile = "3"

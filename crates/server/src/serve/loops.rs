@@ -1,9 +1,11 @@
 //! The service's background loops: one `pacer-runtime` scheduler per `pacer serve`.
 //!
 //! S1 sub-slices register their loops in [`register`] as they land (drain, supervise, pump,
-//! usage, observations, status, sweep, retention, certification). Until then the scheduler
+//! usage, observations, status, sweep, retention, certification) and S5 its terminal liveness. Until then the scheduler
 //! runs with none, and still holds `run/runtime.lock`, writes health and stops on shutdown.
+use super::pump_loop::PumpLoop;
 use super::status_loops::{ActivityLoop, ObservationsLoop, StatusLoop, StatusParts, UsageLoop};
+use super::terminal_loop::TerminalLivenessLoop;
 use pacer_foundation::Ctx;
 use pacer_runtime::{Loop, Runtime, RuntimeOpts, health_path};
 use std::sync::Arc;
@@ -22,6 +24,7 @@ pub(super) fn start(
     );
     let runtime = Runtime::new(opts);
     register(&runtime, loops, status, core_off);
+    pacer_jobs::engine(ctx).set_daemon(true);
     if core_off {
         // Core-on, the TypeScript service owns the job files (and `update.apply`'s restart handover).
         let engine = pacer_jobs::engine(ctx);
@@ -33,6 +36,9 @@ pub(super) fn start(
         };
         if let Err(error) = runtime.register(std::sync::Arc::new(looop)) {
             eprintln!("pacer: jobs loop: {error}");
+        }
+        if let Err(error) = runtime.register(Arc::new(TerminalLivenessLoop(ctx.clone()))) {
+            eprintln!("pacer: terminal liveness loop: {error}");
         }
     }
     if let Err(error) = runtime.start() {
@@ -53,6 +59,13 @@ fn register(
         // rebuild belong to the TypeScript worker while the core runs.
         loops.push(Arc::new(StatusLoop(parts.clone())));
         if core_off {
+            loops.push(Arc::new(super::broker_loop::BrokerLoop(parts.clone())));
+            // The pump publishes the link outbox; while the core runs, its own pump does.
+            loops.push(Arc::new(PumpLoop::new(
+                parts.cache.clone(),
+                parts.handle.clone(),
+                parts.ctx.clone(),
+            )));
             loops.push(Arc::new(UsageLoop(parts.clone())));
             loops.push(Arc::new(ObservationsLoop(parts.clone())));
             loops.push(Arc::new(ActivityLoop(parts)));

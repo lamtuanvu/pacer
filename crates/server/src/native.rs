@@ -30,10 +30,6 @@ pub use pacer_task_ops::session_lifecycle_ops::session_lifecycle_stays_forwarded
 pub(crate) mod dispatch_lifecycle_sync;
 use pacer_config_ops::engine_ops;
 use pacer_config_ops::host_check_clean_setup_ops;
-use pacer_config_ops::host_mut_ops;
-use pacer_config_ops::host_read_ops;
-pub(crate) use pacer_core_bridge::host_mut_sync;
-pub(crate) use pacer_core_bridge::host_read_sync;
 use pacer_task_ops::attention_ops;
 pub(crate) mod handover_sync;
 pub(crate) mod install_apply_sync;
@@ -50,6 +46,7 @@ pub(crate) use pacer_messaging_ops::msg_writes;
 pub mod plugins;
 use pacer_config_ops::runner_ops;
 pub(crate) use pacer_core_bridge::setup_effects_sync;
+pub(crate) mod planner_effects;
 pub(crate) use pacer_task_ops::session_ops;
 pub(crate) mod setup_doctor_sync;
 pub(crate) use pacer_core_bridge::snapshot_sync;
@@ -74,8 +71,7 @@ use pacer_task_ops::task_stop_ops;
 pub use assistant_ops::assistant_stays_forwarded;
 pub use dependency_writes::dependencies_waive_stays_forwarded;
 pub(crate) use dispatch_lifecycle_sync::dispatch_lifecycle_stays_forwarded;
-pub(crate) use host_check_clean_setup_ops::{host_stays_forwarded, needs_host_effects};
-pub(crate) use host_read_ops::{needs_host_read_bridge, needs_host_read_injection};
+pub(crate) use host_check_clean_setup_ops::host_stays_forwarded;
 pub use insights_ops::insights_stays_forwarded;
 #[doc(hidden)]
 pub use machine_identity::set_identity_platform_for_tests;
@@ -194,6 +190,9 @@ pub(crate) fn scoped_native(name: &str) -> bool {
         || pacer_workflow_run::participant::is_read(name)
         || pacer_workflow_run::grant::OPS.contains(&name)
         || name == "run.choose"
+        // S5.6: a work grant's messages; its identity is the task the grant is bound to.
+        || msg_ops::is_msg_caller_op(name)
+        || matches!(name, "msg.policy" | "tree.status" | "task.get" | "dispatch.tree" | "dispatch.events")
 }
 
 /// The forward list of a scoped session: everything except [`scoped_native`] while the core is
@@ -221,7 +220,7 @@ pub async fn call_native(
     session_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     task_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     snapshot_sync: Option<pacer_foundation::api::OpFuture<'_>>,
-    host_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
+    _host_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     core_bridge_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     task_stop_probe: Option<Value>,
     task_stop_effects: Option<pacer_foundation::api::OpFuture<'_>>,
@@ -229,7 +228,6 @@ pub async fn call_native(
     task_review_effects: Option<pacer_foundation::api::OpFuture<'_>>,
     _handover_bridge: Option<&mut dyn pacer_update::handover::HandoverBridge>,
 ) -> Result<Value, CoreError> {
-    let mut host_read_bridge = host_read_sync;
     if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
         if let Some(id) = request_id {
             eprintln!("native {} {}", op.name, id);
@@ -237,10 +235,7 @@ pub async fn call_native(
             eprintln!("native {}", op.name);
         }
     }
-    if config_writes::endpoint_sync_required(op.name)
-        && endpoint_sync.is_none()
-        && !(op.name == "host.set" && host_read_bridge.is_some())
-    {
+    if config_writes::endpoint_sync_required(op.name) && endpoint_sync.is_none() {
         return Err(CoreError::new(
             pacer_foundation::api::Code::Unavailable,
             "endpoint synchronization bridge unavailable",
@@ -261,10 +256,8 @@ pub async fn call_native(
             "task review bridge unavailable",
         ));
     }
-    let mut host_set_alias: Option<String> = None;
     let result = if op.name == "host.set" {
-        host_set_alias = Some(host_mut_ops::host_set_write(ctx, params).await?);
-        Value::Null
+        pacer_remote::set(ctx, params).await?
     } else if op.name == "mode.hold" {
         engine_ops::mode_hold(ctx, params, broker_sync).await?
     } else if needs_usage_broker(op.name) {
@@ -310,21 +303,6 @@ pub async fn call_native(
         match op.name {
             "task.list" => session_ops::task_list(ctx, params, probe).await?,
             _ => unreachable!("needs_session_probe"),
-        }
-    } else if needs_host_read_bridge(op.name) {
-        let parts = host_read_bridge
-            .take()
-            .ok_or_else(|| {
-                CoreError::new(
-                    pacer_foundation::api::Code::Unavailable,
-                    "host read bridge unavailable",
-                )
-            })?
-            .await?;
-        match op.name {
-            "host.list" => host_read_ops::host_list(ctx, params, parts).await?,
-            "host.get" => host_read_ops::host_get(ctx, params, parts).await?,
-            _ => unreachable!("needs_host_read_bridge"),
         }
     } else if needs_task_stop_bridge(op.name) {
         let probe = task_stop_probe.ok_or_else(|| {
@@ -377,8 +355,6 @@ pub async fn call_native(
             )
         })?;
         doctor_ops::run(ctx, op.name, &parsed, parts).await?
-    } else if needs_host_effects(op.name) {
-        host_check_clean_setup_ops::call(ctx, op.name, params, core_bridge_sync).await?
     } else {
         (op.call)(ctx, params).await?
     };
@@ -400,20 +376,6 @@ pub async fn call_native(
             error
         })?;
     }
-    let result = if let Some(alias) = host_set_alias {
-        let parts = host_read_bridge
-            .take()
-            .ok_or_else(|| {
-                CoreError::new(
-                    pacer_foundation::api::Code::Unavailable,
-                    "host read bridge unavailable",
-                )
-            })?
-            .await?;
-        host_mut_ops::host_set_summary(parts, &alias)?
-    } else {
-        result
-    };
     config_writes::finish(ctx, op.name, &result)?;
     Ok(result)
 }

@@ -1,0 +1,11 @@
+{
+  "sql": [
+    "INSERT INTO workflow_runs(\"id\",\"workflow\",\"version\",\"repo\",\"brief\",\"title\",\"status\",\"loops\",\"rev\",\"created_at\",\"updated_at\",\"branch\",\"origin\",\"letter\",\"priority\") VALUES('run_testxxxx','test',1,'/tmp/fixture','B','Ship','running','{}',3,10,20,'pacer/run_testxxxx','human','A','normal');",
+    "INSERT INTO workflow_defs(\"id\",\"version\",\"source\",\"def\",\"added_at\") VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);",
+    "INSERT INTO workflow_steps(\"run_id\",\"step_id\",\"attempt\",\"branch\",\"status\",\"started_at\",\"ended_at\",\"error\") VALUES('run_testxxxx','build',1,'','failed',15,30,'build failed');",
+    "UPDATE workflow_steps SET branch='east' WHERE run_id='run_testxxxx';",
+    "UPDATE workflow_steps SET advanced_at=30 WHERE run_id='run_testxxxx';"
+  ],
+  "tasks": [],
+  "expected": []
+}

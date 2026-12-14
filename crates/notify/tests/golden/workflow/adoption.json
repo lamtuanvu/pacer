@@ -1,0 +1,53 @@
+{
+  "sql": [
+    "INSERT INTO workflow_runs(\"id\",\"workflow\",\"version\",\"repo\",\"brief\",\"title\",\"status\",\"loops\",\"rev\",\"created_at\",\"updated_at\",\"branch\",\"origin\",\"letter\",\"priority\") VALUES('run_testxxxx','test',1,'/tmp/fixture','B','Ship','running','{}',3,10,20,'pacer/run_testxxxx','human','A','normal');",
+    "INSERT INTO workflow_defs(\"id\",\"version\",\"source\",\"def\",\"added_at\") VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);",
+    "INSERT INTO workflow_steps(\"run_id\",\"step_id\",\"attempt\",\"branch\",\"status\",\"started_at\",\"ended_at\",\"error\",\"result\") VALUES('run_testxxxx','build',1,'','waiting',15,30,'build failed','{\"childRunId\":\"run_childxxx\",\"adoptError\":\"not merged\"}');"
+  ],
+  "tasks": [],
+  "expected": [
+    {
+      "id": "run_review:adopt:run_childxxx",
+      "kind": "orchestrator_failed",
+      "severity": "blocked",
+      "repo": null,
+      "title": "Code from a sub-workflow cannot reach the run branch · run A",
+      "detail": "Ship. pacer keeps trying, and the run waits until it works. Open the run to see where it stopped.",
+      "raisedAt": 15,
+      "since": 15,
+      "notify": "important",
+      "gate": {
+        "kind": "adoption",
+        "technical": "Step build: not merged"
+      },
+      "actions": [
+        {
+          "label": "Open run",
+          "op": "ui.open",
+          "params": {
+            "view": "run",
+            "id": "run_testxxxx"
+          },
+          "style": "primary"
+        },
+        {
+          "label": "Stop run",
+          "op": "run.stop",
+          "params": {
+            "id": "run_testxxxx",
+            "expect_rev": 3
+          },
+          "style": "danger",
+          "confirm": "Stop run \"Ship\"?"
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      }
+    }
+  ]
+}

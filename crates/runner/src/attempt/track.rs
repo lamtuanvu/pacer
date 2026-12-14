@@ -336,6 +336,8 @@ fn fold(
         .checked_sub(Duration::from_secs(2))
         .unwrap_or_else(Instant::now);
     let mut live = false;
+    // S5.6: steered turns, the one awaiting its acknowledgement, and held turn ends.
+    let mut book = crate::steer::Book::default();
     loop {
         let frame = match client.next(POLL) {
             Ok(f) => f,
@@ -393,7 +395,10 @@ fn fold(
                         &mut question_since,
                         line.at as f64 / 1000.0,
                     );
+                    // A turn steered in while this one ran is still to come: its end, not this
+                    // one, closes the agent's input (S5.6).
                     if matches!(event, AgentEvent::TurnEnded { .. })
+                        && book.turn_ended(Instant::now())
                         && seen.open.is_empty()
                         && done_at.is_none()
                     {
@@ -429,6 +434,71 @@ fn fold(
                     .map_err(|e| e.to_string())
                 };
                 pending.report(outcome);
+            }
+            // S5.6: a message to the running task goes out as one more turn on its session, for
+            // drivers that steer; its messages are claimed once the agent acknowledges it.
+            for pending in crate::steer::take_pending(&r.dir) {
+                let prepared = if !crate::steer::enabled(&r.driver) {
+                    Err("steering is not enabled for this harness".to_owned())
+                } else if book.busy() {
+                    Err("a steered turn awaits its acknowledgement".to_owned())
+                } else if done_at.is_some() || stop_sent {
+                    Err("attempt is ending".to_owned())
+                } else if !sent {
+                    Err("the attempt has not started its turn".to_owned())
+                } else {
+                    crate::steer::prepare(&inner.home, &r.id, r.attempt)
+                };
+                match prepared {
+                    Ok(Some(steer)) => {
+                        let session = SessionRef {
+                            id: read(&r.dir, "harness-session").trim().to_owned(),
+                        };
+                        let input = TurnInput {
+                            text: steer.prompt.clone(),
+                        };
+                        match driver.send_turn(client, &session, &input) {
+                            Ok(_) => book.sent(pending, steer, state.clone(), Instant::now()),
+                            Err(error) => pending.report(Err(error.to_string())),
+                        }
+                    }
+                    Ok(None) => pending.report(Ok(json!({"sent": 0}))),
+                    Err(why) => pending.report(Err(why)),
+                }
+            }
+        }
+        // Input closed or the attempt is stopping: a steer awaiting its acknowledgement is
+        // refused and its messages wait for the run's end.
+        if (done_at.is_some() || stop_sent)
+            && let Some(pending) = book.closed()
+        {
+            pending.report(Err("attempt is ending".to_owned()));
+        }
+        if let Some((pending, steer, ack)) = book.poll_ack(Instant::now(), |before| {
+            crate::steer::acknowledged(&r.driver, before, &state)
+        }) {
+            let outcome = ack.and_then(|()| {
+                crate::steer::confirm(
+                    &inner.home,
+                    &r.id,
+                    &steer,
+                    pacer_foundation::ctx::unix_now(),
+                )
+            });
+            if let Some(pending) = pending {
+                pending.report(outcome);
+            }
+        }
+        // A steered turn whose end never comes: after a quiet period the input closes, so the
+        // attempt ends rather than waiting for its timeout.
+        if done_at.is_none()
+            && seen.open.is_empty()
+            && book.quiet_close(Instant::now(), last_output)
+        {
+            let _ = client.close();
+            done_at = Some(Instant::now());
+            if let Some(pending) = book.closed() {
+                pending.report(Err("attempt is ending".to_owned()));
             }
         }
         // FIX13 and FIX14: the phase is written when it changes, at most once a second. A task

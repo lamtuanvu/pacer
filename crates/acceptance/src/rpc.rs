@@ -42,6 +42,18 @@ impl Rpc {
         self.child.id()
     }
 
+    /// Writes a fragment of stdin, for protocols with split JSON input lines.
+    pub fn write_bytes(&mut self, bytes: &[u8]) {
+        let input = self
+            .stdin
+            .as_mut()
+            .unwrap_or_else(|| panic!("stdin is closed"));
+        input
+            .write_all(bytes)
+            .and_then(|()| input.flush())
+            .unwrap_or_else(|e| panic!("cannot write stdin: {e}"));
+    }
+
     /// Writes one raw line (a newline is added).
     pub fn send_line(&mut self, line: &str) {
         let stdin = self
@@ -53,9 +65,14 @@ impl Rpc {
             .unwrap_or_else(|error| panic!("cannot write to api --stdio: {error}"));
     }
 
+    /// The next stdout wire line, or `None` after `timeout`.
+    pub fn read_line(&mut self, timeout: Duration) -> Option<String> {
+        self.lines.recv_timeout(timeout).ok()
+    }
+
     /// The next stdout line parsed as JSON, or `None` after `timeout`.
     pub fn read(&mut self, timeout: Duration) -> Option<Value> {
-        let line = self.lines.recv_timeout(timeout).ok()?;
+        let line = self.read_line(timeout)?;
         Some(
             serde_json::from_str(&line).unwrap_or_else(|error| {
                 panic!("api --stdio wrote a non-JSON line ({error}): {line}")

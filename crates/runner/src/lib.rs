@@ -10,4 +10,5 @@ pub(crate) mod activity;
 pub mod answer;
 pub mod attempt;
 pub mod drain;
+pub mod steer;
 pub mod supervise;

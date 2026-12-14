@@ -24,6 +24,7 @@ pub mod policy;
 pub mod readers;
 pub mod refresh;
 pub mod remote_usage;
+pub mod render_text;
 pub mod signin;
 pub mod trace;
 pub mod usage;

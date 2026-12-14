@@ -8,14 +8,6 @@ use pacer_foundation::{
 use pacer_lifecycle::hosts;
 use serde_json::{Map, Value};
 
-pub fn needs_host_read_bridge(op: &str) -> bool {
-    matches!(op, "host.list" | "host.get")
-}
-
-pub fn needs_host_read_injection(op: &str) -> bool {
-    matches!(op, "host.list" | "host.get" | "host.set")
-}
-
 pub(crate) fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::InvalidInput, message)
 }

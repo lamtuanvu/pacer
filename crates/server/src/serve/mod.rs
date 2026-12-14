@@ -8,6 +8,7 @@ mod app_pages_tests;
 mod artifact_route;
 pub mod attachment_routes;
 pub mod auth;
+mod broker_loop;
 pub mod capture_routes;
 mod certify_loop;
 mod cleanup_loops;
@@ -60,6 +61,7 @@ pub mod native_listener;
 #[cfg(target_os = "macos")]
 pub mod native_trust;
 pub mod proxy;
+mod pump_loop;
 pub(crate) mod read_cache;
 mod scoped;
 mod session_ws;
@@ -68,6 +70,7 @@ mod session_ws;
 mod session_ws_tests;
 pub mod sessions;
 mod status_loops;
+mod terminal_loop;
 mod workflow_loop;
 
 use crate::native::{call_native, service_registry};
@@ -292,6 +295,29 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         return capture_routes::handle(req, &ctx).await;
     }
+    // Host effects have a native scoped refusal gate, including with Core off.
+    // Never let a presented work bearer fall through to the owner's native context.
+    if req.method() == axum::http::Method::POST
+        && req
+            .uri()
+            .path()
+            .strip_prefix("/v3/ops/")
+            .is_some_and(pacer_config_ops::host_check_clean_setup_ops::needs_host_effects)
+    {
+        let mut caller = ctx.clone();
+        if auth == auth::AuthKind::Task
+            && let Some(token) = header_value(req.headers(), "authorization")
+                .and_then(|v| v.strip_prefix("Bearer ").map(str::to_owned))
+                .filter(|v| v.starts_with("pwg_"))
+        {
+            caller.env.insert("PACER_WORK_GRANT".into(), token);
+        }
+        if let Err(error) =
+            pacer_config_ops::host_check_clean_setup_ops::authorize_host_caller(&caller)
+        {
+            return native_error(error);
+        }
+    }
     // Core-off, a scoped bearer's managed-dispatch ops are answered here (S1.14).
     if auth == auth::AuthKind::Task
         && pacer_foundation::core_off::is_off()
@@ -426,11 +452,18 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::msg_writes::uses_bridge(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
-            let mut bridge = crate::native::msg_write_sync::HttpBridge {
+            // With the core off a message's turn starts in process (S5.6).
+            let mut native = pacer_message_turns::NativeBridge { ctx: ctx.clone() };
+            let mut http = crate::native::msg_write_sync::HttpBridge {
                 target: state.core.target().await,
                 ctx: ctx.clone(),
             };
-            return match crate::native::msg_writes::call(&ctx, op.name, params, &mut bridge).await {
+            let bridge: &mut dyn crate::native::msg_writes::Bridge = if state.core_off {
+                &mut native
+            } else {
+                &mut http
+            };
+            return match crate::native::msg_writes::call(&ctx, op.name, params, bridge).await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error)
                     if error.message == crate::native::msg_writes::FORWARD_DUPLICATE_ANSWER =>
@@ -556,14 +589,32 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 Err(error) => native_error(error),
             };
         }
+        if op.name == "host.terminal" {
+            crate::native::msg_write_sync::trace(op.name, None);
+            let result = crate::native::register::host::terminal(
+                &ctx,
+                params,
+                auth == auth::AuthKind::Cookie,
+            )
+            .await;
+            return match result {
+                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
+                Err(error) => native_error(error),
+            };
+        }
         if pacer_config_ops::setup_effects::uses_effects(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
             let mut effects = crate::native::setup_effects_sync::HttpEffects {
                 target: state.core.target().await,
             };
             let app = auth == auth::AuthKind::Cookie;
+            let mut planner = crate::native::planner_effects::PlannerEffects {
+                inner: &mut effects,
+                ctx: ctx.clone(),
+                status: Some(Arc::clone(&state.status)),
+            };
             let result =
-                pacer_config_ops::setup_effects::call(&ctx, op.name, params, app, &mut effects);
+                pacer_config_ops::setup_effects::call(&ctx, op.name, params, app, &mut planner);
             return match result.await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error) => native_error(error),
@@ -777,24 +828,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             } else {
                 None
             };
-            let host_read_sync = if crate::native::needs_host_read_injection(op.name) {
-                let alias = if matches!(op.name, "host.get" | "host.set") {
-                    params
-                        .get("alias")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned)
-                } else {
-                    None
-                };
-                state.core.target().await.map(|target| {
-                    let alias = alias.clone();
-                    Box::pin(async move {
-                        crate::native::host_read_sync::http(Some(target), alias.as_deref()).await
-                    }) as pacer_foundation::api::OpFuture<'_>
-                })
-            } else {
-                None
-            };
             let core_bridge_sync = if crate::native::needs_core_bridge(op.name) {
                 match crate::native::p8_bridge_ops::bridge_params(op.name, &params) {
                     Ok(mut bridge_params) => {
@@ -827,14 +860,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                     Box::pin(crate::native::account_list_sync::http(Some(target)))
                         as pacer_foundation::api::OpFuture<'_>
                 })
-            } else if crate::native::needs_host_effects(op.name) {
-                let request =
-                    serde_json::json!({"request": {"kind": op.name, "params": params.clone()}});
-                Some(Box::pin(crate::native::core_bridge_sync::http(
-                    state.core.target().await,
-                    "host.effects",
-                    request,
-                )) as pacer_foundation::api::OpFuture<'_>)
             } else {
                 None
             };
@@ -912,7 +937,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 session_sync,
                 task_read_sync,
                 snapshot_sync,
-                host_read_sync,
+                None,
                 core_bridge_sync,
                 task_stop_probe_cache,
                 task_stop_effects,
@@ -1484,6 +1509,19 @@ pub async fn run_serve(
         service_loops.extend(supervise);
     }
     let loops = loops::start(&ctx, core_off, service_loops, Some(status_parts));
+    if core_off {
+        // S5.6 crash safety: the turns a crash between a message's insert and its turn start
+        // left behind start now. Every delivery is idempotent, so a turn already queued or
+        // running is left alone. (S5.7's broker repeats this on its tick.)
+        let ctx = ctx.clone();
+        tokio::task::spawn_blocking(move || {
+            for (to, delivery) in pacer_message_turns::recover(&ctx.at_now()) {
+                if delivery["delivery"] == "turn_started" {
+                    eprintln!("pacer: pending messages for {to} started their turn");
+                }
+            }
+        });
+    }
     beats.attach_runtime(loops.clone());
     let probe = if core_off {
         // No core to probe: the service itself is the only thing health can speak for.
@@ -1543,10 +1581,18 @@ pub async fn run_serve(
     #[cfg(not(target_os = "macos"))]
     let native_shutdown = std::future::pending::<()>();
     tokio::select! { _ = shutdown_signal() => {}, _ = native_shutdown => {} }
+    // Waiting `msg.wait` calls answer `unavailable` now, and get a moment to be written.
+    crate::native::msg_writes::begin_shutdown();
     let _ = stop.send(());
-    // Stop long-lived SSE/WebSocket connections as well as accepting new ones.
-    server.abort();
-    let _ = server.await;
+    let mut server = server;
+    if tokio::time::timeout(std::time::Duration::from_millis(750), &mut server)
+        .await
+        .is_err()
+    {
+        // Stop long-lived SSE/WebSocket connections as well as accepting new ones.
+        server.abort();
+        let _ = server.await;
+    }
     // Loops stop phase by phase within 5 s; agents they launched keep running.
     loops.shutdown().await;
     if let Some(sync) = &workflow_sync {

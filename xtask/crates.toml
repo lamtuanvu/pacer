@@ -99,6 +99,9 @@ layer = 2
 layer = 3
 [crates.pacer-messaging-ops]
 layer = 4
+[crates.pacer-message-turns]
+layer = 8
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 [crates.pacer-desktop-capture]
 layer = 2
 [crates.pacer-machine-ops]
@@ -231,7 +234,14 @@ forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 layer = 7
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 
+[crates.pacer-notify]
+layer = 8
+
 [crates.pacer-events]
+layer = 7
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-ssh]
 layer = 7
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 
@@ -250,3 +260,6 @@ forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 layer = 9
 [crates.pacer-workflow-orchestration]
 layer = 9
+[crates.pacer-remote]
+layer = 8
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]

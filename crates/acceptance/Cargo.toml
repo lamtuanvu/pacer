@@ -16,17 +16,23 @@ test-seams = ["pacer-workflow-run/test-seams", "dep:pacer-exec", "dep:pacer-agen
 serde_json.workspace = true
 pacer-foundation = { path = "../foundation" }
 tempfile = "3"
-nix = { version = "0.31", features = ["signal", "fs"] }
+nix = { version = "0.31", features = ["signal", "fs", "term"] }
 pacer-exec = { path = "../exec", optional = true }
 pacer-agents = { path = "../agents", optional = true }
 
 [dev-dependencies]
 pacer-workflow-run = { path = "../workflow-run" }
+pacer-task-ops = { path = "../task-ops" }
+pacer-session-host = { path = "../session-host" }
+tokio = { workspace = true, features = ["rt", "time", "net"] }
+pacer-admission = { path = "../admission" }
+pacer-notify = { path = "../notify" }
+pacer-events = { path = "../events" }
+pacer-read-model = { path = "../read-model" }
 # Builds a tasks.db as a TypeScript release leaves it (F1).
 pacer-store = { path = "../store" }
 # S1.7: worktree and verification scenarios run on the sandbox repository and its bare origin.
 pacer-repos = { path = "../repos" }
-pacer-admission = { path = "../admission" }
 pacer-exec = { path = "../exec" }
 # Issues the grants a managed-dispatch scenario presents.
 pacer-lifecycle = { path = "../lifecycle" }

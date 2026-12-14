@@ -1,0 +1,38 @@
+{
+  "sql": [
+    "INSERT INTO workflow_runs(\"id\",\"workflow\",\"version\",\"repo\",\"brief\",\"title\",\"status\",\"loops\",\"rev\",\"created_at\",\"updated_at\",\"branch\",\"origin\",\"letter\",\"priority\",\"spent\") VALUES('run_testxxxx','test',1,'/tmp/fixture','B','Ship','running','{}',3,10,20,'pacer/run_testxxxx','human','A','normal','{\"orchestrator_turns\":48}');",
+    "INSERT INTO workflow_defs(\"id\",\"version\",\"source\",\"def\",\"added_at\") VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);"
+  ],
+  "tasks": [],
+  "expected": [
+    {
+      "id": "budget_warn:run_testxxxx",
+      "kind": "question",
+      "severity": "problem",
+      "repo": null,
+      "title": "Workflow \"Ship\" has used most of its planning budget",
+      "detail": "Used 48 of 60 planning steps.",
+      "raisedAt": 20,
+      "since": 20,
+      "notify": "all",
+      "actions": [
+        {
+          "label": "Add 20 planning steps",
+          "op": "run.set_budget",
+          "params": {
+            "id": "run_testxxxx",
+            "expect_rev": 3,
+            "orchestrator_turns": 80
+          },
+          "style": "primary"
+        }
+      ],
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      }
+    }
+  ]
+}

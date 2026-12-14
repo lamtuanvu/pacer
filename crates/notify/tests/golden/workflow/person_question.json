@@ -1,0 +1,132 @@
+{
+  "sql": [
+    "INSERT INTO workflow_runs(\"id\",\"workflow\",\"version\",\"repo\",\"brief\",\"title\",\"status\",\"loops\",\"rev\",\"created_at\",\"updated_at\",\"branch\",\"origin\",\"letter\",\"priority\") VALUES('run_testxxxx','test',1,'/tmp/fixture','B','Ship','running','{}',3,10,20,'pacer/run_testxxxx','human','A','normal');",
+    "INSERT INTO workflow_defs(\"id\",\"version\",\"source\",\"def\",\"added_at\") VALUES('test',1,'fixture','{\"id\":\"test\",\"version\":1,\"entry\":\"build\",\"steps\":{\"build\":{\"type\":\"agent\",\"kind\":\"feature\"}}}',1);",
+    "INSERT INTO workflow_questions(\"id\",\"run_id\",\"step_id\",\"attempt\",\"asker_kind\",\"text\",\"answer_type\",\"options\",\"recommended\",\"artifact\",\"suggested\",\"blocks\",\"answerer\",\"chain\",\"status\",\"rev\",\"created_at\") VALUES('q_fixture','run_testxxxx','ask',1,'executor','Should we ship?','single','[{\"value\":\"ship\",\"label\":\"Ship\"},{\"value\":\"wait\",\"label\":\"Wait\"}]','ship','release.md','ship','step','person','[]','open',2,30);"
+  ],
+  "tasks": [],
+  "expected": [
+    {
+      "id": "question:q_fixture",
+      "kind": "question",
+      "severity": "blocked",
+      "repo": null,
+      "title": "Should we ship?",
+      "detail": "Ship. Asked by a step. Options: ship / wait. Recommended: ship.",
+      "raisedAt": 30,
+      "since": 30,
+      "notify": "important",
+      "actions": [
+        {
+          "label": "ship",
+          "op": "question.answer",
+          "params": {
+            "id": "q_fixture",
+            "expect_rev": 2,
+            "answer": "ship"
+          },
+          "style": "primary"
+        },
+        {
+          "label": "wait",
+          "op": "question.answer",
+          "params": {
+            "id": "q_fixture",
+            "expect_rev": 2,
+            "answer": "wait"
+          }
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      },
+      "question": {
+        "id": "q_fixture",
+        "text": "Should we ship?",
+        "answerType": "single",
+        "blocks": "step",
+        "rev": 2,
+        "askerKind": "executor",
+        "options": [
+          {
+            "value": "ship",
+            "label": "Ship"
+          },
+          {
+            "value": "wait",
+            "label": "Wait"
+          }
+        ],
+        "recommended": "ship",
+        "artifact": "release.md",
+        "suggested": "ship"
+      }
+    }
+  ],
+  "expectedTick": [
+    {
+      "id": "question:q_fixture",
+      "kind": "question",
+      "severity": "blocked",
+      "repo": null,
+      "title": "Should we ship?",
+      "detail": "Ship. Asked by a step. Options: ship / wait. Recommended: ship.",
+      "raisedAt": 1000,
+      "since": 1000,
+      "notify": "important",
+      "actions": [
+        {
+          "label": "ship",
+          "op": "question.answer",
+          "params": {
+            "id": "q_fixture",
+            "expect_rev": 2,
+            "answer": "ship"
+          },
+          "style": "primary"
+        },
+        {
+          "label": "wait",
+          "op": "question.answer",
+          "params": {
+            "id": "q_fixture",
+            "expect_rev": 2,
+            "answer": "wait"
+          }
+        }
+      ],
+      "unblocks": "run",
+      "run": {
+        "id": "run_testxxxx",
+        "letter": "A",
+        "title": "Ship",
+        "priority": "normal"
+      },
+      "question": {
+        "id": "q_fixture",
+        "text": "Should we ship?",
+        "answerType": "single",
+        "blocks": "step",
+        "rev": 2,
+        "askerKind": "executor",
+        "options": [
+          {
+            "value": "ship",
+            "label": "Ship"
+          },
+          {
+            "value": "wait",
+            "label": "Wait"
+          }
+        ],
+        "recommended": "ship",
+        "artifact": "release.md",
+        "suggested": "ship"
+      }
+    }
+  ]
+}

@@ -196,7 +196,7 @@ pub fn list_strategies(home: &Path) -> Result<Vec<String>, StrategyError> {
     names[1..].sort();
     Ok(names)
 }
-fn provider_name(id: &str) -> String {
+pub fn provider_name(id: &str) -> String {
     match id {
         "claude-code" => "Claude".into(),
         "codex" => "Codex".into(),

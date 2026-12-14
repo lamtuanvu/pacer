@@ -2,7 +2,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-pub const SESSION_PROTOCOL: [u64; 2] = [1, 2];
+/// The session protocol range hosts and viewers speak: 1.2 (shared PTY) only. The 1.0 and 1.1
+/// controller protocol (take, force, release) is dropped (S5 drop-list item 1): host and viewer
+/// are the same binary, and a viewer without 1.2 is refused at hello. Old recordings still replay.
+pub const SESSION_PROTOCOL: [u64; 2] = [2, 2];
 pub const SESSION_SUPPORT_MINORS: i64 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

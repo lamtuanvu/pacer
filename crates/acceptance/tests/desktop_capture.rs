@@ -722,7 +722,8 @@ fn c9_scoped_sessions_are_refused_never_forwarded() {
     let mut sb = off();
     sb.set_env("PACER_WORK_GRANT", &format!("pwg_{}", "a".repeat(64)));
     let mut rpc = sb.stdio();
-    rpc.call("hello", json!({"protocol": 3}));
+    let hello = rpc.call("hello", json!({"protocol": 3}));
+    assert_eq!(hello["result"]["protocol"], "3.0.0", "{hello}");
     for op in OPS {
         let reply = rpc.call(op, json!({}));
         assert_eq!(
@@ -731,7 +732,16 @@ fn c9_scoped_sessions_are_refused_never_forwarded() {
         );
     }
     assert_eq!(rpc.finish(), Some(0));
-    // A scoped listener: the grant as bearer, and the service's own token.
+    // C1 prevents a scoped process from creating a listener at all.
+    let refused = sb.cli(&["serve", "--port", "0"]);
+    assert_eq!(refused.code, 2, "{refused:?}");
+    assert!(
+        refused
+            .stderr
+            .contains("work grants only allow scoped dispatch")
+    );
+    sb.unset_env("PACER_WORK_GRANT");
+    // The normal owner listener still rejects a scoped bearer on capture routes.
     let service = sb.serve();
     let grant = format!("pwg_{}", "b".repeat(64));
     for op in OPS {
@@ -743,9 +753,6 @@ fn c9_scoped_sessions_are_refused_never_forwarded() {
         // The unknown bearer is judged before the operation's scoped-session refusal.
         assert!(text.starts_with("HTTP/1.1 401"), "{op}: {text}");
         assert!(text.contains("not_allowed"), "{op}: {text}");
-        let reply = sb.http(&service, op, json!({}));
-        assert_eq!(reply.status, 403, "{op}: {}", reply.body);
-        assert_eq!(reply.json()["error"]["code"], "not_allowed", "{op}");
     }
     for method in ["GET", "POST"] {
         let head = format!(
@@ -754,11 +761,8 @@ fn c9_scoped_sessions_are_refused_never_forwarded() {
             "0".repeat(64)
         );
         let text = raw(service.port, &head, &[]);
-        // The front door's own guard turns a grant away before the route (plain 403).
+        // Non-operation routes reject a scoped bearer before grant lookup.
         assert!(text.starts_with("HTTP/1.1 403"), "{method}: {text}");
-        let reply = sb.http_request(&service, method, image, &[], None);
-        assert_eq!(reply.status, 403, "{method}: {}", reply.body);
-        assert_eq!(reply.json()["error"]["code"], "not_allowed", "{method}");
     }
     assert_untouched(&sb);
 }

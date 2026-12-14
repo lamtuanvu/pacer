@@ -4,7 +4,6 @@ use crate::{
     pipe, pty,
     pty_reader::spawn_pty_reader,
     pty_writer::{queue_input, spawn_pty_writer},
-    run_dir::WRAPPER_SH,
     socket,
 };
 use pacer_admission::WorkLease;
@@ -27,7 +26,6 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -35,8 +33,6 @@ use tokio::net::UnixListener;
 
 #[cfg(unix)]
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
 
 const PTY_COLS: u16 = 120;
 const PTY_ROWS: u16 = 40;
@@ -182,6 +178,15 @@ async fn session_host_with_drain(
     }
     let _ = lease.mark_survivor();
 
+    let completion_nonce = launch.completion_nonce.clone().or_else(|| {
+        if launch.extra.get("pipe").and_then(Value::as_bool) == Some(true) {
+            env.get("PACER_COMPLETION_NONCE")
+                .filter(|nonce| !nonce.is_empty())
+                .cloned()
+        } else {
+            None
+        }
+    });
     env.remove("PACER_ADMISSION_SESSION");
     env.remove("PACER_ADMISSION_DIR");
     env.remove("PACER_COMPLETION_NONCE");
@@ -189,7 +194,6 @@ async fn session_host_with_drain(
     let held_open =
         launch_task_id(dir, &launch).is_some_and(|id| held_open_for_human(&pacer_home, &id));
 
-    let completion_nonce = launch.completion_nonce.clone();
     let result =
         session_host_admitted(dir, &env, launch, &pacer_home, held_open, version, drain).await;
 
@@ -237,6 +241,10 @@ async fn session_host_admitted(
     let _ = write_private_empty(&dir.join("stdout"), true);
     let _ = write_private_empty(&dir.join("stderr"), true);
 
+    if launch.extra.get("pipe").and_then(Value::as_bool) == Some(true) {
+        return crate::pipe_host::run(dir, &launch, env).await;
+    }
+
     let recording = Recording::create(dir, launch.cap_bytes, now_secs());
     let mut masker = SecretMasker::new(&session_secrets(env.iter(), pacer_home));
 
@@ -281,23 +289,86 @@ async fn session_host_admitted(
     let pty_argv = build_pty_argv(dir, &launch.argv, interactive);
     let keep_color = launch.keep_color.clone().unwrap_or_default();
     let mut child_env = native_terminal_env(env.iter(), &keep_color);
+    if launch.interaction_mode.as_deref() == Some("conversation") {
+        // start_run adds private host bookkeeping after the caller composes
+        // its environment. Scrub again at the actual child boundary.
+        child_env.retain(|key, _| !key.starts_with("PACER_"));
+        child_env.insert(
+            "PACER_HOME".into(),
+            pacer_home.to_string_lossy().into_owned(),
+        );
+        child_env.insert("PACER_ROLE".into(), "executor".into());
+        child_env.insert("PACER_RUN_DIR".into(), dir.to_string_lossy().into_owned());
+    }
+    child_env.remove("PACER_HOST_LAUNCH_GATED");
     child_env.insert("PWD".into(), launch.cwd.clone());
 
-    let pty_spawned = pty::spawn(
-        &pty_argv,
-        Path::new(&launch.cwd),
-        &child_env,
-        PTY_COLS,
-        PTY_ROWS,
-    );
+    // A spawned host cannot create a PTY until its spawner has saved host identity.
+    if env.get("PACER_HOST_LAUNCH_GATED").is_some_and(|v| v == "1") {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !dir.join("host.launch.commit").exists() {
+            if tokio::time::Instant::now() >= deadline {
+                return 1;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    #[cfg(unix)]
+    let mut sigterm =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+    #[cfg(unix)]
+    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).ok();
+    #[cfg(unix)]
+    let mut sighup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).ok();
+
+    let stop_channel = match crate::stop_control::HostStop::create(dir) {
+        Ok(channel) => channel,
+        Err(error) => {
+            eprintln!("pacer: stop channel unavailable: {error}");
+            return 1;
+        }
+    };
+    #[cfg(feature = "test-seams")]
+    if env
+        .get("PACER_TEST_SESSION_HOST_STALL")
+        .is_some_and(|v| v == "1")
+    {
+        while !dir.join("test.host.release").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let _ = atomic_write(dir, "exit", b"127");
+        return 127;
+    }
+    #[cfg(not(feature = "test-seams"))]
+    let force_pty_failure = false;
+    #[cfg(feature = "test-seams")]
+    let force_pty_failure = env
+        .get("PACER_TEST_SESSION_PTY_FAIL")
+        .is_some_and(|v| v == "1");
+    let pty_spawned = if force_pty_failure {
+        Err(io::Error::other("injected PTY allocation failure"))
+    } else {
+        pty::spawn(
+            &pty_argv,
+            Path::new(&launch.cwd),
+            &child_env,
+            PTY_COLS,
+            PTY_ROWS,
+        )
+    };
 
     let pty_child = match pty_spawned {
         Ok(child) => child,
         Err(err) => {
             lock_state(&state).recording.close();
             hub.destroy();
-            if interactive {
-                let msg = format!("pacer: interactive mode requires PTY support: {err}\n");
+            if interactive || env.get("PACER_HOST_LAUNCH_GATED").is_some_and(|v| v == "1") {
+                let mode = if interactive {
+                    "interactive mode"
+                } else {
+                    "session"
+                };
+                let msg = format!("pacer: {mode} requires PTY support: {err}\n");
                 let _ = write_private_bytes(&dir.join("stderr"), msg.as_bytes());
                 let _ = atomic_write(
                     dir,
@@ -307,14 +378,45 @@ async fn session_host_admitted(
                 let _ = atomic_write(dir, "exit", b"127");
                 return 127;
             }
-            return run_pipe_fallback(dir, Path::new(&launch.cwd), &launch.argv, env).await;
+            for name in ["session.log", "session.log.1", "session.ckpt"] {
+                let _ = fs::remove_file(dir.join(name));
+            }
+            let _ = atomic_write(dir, "session.host", b"none");
+            return crate::pipe_host::run(dir, &launch, env).await;
         }
     };
 
     let (master, mut child, mut killer) = pty_child.into_parts();
     let child_pid = child.process_id();
-    if let Some(pid) = child_pid {
-        let _ = atomic_write(dir, "child", pid.to_string().as_bytes());
+    let persist_child = (|| -> io::Result<()> {
+        let pid = child_pid.ok_or_else(|| io::Error::other("PTY child PID unavailable"))?;
+        #[cfg(feature = "test-seams")]
+        if env.contains_key("PACER_TEST_SESSION_IDENTITY") {
+            let _ = atomic_write(dir, "test.spawned.child", pid.to_string().as_bytes());
+        }
+        #[cfg(feature = "test-seams")]
+        if env
+            .get("PACER_TEST_SESSION_IDENTITY")
+            .is_some_and(|v| v == "child-probe")
+        {
+            return Err(io::Error::other("injected child identity probe failure"));
+        }
+        let evidence = pacer_sessions::process_evidence::Evidence::read(pid as i32)?;
+        #[cfg(feature = "test-seams")]
+        if env
+            .get("PACER_TEST_SESSION_IDENTITY")
+            .is_some_and(|v| v == "child-write")
+        {
+            return Err(io::Error::other("injected child identity write failure"));
+        }
+        evidence.save(&dir.join("child.identity"))?;
+        atomic_write(dir, "child", pid.to_string().as_bytes())
+    })();
+    if let Err(error) = persist_child {
+        eprintln!("pacer: failed to persist child identity: {error}");
+        force_kill_child(child_pid, &mut *killer);
+        let _ = child.wait();
+        return 1;
     }
     let _ = write_private_bytes(&dir.join("session.host"), b"builtin");
 
@@ -332,7 +434,7 @@ async fn session_host_admitted(
         None => tokio::sync::mpsc::channel::<Vec<u8>>(1).1,
     };
 
-    let (listener, sock_path) = bind_session_socket(dir);
+    let (listener, sock_path) = bind_session_socket(dir, env);
     let accept_handle = listener.map(|listener| {
         let hub_ref = Arc::clone(&hub);
         tokio::spawn(async move {
@@ -342,19 +444,19 @@ async fn session_host_admitted(
         })
     });
 
-    let mut wait_handle = tokio::task::spawn_blocking(move || child.wait());
+    // Only this loop may reap the child. During stop we retain the unreaped
+    // child until group escalation finishes, so its numeric identity cannot be reused.
+    let mut child_poll = tokio::time::interval(Duration::from_millis(20));
+    if let Err(error) = atomic_write(dir, "host.launch.ready", b"1") {
+        eprintln!("pacer: failed to persist host readiness: {error}");
+        force_kill_child(child_pid, &mut *killer);
+        let _ = child.wait();
+        return 1;
+    }
     let poll_reports =
         interactive && launch.interaction_mode.as_deref() != Some("conversation") && !held_open;
     let mut report_interval = tokio::time::interval(Duration::from_millis(REPORT_POLL_MS));
     report_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-    #[cfg(unix)]
-    let mut sigterm =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
-    #[cfg(unix)]
-    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).ok();
-    #[cfg(unix)]
-    let mut sighup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).ok();
 
     let mut stopping = false;
     let mut escalation_deadline: Option<tokio::time::Instant> = None;
@@ -363,12 +465,16 @@ async fn session_host_admitted(
 
     loop {
         tokio::select! {
-            res = &mut wait_handle => {
-                exit_code = match res {
-                    Ok(Ok(status)) => status.exit_code() as i32,
-                    _ => 1,
-                };
-                break;
+            _ = child_poll.tick() => {
+                if !stopping && let Some(grace_ms) = stop_channel.requested_grace() {
+                    stopping = true;
+                    stop_child(child_pid, &mut *killer);
+                    escalation_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(grace_ms));
+                }
+                if (!stopping || escalated) && let Ok(Some(status)) = child.try_wait() {
+                    exit_code = status.exit_code() as i32;
+                    break;
+                }
             }
             maybe_chunk = out_rx.recv(), if !out_eof => match maybe_chunk {
                 Some(chunk) => process_pty_chunk(dir, &state, &hub, &mut masker, &chunk),
@@ -404,6 +510,7 @@ async fn session_host_admitted(
             }, if !stopping => {
                 stopping = true;
                 stop_child(child_pid, &mut *killer);
+                escalation_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(KILL_GRACE_MS));
             }
             _ = async {
                 #[cfg(unix)]
@@ -417,6 +524,7 @@ async fn session_host_admitted(
             }, if !stopping => {
                 stopping = true;
                 stop_child(child_pid, &mut *killer);
+                escalation_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(KILL_GRACE_MS));
             }
             _ = async {
                 #[cfg(unix)]
@@ -430,6 +538,7 @@ async fn session_host_admitted(
             }, if !stopping => {
                 stopping = true;
                 stop_child(child_pid, &mut *killer);
+                escalation_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(KILL_GRACE_MS));
             }
         }
     }
@@ -719,8 +828,17 @@ fn build_pty_argv(dir: &Path, argv: &[String], interactive: bool) -> Vec<String>
     wrapped
 }
 
-fn bind_session_socket(dir: &Path) -> (Option<UnixListener>, Option<PathBuf>) {
-    let Ok(sock_path) = socket::socket_path(dir) else {
+/// Binds the viewer socket. A long run directory gets a short path under the host's `TMPDIR`
+/// (its environment, not only the process's, so a test can place it in a private directory).
+fn bind_session_socket(
+    dir: &Path,
+    env: &HashMap<String, String>,
+) -> (Option<UnixListener>, Option<PathBuf>) {
+    let base = env
+        .get("TMPDIR")
+        .filter(|path| path.starts_with('/'))
+        .map_or_else(std::env::temp_dir, PathBuf::from);
+    let Ok(sock_path) = socket::socket_path_in(dir, &base) else {
         return (None, None);
     };
     #[cfg(unix)]
@@ -745,115 +863,6 @@ fn bind_session_socket(dir: &Path) -> (Option<UnixListener>, Option<PathBuf>) {
         );
     }
     (Some(listener), Some(sock_path))
-}
-
-async fn run_pipe_fallback(
-    dir: &Path,
-    cwd: &Path,
-    argv: &[String],
-    env: &HashMap<String, String>,
-) -> i32 {
-    for name in ["session.log", "session.log.1", "session.ckpt"] {
-        let _ = fs::remove_file(dir.join(name));
-    }
-    let _ = write_private_bytes(&dir.join("session.host"), b"none");
-    let script = dir.join("run.sh");
-    if let Ok(mut file) = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o700)
-        .open(&script)
-    {
-        let _ = file.write_all(WRAPPER_SH.as_bytes());
-        #[cfg(unix)]
-        let _ = file.set_permissions(fs::Permissions::from_mode(0o700));
-    }
-
-    let mut cmd = Command::new("/bin/sh");
-    cmd.arg(&script)
-        .arg(dir)
-        .args(argv)
-        .current_dir(cwd)
-        .env_clear()
-        .envs(env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    cmd.process_group(0);
-
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(err) => {
-            eprintln!("pacer: failed to spawn pipe fallback: {err}");
-            return 1;
-        }
-    };
-    let pid = child.id();
-    let mut wait_handle = tokio::task::spawn_blocking(move || child.wait());
-    #[cfg(unix)]
-    let mut sigterm =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
-    #[cfg(unix)]
-    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).ok();
-    #[cfg(unix)]
-    let mut sighup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).ok();
-
-    loop {
-        tokio::select! {
-            res = &mut wait_handle => {
-                return match res {
-                    Ok(Ok(status)) => {
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::process::ExitStatusExt;
-                            status.code().unwrap_or_else(|| status.signal().map_or(1, |s| 128 + s))
-                        }
-                        #[cfg(not(unix))]
-                        status.code().unwrap_or(1)
-                    }
-                    _ => 1,
-                };
-            }
-            _ = async {
-                #[cfg(unix)]
-                if let Some(s) = sigterm.as_mut() {
-                    s.recv().await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-                #[cfg(not(unix))]
-                std::future::pending::<()>().await;
-            } => {
-                kill_pid(pid, nix::sys::signal::Signal::SIGTERM);
-            }
-            _ = async {
-                #[cfg(unix)]
-                if let Some(s) = sigint.as_mut() {
-                    s.recv().await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-                #[cfg(not(unix))]
-                std::future::pending::<()>().await;
-            } => {
-                kill_pid(pid, nix::sys::signal::Signal::SIGTERM);
-            }
-            _ = async {
-                #[cfg(unix)]
-                if let Some(s) = sighup.as_mut() {
-                    s.recv().await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-                #[cfg(not(unix))]
-                std::future::pending::<()>().await;
-            } => {
-                kill_pid(pid, nix::sys::signal::Signal::SIGTERM);
-            }
-        }
-    }
 }
 
 fn stop_child(pid: Option<u32>, killer: &mut dyn pty::ChildKiller) {
@@ -948,43 +957,6 @@ fn write_private_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
-
-    #[tokio::test]
-    async fn pipe_fallback_removes_logs_sets_host_none_and_runs_wrapper() {
-        let root = tempdir().unwrap();
-        let dir = root.path().join("run");
-        let work = root.path().join("work");
-        fs::create_dir_all(&dir).unwrap();
-        fs::create_dir_all(&work).unwrap();
-        fs::write(dir.join("session.log"), b"old").unwrap();
-        fs::write(dir.join("session.log.1"), b"old1").unwrap();
-        fs::write(dir.join("session.ckpt"), b"oldckpt").unwrap();
-
-        let argv = vec![
-            "/bin/sh".to_owned(),
-            "-c".to_owned(),
-            "printf 'fallback-ok\\n'; exit 7".to_owned(),
-        ];
-        let mut env = HashMap::new();
-        if let Ok(path) = std::env::var("PATH") {
-            env.insert("PATH".into(), path);
-        }
-        let code = run_pipe_fallback(&dir, &work, &argv, &env).await;
-        assert_eq!(code, 7);
-        assert_eq!(
-            fs::read_to_string(dir.join("session.host")).unwrap(),
-            "none"
-        );
-        assert!(!dir.join("session.log").exists());
-        assert!(!dir.join("session.log.1").exists());
-        assert!(!dir.join("session.ckpt").exists());
-        assert!(dir.join("run.sh").is_file());
-        assert_eq!(
-            fs::read_to_string(dir.join("stdout")).unwrap(),
-            "fallback-ok\n"
-        );
-        assert_eq!(fs::read_to_string(dir.join("exit")).unwrap().trim(), "7");
-    }
 
     #[tokio::test]
     async fn session_host_drains_large_burst_and_rotates_before_exit() {
