@@ -32,9 +32,13 @@ fn machine_cli_and_discovery_use_only_sandbox_identity_and_no_radio() {
     assert_eq!(missing.code, 2, "{missing:?}");
     assert!(missing.stderr.contains("not found"));
     let question = sb.cli(&["question", "list", "--json"]);
-    assert_eq!(question.code, 2, "{question:?}");
-    assert!(question.stderr.contains("unavailable"));
-    assert!(!question.stderr.starts_with("pacer:"));
+    // S6.W8 supplies the native question store after the C5 command port.
+    assert_eq!(question.code, 0, "{question:?}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&question.stdout).unwrap(),
+        serde_json::json!([])
+    );
+    assert!(question.stderr.is_empty(), "{question:?}");
 }
 #[test]
 fn dropped_stub_ssh_is_a_failed_host_check_with_exit_one() {

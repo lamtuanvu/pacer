@@ -57,13 +57,7 @@ fn sandbox(mode: &str, extra: &str) -> Sandbox {
 }
 
 fn serve(sb: &mut Sandbox) -> Service {
-    let service = sb.serve();
-    assert!(
-        sb.wait_until(Duration::from_secs(90), || !sb.core_skips().is_empty()),
-        "the status timer's first refresh did not run"
-    );
-    sb.allow_core_reach("plugin core link");
-    service
+    sb.serve_ready()
 }
 
 fn install(sb: &Sandbox, caps: &[&str]) -> PathBuf {
@@ -396,4 +390,70 @@ fn p4_a_context_that_changed_during_the_decision_is_a_conflict() {
     let reply = delegate(&sb, &service, "a goal");
     assert_eq!(refused(&reply).0, "conflict", "{reply:?}");
     assert_eq!(created(&sb, &service), 0);
+}
+
+/// Integration: the drain consults the same live provider as delegation even in open mode.
+#[cfg(feature = "test-seams")]
+#[test]
+fn p5_open_mode_route_veto_prevents_launch_after_delegate_allow() {
+    use pacer_acceptance::Recipe;
+    let mut sb = sandbox("open", "");
+    let strategy_path = sb.pacer_home().join("strategy.yaml");
+    let strategy = fs::read_to_string(&strategy_path)
+        .unwrap()
+        .replace(
+            "{kind: claude}",
+            "{kind: claude, usage: unmetered, usage_source: unmetered}",
+        )
+        .replace(
+            "{kind: codex}",
+            "{kind: codex, usage: unmetered, usage_source: unmetered}",
+        );
+    fs::write(strategy_path, strategy).unwrap();
+    sb.stub("claude", Recipe::Ok);
+    sb.stub("codex", Recipe::Ok);
+    fs::write(sb.home().join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
+    fs::create_dir_all(sb.home().join(".codex")).unwrap();
+    fs::write(sb.home().join(".codex/auth.json"), "{}").unwrap();
+    fs::write(
+        sb.pacer_home().join(".test-machine.json"),
+        r#"{"pressure":1,"load_per_core":0}"#,
+    )
+    .unwrap();
+    let dir = install(&sb, &[]);
+    let driver = DRIVER.replace(
+        "      [ \"$mode\" = hang ] && continue",
+        r#"      case "$line" in *'"decision":"route"'*)
+        printf '%s\n' "$line" > route.txt
+        reply "$id" '{"verdict":"veto","reason":"integration route veto"}'
+        continue;; esac
+      [ "$mode" = hang ] && continue"#,
+    );
+    assert_ne!(driver, DRIVER);
+    fs::write(dir.join("run.sh"), driver).unwrap();
+    let service = serve(&mut sb);
+    enable(&sb, &service);
+    let reply = delegate(&sb, &service, "route policy integration");
+    assert_eq!(reply.0, 200, "{}", reply.1);
+    let id = reply.1["result"]["task_id"].as_str().unwrap();
+    assert!(
+        sb.wait_until(Duration::from_secs(30), || {
+            let task = sb.http(&service, "task.get", json!({"id":id})).json();
+            task["result"]
+                .to_string()
+                .contains("integration route veto")
+        }),
+        "route veto was not recorded: {}",
+        sb.http(&service, "task.get", json!({"id":id})).body
+    );
+    assert!(
+        dir.join("route.txt").exists(),
+        "the provider never saw route"
+    );
+    assert!(
+        !sb.pacer_home().join(".test-launches.jsonl").exists(),
+        "a vetoed task launched"
+    );
+    let task = sb.http(&service, "task.get", json!({"id":id})).json();
+    assert_eq!(task["result"]["state"], "queued", "{task}");
 }

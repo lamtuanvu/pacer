@@ -691,8 +691,6 @@ async fn account_test_publishes_the_accounts_change() {
         None,
         None,
         None,
-        None,
-        None,
     )
     .await
     .unwrap();

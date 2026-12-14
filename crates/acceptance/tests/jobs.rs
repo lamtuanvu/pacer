@@ -15,17 +15,17 @@ fn setup() -> Sandbox {
     sb
 }
 
-fn rollout(sb: &Sandbox) {
-    let at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs_f64()
-        - 60.0;
-    let line = json!({"timestamp": at.to_string(), "payload": {"rate_limits": {
-        "primary": {"used_percent": 50.0, "window_minutes": 10080, "resets_at": at + 3.0 * 86400.0}}}});
-    let file = sb.home().join(".codex/sessions/2026/01/01/rollout-a.jsonl");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(file, format!("{line}\n")).unwrap();
+fn live_usage(sb: &Sandbox) {
+    // S2.2 refreshes Codex through its read-only app-server protocol. Passive
+    // rollout logs remain the read-only status source, not an explicit refresh.
+    sb.stub_script("codex", r#"#!/bin/sh
+case "$1" in --version) echo 'codex 1.0.0'; exit 0;; esac
+while IFS= read -r line; do
+  case "$line" in *'"id":2'*)
+    echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":50,"windowDurationMins":10080,"resetsAt":4000000000}}}}';;
+  esac
+done
+"#);
 }
 
 fn call(sb: &Sandbox, service: &Service, op: &str, params: Value) -> (u16, Value) {
@@ -54,7 +54,7 @@ fn settled(sb: &Sandbox, service: &Service, id: &str) -> Value {
 #[test]
 fn j1_a_usage_check_is_a_job_that_settles() {
     let sb = setup();
-    rollout(&sb);
+    live_usage(&sb);
     let service = sb.serve();
     let job = result(
         &sb,
@@ -79,9 +79,9 @@ fn j1_a_usage_check_is_a_job_that_settles() {
     assert_eq!(listed[0]["id"], id);
 }
 
-/// J1b: with nothing to read the job fails with the reader's reason, as the plugin path did.
+/// J1b: a provider command with no quota reply fails with the active reader's reason.
 #[test]
-fn j1b_a_usage_check_with_no_logs_fails_with_the_reason() {
+fn j1b_a_usage_check_without_live_windows_fails_with_the_reader_reason() {
     let sb = setup();
     let service = sb.serve();
     let job = result(
@@ -92,7 +92,7 @@ fn j1b_a_usage_check_with_no_logs_fails_with_the_reason() {
     );
     let done = settled(&sb, &service, job["id"].as_str().unwrap());
     assert_eq!(done["state"], "failed", "{done}");
-    assert_eq!(done["error"]["message"], "no Codex session logs");
+    assert_eq!(done["error"]["message"], "Codex usage unavailable");
     assert_eq!(done["steps"][0]["state"], "failed");
 }
 
@@ -194,7 +194,7 @@ fn j4_a_job_left_by_a_dead_process_is_failed_on_start() {
 #[test]
 fn j5_concurrent_checks_leave_a_consistent_store() {
     let sb = setup();
-    rollout(&sb);
+    live_usage(&sb);
     // A live owner's running check of this account: every start must return that one job.
     let seeded = json!({"id": "seeded", "kind": "account.usage.check", "target": "codex",
         "state": "running", "steps": [{"name": "Check usage", "state": "running"}],
@@ -240,7 +240,7 @@ fn j5_concurrent_checks_leave_a_consistent_store() {
 #[test]
 fn j6_limits_refresh_reads_a_refreshable_account() {
     let sb = setup();
-    rollout(&sb);
+    live_usage(&sb);
     let service = sb.serve();
     let out = result(&sb, &service, "limits.refresh", json!({"account": "codex"}));
     assert_eq!(out["accounts"][0]["account"], "codex", "{out}");

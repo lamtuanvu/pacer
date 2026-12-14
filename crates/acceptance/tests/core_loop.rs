@@ -144,7 +144,7 @@ fn core_on_v2_is_gone_and_stdio_serves_protocol_3_only() {
 #[test]
 fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     let mut sb = off();
-    sb.allow_core_reach("run.list");
+    sb.allow_core_reach("mode.hold");
     std::fs::create_dir_all(sb.pacer_home()).unwrap_or_else(|e| panic!("{e}"));
     std::fs::write(
         sb.pacer_home().join("strategy.yaml"),
@@ -152,20 +152,20 @@ fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let service = sb.serve();
-    let reply = sb.http(&service, "run.list", json!({}));
+    let reply = sb.http(&service, "mode.hold", json!({"until": 1e21}));
     assert_eq!(reply.status, 503, "{}", reply.body);
     let error = &reply.json()["error"];
     assert_eq!(error["code"], "unavailable");
     assert_eq!(
         error["message"],
-        "run.list is not available in this build yet"
+        "mode.hold is not available in this build yet"
     );
-    assert_eq!(error["data"]["slice"], "S6");
+    assert_eq!(error["data"]["slice"], "S1");
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));
-    let reply = rpc.call("run.list", json!({}));
+    let reply = rpc.call("mode.hold", json!({"until": 1e21}));
     assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
-    assert_eq!(reply["error"]["data"]["slice"], "S6", "{reply}");
+    assert_eq!(reply["error"]["data"]["slice"], "S1", "{reply}");
     // Host reads no longer need a bridge (S5.10): both doors answer them natively.
     let reply = rpc.call("host.list", json!({}));
     assert_eq!(reply["result"], json!([]), "{reply}");
@@ -306,10 +306,10 @@ fn core_off_msg_send_uses_native_delivery_without_a_core_effect() {
 #[test]
 fn an_unallowed_core_reach_fails_the_sandbox_on_drop() {
     let sb = off();
+    // This wide timestamp needs the core's JavaScript number spelling. The explicit
+    // forwarding override is ignored with core off; use a real forwarding predicate.
     let service = sb.serve();
-    // Messaging is native since S5.6. Use a still-unported operation to
-    // exercise the tripwire, rather than expecting a message bridge call.
-    let reply = sb.http(&service, "run.list", json!({}));
+    let reply = sb.http(&service, "mode.hold", json!({"until": 1e21}));
     assert_eq!(reply.status, 503, "{}", reply.body);
     assert!(sb.wait_until(Duration::from_secs(5), || !sb.core_skips().is_empty()));
     drop(service);
@@ -335,9 +335,9 @@ fn core_off_stdio_msg_send_uses_native_delivery_too() {
 #[test]
 fn an_allowance_is_the_whole_skip_text_not_a_substring() {
     let mut sb = off();
-    sb.allow_core_reach("run"); // a prefix of `run.list`: must not match it
+    sb.allow_core_reach("mode"); // a prefix of `mode.hold`: must not match it
     let service = sb.serve();
-    let reply = sb.http(&service, "run.list", json!({}));
+    let reply = sb.http(&service, "mode.hold", json!({"until": 1e21}));
     assert_eq!(reply.status, 503, "{}", reply.body);
     drop(service);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
@@ -349,7 +349,7 @@ fn a_dot_allowance_does_not_allow_everything() {
     let mut sb = off();
     sb.allow_core_reach(".");
     let service = sb.serve();
-    sb.http(&service, "run.list", json!({}));
+    sb.http(&service, "mode.hold", json!({"until": 1e21}));
     drop(service);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
     assert!(dropped.is_err(), "`.` allowed an unrelated skip");

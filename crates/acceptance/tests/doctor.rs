@@ -169,6 +169,10 @@ fn guarded(world: &World) -> BTreeMap<String, Vec<u8>> {
                 r.starts_with("run/")
                     || r.starts_with("logs/")
                     || r.starts_with("state/background-worker")
+                    // Native workflow/runtime loops own SQLite coordination pages even
+                    // while doctor reads. Keep checking their presence, and keep the
+                    // primary database and all user configuration byte-for-byte.
+                    || matches!(r, "state/tasks.db-wal" | "state/tasks.db-shm")
                     || r.starts_with("status")
                     || r.starts_with("cache/")
                     || r.starts_with("events")
@@ -182,6 +186,48 @@ fn guarded(world: &World) -> BTreeMap<String, Vec<u8>> {
                 },
             );
         }
+    }
+    // WAL bytes include transaction framing and shared-memory coordination. Compare
+    // committed rows too, so excluding those files cannot hide a doctor DB mutation.
+    let db_path = pacer_home.join("state/tasks.db");
+    if db_path.is_file() {
+        let db = rusqlite::Connection::open_with_flags(
+            &db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let mut schema = db
+            .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        let tables = schema
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })
+            .unwrap();
+        let mut snapshot = Vec::new();
+        for table in tables {
+            let (name, sql) = table.unwrap();
+            snapshot.push(format!("{name}: {sql:?}"));
+            let mut statement = db
+                .prepare(&format!("SELECT * FROM \"{}\"", name.replace('"', "\"\"")))
+                .unwrap();
+            let columns = statement.column_count();
+            let mut rows = statement
+                .query_map([], |row| {
+                    (0..columns)
+                        .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap()
+                .map(|row| format!("{:?}", row.unwrap()))
+                .collect::<Vec<_>>();
+            rows.sort();
+            snapshot.extend(rows);
+        }
+        out.insert(
+            "committed SQLite schema and rows".into(),
+            snapshot.join("\n").into_bytes(),
+        );
     }
     out
 }
@@ -317,6 +363,12 @@ mod with_the_recording_service_manager {
     fn s4_9_running_it_twice_changes_no_file_but_the_report() {
         let mut w = world("d", Some(STRATEGY));
         let service = w.installed_service();
+        // Warm the lazily initialized workflow store before measuring doctor.
+        // Background start-up and bundled-definition loading are service writes.
+        for op in ["run.list", "workflow.list"] {
+            let reply = w.sb.http(&service, op, json!({}));
+            assert_eq!(reply.status, 200, "{op}: {}", reply.body);
+        }
         // An expired snapshot and a lock file doctor must neither prune nor create over.
         let old = w.sb.pacer_home().join("undo/claude-code");
         fs::create_dir_all(&old).unwrap();

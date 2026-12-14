@@ -766,15 +766,18 @@ fn a_run_grant_is_refused_operations_outside_its_list_before_any_request() {
 // `api call` can serve.
 #[test]
 fn in_process_mode_hands_core_operations_to_the_core_only_when_the_core_is_on() {
+    // A stand-in-only operation keeps fallback coverage stable as real ports land.
     let mut on = Sandbox::new(Opts::core_on());
     let script = on.pacer_home().join("core.sh");
     std::fs::write(&script, "#!/bin/sh\necho core-ran \"$@\"\nexit 7\n").unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     on.set_env("PACER_CORE_ARGV", &json!([script]).to_string());
-    let handed = on.cli(&["api", "call", "run.list", "--params", "{}"]);
+    let handed = on.cli(&["api", "call", "fixture.core_only", "--params", "{}"]);
     assert_eq!(handed.code, 7, "{}", handed.stderr);
     assert!(
-        handed.stdout.contains("core-ran api call run.list"),
+        handed
+            .stdout
+            .contains("core-ran api call fixture.core_only"),
         "{}",
         handed.stdout
     );
@@ -783,7 +786,7 @@ fn in_process_mode_hands_core_operations_to_the_core_only_when_the_core_is_on() 
     assert_eq!(native.code, 0, "{}", native.stderr);
 
     let off = Sandbox::new(Opts::core_off());
-    let refused = off.cli(&["api", "call", "run.list", "--params", "{}"]);
+    let refused = off.cli(&["api", "call", "fixture.core_only", "--params", "{}"]);
     assert_eq!(refused.code, 2, "{}", refused.stderr);
     let listed = off.cli(&["api", "list", "--json"]);
     assert_eq!(listed.code, 0, "{}", listed.stderr);
@@ -796,7 +799,7 @@ fn in_process_mode_hands_core_operations_to_the_core_only_when_the_core_is_on() 
         .collect();
     assert!(names.contains(&"version.get"));
     assert!(
-        !names.contains(&"run.list"),
+        !names.contains(&"fixture.core_only"),
         "api list shows an op api call refuses"
     );
     assert!(!off.marker_present());

@@ -14,11 +14,26 @@ fn doctor_dispatch_does_not_route_host_verbs() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
     sb.set_env("PACER_CORE_ARGV", &json!([core]).to_string());
-    for args in [vec!["doctor", "--json"], vec!["doctor", "clean", "box"]] {
-        let out = sb.cli(&args);
-        assert_eq!(out.code, 0, "{out:?}");
-        assert_eq!(out.stdout, format!("{}\n", args.join("\n")), "{out:?}");
-    }
+    // S4.9's reviewed native doctor owns this verb with either core mode. A
+    // missing strategy fails its native check; `clean` is usage, never host cleanup.
+    let out = sb.cli(&["doctor", "--json"]);
+    assert_eq!(out.code, 1, "{out:?}");
+    let checks: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert!(
+        checks
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|check| { check["name"] == "Strategy" && check["level"] == "fail" }),
+        "{out:?}"
+    );
+    let out = sb.cli(&["doctor", "clean", "box"]);
+    assert_eq!(out.code, 2, "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(
+        out.stderr.contains("usage: pacer doctor [--json]"),
+        "{out:?}"
+    );
 }
 
 #[test]

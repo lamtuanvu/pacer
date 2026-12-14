@@ -491,8 +491,32 @@ fn t3_other_grants_cannot_call_tools() {
         "plugin.enable",
         json!({"id": ID, "grant": true}),
     );
-    for prefix in ["prg_", "pag_", "pet_"] {
-        let bearer = format!("{prefix}{}", "d".repeat(64));
+    // S6.W9 authenticates run grants before dispatch. Exercise both the dead
+    // credential boundary (401) and a live run's wrong-operation boundary (403).
+    let source = "id: plugin-tool-grant\nversion: 1\nentry: q\nsteps:\n  q:\n    type: human\n    decision: must\n    question:\n      text: Continue?\n      kind: yes_no\n  done:\n    type: end\nedges:\n  - [q, done]\n";
+    ok(&sb, &service, "workflow.add", json!({"source":source}));
+    let run = ok(
+        &sb,
+        &service,
+        "run.start",
+        json!({"workflow":"plugin-tool-grant","repo":sb.repo(),"brief":"Wait without launching an executor"}),
+    );
+    let run = run["id"].as_str().unwrap();
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    db.execute("INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline) VALUES ('plugin-tool-turn',?,'claude-code','running',1,9.0e15)", [run]).unwrap();
+    let live = pacer_workflow_run::grant::issue(&db, run, "plugin-tool-turn", 9.0e15, 1.0).unwrap();
+    drop(db);
+    for (prefix, bearer, expected, live_run) in [
+        (
+            "prg_ unknown",
+            format!("prg_{}", "d".repeat(64)),
+            401,
+            false,
+        ),
+        ("prg_ live", live, 403, true),
+        ("pag_", format!("pag_{}", "d".repeat(64)), 403, false),
+        ("pet_", format!("pet_{}", "d".repeat(64)), 403, false),
+    ] {
         for (op, params) in [
             ("plugin.tool.list", json!({})),
             (
@@ -505,10 +529,10 @@ fn t3_other_grants_cannot_call_tools() {
             ),
         ] {
             let (status, reply) = call_as(&service, op, &bearer, &[], params);
-            assert_eq!(status, 403, "{prefix} {op}: {reply}");
+            assert_eq!(status, expected, "{prefix} {op}: {reply}");
             assert!(reply["result"].is_null(), "{prefix} {op}: {reply}");
-            if prefix == "prg_" {
-                // The core's own credential kinds reach the registry, which refuses them.
+            if live_run {
+                // A verified run reaches the registry, which still refuses plugin authority.
                 assert_eq!(code(&reply), "not_allowed", "{op}: {reply}");
             } else {
                 // The front door never forwards these to a plugin operation.

@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used)]
 use pacer_acceptance::{Opts, Recipe, Rpc, Sandbox, Service};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::fs;
 
 fn strategy(extra: &str) -> String {
     format!(
@@ -207,13 +207,24 @@ fn refreshes(sb: &Sandbox) -> usize {
         .count()
 }
 
-fn write_login(home: &Path, at: f64) {
+fn write_login(sb: &Sandbox, at: f64) {
+    let home = sb.home();
     let rollout = home.join(".codex/sessions/2026/01/01/rollout-a.jsonl");
     fs::create_dir_all(rollout.parent().unwrap()).unwrap();
     let line = json!({"timestamp": at.to_string(), "payload": {"rate_limits": {
         "primary": {"used_percent": 37.25, "window_minutes": 10080, "resets_at": at + 3.0 * 86400.0}}}});
     fs::write(rollout, format!("{line}\n")).unwrap();
     fs::write(home.join(".codex/auth.json"), "{}").unwrap();
+    // S2.2's post-sign-in refresh is a live read-only provider command. Make
+    // its fixture reading available only after the synthetic login completes.
+    sb.stub_script("codex", r#"#!/bin/sh
+case "$1" in --version) echo 'codex 1.0.0'; exit 0;; esac
+while IFS= read -r line; do
+  case "$line" in *'"id":2'*)
+    echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":37.25,"windowDurationMins":10080,"resetsAt":4000000000}}}}';;
+  esac
+done
+"#);
 }
 
 fn row(list: &Value, name: &str) -> Value {
@@ -249,8 +260,9 @@ fn s3_a_delayed_refresh_reads_usage_and_the_list_shows_the_new_sign_in() {
         .unwrap()
         .as_secs_f64()
         - 60.0;
-    write_login(&sb.home(), at);
-    // Only the refresh can have read the rollout: nothing here lists or checks usage.
+    write_login(&sb, at);
+    // Only the post-login refresh can have received the fixture reading: nothing
+    // here lists or checks usage before observing the store.
     let read = sb.wait_until(std::time::Duration::from_secs(20), || {
         usage_entries(&sb).iter().any(|e| e.contains("37.25"))
     });
@@ -283,7 +295,7 @@ fn s3_without_the_seam_nothing_reads_usage_before_the_delay() {
         .unwrap()
         .as_secs_f64()
         - 60.0;
-    write_login(&sb.home(), at);
+    write_login(&sb, at);
     std::thread::sleep(std::time::Duration::from_secs(3));
     assert_eq!(refreshes(&sb), 0, "{:?}", sb.stderr_lines());
     let list = ok(&sb, &service, "account.list", json!({}));
@@ -305,7 +317,7 @@ fn s3_a_repeated_sign_in_makes_one_refresh_and_leaves_later_checks_fresh() {
         .unwrap()
         .as_secs_f64()
         - 60.0;
-    write_login(&sb.home(), at);
+    write_login(&sb, at);
     assert!(sb.wait_until(std::time::Duration::from_secs(20), || refreshes(&sb) > 0));
     std::thread::sleep(std::time::Duration::from_secs(3));
     assert_eq!(refreshes(&sb), 1, "{:?}", sb.stderr_lines());
