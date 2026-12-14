@@ -11,6 +11,7 @@ struct Fake {
     scope: Vec<String>,
     participant: bool,
     asked: RefCell<Vec<String>>,
+    steps: HashMap<String, StepRef>,
 }
 
 impl Ports for Fake {
@@ -27,6 +28,9 @@ impl Ports for Fake {
     }
     fn run_participant(&self) -> bool {
         self.participant
+    }
+    fn step_of(&self, id: &str) -> Option<StepRef> {
+        self.steps.get(id).cloned()
     }
 }
 
@@ -429,3 +433,143 @@ fn http_gate_distinguishes_a_dead_bearer_from_a_refused_op() {
 
 #[path = "store_tests.rs"]
 mod store_tests;
+
+fn step_fake() -> (Fake, String, String) {
+    let (own, other) = (token("pwg_"), token("pet_"));
+    let mut fake = Fake::default();
+    for (t, kind, task) in [
+        (&own, BearerKind::Work, "t-step-a"),
+        (&other, BearerKind::Enforcement, "t-step-b"),
+    ] {
+        fake.bearers.insert(
+            t.clone(),
+            Bearer {
+                kind,
+                task_id: task.into(),
+                scope_id: String::new(),
+            },
+        );
+    }
+    for (task, step) in [("t-step-a", "a"), ("t-step-b", "b")] {
+        fake.steps.insert(
+            task.into(),
+            StepRef {
+                step_id: step.into(),
+                attempt: 1,
+                branch: String::new(),
+            },
+        );
+    }
+    (fake, own, other)
+}
+
+#[test]
+fn a_step_worker_reports_on_its_own_step_with_its_attempt_credential() {
+    let (fake, own, other) = step_fake();
+    let worker = |task: &str, name: &str, token: &str| {
+        env(&[
+            ("PACER_ROLE", "executor"),
+            ("PACER_TASK_ID", task),
+            (name, token),
+        ])
+    };
+    let mine = worker("t-step-a", "PACER_WORK_GRANT", &own);
+    check(&fake, &mine, "step.result", json!({"result": {}})).unwrap();
+    check(&fake, &mine, "question.ask", json!({"stepId": "a"})).unwrap();
+    assert_eq!(
+        refused(check(&fake, &mine, "question.ask", json!({"stepId": "b"}))),
+        "A step worker may ask only about its own step"
+    );
+    // The enforcement identity of the other step verifies for that step only.
+    let theirs = worker("t-step-b", "PACER_ENFORCEMENT_TOKEN", &other);
+    check(&fake, &theirs, "step.result", json!({"result": {}})).unwrap();
+    // Another step's credential, named as this task, is refused.
+    let borrowed = worker("t-step-a", "PACER_ENFORCEMENT_TOKEN", &other);
+    assert_eq!(
+        refused(check(
+            &fake,
+            &borrowed,
+            "step.result",
+            json!({"result": {}})
+        )),
+        "Credential does not match the task identity"
+    );
+    // A credential of a task that runs no step widens nothing.
+    let mut plain = step_fake().0;
+    plain.steps.clear();
+    assert_eq!(
+        refused(check(&plain, &mine, "step.result", json!({"result": {}}))),
+        "Operation is not allowed by this work grant"
+    );
+    // Without the executor session the credential does not make a step worker.
+    let outside = env(&[("PACER_TASK_ID", "t-step-a"), ("PACER_WORK_GRANT", &own)]);
+    assert_eq!(
+        refused(check(&fake, &outside, "step.result", json!({"result": {}}))),
+        "Operation is not allowed by this work grant"
+    );
+    // Verified workflow participants may read runs; the handler filters tree/project scope.
+    check(&fake, &mine, "run.list", json!({})).unwrap();
+    assert_eq!(
+        refused(check(&plain, &mine, "run.list", json!({}))),
+        "Operation is not allowed by this work grant"
+    );
+}
+
+#[test]
+fn a_step_credential_never_widens_a_run_grant_an_assistant_grant_or_the_orchestrator() {
+    let (fake, own, _) = step_fake();
+    let base = [
+        ("PACER_ROLE", "executor"),
+        ("PACER_TASK_ID", "t-step-a"),
+        ("PACER_WORK_GRANT", own.as_str()),
+    ];
+    let with = |extra: &[(&str, &str)]| {
+        let mut pairs: Vec<(&str, &str)> = base.to_vec();
+        pairs.extend_from_slice(extra);
+        env(&pairs)
+    };
+    // `branch: null` is not the unbranched step's branch.
+    assert_eq!(
+        refused(check(
+            &fake,
+            &with(&[]),
+            "question.ask",
+            json!({"branch": null})
+        )),
+        "A step worker may ask only about its own step"
+    );
+    let run_grant = token("prg_");
+    assert_eq!(
+        refused(check(
+            &fake,
+            &with(&[("PACER_RUN_GRANT", &run_grant)]),
+            "step.result",
+            json!({"result": {}})
+        )),
+        "Expired or revoked run grant"
+    );
+    let assistant = token("pag_");
+    assert_eq!(
+        refused(check(
+            &fake,
+            &with(&[("PACER_ASSISTANT_GRANT", &assistant)]),
+            "step.result",
+            json!({"result": {}})
+        )),
+        "Expired or revoked assistant grant"
+    );
+    let orchestrator = env(&[
+        ("PACER_ROLE", "orchestrator"),
+        ("PACER_TASK_ID", "t-step-a"),
+        ("PACER_WORK_GRANT", own.as_str()),
+    ]);
+    assert_eq!(
+        refused(check(
+            &fake,
+            &orchestrator,
+            "step.result",
+            json!({"result": {}})
+        )),
+        "PACER_ROLE=orchestrator requires a live PACER_RUN_GRANT"
+    );
+}

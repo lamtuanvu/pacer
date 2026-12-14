@@ -1,0 +1,44 @@
+[package]
+name = "pacer-workflow-run"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+test-seams = ["pacer-workflow-branch/test-seams", "pacer-workflow-orchestration/test-seams"]
+
+[dependencies]
+pacer-workflow-branch = { path = "../workflow-branch" }
+pacer-workflow-orchestration = { path = "../workflow-orchestration" }
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+pacer-js-json = { path = "../js-json" }
+pacer-status = { path = "../status" }
+pacer-engine = { path = "../engine" }
+pacer-read-model = { path = "../read-model" }
+pacer-runner = { path = "../runner" }
+pacer-config = { path = "../config" }
+pacer-foundation = { path = "../foundation" }
+pacer-hooks = { path = "../hooks" }
+pacer-lifecycle = { path = "../lifecycle" }
+pacer-plugin-registry = { path = "../plugin-registry" }
+pacer-repos = { path = "../repos" }
+pacer-store = { path = "../store" }
+pacer-workflow = { path = "../workflow" }
+nix = { version = "0.31", features = ["signal", "fs"] }
+rand = "0.9"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+regex = "1"
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+pacer-plugin-ops = { path = "../plugin-ops" }
+serde_json.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -245,6 +245,25 @@ pub fn classify<B>(req: &Request<B>, port: u16, token: &str, ctx: &Ctx) -> Decis
         .unwrap_or("")
         .strip_prefix("Bearer ")
         .unwrap_or("");
+    // A run grant is its own principal. With the core off, reject it here before
+    // any route can reinterpret an expired credential as an operator or executor.
+    if bearer.starts_with("prg_") && pacer_foundation::core_off::is_off() {
+        let live = rusqlite::Connection::open_with_flags(
+            ctx.pacer_home.join("state/tasks.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .ok()
+        .and_then(|db| {
+            pacer_workflow_run::grant::verify(&db, bearer, ctx.now)
+                .ok()
+                .flatten()
+        });
+        if live.is_none() {
+            // Judge the credential before refusing the requested operation, just as
+            // the scoped handler does for the other bearer kinds.
+            return reject(StatusCode::UNAUTHORIZED, "unauthorized\n", None);
+        }
+    }
     if bearer.len() == 68
         && ["pwg_", "pet_", "pag_", "prg_"]
             .iter()
@@ -259,7 +278,12 @@ pub fn classify<B>(req: &Request<B>, port: u16, token: &str, ctx: &Ctx) -> Decis
         if req.method() == "POST"
             && ((bearer.starts_with("pwg_") || bearer.starts_with("prg_"))
                 && path.starts_with("/v3/ops/")
-                || bearer.starts_with("pet_") && path == "/v3/ops/dispatch.enforcement.denied"
+                || bearer.starts_with("pet_")
+                    && (path == "/v3/ops/dispatch.enforcement.denied"
+                        || path.strip_prefix("/v3/ops/").is_some_and(|op| {
+                            crate::caller_role::STEP_SELF_OPS.contains(&op)
+                                || pacer_workflow_run::participant::is_read(op)
+                        }))
                 || bearer.starts_with("pag_") && path == "/v3/ops/assistant.tool")
         {
             return Decision::Forward {

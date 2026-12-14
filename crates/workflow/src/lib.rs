@@ -10,9 +10,13 @@
 pub mod bundled;
 pub mod condition;
 pub mod defs;
+pub mod generate;
 mod js;
 mod ops;
 pub mod parse;
+pub mod plugin_store;
+pub mod plugins;
+pub mod replan;
 pub mod schema;
 mod shape;
 pub mod template;

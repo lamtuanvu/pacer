@@ -168,7 +168,9 @@ impl NativeBackend {
         let run_grant = ctx.env.get("PACER_RUN_GRANT").filter(|v| !v.is_empty());
         let work_grant = ctx.env.get("PACER_WORK_GRANT").filter(|v| !v.is_empty());
         let op = if run_grant.is_some() {
-            run_operation(name, &mut params)
+            pacer_mcp::run_operation(name, &mut params)
+        } else if name == "pacer_question" {
+            pacer_mcp::question_operation(&mut params, false)
         } else {
             operation(name, work_grant.is_some())
         }
@@ -259,7 +261,7 @@ impl NativeBackend {
             pacer_config_ops::config_writes::finish(&ctx, op, &value)?;
             return Ok(value);
         }
-        let registry = native::registry("");
+        let registry = native::service_registry("");
         let entry = registry.get(op).ok_or_else(|| unavailable(op))?;
         if native::needs_usage_broker(op) {
             let parts = native::status_runtime::broker_parts(
@@ -458,6 +460,7 @@ fn operation(name: &str, grant: bool) -> Option<&'static str> {
         "work_answer" => "dispatch.answer",
         "work_tree" => "dispatch.tree",
         "work_events" => "dispatch.events",
+        "pacer_question" => "question.ask",
         "msg_send" => "msg.send",
         "msg_inbox" => "msg.inbox",
         "msg_wait" => "msg.wait",
@@ -471,59 +474,6 @@ fn operation(name: &str, grant: bool) -> Option<&'static str> {
         "strategy_preview" => "strategy.preview",
         "strategy_save" => "strategy.save",
         "strategy_use" => "strategy.use",
-        _ => return None,
-    })
-}
-
-/// Tool-to-operation adaptation only; the service owns the run-grant rules.
-fn run_operation(name: &str, params: &mut Value) -> Option<&'static str> {
-    Some(match name {
-        "task_review" => "task.review",
-        "task_stop" => "task.stop",
-        "step_result" => "step.result",
-        "step_artifact" => "step.artifact",
-        "step_skip" => "step.skip",
-        "step_retry" => "step.retry",
-        "run_get" => "run.get",
-        "run_sync_base" => "run.sync_base",
-        "run_publish" => "run.publish",
-        "run_decide" => "run.decide",
-        "run_choose" => "run.choose",
-        "run_submit_graph" => "run.submit_graph",
-        "pacer_question" => {
-            let action = params.as_object_mut()?.remove("action")?;
-            let (op, keys): (&str, &[&str]) = match action.as_str()? {
-                "ask" => (
-                    "question.ask",
-                    &[
-                        "text",
-                        "answerType",
-                        "options",
-                        "recommended",
-                        "blocks",
-                        "stepId",
-                        "attempt",
-                        "runId",
-                        "artifact",
-                    ],
-                ),
-                "answer" => ("question.answer", &["id", "answer", "note", "expect_rev"]),
-                "escalate" => (
-                    "question.escalate",
-                    &["id", "suggested", "reason", "expect_rev"],
-                ),
-                "get" => ("question.get", &["id"]),
-                "list" => ("question.list", &["run", "status"]),
-                _ => return None,
-            };
-            params
-                .as_object_mut()?
-                .retain(|key, _| keys.contains(&key.as_str()));
-            if op == "question.ask" && params.get("blocks").is_none() {
-                params["blocks"] = json!("step");
-            }
-            op
-        }
         _ => return None,
     })
 }
@@ -576,13 +526,27 @@ async fn scoped_call(ctx: &Ctx, token: &str, op: &str, params: Value) -> Result<
         .request(request)
         .await
         .map_err(|_| unavailable("scoped service"))?;
+    let status = response.status();
     let bytes = response
         .into_body()
         .collect()
         .await
         .map_err(|_| unavailable("scoped service"))?
         .to_bytes();
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| unavailable("scoped service"))?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
+        if matches!(status.as_u16(), 401 | 403) {
+            CoreError::new(
+                Code::NotAllowed,
+                format!(
+                    "pacer serve: HTTP {} {}",
+                    status.as_u16(),
+                    String::from_utf8_lossy(&bytes).trim()
+                ),
+            )
+        } else {
+            unavailable("scoped service")
+        }
+    })?;
     if let Some(error) = value.get("error") {
         return Err(native::config_sync::error(error));
     }

@@ -926,7 +926,20 @@ impl TaskStore {
             mutate(&tx, &mut task)?;
             let state = field(&task, "state").ok_or(StoreError::InvalidRecord)?;
             match named {
-                Some(transition) => transition.check(Some(&prior), state)?,
+                Some(transition) => {
+                    transition.check(Some(&prior), state)?;
+                    // The engine's own bookkeeping node is the only task `step_start` moves
+                    // (S6.W2); any other queued task starts through the drain's reservation.
+                    if transition == Transition::StepStart
+                        && before.get("kind").and_then(Value::as_str) != Some("workflow-root")
+                    {
+                        return Err(StoreError::StateChanged {
+                            transition: Some(transition.name()),
+                            from: prior.clone(),
+                            to: state.to_owned(),
+                        });
+                    }
+                }
                 None => {
                     Transition::infer(Some(&prior), state)?;
                 }

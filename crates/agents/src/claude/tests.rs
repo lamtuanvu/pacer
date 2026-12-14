@@ -865,3 +865,30 @@ fn no_result_is_a_failure() {
         matches!(out.status, TurnStatus::Failed { ref category, .. } if category == "no_result")
     );
 }
+
+#[test]
+fn structured_resume_refusal_is_typed_and_plain_output_is_not() {
+    for (frame, refused) in [
+        (
+            json!({"type":"result","is_error":true,"errors":["error: no Conversation found with session ID: old-session."]}),
+            true,
+        ),
+        (
+            json!({"type":"result","is_error":true,"errors":["No conversation found with session IDold-session"]}),
+            false,
+        ),
+        (
+            json!({"type":"result","is_error":false,"errors":["No conversation found with session ID: old-session"]}),
+            false,
+        ),
+        (
+            json!({"type":"assistant","message":{"content":[{"type":"text","text":"No conversation found with session ID: old-session"}]}}),
+            false,
+        ),
+    ] {
+        let mut j = Journal::opened(json!({}));
+        j.out([frame]);
+        let (_, events) = j.fold();
+        assert_eq!(events.iter().any(|e| matches!(e, AgentEvent::ResumeRefused { session_id } if session_id == "old-session")), refused, "{events:?}");
+    }
+}

@@ -1,5 +1,6 @@
 //! A scoped bearer's native ops with the core off (S1.14): the managed-dispatch lifecycle for a
-//! `pwg_` work grant and `dispatch.enforcement.denied` for a `pet_` enforcement identity.
+//! `pwg_` work grant, `dispatch.enforcement.denied` for a `pet_` enforcement identity and
+//! `run.choose` for a `prg_` run grant (S6.W3).
 //!
 //! Every other scoped request still reaches the core (S1.15 owns the rest of the scoped door).
 //! The grant gate runs here with the request's real params, so the caller-role table (not only
@@ -73,14 +74,6 @@ pub(super) async fn handle(
         Some(Err(error)) => return native_error(error),
         Some(Ok(())) => {}
     }
-    // S6.W9 owns the run execution door. Authenticate and authorize first, then
-    // refuse unavailable run handlers without reaching Core or an owner handler.
-    if crate::caller_role::BearerKind::of(&bearer) == Some(crate::caller_role::BearerKind::Run) {
-        return native_error(CoreError::new(
-            Code::Unavailable,
-            "Run grant operations are unavailable until S6.W9",
-        ));
-    }
     if !crate::native::scoped_native(name) {
         return native_error(CoreError::new(
             Code::Unavailable,
@@ -91,11 +84,28 @@ pub(super) async fn handle(
         return native_error(CoreError::new(Code::UnknownOp, "unknown operation"));
     };
     let mut scoped = at;
-    let slot = if bearer.starts_with("pet_") {
+    let slot = if bearer.starts_with("prg_") {
+        "PACER_RUN_GRANT"
+    } else if bearer.starts_with("pag_") {
+        "PACER_ASSISTANT_GRANT"
+    } else if bearer.starts_with("pet_") {
         "PACER_ENFORCEMENT_TOKEN"
     } else {
         "PACER_WORK_GRANT"
     };
+    // HTTP has no ambient task identity. Bind attempt credentials to their verified task.
+    let ports = crate::caller_role::StoreCaller {
+        ctx: &scoped,
+        cwd: Default::default(),
+    };
+    if let Some(identity) = crate::caller_role::Ports::bearer(&ports, &bearer) {
+        if !identity.task_id.is_empty() {
+            scoped.env.insert("PACER_TASK_ID".into(), identity.task_id);
+        }
+        if identity.kind != crate::caller_role::BearerKind::Run {
+            scoped.env.insert("PACER_ROLE".into(), "executor".into());
+        }
+    }
     scoped.env.insert(slot.to_owned(), bearer);
     // Only the HTTP front door's own cookie or session check may say how a caller authenticated.
     scoped.env.remove(crate::native::msg_ops::CALLER_AUTH_ENV);
@@ -108,8 +118,21 @@ pub(super) async fn handle(
             Err(error) => native_error(error),
         };
     }
+    // These read handlers predate work-grant caller binding and reject the
+    // executor role. The gate above has already verified this exact target;
+    // retain its bearer and scoped tree projection while invoking the reader.
+    if matches!(name, "dispatch.tree" | "dispatch.events") {
+        scoped.env.remove("PACER_ROLE");
+    }
     let params_id = params.get("id").and_then(Value::as_str).map(str::to_owned);
-    match (op.call)(&scoped, params).await {
+    let result = if crate::native::core_off_lifecycle(name) {
+        crate::native::core_off_lifecycle_call(&scoped, name, params).await
+    } else if name == "task.stop" {
+        crate::native::task_stop_native(&scoped, params).await
+    } else {
+        (op.call)(&scoped, params).await
+    };
+    match result {
         Ok(mut result) => {
             if name == "dispatch.tree" {
                 pacer_lifecycle::work_reads::scope_tree_for_grant(

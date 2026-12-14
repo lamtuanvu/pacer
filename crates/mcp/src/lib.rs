@@ -9,6 +9,8 @@
 pub mod canvas;
 mod json;
 mod requests;
+mod run_ops;
+pub use run_ops::{question_operation, run_operation};
 mod validation;
 mod wire;
 

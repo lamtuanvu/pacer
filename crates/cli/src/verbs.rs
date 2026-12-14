@@ -30,3 +30,6 @@ pub mod takeover;
 pub mod update;
 pub mod watch;
 pub mod x;
+
+pub mod ask;
+pub mod run;

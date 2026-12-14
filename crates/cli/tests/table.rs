@@ -172,7 +172,7 @@ fn matching_prefers_the_longest_path_and_allows_flags_before_the_subcommand() {
         name(&["run", "--json", "show", "r1"]).unwrap().0,
         "run show"
     );
-    assert_eq!(name(&["run", "start", "x"]).unwrap().0, "run");
+    assert_eq!(name(&["run", "start", "x"]).unwrap().0, "run start");
     assert_eq!(name(&["api", "--stdio"]).unwrap().0, "api --stdio");
     assert_eq!(name(&["api", "call", "task.list"]).unwrap().0, "api call");
     // `step` takes its subcommand strictly: a flag first is not a subcommand.
@@ -324,16 +324,23 @@ fn report_plumbing_is_exempt_only_with_its_proof() {
     assert!(matches!(gate_of(&without, &["report"]), Gate::Refuse(_)));
 }
 
-// The work-grant gate admits STEP_WORKER and PARTICIPANT rows without verifying the caller (the
-// TypeScript gate checks the step worker and the run participant). Until a native row has such a
-// check, none may carry the marks: the core gates them again today.
+// W9 handlers call the service caller policy before any connection or token read.
+// Every other native surface must still avoid these stored-identity marks.
 #[test]
-fn no_native_row_carries_the_step_worker_or_participant_marks() {
+fn native_worker_and_participant_marks_have_verified_adapters() {
     for verb in VERBS {
-        if matches!(verb.stage, Stage::Native) {
+        if matches!(verb.stage, Stage::Native)
+            && (verb.roles.has(RoleSet::STEP_WORKER) || verb.roles.has(RoleSet::PARTICIPANT))
+        {
             assert!(
-                !verb.roles.has(RoleSet::STEP_WORKER) && !verb.roles.has(RoleSet::PARTICIPANT),
-                "{:?} is native and claims a role that nothing verifies",
+                matches!(
+                    verb.path,
+                    ["ask"]
+                        | ["run", "show" | "list" | "artifact"]
+                        | ["step", "result" | "artifact"]
+                        | ["workflow", "list" | "validate"]
+                ),
+                "{:?} lacks a verified workflow adapter",
                 verb.path
             );
         }

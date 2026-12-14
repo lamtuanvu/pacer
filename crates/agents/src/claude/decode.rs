@@ -431,6 +431,33 @@ fn result(msg: &Value, fold: &mut Fold) -> Vec<AgentEvent> {
         });
     }
     let is_error = msg.get("is_error").and_then(Value::as_bool) == Some(true);
+    if is_error {
+        for error in msg["errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let line = error.trim();
+            let lower = line.to_ascii_lowercase();
+            let prefix = "no conversation found with session id";
+            let offset = if lower.starts_with("error:") { 6 } else { 0 };
+            let line = line[offset..].trim_start();
+            if line.to_ascii_lowercase().starts_with(prefix) {
+                let tail = &line[prefix.len()..];
+                let tail = tail.strip_prefix(':').unwrap_or(tail);
+                // The TS diagnostic requires whitespace before the exact id.
+                if tail.starts_with(char::is_whitespace) {
+                    let id = tail.trim().strip_suffix('.').unwrap_or(tail.trim());
+                    if !id.is_empty() && !id.chars().any(char::is_whitespace) {
+                        events.push(AgentEvent::ResumeRefused {
+                            session_id: id.into(),
+                        });
+                    }
+                }
+            }
+        }
+    }
     let subtype = str_of(msg, "subtype").unwrap_or("");
     let errored = is_error || (!subtype.is_empty() && subtype != "success");
     let own = (!fold.text.is_empty()).then(|| fold.text.clone());

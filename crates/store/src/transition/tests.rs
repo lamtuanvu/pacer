@@ -40,9 +40,15 @@ fn every_variant_has_exactly_one_row_and_a_unique_name() {
 }
 
 #[test]
-fn only_s1_rows_are_enabled() {
+fn s1_and_the_owned_workflow_rows_are_enabled() {
     for row in TABLE {
-        let expected = row.owner == "S1" || row.owner == "all" || row.owner == "S5.8";
+        let expected = row.owner == "S1"
+            || row.owner == "all"
+            || row.owner == "S5.8"
+            || matches!(
+                row.transition,
+                Transition::StepStart | Transition::StepAsk | Transition::StepConflictAccept
+            );
         assert_eq!(row.enabled, expected, "{}", row.name);
     }
     assert!(Transition::ResumeTurn.row().enabled);
@@ -54,7 +60,6 @@ fn refused_pairs_have_no_enabled_row() {
         ("queued", "done"),
         ("done", "running"),
         ("failed", "running"),
-        ("queued", "needs_input"),
         ("needs_input", "partial"),
         // Only the named `owner_restart` revives stopped work.
         ("stopped", "queued"),
@@ -65,7 +70,6 @@ fn refused_pairs_have_no_enabled_row() {
         ("limit", "queued"),
         ("needs_input", "queued"),
         // Disabled S6 and S5 rows, refused until those slices enable them.
-        ("needs_input", "done"),
         ("done", "partial"),
     ] {
         let error = Transition::infer(Some(from), to).unwrap_err();

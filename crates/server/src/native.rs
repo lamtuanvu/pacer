@@ -6,7 +6,6 @@ pub(crate) mod pairing;
 pub(crate) mod register;
 pub(crate) use account_list_ops::needs_account_list_bridge;
 use pacer_account_ops::account_list_ops;
-use pacer_assistant_ops::assistant_ops;
 use pacer_config_ops::config_writes;
 pub(crate) use pacer_core_bridge::config_sync;
 pub(crate) use pacer_core_bridge::core_bridge_sync;
@@ -55,6 +54,7 @@ pub(crate) mod runner_jobs;
 pub(crate) mod signin_jobs;
 pub(crate) mod status_runtime;
 pub(crate) mod usage_jobs;
+pub(crate) mod workflow_steps;
 pub(crate) use pacer_core_bridge::task_review_sync;
 use pacer_task_ops::snapshot_get_ops;
 pub(crate) use pacer_task_ops::status_ops;
@@ -117,7 +117,7 @@ pub(crate) use task_stop_ops::task_stop_native;
 pub(crate) fn core_off_lifecycle(op: &str) -> bool {
     matches!(
         op,
-        "task.wait" | "task.review" | "attention.dismiss" | "attention.snooze"
+        "task.wait" | "task.review" | "attention.dismiss" | "attention.snooze" | "snapshot.get"
     )
 }
 
@@ -128,6 +128,9 @@ pub(crate) async fn core_off_lifecycle_call(
     params: Value,
 ) -> Result<Value, pacer_foundation::api::CoreError> {
     match op {
+        "snapshot.get" => {
+            snapshot_get_ops::snapshot_get(ctx, params, attention_ops::core_off_parts(ctx)).await
+        }
         "task.wait" => pacer_task_ops::task_wait_ops::task_wait_native(ctx, params).await,
         "task.review" => {
             pacer_task_ops::task_review_native::task_review_core_off(ctx, params).await
@@ -165,6 +168,8 @@ pub fn service_registry(forward: &str) -> Registry<'static> {
     static CORE_OFF: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
     let off = pacer_foundation::core_off::is_off();
     let build = || {
+        workflow_steps::install();
+        snapshot_get_ops::install_workflow_attention(pacer_workflow_run::attention::derive);
         let mut ops: Vec<NativeOp> = register::native_ops()
             .iter()
             .map(|op| NativeOp {
@@ -188,12 +193,17 @@ pub fn service_registry(forward: &str) -> Registry<'static> {
     )
 }
 
-/// The ops a scoped caller (work grant or enforcement identity) answers natively with the core
-/// off: the managed-dispatch lifecycle and the strict attempt's denial report (S1.14).
+/// The ops a scoped caller answers natively with the core off: the managed-dispatch lifecycle
+/// and the strict attempt's denial report for a work grant or enforcement identity (S1.14),
+/// and `run.choose` for a run grant (S6.W3).
 pub(crate) fn scoped_native(name: &str) -> bool {
     (name.starts_with("canvas.") && register::canvas::ops().iter().any(|op| op.name == name))
         || pacer_dispatch_ops::lifecycle_ops::LIFECYCLE_OPS.contains(&name)
         || name == "dispatch.enforcement.denied"
+        || pacer_workflow_run::ops::RUN_OPS.contains(&name)
+        || pacer_workflow_run::participant::is_read(name)
+        || pacer_workflow_run::grant::OPS.contains(&name)
+        || name == "run.choose"
         // S5.6: a work grant's messages; its identity is the task the grant is bound to.
         || msg_ops::is_msg_caller_op(name)
         || matches!(name, "msg.policy" | "tree.status" | "task.get" | "dispatch.tree" | "dispatch.events" | "canvas.attach" | "canvas.detach" | "canvas.comment.list" | "canvas.comment.reply" | "canvas.comment.setState" | "canvas.comment.wait")

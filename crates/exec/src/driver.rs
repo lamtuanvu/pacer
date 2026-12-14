@@ -196,6 +196,10 @@ pub enum Coverage {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AgentEvent {
+    /// Structured native refusal; the consumer must match the requested resume id.
+    ResumeRefused {
+        session_id: String,
+    },
     SessionStarted {
         id: String,
         model: Option<String>,

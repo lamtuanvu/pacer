@@ -16,6 +16,9 @@ fn is_status_hook(args: &[String]) -> bool {
 
 pub fn main(argv: Vec<String>) -> i32 {
     let args = argv.get(1..).unwrap_or_default();
+    if args.first().is_some_and(|arg| arg == "_workflow-git") {
+        return pacer_workflow_run::git_helper(&args[1..]);
+    }
     let version = option_env!("PACER_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
     if args.len() == 1 && args[0] == "--pacer-component-descriptor" {
         println!("{}", component_descriptor(version));

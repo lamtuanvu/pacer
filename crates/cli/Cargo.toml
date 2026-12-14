@@ -16,8 +16,10 @@ test-ops = ["pacer-server/test-ops"]
 pacer-config-ops = { path = "../config-ops" }
 pacer-setup = { path = "../setup" }
 pacer-canvas = { path = "../canvas" }
+pacer-hooks = { path = "../hooks" }
 serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
+pacer-workflow-run = { path = "../workflow-run" }
 pacer-foundation = { path = "../foundation" }
 pacer-doctor = { path = "../doctor" }
 pacer-install = { path = "../install" }

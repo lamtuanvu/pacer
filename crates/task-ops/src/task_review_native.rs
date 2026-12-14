@@ -306,6 +306,34 @@ fn review_cancellable(
         return Err(CoreError::new(Code::NotAllowed, TASK_REVIEW_REFUSAL));
     }
     let request = parse(params)?;
+    if !pacer_store::is_task_id(&request.id) {
+        return Err(unknown(&request.id));
+    }
+    if crate::workflow_step_ops::retry_base(ctx, &request.id)?.is_some() {
+        return pacer_foundation::lock::with_lock(
+            ctx,
+            &format!("review-{}", request.id),
+            pacer_foundation::lock::LockOptions {
+                timeout: Duration::from_secs(120),
+                stale: Duration::from_secs(90),
+            },
+            || review_unlocked(ctx, params, cancel),
+        )
+        .map_err(|_| {
+            CoreError::new(
+                Code::Unavailable,
+                "another review is still in progress; try again shortly",
+            )
+        })?;
+    }
+    review_unlocked(ctx, params, cancel)
+}
+
+fn review_unlocked(ctx: &Ctx, params: &Value, cancel: &Cancellation) -> Result<Value, CoreError> {
+    if is_executor_session(ctx, &std::env::current_dir().unwrap_or_default()) {
+        return Err(CoreError::new(Code::NotAllowed, TASK_REVIEW_REFUSAL));
+    }
+    let request = parse(params)?;
     let id = request.id.as_str();
     if !pacer_store::is_task_id(id) {
         return Err(unknown(id));
@@ -350,8 +378,48 @@ fn review_cancellable(
             send_back_or_retry(ctx, &mut store, &request, &task, executor, cancel)
         }
         _ => {
-            let reviewed =
-                record_cancellable(ctx, &mut store, &request, executor.as_deref(), rev, cancel)?;
+            let merge = request.verdict == "accept"
+                && crate::workflow_step_ops::retry_base(ctx, id)?.is_some();
+            let outcome = crate::workflow_step_ops::with_run_review(
+                ctx,
+                id,
+                request.verdict == "accept",
+                &mut || {
+                    // Incidental annotations during git do not undo a landed merge.
+                    // A verdict, retry or state change still conflicts with this review.
+                    let current = store
+                        .read(id)
+                        .map_err(internal)?
+                        .ok_or_else(|| unknown(id))?;
+                    let revision = if merge
+                        && current["review"].is_null()
+                        && current["retriedBy"] == task["retriedBy"]
+                        && current["state"] == task["state"]
+                    {
+                        current["rev"].as_f64().unwrap_or(rev)
+                    } else {
+                        rev
+                    };
+                    record_cancellable(
+                        ctx,
+                        &mut store,
+                        &request,
+                        executor.as_deref(),
+                        revision,
+                        cancel,
+                    )
+                },
+            )?;
+            if outcome["merge"] == "conflict" {
+                let mut outcome = outcome;
+                let live = store
+                    .read(id)
+                    .map_err(internal)?
+                    .ok_or_else(|| unknown(id))?;
+                outcome["task"] = project_api_task(ctx, &mut store, &live)?;
+                return Ok(outcome);
+            }
+            let reviewed = outcome;
             // Best effort, as `autoCleanTask` is.
             let (home, ids) = (ctx.clone(), vec![id.to_owned()]);
             pacer_cleanup::auto_clean_bounded(&home, &ids, pacer_cleanup::bounded::REQUEST);

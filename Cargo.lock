@@ -1657,6 +1657,7 @@ dependencies = [
  "pacer-session-host",
  "pacer-store",
  "pacer-task-ops",
+ "pacer-workflow-run",
  "rusqlite",
  "serde_json",
  "sha2",
@@ -1865,12 +1866,14 @@ dependencies = [
  "pacer-account-ops",
  "pacer-agent-connect",
  "pacer-agents",
+ "pacer-canvas",
  "pacer-cleanup",
  "pacer-config",
  "pacer-config-ops",
  "pacer-doctor",
  "pacer-exec",
  "pacer-foundation",
+ "pacer-hooks",
  "pacer-install",
  "pacer-js-json",
  "pacer-lifecycle",
@@ -1886,6 +1889,7 @@ dependencies = [
  "pacer-status",
  "pacer-store",
  "pacer-update",
+ "pacer-workflow-run",
  "regex",
  "rusqlite",
  "serde_json",
@@ -2852,6 +2856,7 @@ dependencies = [
  "nix 0.31.4",
  "pacer-account-ops",
  "pacer-agent-connect",
+ "pacer-agents",
  "pacer-assistant-ops",
  "pacer-canvas",
  "pacer-cleanup",
@@ -2900,6 +2905,7 @@ dependencies = [
  "pacer-task-ops",
  "pacer-update",
  "pacer-workflow",
+ "pacer-workflow-run",
  "rand 0.9.5",
  "rusqlite",
  "ryu-js",
@@ -3191,7 +3197,12 @@ dependencies = [
  "indexmap",
  "pacer-config",
  "pacer-foundation",
+ "pacer-hooks",
  "pacer-lifecycle",
+ "pacer-plugin-ops",
+ "pacer-plugin-registry",
+ "pacer-plugin-workflow-protocol",
+ "pacer-repos",
  "pacer-store",
  "rand 0.9.5",
  "regex",
@@ -3204,12 +3215,85 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-workflow-branch"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "nix 0.31.4",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-js-json",
+ "pacer-repos",
+ "pacer-store",
+ "pacer-workflow",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "pacer-workflow-orchestration"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "pacer-config",
+ "pacer-engine",
+ "pacer-foundation",
+ "pacer-js-json",
+ "pacer-lifecycle",
+ "pacer-read-model",
+ "pacer-status",
+ "pacer-store",
+ "pacer-workflow",
+ "rand 0.9.5",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "pacer-workflow-protocol"
 version = "0.0.0"
 dependencies = [
  "regress",
  "serde",
  "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "pacer-workflow-run"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "nix 0.31.4",
+ "pacer-config",
+ "pacer-engine",
+ "pacer-foundation",
+ "pacer-hooks",
+ "pacer-js-json",
+ "pacer-lifecycle",
+ "pacer-plugin-ops",
+ "pacer-plugin-registry",
+ "pacer-read-model",
+ "pacer-repos",
+ "pacer-runner",
+ "pacer-status",
+ "pacer-store",
+ "pacer-workflow",
+ "pacer-workflow-branch",
+ "pacer-workflow-orchestration",
+ "rand 0.9.5",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
  "uuid",
 ]
 

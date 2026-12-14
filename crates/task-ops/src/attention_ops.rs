@@ -164,7 +164,9 @@ async fn raised(ctx: &Ctx, parts: OpFuture<'_>) -> Result<Vec<Value>, CoreError>
         .map_err(|_| CoreError::new(Code::Internal, "read model lock poisoned"))?
         .snapshot(ctx, input, local_zone(ctx), &alive)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-    Ok(result.raised)
+    let mut raised = result.raised;
+    raised.extend(crate::snapshot_get_ops::workflow_attention(ctx)?);
+    Ok(raised)
 }
 
 /// JavaScript `===` between two possibly absent JSON values.

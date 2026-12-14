@@ -227,6 +227,21 @@ fn estimate_descendant_budget(def: &Map<String, Y>) -> f64 {
     base + loop_extra + (ids.len() as f64).max(10.0)
 }
 
+/// Work units without the retry slack, for generated graph limits.
+pub fn estimate_work_units(raw: &Y) -> f64 {
+    raw.as_object().map_or(0.0, |def| {
+        let count = steps_of(def).map_or(0, |s| s.len());
+        estimate_descendant_budget(def) - (count as f64).max(10.0)
+    })
+}
+
+/// Back edges excluded from generated reviewer paths.
+pub fn back_edge_indexes(raw: &Y) -> HashSet<usize> {
+    raw.as_object().map_or_else(HashSet::new, |def| {
+        back_edges(def).into_iter().map(|b| b.index).collect()
+    })
+}
+
 fn is_end(steps: &Map<String, Y>, id: &str) -> bool {
     steps
         .get(id)

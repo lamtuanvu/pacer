@@ -1,7 +1,7 @@
 //! Every verb form of `pacer`. Rows for verbs that still run in `pacer-core` are `Core` rows with a
 //! text syntax; they carry the role set and the exit codes today's verbs have, so help and the
 //! role gate cover them from the start. A row moves to `Native` when its piece ports the verb.
-use super::{ErrMap, Group, Op, Verb, exit};
+use super::{Arg, ErrMap, Flag, Group, Op, Verb, exit};
 use crate::{
     roles::{RoleSet as R, is_structured_ask},
     table::HookKind,
@@ -147,7 +147,7 @@ pub static VERBS: &[Verb] = &[
         .args(verbs::attachment::ARGS).flags(verbs::attachment::FLAGS).native(verbs::attachment::attachment),
     Verb::new(&["ask"], CoreLoop, "ask the assistant (executors: record one question and stop the task)", P.or(RUN).or(S))
         .text("\"<question>\" [--scope dispatch|task:<id>|repo:<path>] [--json] | --type <kind> [--option ...] [--recommend] [--blocks] [--artifact] [--step] [--attempt] \"<text>\"")
-        .form(is_structured_ask)
+        .form(is_structured_ask).args(verbs::run::WORDS).flags(verbs::ask::FLAGS).native(verbs::ask::ask)
         .exit(&[exit("assistant no answer", 1)]),
     Verb::new(&["dashboard"], CoreLoop, "live interactive terminal dashboard", P)
         .text("[--plain] [--once [--screen home|review|sessions|settings] [--width N]]"),
@@ -248,26 +248,199 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["mcp"], Sessions, "run the MCP server on stdio", P.or(W).or(RUN).or(A))
         .text("[--assistant]"),
     // Workflow and canvas.
-    Verb::new(&["run", "show"], Workflow, "show a run", P.or(RUN).or(PA)).text("<id> [--json]"),
-    Verb::new(&["run", "list"], Workflow, "list runs", P.or(RUN).or(PA)).text("[--status <s>] [--json]"),
-    Verb::new(&["run", "decide"], Workflow, "record a run decision", P.or(RUN)).text("<id> ...").strict_sub(),
-    Verb::new(&["run", "choose"], Workflow, "choose among a run's options", P.or(RUN)).text("<id> ...").strict_sub(),
-    Verb::new(&["run", "submit-graph"], Workflow, "submit a run graph", P.or(RUN)).text("--file <path> --id <run> ...").strict_sub(),
-    Verb::new(&["run", "sync"], Workflow, "sync a run's base", P.or(RUN)).text("<id> ...").exit(&[exit("sync conflict", 1)]).strict_sub(),
-    Verb::new(&["run", "publish"], Workflow, "publish a run", P.or(RUN)).text("<id> ...").strict_sub(),
+    Verb::new(&["run", "start"], Workflow, "start a workflow run", P)
+        .args(&[Arg::required("workflow", "workflow")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("brief", "<value>", "brief"), Flag::valued("repo", "<value>", "repo"), Flag::valued("title", "<value>", "title"), Flag::valued("priority", "<value>", "priority"), Flag::valued("publish", "<value>", "publish")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.start"))
+        .strict_sub(),
+    Verb::new(&["run", "list"], Workflow, "list runs", P.or(RUN).or(PA))
+        .args(&[])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("status", "<value>", "status")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.list")),
+    Verb::new(&["run", "show"], Workflow, "show a run", P.or(RUN).or(PA))
+        .args(&[Arg::required("id", "id")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.get")),
+    Verb::new(&["run", "graph"], Workflow, "show generated graph versions", P)
+        .args(&[Arg::required("id", "id")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("version", "<value>", "version")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.get"))
+        .strict_sub(),
+    Verb::new(&["run", "submit-graph"], Workflow, "submit a generated graph", P.or(RUN))
+        .args(&[])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("file", "<value>", "file"), Flag::valued("id", "<value>", "id"), Flag::valued("step", "<value>", "step")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.submit_graph"))
+        .strict_sub(),
+    Verb::new(&["run", "answer"], Workflow, "answer a run step", P)
+        .args(&[Arg::required("id", "id"), Arg::required("step", "step"), Arg { variadic: true, ..Arg::required("answer", "answer") }])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.answer"))
+        .strict_sub(),
+    Verb::new(&["run", "stop"], Workflow, "stop a run", P)
+        .args(&[Arg::required("id", "id")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.stop"))
+        .strict_sub(),
+    Verb::new(&["run", "retry-orchestrator"], Workflow, "retry the workflow planner", P)
+        .args(&[Arg::required("id", "id")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.retry_orchestrator"))
+        .strict_sub(),
+    Verb::new(&["run", "sync"], Workflow, "sync a run’s base", P.or(RUN))
+        .args(&[Arg::required("id", "id")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.sync_base"))
+        .strict_sub(),
+    Verb::new(&["run", "pause"], Workflow, "pause a run", P)
+        .args(&[Arg::required("id", "id")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.pause"))
+        .strict_sub(),
+    Verb::new(&["run", "resume"], Workflow, "resume a run", P)
+        .args(&[Arg::required("id", "id")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.resume"))
+        .strict_sub(),
+    Verb::new(&["run", "seen"], Workflow, "mark a run seen", P)
+        .args(&[Arg::required("id", "id")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.seen"))
+        .strict_sub(),
+    Verb::new(&["run", "publish"], Workflow, "publish a run", P.or(RUN))
+        .args(&[Arg::required("id", "id")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("title", "<value>", "title"), Flag::valued("body-file", "<value>", "body-file"), Flag::boolean("draft", "draft")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.publish"))
+        .strict_sub(),
+    Verb::new(&["run", "cleanup"], Workflow, "clean up a run", P)
+        .args(&[Arg::required("id", "id")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::boolean("delete-branch", "delete-branch"), Flag::boolean("yes", "yes")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.cleanup"))
+        .strict_sub(),
+    Verb::new(&["run", "auto"], Workflow, "set automatic planning", P)
+        .args(&[Arg::required("id", "id"), Arg::required("value", "value")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.set_auto"))
+        .strict_sub(),
+    Verb::new(&["run", "planner"], Workflow, "select the workflow planner", P)
+        .args(&[Arg::required("id", "id"), Arg::required("value", "value")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.set_planner"))
+        .strict_sub(),
+    Verb::new(&["run", "priority"], Workflow, "set run priority", P)
+        .args(&[Arg::required("id", "id"), Arg::required("value", "value")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.set_priority"))
+        .strict_sub(),
+    Verb::new(&["run", "budget"], Workflow, "set run budgets", P)
+        .args(&[Arg::required("id", "id")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("turns", "<value>", "turns"), Flag::valued("messages", "<value>", "messages")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.set_budget"))
+        .strict_sub(),
+    Verb::new(&["run", "decide"], Workflow, "record a run decision", P.or(RUN))
+        .args(verbs::run::WORDS)
+        .flags(verbs::run::DECIDE_FLAGS)
+        .native(verbs::run::run)
+        .op(Op::Call("run.decide"))
+        .strict_sub(),
+    Verb::new(&["run", "choose"], Workflow, "choose a workflow", P.or(RUN))
+        .args(&[Arg::required("id", "id"), Arg::required("step", "step"), Arg::required("workflow", "workflow")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("reason", "<value>", "reason")])
+        .native(verbs::run::run)
+        .op(Op::Call("run.choose"))
+        .strict_sub(),
     Verb::new(&["run"], Workflow, "start and follow runs", P)
-        .text("start|graph|answer|stop|retry-orchestrator|cleanup|auto|planner|budget|priority|pause|resume|seen ..."),
-    Verb::new(&["step", "result"], Workflow, "report a step's result", P.or(RUN).or(S)).text("--json '<JSON object>' | --file <path>").strict_sub(),
-    Verb::new(&["step", "artifact"], Workflow, "attach an artifact to a step", P.or(RUN).or(S)).text("<path> --label <text>").strict_sub(),
-    Verb::new(&["step", "skip"], Workflow, "skip a step", P.or(RUN)).text("<id> <step> [--branch <name>]").strict_sub(),
-    Verb::new(&["step", "retry"], Workflow, "retry a step", P.or(RUN)).text("<id> <step> [--branch <name>]").strict_sub(),
-    Verb::new(&["step"], Workflow, "report or resolve a workflow step", P).text("result|artifact|skip|retry ...").strict_sub(),
+        .args(&[])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::run)
+        .strict_sub(),
+    Verb::new(&["step", "result"], Workflow, "report a step’s result", P.or(RUN).or(S))
+        .args(&[])
+        .flags(&[Flag::valued("json", "<object>", "result object"), Flag::path("file", "<path>", "result file")])
+        .native(verbs::run::step)
+        .op(Op::Call("step.result"))
+        .strict_sub(),
+    Verb::new(&["step", "artifact"], Workflow, "attach a step artifact", P.or(RUN).or(S))
+        .args(&[Arg::required("path", "path")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("label", "<value>", "label")])
+        .native(verbs::run::step)
+        .op(Op::Call("step.artifact"))
+        .strict_sub(),
+    Verb::new(&["step", "skip"], Workflow, "skip a step", P.or(RUN))
+        .args(&[Arg::required("id", "id"), Arg::required("step", "step")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("branch", "<value>", "branch")])
+        .native(verbs::run::step)
+        .op(Op::Call("step.skip"))
+        .strict_sub(),
+    Verb::new(&["step", "retry"], Workflow, "retry a step", P.or(RUN))
+        .args(&[Arg::required("id", "id"), Arg::required("step", "step")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("branch", "<value>", "branch")])
+        .native(verbs::run::step)
+        .op(Op::Call("step.retry"))
+        .strict_sub(),
+    Verb::new(&["run", "artifact"], Workflow, "run artifact", P.or(RUN).or(S))
+        .args(&[Arg::required("path", "path")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("label", "<value>", "label")])
+        .native(verbs::run::step)
+        .op(Op::Call("step.artifact"))
+        .strict_sub(),
+    Verb::new(&["run", "skip"], Workflow, "run skip", P.or(RUN))
+        .args(&[Arg::required("id", "id"), Arg::required("step", "step")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("branch", "<value>", "branch")])
+        .native(verbs::run::step)
+        .op(Op::Call("step.skip"))
+        .strict_sub(),
+    Verb::new(&["run", "retry"], Workflow, "run retry", P.or(RUN))
+        .args(&[Arg::required("id", "id"), Arg::required("step", "step")])
+        .flags(&[Flag::boolean("json", "print JSON"), Flag::valued("branch", "<value>", "branch")])
+        .native(verbs::run::step)
+        .op(Op::Call("step.retry"))
+        .strict_sub(),
+    Verb::new(&["step"], Workflow, "report or resolve a workflow step", P)
+        .args(&[])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::step)
+        .strict_sub(),
+    Verb::new(&["workflow", "list"], Workflow, "list workflow files", P.or(RUN).or(PA))
+        .args(&[])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::workflow)
+        .op(Op::Call("workflow.list"))
+        .strict_sub(),
     Verb::new(&["workflow", "validate"], Workflow, "check a workflow file", P.or(RUN).or(PA))
-        .text("<file>")
-        .exit(&[exit("invalid file", 1)]),
-    Verb::new(&["workflow", "list"], Workflow, "list workflow files", P.or(RUN).or(PA)).text("[--json]"),
-    Verb::new(&["workflow", "add"], Workflow, "install a workflow file", P).text("<file>"),
-    Verb::new(&["workflow"], Workflow, "check, install and list workflow files", P).text("validate|add <file> | list"),
+        .args(&[Arg::required("file", "file")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::workflow)
+        .op(Op::Call("workflow.validate"))
+        .strict_sub(),
+    Verb::new(&["workflow", "add"], Workflow, "install a workflow file", P)
+        .args(&[Arg::required("file", "file")])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::workflow)
+        .op(Op::Call("workflow.add"))
+        .strict_sub(),
+    Verb::new(&["workflow"], Workflow, "check, install and list workflow files", P)
+        .args(&[])
+        .flags(&[Flag::boolean("json", "print JSON")])
+        .native(verbs::run::workflow)
+        .strict_sub(),
     Verb::new(&["canvas"], Workflow, "design canvas projects, boards and comments", P.or(W))
         .args(verbs::canvas::ARGS)
         .flags(verbs::canvas::FLAGS)

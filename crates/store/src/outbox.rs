@@ -388,6 +388,8 @@ pub fn parse_outbox_event(raw: &Value) -> Option<Value> {
                 "notify",
                 "machine",
                 "message",
+                "run",
+                "question",
                 "liveness",
                 "control",
                 "terminal",

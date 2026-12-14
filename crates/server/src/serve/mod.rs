@@ -5,6 +5,7 @@ pub mod app_pages;
 #[cfg(test)]
 #[path = "tests/app_pages.rs"]
 mod app_pages_tests;
+mod artifact_route;
 mod assistant_loop;
 #[cfg(feature = "test-seams")]
 mod assistant_seam;
@@ -80,6 +81,7 @@ pub mod sessions;
 mod status_loops;
 mod terminal_loop;
 mod undo_prune;
+mod workflow_loop;
 
 use crate::native::{call_native, service_registry};
 use axum::{
@@ -288,6 +290,15 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             return proxy::unavailable(false);
         };
         return proxy::forward(req, target, auth).await;
+    }
+    if artifact_route::ids(req.uri().path()).is_some() {
+        if auth == auth::AuthKind::Task || state.scoped_work {
+            return native_error(CoreError::new(
+                Code::NotAllowed,
+                "artifacts are not available to a scoped grant",
+            ));
+        }
+        return artifact_route::handle(req, &ctx).await;
     }
     // Attachments are answered by the front door: the rows and files are shared
     // with the TypeScript store, so no Core generation is needed.
@@ -1255,8 +1266,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
 /// Protocol 3 routes that have no native handler yet. Until each one is ported
 /// its requests keep the forwarding hop, so answering "not found" here would
 /// break them: operations the registry does not answer (not native, or named in
-/// PACER_FORWARD_OPS), the assistant stream, run artifacts
-/// (src/serve/artifact-routes.ts) and canvas layout reports
+/// PACER_FORWARD_OPS), the assistant stream, remaining run routes and canvas layout reports
 /// (src/serve/canvas-report.ts). A prefix is enough: Core answers a path that
 /// matches none of its routes with the same `unknown_op` 404.
 fn still_core_route(path: &str) -> bool {
@@ -1470,6 +1480,12 @@ pub async fn run_serve(
     if let Some(host) = &plugin_registry {
         pacer_canvas::check::bind(&ctx, host);
     }
+    // Run operations here answer HTTP callers: no caller directory to resolve a path against.
+    pacer_workflow_run::mark_service_process();
+    if let Some(registry) = &plugin_registry {
+        // The run start gate reads live plugin state from the serving registry (S6.W2).
+        pacer_workflow_run::install_plugin_host(registry.clone());
+    }
     let plugins = match (&plugin_registry, &native_host) {
         (Some(registry), _) => crate::native::plugins::Service::with_registry(registry.clone()),
         (None, Some(host)) => crate::native::plugins::Service::with_native_owner(host.owner()),
@@ -1579,6 +1595,8 @@ pub async fn run_serve(
         service_loops.extend(cleanup_loops::loops(&ctx));
         // Core-on, the TypeScript service certifies.
         service_loops.push(Arc::new(certify_loop::CertifyLoop(status_parts.clone())));
+        // The workflow engine: with the core running, the TypeScript service owns every run.
+        service_loops.push(Arc::new(workflow_loop::WorkflowLoop::new(&ctx)));
     }
     #[cfg(feature = "test-seams")]
     if core_off {
@@ -1657,6 +1675,12 @@ pub async fn run_serve(
     // is immediate, so a cold reader either waits up to 300 ms or answers
     // "starting" rather than holding the request open.
     // The 60 s status refresh is the `status` loop (pacer-runtime), registered with the others.
+    // Workflows plugins contribute (S6.W10): synced once the listener is up, never on the
+    // start-up path. Every failure is a line in the plugin's log; none reaches the service.
+    let workflow_sync = plugin_registry.clone().map(|host| {
+        let ctx = state.ctx.clone();
+        tokio::spawn(async move { pacer_workflow::plugins::sync_all(&ctx, &host).await })
+    });
     #[cfg(target_os = "macos")]
     let native_shutdown = async {
         match &native {
@@ -1682,6 +1706,10 @@ pub async fn run_serve(
     pacer_assistant_ops::assistant_ops::engine::shutdown(std::time::Duration::from_secs(3)).await;
     // Loops stop phase by phase within 5 s; agents they launched keep running.
     loops.shutdown().await;
+    if let Some(sync) = &workflow_sync {
+        sync.abort();
+    }
+    state.plugins.abort_workflow_tasks();
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
     pacer_discovery_ops::handover::set_pairing_handler(None);
@@ -1730,9 +1758,7 @@ async fn spawn_admit(
     op: &'static str,
     params: Value,
 ) -> Result<crate::native::task_delegation_ops::Admission, CoreError> {
-    tokio::task::spawn_blocking(move || {
-        crate::native::task_delegation_ops::admit(&ctx, op, &params)
-    })
-    .await
-    .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
+    tokio::task::spawn_blocking(move || crate::native::workflow_steps::admit(&ctx, op, &params))
+        .await
+        .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
 }

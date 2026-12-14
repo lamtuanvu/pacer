@@ -1,0 +1,31 @@
+[package]
+name = "pacer-workflow-branch"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+test-seams = []
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+pacer-js-json = { path = "../js-json" }
+pacer-config = { path = "../config" }
+pacer-foundation = { path = "../foundation" }
+pacer-repos = { path = "../repos" }
+pacer-store = { path = "../store" }
+pacer-workflow = { path = "../workflow" }
+nix = { version = "0.31", features = ["signal", "fs"] }
+uuid = { version = "1", features = ["v4"] }
+regex = "1"
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

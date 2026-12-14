@@ -290,15 +290,15 @@ async fn public_listener_forwards_to_available_core() {
         .await
         .unwrap();
     });
-    for (path, status) in [("/v3/runs/run_aaaaaaaaaa/artifacts/art_aaaaaaaaaa", "200")] {
-        // Run artifacts have no native handler yet, so they still reach Core.
+    for (path, status) in [("/v3/runs/run_aaaaaaaaaa/artifacts/art_aaaaaaaaaa", "404")] {
+        // Stored artifacts use the shared native store even while Core is available.
         let response = request(port, "GET", path, "Authorization: Bearer token\r\n").await;
         assert!(
             response.starts_with(&format!("HTTP/1.1 {status}")),
             "{path}: {response}"
         );
         assert!(
-            response.contains(&format!("core:{path}")),
+            !response.contains(&format!("core:{path}")),
             "{path}: {response}"
         );
     }

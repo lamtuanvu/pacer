@@ -79,7 +79,7 @@ pub async fn snapshot<W: tokio::io::AsyncWrite + Unpin>(
         .map_err(|_| internal("read model lock poisoned"))?
         .snapshot(ctx, input, local_zone(ctx), &alive)
         .map_err(|error| internal(error.to_string()))?;
-    Ok(result.wire())
+    pacer_task_ops::snapshot_get_ops::with_workflow_attention(ctx, result.wire())
 }
 
 #[derive(Clone, Copy)]

@@ -969,7 +969,7 @@ impl Sandbox {
     /// The command lines of every live process in process group `pgid` (a service's pid).
     pub fn group_processes(&self, pgid: u32) -> Vec<String> {
         let output = Command::new("/bin/ps")
-            .args(["-A", "-o", "pid=,pgid=,command="])
+            .args(["-A", "-o", "pid=,pgid=,stat=,command="])
             .output()
             .unwrap_or_else(|e| panic!("cannot run ps: {e}"));
         String::from_utf8_lossy(&output.stdout)
@@ -977,6 +977,12 @@ impl Sandbox {
             .filter_map(|line| {
                 let mut fields = line.split_whitespace();
                 let (_pid, group) = (fields.next()?, fields.next()?);
+                let state = fields.next()?;
+                // Match pacer_exec::procs::Proc::is_dead: an exited wrapper can
+                // remain in ps until the service's asynchronous reaper collects it.
+                if matches!(state.chars().next(), Some('Z' | 'E' | 'X')) {
+                    return None;
+                }
                 (group.parse::<u32>().ok()? == pgid).then(|| fields.collect::<Vec<_>>().join(" "))
             })
             .collect()

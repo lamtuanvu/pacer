@@ -257,6 +257,14 @@ pub(crate) fn admit_work<'a>(
 }
 
 pub(super) fn delegate(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
+    delegate_with_source(ctx, p, None)
+}
+
+pub(super) fn delegate_with_source(
+    ctx: &Ctx,
+    p: &Object,
+    source: Option<&str>,
+) -> Result<Value, CoreError> {
     let host = Host { ctx };
     let projects = read_project_strategies(&ctx.pacer_home).map_err(policy_error)?;
     let repo_input = p["repo"].as_str().unwrap_or_default();
@@ -268,8 +276,8 @@ pub(super) fn delegate(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
     let mut request = DelegateRequest::new(raw, path);
     request.repo_ref = Some(repo);
     request.source = Some(
-        p.get("source")
-            .and_then(Value::as_str)
+        source
+            .or_else(|| p.get("source").and_then(Value::as_str))
             .unwrap_or("planner")
             .into(),
     );
@@ -458,6 +466,11 @@ fn retry_request(
             None => {}
         }
     }
+    if answer.is_none()
+        && let Some(base) = crate::workflow_step_ops::retry_base(ctx, &id)?
+    {
+        brief["base"] = json!(base);
+    }
     input["brief"] = brief;
     input["title"] = json!(
         task["title"]
@@ -623,6 +636,7 @@ fn retry_inner(
     }));
     let owned = id.to_owned();
     let now = ctx.now;
+    let retry_ctx = ctx.clone();
     request.after_create = Some(Box::new(
         move |state: &mut AdmissionState, created: &Value| {
             let next = created["id"].clone();
@@ -637,6 +651,13 @@ fn retry_inner(
                     Ok(())
                 })
                 .map_err(AdmissionError::from)?;
+            crate::workflow_step_ops::adopt_retry(
+                &retry_ctx,
+                state.tasks.connection().map_err(AdmissionError::from)?,
+                &owned,
+                next.as_str().unwrap_or_default(),
+            )
+            .map_err(|e| AdmissionError(e.message))?;
             Ok(())
         },
     ));
