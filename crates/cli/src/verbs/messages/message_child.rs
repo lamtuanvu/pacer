@@ -8,13 +8,47 @@ use std::{
 };
 
 use nix::{
-    sys::signal::{Signal, killpg},
+    sys::signal::{SigSet, SigmaskHow, Signal, killpg},
     unistd::{Pid, getpgrp, getpid},
 };
 
 struct OwnedCore {
     child: Option<Child>,
     watchdog: Child,
+}
+
+struct ThreadSignalMask(SigSet);
+impl Drop for ThreadSignalMask {
+    fn drop(&mut self) {
+        let _ = self.0.thread_set_mask();
+    }
+}
+
+fn spawn_watchdog() -> io::Result<OwnedCore> {
+    let executable = std::env::current_exe()?;
+    let mut blocked = SigSet::empty();
+    for signal in [Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP] {
+        blocked.add(signal);
+    }
+    // The watchdog inherits this mask across exec, so forwarded cancellation
+    // cannot kill it, even before it starts reading the lifeline. Restore this
+    // thread's mask before spawning the core; its dispositions stay unchanged.
+    let previous = ThreadSignalMask(blocked.thread_swap_mask(SigmaskHow::SIG_BLOCK)?);
+    let owned = Command::new(executable)
+        .arg("_msg-wait-lifeline")
+        .env("PACER_CORE", "off")
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|watchdog| OwnedCore {
+            child: None,
+            watchdog,
+        });
+    previous.0.thread_set_mask()?;
+    drop(previous);
+    owned
 }
 impl OwnedCore {
     fn signal(&self, signal: Signal) {
@@ -72,15 +106,7 @@ pub(super) fn output(mut command: Command) -> io::Result<Output> {
         // a CLOEXEC pipe held only by this front door. EOF (including SIGKILL or
         // abort of the door) kills the entire group. The core still inherits the
         // caller's real stdin, preserving TS's terminal/identity semantics.
-        let watchdog = Command::new(std::env::current_exe()?)
-            .arg("_msg-wait-lifeline")
-            .env("PACER_CORE", "off")
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let mut owned = OwnedCore { child: None, watchdog };
+        let mut owned = spawn_watchdog()?;
         owned.child = Some(command.process_group(owned.watchdog.id() as i32).stdout(Stdio::piped()).spawn()?);
         let mut stdout = owned.child.as_mut().and_then(|child| child.stdout.take())
             .ok_or_else(|| io::Error::other("missing core stdout"))?;

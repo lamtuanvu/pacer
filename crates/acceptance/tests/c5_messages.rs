@@ -213,6 +213,81 @@ fn core_on_waited_send_cancellation_reaps_core_and_preserves_signal_status() {
 }
 
 #[test]
+fn core_trapping_cancellation_is_killed_after_front_door_abrupt_death() {
+    use nix::{
+        sys::signal::{Signal, kill, killpg},
+        unistd::{Pid, getpgid},
+    };
+    use std::{process::Stdio, time::Duration};
+
+    // Also clean up the owned group if a regression leaves the stub alive.
+    struct CoreGroup(Pid);
+    impl Drop for CoreGroup {
+        fn drop(&mut self) {
+            let _ = killpg(self.0, Signal::SIGKILL);
+        }
+    }
+
+    for signal in [Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP] {
+        let mut sb = Sandbox::new(Opts::core_on());
+        let ready = sb.pacer_home().join("trapping-core.pid");
+        let trapped = sb.pacer_home().join("trapping-core.signal");
+        let script = sb.pacer_home().join("trapping-core.js");
+        std::fs::write(
+            &script,
+            format!(
+                r#"import {{ writeFileSync }} from 'node:fs';
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {{
+    process.on(signal, () => writeFileSync({}, signal));
+}}
+setInterval(() => {{}}, 1000);
+writeFileSync({}, String(process.pid));
+"#,
+                json!(trapped),
+                json!(ready),
+            ),
+        )
+        .unwrap();
+        sb.set_env(
+            "PACER_CORE_ARGV",
+            &json!([oracle::bun(), script]).to_string(),
+        );
+        let mut sender = sb.terminal_cli(
+            &[
+                "msg",
+                "send",
+                "external:c5-reader",
+                "trap cancellation",
+                "--wait",
+            ],
+            Stdio::null(),
+        );
+        assert!(sb.wait_until(Duration::from_secs(5), || ready.is_file()));
+        let core = Pid::from_raw(std::fs::read_to_string(&ready).unwrap().parse().unwrap());
+        let group = CoreGroup(getpgid(Some(core)).unwrap());
+        let door = Pid::from_raw(sender.pid() as i32);
+        kill(door, signal).unwrap();
+        // Acknowledgement proves the core received and survived the forwarded
+        // signal, and that the watchdog's mask did not leak into the core.
+        assert!(sb.wait_until(Duration::from_secs(1), || trapped.is_file()));
+        assert_eq!(std::fs::read_to_string(&trapped).unwrap(), signal.as_str());
+        assert!(
+            kill(core, None).is_ok(),
+            "core did not survive cancellation"
+        );
+        kill(door, Signal::SIGKILL).unwrap();
+        assert_eq!(sender.wait(Duration::from_secs(1)), Some(-1));
+        assert!(
+            sb.wait_until(Duration::from_secs(5), || {
+                kill(core, None).is_err() && kill(group.0, None).is_err()
+            }),
+            "surviving core {core} or watchdog {} after {signal} then SIGKILL",
+            group.0,
+        );
+    }
+}
+
+#[test]
 fn replied_message_waits_exit_zero_in_both_core_modes() {
     use std::time::{Duration, Instant};
     for core in [false, true] {
