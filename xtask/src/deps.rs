@@ -94,10 +94,14 @@ pub fn check(policy: &Policy, edges: &[Edge]) -> Vec<String> {
                 errors.push(format!("CRATE-4: unknown workspace crate {}", edge.to));
                 continue;
             };
-            // The M1 composition chain is explicitly required by Task 1 and its tests.
+            // The CLI composition chain includes the approved client/verb split above the server.
             let composition = matches!(
                 (edge.from.as_str(), edge.to.as_str()),
-                ("pacer", "pacer-cli") | ("pacer-cli", "pacer-server")
+                ("pacer", "pacer-cli")
+                    | (
+                        "pacer-cli" | "pacer-cli-kit" | "pacer-cli-verbs",
+                        "pacer-server"
+                    )
             );
             if matches!(
                 edge.to.as_str(),

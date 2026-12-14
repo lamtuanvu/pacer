@@ -1,0 +1,51 @@
+[package]
+name = "pacer-cli-verbs"
+version = "0.2.3"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["core"]
+core = ["pacer-server/core", "pacer-cli-kit/core"]
+test-seams = ["pacer-server/test-seams", "pacer-install/test-seams", "pacer-update/test-seams", "pacer-cli-kit/test-seams"]
+test-ops = ["pacer-server/test-ops", "pacer-cli-kit/test-ops"]
+
+[dependencies]
+pacer-config-ops = { path = "../config-ops" }
+pacer-setup = { path = "../setup" }
+pacer-canvas = { path = "../canvas" }
+pacer-hooks = { path = "../hooks" }
+serde_json = { workspace = true, features = ["raw_value"] }
+pacer-workflow-run = { path = "../workflow-run" }
+pacer-foundation = { path = "../foundation" }
+pacer-doctor = { path = "../doctor" }
+pacer-install = { path = "../install" }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls", "gzip", "brotli"] }
+url = "2"
+tokio.workspace = true
+nix = { version = "0.31", features = ["user", "fs", "term"] }
+jiff = "0.2.38"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+mime_guess = "2"
+tokio-tungstenite = "0.29"
+futures-util = { version = "0.3", features = ["sink"] }
+pacer-server = { path = "../server", default-features = false }
+pacer-session-host = { path = "../session-host" }
+pacer-sessions = { path = "../sessions" }
+pacer-config = { path = "../config" }
+pacer-agent-connect = { path = "../agent-connect" }
+pacer-planners = { path = "../planners" }
+pacer-messaging-ops = { path = "../messaging-ops" }
+pacer-update = { path = "../update" }
+pacer-message-turns = { path = "../message-turns" }
+pacer-remote = { path = "../remote" }
+pacer-cli-kit = { path = "../cli-kit", default-features = false }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3"
