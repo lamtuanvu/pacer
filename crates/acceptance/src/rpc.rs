@@ -12,6 +12,7 @@ pub struct Rpc {
     stdin: Option<ChildStdin>,
     lines: mpsc::Receiver<String>,
     next_id: u64,
+    graceful: bool,
 }
 
 impl Rpc {
@@ -35,7 +36,14 @@ impl Rpc {
             stdin,
             lines,
             next_id: 1,
+            graceful: false,
         }
+    }
+
+    pub(crate) fn session(child: Child) -> Self {
+        let mut rpc = Self::new(child);
+        rpc.graceful = true;
+        rpc
     }
 
     pub fn pid(&self) -> u32 {
@@ -110,6 +118,20 @@ impl Rpc {
 
 impl Drop for Rpc {
     fn drop(&mut self) {
+        if self.graceful {
+            let _ = nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(self.child.id() as i32),
+                nix::sys::signal::Signal::SIGTERM,
+            );
+            let until = std::time::Instant::now() + Duration::from_secs(6);
+            while std::time::Instant::now() < until {
+                if self.child.try_wait().ok().flatten().is_some() {
+                    crate::sandbox::release_group(self.child.id());
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         crate::sandbox::kill_group(&mut self.child);
     }
 }

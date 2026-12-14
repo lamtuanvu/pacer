@@ -26,6 +26,10 @@ pub(super) fn start(
     let mut loops = loops;
     if core_off {
         loops.push(Arc::new(pacer_canvas::watch::CanvasLoop::new(ctx.clone())));
+        match pacer_canvas::delivery_host::DeliveryLoop::new(ctx.clone()) {
+            Ok(delivery) => loops.push(Arc::new(delivery)),
+            Err(e) => eprintln!("pacer: canvas delivery loop: {e}"),
+        }
     }
     register(&runtime, loops, status, core_off);
     pacer_jobs::engine(ctx).set_daemon(true);
@@ -70,6 +74,9 @@ fn register(
                 parts.handle.clone(),
                 parts.ctx.clone(),
             )));
+=======
+            loops.push(Arc::new(super::broker_loop::BrokerLoop(parts.clone())));
+>>>>>>> origin/s6/c3-comments
             loops.push(Arc::new(UsageLoop(parts.clone())));
             loops.push(Arc::new(ObservationsLoop(parts.clone())));
             loops.push(Arc::new(ActivityLoop(parts)));

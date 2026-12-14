@@ -291,19 +291,18 @@ fn the_sandbox_has_a_repository_and_a_bare_origin() {
     assert_ne!(Some(sb.home().into_os_string()), std::env::var_os("HOME"));
 }
 
-/// The reviewer's case: a message to the human commits natively, but its notify effect needs the core.
+/// S5.6 moved the notify effect into the native owner: no Core skip is expected.
 #[test]
 fn core_off_msg_send_uses_native_delivery_without_a_core_effect() {
     let sb = off();
     let service = sb.serve();
-    let reply = sb.http(&service, "msg.send", json!({"to": "human", "body": "hi"}));
+    let reply = sb.http(&service, "msg.send", json!({"to":"human","body":"hi"}));
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert_eq!(reply.json()["result"]["delivery"], "pull");
     assert_eq!(reply.json()["result"]["message"]["body"], "hi");
     assert!(reply.json()["result"].get("coreEffectsSkipped").is_none());
     assert!(sb.core_skips().is_empty());
 }
-
 #[test]
 fn an_unallowed_core_reach_fails_the_sandbox_on_drop() {
     let sb = off();
@@ -317,10 +316,9 @@ fn an_unallowed_core_reach_fails_the_sandbox_on_drop() {
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
     assert!(
         dropped.is_err(),
-        "the Drop check did not see the skipped effect"
+        "the Drop check did not see the skipped operation"
     );
 }
-
 #[test]
 fn core_off_stdio_msg_send_uses_native_delivery_too() {
     let sb = off();

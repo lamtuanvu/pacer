@@ -582,6 +582,19 @@ impl Sandbox {
         }
     }
 
+    /// An isolated native PTY host, owned by the same process-group drop guard as stdio doors.
+    pub fn session(&self, dir: &Path) -> Rpc {
+        let child = self
+            .command(&["_session", &dir.to_string_lossy()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(self.stderr_log("session"))
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot start fixture session: {e}"));
+        self.track(&child);
+        Rpc::session(child)
+    }
+
     /// `pacer api --stdio`, with its stdin and stdout piped.
     pub fn stdio(&self) -> Rpc {
         let mut command = self.command(&["api", "--stdio"]);

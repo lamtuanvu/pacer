@@ -835,6 +835,28 @@
       "representative": true
     }
   },
+  "canvas.attach": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
   "canvas.board.get": {
     "base": {
       "empty": true,
@@ -946,6 +968,160 @@
     }
   },
   "canvas.board.set": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.comment.add": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.comment.list": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.comment.reply": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.comment.send": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.comment.setState": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.comment.wait": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.detach": {
     "base": {
       "empty": true,
       "representative": true

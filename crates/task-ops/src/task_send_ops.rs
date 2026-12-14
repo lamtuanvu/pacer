@@ -1,10 +1,6 @@
-//! Selective native `task.send` (`send` in `src/session/send.ts`). Rust refuses enforcement
-//! identities as `authorizeWorkOperation` does, validates the params as Zod does and answers the
-//! refusals made before the task record is read: an executor caller, a malformed id and the text
-//! check. Under the shared task lock it answers the record refusals: an unknown task, a stale
-//! revision, a lane waiting on its question and a task that is not running. Core keeps what needs
-//! its plugins and decides under the same lock: the live-worker check, the driving lease, delivery
-//! into the worker, the lease rollback and the timeline entry.
+//! `task.send` validation and shared task guards (`src/session/send.ts`).
+//! Core-on bridges retain backend-owned live delivery. Core-off uses the existing
+//! native session host through its negotiated socket protocol (see `direct`).
 #![allow(clippy::result_large_err)]
 use pacer_foundation::{
     Ctx,
@@ -31,13 +27,16 @@ pub fn needs_task_send_bridge(op: &str) -> bool {
     op == "task.send"
 }
 
-/// The registry entry; the front doors call [`task_send`] with their Core bridge instead.
-pub fn task_send_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
-    Box::pin(async {
-        Err(CoreError::new(
-            Code::Unavailable,
-            "task send bridge unavailable",
-        ))
+/// Core-off registry entry; core-on front doors supply their backend bridge.
+pub fn task_send_stub(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        task_send(
+            ctx,
+            params,
+            caller_identity(ctx, None, None),
+            &mut NativeBridge { ctx: ctx.clone() },
+        )
+        .await
     })
 }
 
@@ -296,3 +295,6 @@ pub fn task_send<'a>(
 
 #[cfg(test)]
 mod tests;
+
+mod direct;
+pub use direct::{NativeBridge, direct_input_available};

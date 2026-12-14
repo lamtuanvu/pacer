@@ -261,3 +261,5 @@ layer = 8
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 [crates.pacer-canvas]
 layer = 9
+=======
+>>>>>>> origin/s6/c3-comments

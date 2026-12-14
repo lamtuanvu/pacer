@@ -540,6 +540,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 header_value(&parts.headers, "x-pacer-client-instance").as_deref(),
             );
             let mut bridge = crate::native::task_send_sync::HttpBridge {
+                ctx: ctx.clone(),
                 target: state.core.target().await,
             };
             return match crate::native::task_send_ops::task_send(&ctx, params, by, &mut bridge)
