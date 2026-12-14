@@ -752,38 +752,31 @@ impl<'a> Service<'a> {
     }
 }
 
-/// TypeScript's line-anchored currentUnitText migration, scoped to the Service section.
+/// TypeScript's line-anchored currentUnitText migration for managed units.
 fn current_unit_text(text: &str) -> String {
     if !text.contains(MARKER) {
         return text.to_owned();
     }
-    let lines: Vec<_> = text.split_inclusive('\n').collect();
-    let Some(start) = lines.iter().position(|line| *line == "[Service]\n") else {
-        return text.to_owned();
-    };
-    let end = lines[start + 1..]
-        .iter()
-        .position(|line| {
-            let line = line.trim_end_matches('\n');
-            line.starts_with('[') && line.ends_with(']')
-        })
-        .map_or(lines.len(), |offset| start + 1 + offset);
-    let cleaned: Vec<_> = lines[start..end]
-        .iter()
-        .copied()
+    let cleaned: Vec<_> = text
+        .split_inclusive('\n')
         .filter(|line| !(line.starts_with("KillMode=") && line.ends_with('\n')))
         .collect();
-    let insert_after = cleaned
+    // The oracle tests for RestartSec before replacing its newline-terminated line.
+    // An unterminated match therefore leaves the cleaned text without a fallback.
+    let insert_after = if cleaned
         .iter()
-        .position(|line| *line == "RestartSec=10\n")
-        .unwrap_or(0);
-    let mut migrated = lines[..start].concat();
+        .any(|line| matches!(*line, "RestartSec=10\n" | "RestartSec=10"))
+    {
+        cleaned.iter().position(|line| *line == "RestartSec=10\n")
+    } else {
+        cleaned.iter().position(|line| *line == "[Service]\n")
+    };
+    let mut migrated = String::new();
     for (index, line) in cleaned.iter().enumerate() {
         migrated.push_str(line);
-        if index == insert_after {
+        if Some(index) == insert_after {
             migrated.push_str("KillMode=process\n");
         }
     }
-    migrated.extend(lines[end..].iter().copied());
     migrated
 }

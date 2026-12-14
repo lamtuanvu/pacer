@@ -863,16 +863,51 @@ fn assert_unit_migration_stays_in_service(comment: &str, restart: &str) {
 }
 
 #[test]
-fn unit_migration_preserves_kill_mode_outside_service() {
+fn unit_migration_removes_kill_mode_globally_and_uses_first_restart_line() {
     let text = format!(
-        "[Unit]\n# {MARKER}\nKillMode=unit-value\nRestartSec=10\n[Service]\nKillMode=control-group\n[Install]\nKillMode=install-value\n"
+        "[Unit]\n# {MARKER}\nKillMode=unit-value\nRestartSec=10\n[Service]\nKillMode=control-group\nRestartSec=10\n[Install]\nKillMode=install-value\n"
     );
     assert_eq!(
         current_unit_text(&text),
-        text.replace(
-            "[Service]\nKillMode=control-group\n",
-            "[Service]\nKillMode=process\n"
+        format!(
+            "[Unit]\n# {MARKER}\nRestartSec=10\nKillMode=process\n[Service]\nRestartSec=10\n[Install]\n"
         )
+    );
+}
+
+#[test]
+fn unit_migration_removes_overriding_kill_mode_in_repeated_service_sections() {
+    let text = format!("# {MARKER}\n[Service]\nRestartSec=10\n[Service]\nKillMode=control-group\n");
+    let migrated = current_unit_text(&text);
+    assert_eq!(
+        migrated,
+        format!("# {MARKER}\n[Service]\nRestartSec=10\nKillMode=process\n[Service]\n")
+    );
+    assert_eq!(
+        migrated
+            .lines()
+            .filter(|line| line.starts_with("KillMode="))
+            .collect::<Vec<_>>(),
+        ["KillMode=process"]
+    );
+    assert_eq!(current_unit_text(&migrated), migrated);
+}
+
+#[test]
+fn unit_migration_without_insertion_anchor_returns_cleaned_text() {
+    let text = format!("# {MARKER}\nKillMode=control-group\n# [Service]\nKillMode=unterminated");
+    assert_eq!(
+        current_unit_text(&text),
+        format!("# {MARKER}\n# [Service]\nKillMode=unterminated")
+    );
+}
+
+#[test]
+fn unit_migration_unterminated_restart_line_prevents_service_fallback() {
+    let text = format!("# {MARKER}\n[Service]\nKillMode=control-group\nRestartSec=10");
+    assert_eq!(
+        current_unit_text(&text),
+        format!("# {MARKER}\n[Service]\nRestartSec=10")
     );
 }
 
