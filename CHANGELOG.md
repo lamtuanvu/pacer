@@ -4,6 +4,16 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-14
+
+### Changed
+
+- Release 0.26.0 (#1544).
+
+### Fixed
+
+- Launch codex with only the hook events it knows (#1546) (codex).
+
 ## [0.26.0] - 2026-12-10
 
 ### Changed
