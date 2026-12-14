@@ -1,7 +1,7 @@
 //! Built-in usage readers (design §3.4): `claude`, `codex`, `reactive` and `unmetered` compiled
 //! into the service, so core-off status needs no plugin path. They are ports of
-//! `plugins/pacer-usage/{claude,codex,util}.ts`. `codex-live`, `byteplus` and `metered` answer
-//! `unsupported` until S2 brings the plugin-backed readers behind the same trait.
+//! `plugins/pacer-usage/{claude,codex,util}.ts`. The readers that spawn a provider command
+//! (`codex-live`, `arkcli`, metered `opencode stats`) are in [`crate::provider_readers`].
 //!
 //! The broker in [`crate::usage`] keeps its memo, last-good merge and store; it reaches a
 //! reader through [`BuiltinDoor`], a [`PluginDoor`] that serves one synthetic bundled `usage`
@@ -9,8 +9,7 @@
 //!
 //! Differences from the plugin: the Codex reader reads the tail of each of the 15 newest
 //! rollout logs on every read instead of resuming from persisted cursors (the cursor file
-//! stays unwritten, which only costs reading up to 4 MB per file), and a refresh of a Codex
-//! account reads the same session logs (the live `app-server` read is S2).
+//! stays unwritten, which only costs reading up to 4 MB per file).
 
 use crate::usage::PluginDoor;
 use chrono::DateTime;
@@ -38,6 +37,10 @@ pub const BUILTIN_PLUGIN: &str = "pacer-usage";
 pub struct ReadRequest<'a> {
     pub params: &'a Value,
     pub now: f64,
+    /// Where the service runs: environment (for `PATH`) and the cache home.
+    pub ctx: &'a Ctx,
+    /// The account folder the host derived (`CODEX_HOME` for a live Codex read).
+    pub account_home: Option<&'a str>,
 }
 
 /// Why a read could not give a reading at all (a reading with an `error` field is not this).
@@ -53,7 +56,7 @@ pub trait UsageReader: Send + Sync {
     fn read(&self, request: &ReadRequest<'_>) -> Result<Value, AdapterError>;
 }
 
-fn empty(error: Option<&str>) -> Value {
+pub(crate) fn empty(error: Option<&str>) -> Value {
     let mut reading = json!({"windows": [], "capturedAt": null, "stale": false});
     if let Some(error) = error {
         reading["error"] = json!(error);
@@ -62,7 +65,7 @@ fn empty(error: Option<&str>) -> Value {
 }
 
 /// JavaScript writes an integral number without a decimal point.
-fn number(value: f64) -> Value {
+pub(crate) fn number(value: f64) -> Value {
     if value.fract() == 0.0 && value.abs() < 9e15 {
         Value::from(value as i64)
     } else {
@@ -71,7 +74,7 @@ fn number(value: f64) -> Value {
 }
 
 /// `parseTs`: unix seconds from unix s/ms (number or numeric string) or ISO-8601.
-fn parse_ts(raw: Option<&Value>) -> Option<f64> {
+pub(crate) fn parse_ts(raw: Option<&Value>) -> Option<f64> {
     let secs = |v: f64| if v > 1e12 { v / 1000.0 } else { v };
     match raw? {
         Value::Number(n) => n.as_f64().filter(|v| v.is_finite()).map(secs),
@@ -108,7 +111,7 @@ fn parse_ts(raw: Option<&Value>) -> Option<f64> {
     }
 }
 
-fn to_num(value: Option<&Value>) -> Option<f64> {
+pub(crate) fn to_num(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64).filter(|v| v.is_finite())
 }
 
@@ -389,6 +392,10 @@ impl UsageReader for CodexReader {
         provider == "codex" && usage == "quota"
     }
     fn read(&self, request: &ReadRequest<'_>) -> Result<Value, AdapterError> {
+        // A refresh asks the CLI for the live windows; read-only never spawns, so it reads logs.
+        if request.params["refresh"] == json!(true) && request.params["readOnly"] != json!(true) {
+            return crate::provider_readers::read_codex_live(request);
+        }
         let Some(root) = request.params["resources"]["codexSessions"].as_str() else {
             return Ok(empty(Some("no Codex session logs")));
         };
@@ -448,27 +455,6 @@ impl UsageReader for FixedReader {
     }
 }
 
-/// `codex-live`, `byteplus` and `metered`: S2 brings them. Answers a reading with an error, as a
-/// failed plugin read does, so the last good reading survives.
-pub struct UnsupportedReader;
-
-impl UsageReader for UnsupportedReader {
-    fn id(&self) -> &str {
-        "unsupported"
-    }
-    fn supports(&self, provider: &str, usage: &str) -> bool {
-        usage == "metered" || provider == "arkcli"
-    }
-    fn read(&self, request: &ReadRequest<'_>) -> Result<Value, AdapterError> {
-        let provider = request.params["provider"].as_str().unwrap_or("this");
-        let mut reading = empty(Some(&format!(
-            "{provider} usage is not available in this build yet"
-        )));
-        reading["errorCode"] = json!("unsupported");
-        Ok(reading)
-    }
-}
-
 /// The readers compiled into the service, most specific first.
 pub fn builtin_readers() -> Vec<Box<dyn UsageReader>> {
     vec![
@@ -476,7 +462,8 @@ pub fn builtin_readers() -> Vec<Box<dyn UsageReader>> {
         Box::new(FixedReader("unmetered")),
         Box::new(ClaudeReader),
         Box::new(CodexReader),
-        Box::new(UnsupportedReader),
+        Box::new(crate::provider_readers::ArkcliReader),
+        Box::new(crate::provider_readers::MeteredReader),
     ]
 }
 
@@ -529,12 +516,13 @@ impl ExtensionCalls for BuiltinCalls {
 
     fn call<'a>(
         &'a mut self,
-        _: &'a Ctx,
+        ctx: &'a Ctx,
         _id: &'a str,
         method: &'a str,
         params: Value,
     ) -> OpFuture<'a> {
         let readers = self.readers.clone();
+        let ctx = ctx.clone();
         let method = method.to_owned();
         Box::pin(async move {
             if method != "usage.read" {
@@ -549,7 +537,13 @@ impl ExtensionCalls for BuiltinCalls {
                 let provider = call["provider"].as_str().unwrap_or("");
                 let usage = call["usage"].as_str().unwrap_or("");
                 let now = call["now"].as_f64().unwrap_or(0.0);
-                let request = ReadRequest { params: call, now };
+                let account_home = params["spec"]["accountHome"].as_str();
+                let request = ReadRequest {
+                    params: call,
+                    now,
+                    ctx: &ctx,
+                    account_home,
+                };
                 let Some(reader) = readers.iter().find(|r| r.supports(provider, usage)) else {
                     let mut reply = Map::new();
                     reply.insert(
@@ -573,6 +567,23 @@ impl ExtensionCalls for BuiltinCalls {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// A request against a throwaway context: no real home is ever read.
+    pub(crate) fn req(params: &Value, now: f64) -> ReadRequest<'_> {
+        static CTX: std::sync::OnceLock<Ctx> = std::sync::OnceLock::new();
+        let ctx = CTX.get_or_init(|| Ctx {
+            home: PathBuf::from("/nonexistent-home"),
+            pacer_home: PathBuf::from("/nonexistent-pacer-home"),
+            env: Default::default(),
+            now: 0.0,
+        });
+        ReadRequest {
+            params,
+            now,
+            ctx,
+            account_home: None,
+        }
+    }
 
     #[test]
     fn timestamps_parse_like_js_date_parse() {
@@ -617,12 +628,7 @@ mod tests {
         );
         let dir = codex_dir(&[("rollout-a.jsonl", &body)]);
         let call = params(dir.path());
-        let reading = CodexReader
-            .read(&ReadRequest {
-                params: &call,
-                now: 1_800_000_000.0,
-            })
-            .unwrap();
+        let reading = CodexReader.read(&req(&call, 1_800_000_000.0)).unwrap();
         assert_eq!(reading["windows"][0]["name"], "weekly");
         assert_eq!(reading["windows"][0]["usedPct"].as_f64(), Some(50.0));
         assert_eq!(reading["windows"][1]["name"], "5h");
@@ -641,12 +647,7 @@ mod tests {
         );
         let dir = codex_dir(&[("rollout-a.jsonl", &body)]);
         let call = params(dir.path());
-        let reading = CodexReader
-            .read(&ReadRequest {
-                params: &call,
-                now: 1_800_000_000.0,
-            })
-            .unwrap();
+        let reading = CodexReader.read(&req(&call, 1_800_000_000.0)).unwrap();
         assert_eq!(reading["windows"][0]["usedPct"].as_f64(), Some(10.0));
     }
 
@@ -654,20 +655,14 @@ mod tests {
     fn codex_without_logs_or_limits_is_an_error_reading() {
         let dir = tempfile::tempdir().unwrap();
         let call = params(dir.path());
-        let request = ReadRequest {
-            params: &call,
-            now: 1.0,
-        };
+        let request = req(&call, 1.0);
         assert_eq!(
             CodexReader.read(&request).unwrap()["error"],
             "no Codex session logs"
         );
         let dir = codex_dir(&[("rollout-a.jsonl", "{\"a\":1}\n")]);
         let call = params(dir.path());
-        let request = ReadRequest {
-            params: &call,
-            now: 1.0,
-        };
+        let request = req(&call, 1.0);
         assert!(
             CodexReader.read(&request).unwrap()["error"]
                 .as_str()
@@ -693,38 +688,15 @@ mod tests {
         let new = write("b.json", "2026-01-02T00:00:00Z", 40.0);
         let call = json!({"provider": "claude-code", "usage": "quota", "now": 1_800_000_000.0,
             "resources": {"claudeFiles": [old, new]}});
-        let reading = ClaudeReader
-            .read(&ReadRequest {
-                params: &call,
-                now: 1_800_000_000.0,
-            })
-            .unwrap();
+        let reading = ClaudeReader.read(&req(&call, 1_800_000_000.0)).unwrap();
         assert_eq!(reading["windows"][0]["usedPct"].as_f64(), Some(40.0));
         assert_eq!(reading["source"], "status-line");
         let none = json!({"resources": {"claudeFiles": []}});
         assert!(
-            ClaudeReader
-                .read(&ReadRequest {
-                    params: &none,
-                    now: 1.0
-                })
-                .unwrap()["error"]
+            ClaudeReader.read(&req(&none, 1.0)).unwrap()["error"]
                 .as_str()
                 .unwrap()
                 .starts_with("no Claude rate-limit data")
         );
-    }
-
-    #[test]
-    fn unsupported_readers_say_so_without_failing() {
-        let call = json!({"provider": "arkcli", "usage": "quota"});
-        let reading = UnsupportedReader
-            .read(&ReadRequest {
-                params: &call,
-                now: 1.0,
-            })
-            .unwrap();
-        assert!(reading["error"].as_str().unwrap().contains("not available"));
-        assert_eq!(reading["windows"], json!([]));
     }
 }
