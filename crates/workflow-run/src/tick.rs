@@ -342,6 +342,52 @@ fn resume_unpaused(
     Ok(())
 }
 
+/// Adopt legacy generated branches before transactional parent settlement, on every pass.
+fn reconcile_children(
+    ctx: &Ctx,
+    db: &mut Connection,
+    tasks: &dyn StepTasks,
+    report: &mut TickReport,
+) -> Result<(), CoreError> {
+    for child in crate::choose::ended_children(db)? {
+        let parent = child.parent_run_id.clone().unwrap_or_default();
+        // Adoption has Git effects: finish it outside the settlement transaction. Failed
+        // attempts keep the waiting row (and its adoption error) for the next reconciliation.
+        let parent_run = db::require_run(db, &parent)?;
+        if engine::load_def(db, &parent_run)?.is_some_and(|def| {
+            child.parent_step.as_ref().is_some_and(|step| {
+                matches!(
+                    def.steps.get(step),
+                    Some(pacer_workflow::schema::StepDef::Generate(_))
+                )
+            })
+        }) {
+            match pacer_workflow_branch::publish::adopt_generated::<crate::branch_ports::Owner>(
+                ctx,
+                db,
+                &(&parent_run).into(),
+            ) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    eprintln!(
+                        "workflow: generated branch adoption for {parent}: {}",
+                        error.message
+                    );
+                    continue;
+                }
+            }
+        }
+        let outcome = db::immediate(db, |tx| {
+            let mut fx = Effects::default();
+            crate::choose::settle_parent_tx(tx, &child, ctx.now, &mut fx)?;
+            Ok(fx)
+        });
+        row_outcome(ctx, db, tasks, &parent, outcome, report);
+    }
+    Ok(())
+}
+
 /// One pass of the 1 s loop.
 pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
     let mut db = db::open(ctx)?;
@@ -362,6 +408,7 @@ pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
         eprintln!("workflow: orphan rows not reconciled: {}", error.message);
     }
     process_changes(ctx, &mut db, tasks, &mut report)?;
+    reconcile_children(ctx, &mut db, tasks, &mut report)?;
     resume_unpaused(ctx, &mut db, tasks, &mut report)?;
     pacer_workflow_orchestration::questions::resume_held::<crate::orchestration_ports::Owner>(
         ctx, &mut db,
@@ -571,15 +618,7 @@ pub fn startup(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError
         });
         row_outcome(ctx, &mut db, tasks, &run.id, outcome, &mut report);
     }
-    for child in crate::choose::ended_children(&db)? {
-        let parent = child.parent_run_id.clone().unwrap_or_default();
-        let outcome = db::immediate(&mut db, |tx| {
-            let mut fx = Effects::default();
-            crate::choose::settle_parent_tx(tx, &child, ctx.now, &mut fx)?;
-            Ok(fx)
-        });
-        row_outcome(ctx, &mut db, tasks, &parent, outcome, &mut report);
-    }
+    reconcile_children(ctx, &mut db, tasks, &mut report)?;
     // Running rows whose task settled while no service watched.
     let settled: Vec<String> = {
         let mut stmt = db

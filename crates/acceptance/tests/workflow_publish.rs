@@ -872,3 +872,138 @@ fn cleanup_refuses_a_live_run_without_waiting_for_its_merge_lock() {
         drop(guard);
     });
 }
+
+// A legacy generated child retains accepted commits on its own branch. Hold owner
+// setup in failure across both requests and ticks, then release it without restart.
+fn owner_setup_failure_blocks_publication(request: &str) {
+    let draft = request == "draft";
+    let (sb, service, id) = setup(draft);
+    let def = "id: legacy-publication\nversion: 1\nsteps:\n  approve:\n    type: human\n    decision: must\n    approves: publish\n    question: {text: Publish?, kind: yes_no}\n  plan:\n    type: generate\n    prompt: Plan\n    limits: {step_types: [human], max_steps: 8}\n  after:\n    type: human\n    decision: must\n    question: {text: Wait?, kind: yes_no}\n  end:\n    type: end\nedges:\n  - [approve, plan]\n  - [plan, after]\n  - [after, end]\n";
+    ok(&sb, &service, "workflow.add", json!({"source":def}));
+    drop(service);
+    let c = ctx(&sb);
+    let mut conn = db::open(&c).unwrap();
+    let owner = db::require_run(&conn, &id).unwrap().branch.unwrap();
+    git(&sb, &sb.repo(), &["checkout", "-b", "legacy-child", &owner]);
+    fs::write(sb.repo().join("generated.txt"), "accepted child work\n").unwrap();
+    git(&sb, &sb.repo(), &["add", "generated.txt"]);
+    git(
+        &sb,
+        &sb.repo(),
+        &["commit", "-m", "accepted generated work"],
+    );
+    let child_tip = git(&sb, &sb.repo(), &["rev-parse", "HEAD"]);
+    git(&sb, &sb.repo(), &["checkout", "main"]);
+    let tx = conn.transaction().unwrap();
+    tx.execute(
+        "UPDATE workflow_runs SET workflow='legacy-publication',status='waiting' WHERE id=?",
+        [&id],
+    )
+    .unwrap();
+    tx.execute("INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,parent_run_id,parent_step,branch,base_ref,base_sha) SELECT 'run_legacy','legacy-publication',1,repo,brief,title,'done','{}',1,created_at,updated_at,id,'plan','legacy-child',base_ref,base_sha FROM workflow_runs WHERE id=?", [&id]).unwrap();
+    tx.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,result) VALUES (?,'plan',1,'','waiting',1,?)", rusqlite::params![id,json!({"childRunId":"run_legacy"}).to_string()]).unwrap();
+    tx.commit().unwrap();
+    let marker = sb.pacer_home().join(".test-owner-setup-failure");
+    fs::write(&marker, "fail").unwrap();
+    let service = sb.serve();
+    let response = if request == "answer" {
+        let r = run(&sb, &service, &id);
+        sb.http(
+            &service,
+            "run.answer",
+            json!({"id":id,"step":"approve","answer":"yes","expect_rev":r["rev"]}),
+        )
+    } else {
+        publish(&sb, &service, &id, draft)
+    };
+    assert_eq!(response.status, 503, "{}", response.body);
+    assert!(
+        response.body.contains("transient owner setup failure"),
+        "{}",
+        response.body
+    );
+    // Reconciliation must keep retrying rather than settling the generate row.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let plan = || {
+        db::steps_of_run(&conn, &id)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.key.step_id == "plan")
+            .unwrap()
+    };
+    assert_eq!(plan().status, "waiting");
+    assert!(
+        plan().result.unwrap()["adoptError"]
+            .as_str()
+            .unwrap()
+            .contains("transient owner setup failure")
+    );
+    assert!(
+        db::require_run(&conn, "run_legacy")
+            .unwrap()
+            .branch
+            .is_some()
+    );
+    let approvals: i64 = conn.query_row("SELECT count(*) FROM workflow_decisions WHERE run_id=? AND kind IN ('publish_approved','published')", [&id], |r| r.get(0)).unwrap();
+    assert_eq!(approvals, 0);
+    assert_eq!(
+        git(
+            &sb,
+            &sb.repo(),
+            &["ls-remote", "origin", &format!("refs/heads/{owner}")]
+        ),
+        ""
+    );
+    let log = fs::read_to_string(sb.scratch("publish").join("git.log")).unwrap();
+    assert!(
+        !log.lines()
+            .any(|line| line.split_whitespace().any(|word| word == "push")),
+        "{log}"
+    );
+    assert!(!sb.scratch("publish").join("created").exists());
+    fs::remove_file(&marker).unwrap();
+    for _ in 0..200 {
+        if plan().status == "done" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(plan().status, "done");
+    assert!(plan().result.unwrap().get("adoptError").is_none());
+    assert!(
+        db::require_run(&conn, "run_legacy")
+            .unwrap()
+            .branch
+            .is_none()
+    );
+    git(
+        &sb,
+        &sb.repo(),
+        &["merge-base", "--is-ancestor", &child_tip, &owner],
+    );
+    approve(&sb, &service, &id);
+    assert_eq!(publish(&sb, &service, &id, draft).status, 200);
+    let remote_tip = git(
+        &sb,
+        &sb.repo(),
+        &["ls-remote", "origin", &format!("refs/heads/{owner}")],
+    );
+    let remote_tip = remote_tip.split_whitespace().next().unwrap();
+    git(
+        &sb,
+        &sb.repo(),
+        &["merge-base", "--is-ancestor", &child_tip, remote_tip],
+    );
+}
+#[test]
+fn publish_preserves_owner_setup_failure() {
+    owner_setup_failure_blocks_publication("publish");
+}
+#[test]
+fn draft_publish_preserves_owner_setup_failure() {
+    owner_setup_failure_blocks_publication("draft");
+}
+#[test]
+fn publish_approval_preserves_owner_setup_failure() {
+    owner_setup_failure_blocks_publication("answer");
+}

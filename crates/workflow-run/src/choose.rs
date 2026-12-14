@@ -383,11 +383,18 @@ pub fn settle_parent_tx(
     let Some(def) = load_def(tx, &parent)? else {
         return Ok(());
     };
-    // Chosen and generated children share terminal propagation. Branch adoption is W7.
+    // Chosen and generated children share terminal propagation.
     if !matches!(
         def.steps.get(parent_step),
         Some(StepDef::ChooseWorkflow(_) | StepDef::Generate(_))
     ) {
+        return Ok(());
+    }
+    // Git cannot run in this transaction. Leave legacy generated children waiting until
+    // reconciliation adopts their branches under the registered merge lock, then retries.
+    if matches!(def.steps.get(parent_step), Some(StepDef::Generate(_)))
+        && pacer_workflow_branch::publish::adoption_pending::<Owner>(tx, &(&parent).into())?
+    {
         return Ok(());
     }
     let Some(row) = latest_waiting(db::steps_of_run(tx, parent_id)?, parent_step) else {

@@ -176,6 +176,10 @@ pub fn ensure_run_branch<S: Store>(
     db: &Connection,
     run: &RunRow,
 ) -> Result<RunRow, CoreError> {
+    #[cfg(feature = "test-seams")]
+    if ctx.pacer_home.join(".test-owner-setup-failure").is_file() {
+        return Err(unavailable("transient owner setup failure"));
+    }
     let run = owner::<S>(db, run)?;
     with_merge_lock(ctx, &run.id, || ensure_unlocked::<S>(ctx, db, &run))
 }

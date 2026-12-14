@@ -90,3 +90,43 @@ fn idle_exhausted_choose_fails_but_planner_questions_keep_tree_busy() {
         "an exhausted publish-blocked choose cannot wake the planner for retry or skip"
     );
 }
+
+#[test]
+fn terminal_generated_child_defers_transactional_settlement_until_adoption() {
+    let fx = Fx::new();
+    fx.add("id: legacy\nversion: 1\nsteps:\n  gate:\n    type: human\n    decision: must\n    question: {text: Wait?, kind: yes_no}\n  plan:\n    type: generate\n    prompt: Plan\n    limits: {step_types: [agent, human], max_steps: 8}\n  next:\n    type: agent\n    kind: feature\n    prompt: Use generated work\n  end:\n    type: end\nedges:\n  - [gate, plan]\n  - [plan, next]\n  - [next, end]\n");
+    let id = run_id(&fx.start("legacy").unwrap());
+    let mut db = fx.conn();
+    db.execute("INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,parent_run_id,parent_step,branch) SELECT 'run_legacy','legacy',1,repo,brief,title,'running','{}',1,created_at,updated_at,id,'plan','legacy-child' FROM workflow_runs WHERE id=?", [&id]).unwrap();
+    db.execute(
+        "UPDATE workflow_steps SET status='done',advanced_at=1 WHERE run_id=?",
+        [&id],
+    )
+    .unwrap();
+    db.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,result) VALUES (?,'plan',1,'','waiting',1,?)", rusqlite::params![id,json!({"childRunId":"run_legacy"}).to_string()]).unwrap();
+    let effects = db::immediate(&mut db, |tx| {
+        let mut effects = crate::engine::Effects::default();
+        crate::engine::set_status(tx, "run_legacy", "done", None, None, 1001.0, &mut effects)?;
+        Ok(effects)
+    })
+    .unwrap();
+    assert_eq!(fx.step(&id, "plan").status, "waiting");
+    assert!(effects.delegate.is_empty());
+    assert!(fx.steps(&id).iter().all(|row| row.key.step_id != "next"));
+    // The Git phase clears the child's branch only after adoption succeeds.
+    db.execute(
+        "UPDATE workflow_runs SET branch=NULL WHERE id='run_legacy'",
+        [],
+    )
+    .unwrap();
+    let child = db::require_run(&db, "run_legacy").unwrap();
+    let effects = db::immediate(&mut db, |tx| {
+        let mut effects = crate::engine::Effects::default();
+        crate::choose::settle_parent_tx(tx, &child, 1002.0, &mut effects)?;
+        Ok(effects)
+    })
+    .unwrap();
+    assert_eq!(fx.step(&id, "plan").status, "done");
+    assert_eq!(effects.delegate.len(), 1);
+    assert_eq!(effects.delegate[0].step_id, "next");
+}
