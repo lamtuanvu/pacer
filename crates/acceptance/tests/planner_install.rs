@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! S2.9 ownership: compiled-in planners answer over HTTP and stdio with either core mode.
 use pacer_acceptance::{Opts, Recipe, Sandbox};
 use serde_json::{Value, json};
@@ -19,6 +19,7 @@ fn sandbox(core_on: bool) -> Sandbox {
         "cursor-agent",
         "opencode",
         "grok",
+        "agent",
     ] {
         sb.stub(name, Recipe::Broken);
     }
@@ -133,4 +134,76 @@ fn external_plugin_skills_keep_their_authoritative_core_path() {
         "the private Core bridge never became ready"
     );
     assert!(!sb.home().join(".codex").exists());
+}
+
+/// A queued mutation must not stop this same connection from answering a read.
+#[test]
+fn stdio_preview_answers_while_connect_waits_for_install_lock() {
+    use std::time::Duration;
+    for core_on in [false, true] {
+        let sb = sandbox(core_on);
+        let mut rpc = sb.stdio();
+        rpc.call("hello", json!({"protocol": 3}));
+        let preview = rpc.call("agent.preview", json!({"agent":"claude-code"}));
+        assert!(preview["result"]["revision"].is_string(), "{preview}");
+        let dir = sb.pacer_home().join("install-locks");
+        fs::create_dir_all(&dir).unwrap();
+        // The test process is the live external holder; no helper process can leak on panic.
+        let held = dir.join(format!("{}-held.json", std::process::id()));
+        fs::write(
+            &held,
+            json!({"pid":std::process::id(),"ticket":1}).to_string(),
+        )
+        .unwrap();
+        rpc.send_line(
+            &json!({"jsonrpc":"2.0","id":"connect","method":"agent.connect",
+            "params":{"agent":"claude-code","consent":true,
+                "preview_revision":preview["result"]["revision"]}})
+            .to_string(),
+        );
+        assert!(
+            sb.wait_until(Duration::from_secs(5), || {
+                fs::read_dir(&dir)
+                    .unwrap()
+                    .filter_map(Result::ok)
+                    .any(|entry| {
+                        entry.path() != held
+                            && fs::read_to_string(entry.path())
+                                .ok()
+                                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                                .is_some_and(|value| value["ticket"].is_number())
+                    })
+            }),
+            "connect never queued on the held lock"
+        );
+        rpc.send_line(
+            &json!({"jsonrpc":"2.0","id":"preview","method":"agent.preview",
+            "params":{"agent":"claude-code"}})
+            .to_string(),
+        );
+        loop {
+            let reply = rpc
+                .read(Duration::from_secs(5))
+                .expect("preview blocked behind connect");
+            if reply.get("id").is_none() {
+                continue;
+            }
+            assert_eq!(reply["id"], "preview", "{reply}");
+            assert!(reply["result"]["revision"].is_string(), "{reply}");
+            break;
+        }
+        fs::remove_file(&held).unwrap();
+        loop {
+            let reply = rpc
+                .read(Duration::from_secs(10))
+                .expect("connect did not finish after release");
+            if reply.get("id").is_none() {
+                continue;
+            }
+            assert_eq!(reply["id"], "connect", "{reply}");
+            assert_eq!(reply["result"]["undo"]["available"], true, "{reply}");
+            break;
+        }
+        assert_eq!(rpc.finish(), Some(0));
+    }
 }

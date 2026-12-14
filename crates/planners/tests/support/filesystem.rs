@@ -5,17 +5,24 @@ use std::{path::Path, process::Command};
 pub fn child(home: &Path, executable: &Path) -> Command {
     #[cfg(target_os = "macos")]
     let mut command = {
-        // Data reads: executable, loader/libraries and entropy. Metadata reads let
-        // the engine validate ancestors by inode without opening their contents. No network.
+        // Descriptor walks open each ancestor directory. Allow only those exact directories,
+        // never their sibling files or descendants. Outside-file negative controls stay denied.
+        let ancestors = home
+            .ancestors()
+            .skip(1)
+            .map(|path| format!("(literal {})", quote(path)))
+            .collect::<Vec<_>>()
+            .join(" ");
         let profile = format!(
             r#"(version 1)
 (deny default)
 (allow process* sysctl-read mach-lookup signal)
 (allow file-read-metadata)
 (allow file-read* file-write* (subpath {home}))
-(allow file-read* (literal "/") (literal {exe}) (subpath "/usr/lib")
+(allow file-read* {ancestors} (literal {exe}) (subpath "/usr/lib")
  (literal "/dev/null") (literal "/dev/urandom"))
 "#,
+            ancestors = ancestors,
             home = quote(home),
             exe = quote(executable)
         );

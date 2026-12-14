@@ -63,7 +63,7 @@ fn rpc_line(id: &Value, result: Result<Value, CoreError>) -> io::Result<Vec<u8>>
     Ok(bytes)
 }
 
-/// A finished `msg.wait`; a wait that panicked still answers its request.
+/// A finished native request; a task that panicked still answers its request.
 async fn wait_done<O: AsyncWrite + Unpin>(
     out: &Mutex<O>,
     ids: &mut HashMap<tokio::task::Id, Value>,
@@ -77,7 +77,7 @@ async fn wait_done<O: AsyncWrite + Unpin>(
         Err(error) => ids
             .remove(&error.id())
             .map(|id| {
-                let failed = CoreError::new(Code::Internal, "message wait failed");
+                let failed = CoreError::new(Code::Internal, "native request failed");
                 rpc_line(&id, Err(failed))
             })
             .transpose()?,
@@ -136,7 +136,8 @@ async fn forward_input<
     let mut line = Vec::new();
     // Nothing is served until `hello` negotiates protocol 3; protocol 2 was removed (S8.2).
     let mut protocol = 0;
-    // `msg.wait` blocks for minutes; the core answers other requests meanwhile, so waits run beside the loop.
+    // Native waits and agent effects run beside the input loop, as forwarded Core calls do.
+    // IDs survive panics; EOF drains these tasks, and dropping the connection aborts them.
     let mut waits = tokio::task::JoinSet::<Option<Vec<u8>>>::new();
     let mut wait_ids = HashMap::new();
     loop {
@@ -606,15 +607,21 @@ async fn forward_input<
                                     &params,
                                 )
                             {
-                                let result = crate::native::agent_apply_sync::call(
-                                    &request_ctx,
-                                    op.name,
-                                    params,
-                                    &mut effects,
-                                )
-                                .await;
-                                if let Some(id) = request.get("id") {
-                                    write_line(out, &rpc_line(id, result)?).await?;
+                                let id = request.get("id").cloned();
+                                let reply = id.clone();
+                                let name = op.name.to_owned();
+                                let task = waits.spawn(async move {
+                                    let result = crate::native::agent_apply_sync::call(
+                                        &request_ctx,
+                                        &name,
+                                        params,
+                                        &mut effects,
+                                    )
+                                    .await;
+                                    id.and_then(|id| rpc_line(&id, result).ok())
+                                });
+                                if let Some(id) = reply {
+                                    wait_ids.insert(task.id(), id);
                                 }
                             } else {
                                 core.write_all(&line).await?;
