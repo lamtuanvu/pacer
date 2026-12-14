@@ -8,6 +8,7 @@ use std::time::Duration;
 
 const MAX_BODY: u64 = 64 * 1024 * 1024;
 
+#[derive(Clone)]
 pub struct Http {
     base: String,
     bearer: String,
@@ -111,9 +112,36 @@ impl Http {
         Ok(Hello { protocol, ops })
     }
 
+    /// Dropping the future shuts down the request's socket, including an in-flight read.
+    pub async fn call_cancellable(
+        &self,
+        op: &'static str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, CliError> {
+        struct Shutdown(Option<ureq::Agent>);
+        impl Drop for Shutdown {
+            fn drop(&mut self) {
+                if let Some(agent) = self.0.take() {
+                    agent.shutdown();
+                }
+            }
+        }
+        let agent = agent(timeout);
+        let _shutdown = Shutdown(Some(agent.clone()));
+        let http = self.clone();
+        tokio::task::spawn_blocking(move || http.call_using(op, &params, agent))
+            .await
+            .map_err(|_| failed())?
+    }
+
     pub fn call(&self, op: &str, params: &Value, timeout: Duration) -> Result<Value, CliError> {
+        self.call_using(op, params, agent(timeout))
+    }
+
+    fn call_using(&self, op: &str, params: &Value, agent: ureq::Agent) -> Result<Value, CliError> {
         let body = serde_json::to_string(params).map_err(|_| failed())?;
-        let response = agent(timeout)
+        let response = agent
             .post(format!("{}/v3/ops/{}", self.base, encode(op)))
             .header("authorization", format!("Bearer {}", self.bearer))
             .header("x-pacer-client", "cli")
@@ -147,4 +175,98 @@ fn encode(name: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::mpsc,
+    };
+
+    struct Peer(Option<std::thread::JoinHandle<()>>);
+    impl Drop for Peer {
+        fn drop(&mut self) {
+            if let Some(thread) = self.0.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    #[test]
+    fn cancelling_an_observation_closes_the_socket_without_process_exit() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let (tx, closed) = mpsc::channel();
+        let _peer = Peer(Some(std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(_) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(_) => return,
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut buf = [0; 4096];
+            let mut bytes = Vec::new();
+            while !bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    return;
+                }
+                bytes.extend_from_slice(&buf[..n]);
+            }
+            // Drain the complete body so the next read detects the cancelled socket.
+            let split = bytes.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            let head = String::from_utf8_lossy(&bytes[..split]);
+            let length: usize = head
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|s| s.trim().parse().unwrap())
+                })
+                .unwrap();
+            while bytes.len() < split + length {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    return;
+                }
+                bytes.extend_from_slice(&buf[..n]);
+            }
+            let result = stream.read(&mut buf);
+            let _ = tx.send(matches!(result, Ok(0)));
+            let _ = stream.write_all(b"closed");
+        })));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let http = Http::new(format!("http://127.0.0.1:{port}"), "fixture".into());
+        let timed = runtime.block_on(tokio_timeout(&http));
+        assert!(timed);
+        assert!(closed.recv_timeout(Duration::from_secs(1)).unwrap());
+    }
+    async fn tokio_timeout(http: &Http) -> bool {
+        tokio::time::timeout(
+            Duration::from_millis(200),
+            http.call_cancellable(
+                "task.get",
+                serde_json::json!({"id":"fixture"}),
+                Duration::from_secs(15),
+            ),
+        )
+        .await
+        .is_err()
+    }
 }

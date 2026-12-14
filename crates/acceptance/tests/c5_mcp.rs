@@ -3,6 +3,8 @@
 //! C5 uses crates/mcp for both catalogs; never starts an agent or uses owner credentials.
 use pacer_acceptance::{Opts, Sandbox};
 use serde_json::{Value, json};
+#[path = "support/c5_oracle.rs"]
+mod oracle;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -15,17 +17,33 @@ fn native_stdio_uses_existing_catalog_and_refuses_a_bad_work_grant() {
     let service = sb.serve();
     let mut rpc = sb.mcp();
     let tools = rpc.call("tools/list", json!({}))["result"]["tools"].clone();
-    let catalog: Value = serde_json::from_str(include_str!("../../mcp/src/catalog.json")).unwrap();
-    for tool in tools.as_array().unwrap() {
-        assert!(catalog["planner"].as_array().unwrap().contains(tool));
-    }
-    assert!(
-        tools
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t["name"] == "task_status")
+    let oracle = sb.run_on_path(
+        oracle::bun().to_str().unwrap(),
+        &[
+            oracle::source("crates/acceptance/tests/support/c5_registry.ts")
+                .to_str()
+                .unwrap(),
+        ],
     );
+    assert_eq!(oracle.code, 0, "{oracle:?}");
+    let registry: Value = serde_json::from_str(&oracle.stdout).unwrap();
+    // Canvas, questions and feedback/report-limit belong to other cutover slices.
+    // Compare the entire in-scope app registry, including descriptions and schemas.
+    let mut expected: Vec<Value> = registry
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| {
+            let name = tool["name"].as_str().unwrap();
+            !name.starts_with("canvas_")
+                && !["pacer_question", "guard_feedback", "report_limit"].contains(&name)
+        })
+        .cloned()
+        .collect();
+    let mut actual = tools.as_array().unwrap().clone();
+    expected.sort_by_key(|t| t["name"].as_str().unwrap().to_owned());
+    actual.sort_by_key(|t| t["name"].as_str().unwrap().to_owned());
+    assert_eq!(actual, expected);
     assert_eq!(rpc.finish(), Some(0));
     sb.set_env("PACER_PORT", &service.port.to_string());
     sb.set_env("PACER_WORK_GRANT", &format!("pwg_{}", "0".repeat(64)));
@@ -134,4 +152,23 @@ fn assistant_lists_the_ts_tools_and_calls_only_its_turn_service() {
     );
     assert_eq!(rpc.finish(), Some(0));
     server.join().unwrap();
+}
+
+#[test]
+fn native_assistant_door_obeys_real_turn_grants_and_catalog_is_not_authority() {
+    let mut sb = Sandbox::new(Opts::core_off());
+    sb.set_env(
+        "PACER_ACCEPTANCE_PACER",
+        &std::env::var("PACER_ACCEPTANCE_PACER").unwrap(),
+    );
+    let out = sb.run_on_path(
+        oracle::bun().to_str().unwrap(),
+        &[
+            oracle::source("crates/acceptance/tests/support/c5_assistant_grants.ts")
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(out.stdout.contains("PASS:"), "{out:?}");
 }

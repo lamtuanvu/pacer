@@ -604,6 +604,11 @@ impl Sandbox {
         Rpc::new(child)
     }
 
+    /// An owned CLI stream for cancellation and line-oriented protocol tests.
+    pub fn stream_cli(&self, args: &[&str]) -> Rpc {
+        self.mcp_args(args)
+    }
+
     /// Native stdio MCP session, owned and stopped like an API session.
     pub fn mcp(&self) -> Rpc {
         self.mcp_args(&["mcp"])
@@ -692,6 +697,20 @@ impl Sandbox {
             .unwrap_or_else(|e| panic!("cannot start terminal CLI: {e}"));
         self.track(&child);
         CliProcess { child }
+    }
+
+    /// Runs a CLI with an owned input handle (for private-PTY caller tests).
+    pub fn cli_with_input(&self, args: &[&str], input: Stdio) -> Output {
+        let output = self
+            .command(args)
+            .stdin(input)
+            .output()
+            .unwrap_or_else(|e| panic!("cannot run CLI: {e}"));
+        Output {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
     }
 
     /// Runs one CLI invocation to completion.

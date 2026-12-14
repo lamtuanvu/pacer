@@ -214,6 +214,30 @@ impl Client {
         }
     }
 
+    /// A read observation can cancel both its wait and the underlying HTTP socket.
+    pub async fn call_cancellable(
+        &self,
+        op: &'static str,
+        params: Value,
+        cap: Duration,
+    ) -> Result<Value, CliError> {
+        match &self.via {
+            Via::Http(http) => {
+                http.call_cancellable(op, params, self.timeout(op).min(cap))
+                    .await
+            }
+            Via::Local { env } => {
+                if needs_service(op) {
+                    return Err(service_only());
+                }
+                let env = env.clone();
+                tokio::task::spawn_blocking(move || local::call(&env, op, params))
+                    .await
+                    .map_err(|_| CliError::new(Code::Internal, "Observation failed"))?
+            }
+        }
+    }
+
     pub fn call(&self, op: &str, params: Value) -> Result<Value, CliError> {
         match &self.via {
             Via::Http(http) => http.call(op, &params, self.timeout(op)),

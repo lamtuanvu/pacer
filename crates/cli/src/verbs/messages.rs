@@ -40,18 +40,37 @@ fn target(id: &str) -> String {
     }
 }
 fn call(inv: &mut Invocation<'_>, op: &str, params: Value) -> Result<Value, CliError> {
-    let ctx = Ctx::with(
+    let mut ctx = Ctx::with(
         inv.env.home.clone(),
         inv.env.pacer_home.clone(),
         inv.env.vars.clone(),
         unix_now(),
     );
-    // Message identity is local to this CLI, including an interactive human.
-    // Never trust a transport-authentication marker inherited from the shell.
+    // Use the same full role/cwd detection as the caller policy, even with the core off.
+    // This precedes planner identity: an unmarked task lane cannot become its planner.
+    let cwd = std::env::current_dir().map_err(|e| CliError::invalid(e.to_string()))?;
+    let executor = crate::caller_policy::executor_session(inv.env, &cwd);
+    if executor {
+        ctx.env.insert("PACER_ROLE".into(), "executor".into());
+    }
+    // localHuman (participants.ts): a terminal alone does not establish a person.
+    // Strip inherited transport assertions; only this local predicate can add one.
     use std::io::IsTerminal;
-    let ctx =
-        pacer_messaging_ops::msg_ops::with_http_caller(ctx, false, std::io::stdin().is_terminal());
-    pacer_foundation::core_off::set_off(true);
+    let human = std::io::stdin().is_terminal()
+        && !executor
+        && !inv.env.orchestrator()
+        && ![
+            "AI_AGENT",
+            "OPENCODE",
+            "CURSOR_AGENT",
+            "PACER_PLANNER_SESSION",
+            "CODEX_THREAD_ID",
+            "CODEX_SANDBOX",
+        ]
+        .iter()
+        .any(|key| ctx.env.get(*key).is_some_and(|v| !v.is_empty()))
+        && ctx.env.get("CLAUDECODE").is_none_or(|v| v != "1");
+    let ctx = pacer_messaging_ops::msg_ops::with_http_caller(ctx, false, human);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

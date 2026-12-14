@@ -42,6 +42,25 @@ fn emit(inv: &mut Invocation<'_>, kind: &str, mut fields: Value, text: &str, id:
     }
     inv.io.flush();
 }
+// Observation futures own their request cancellation: dropping one shuts down its
+// HTTP socket. Keep blocking filesystem/client work away from the signal/deadline loop.
+async fn call(
+    inv: &mut Invocation<'_>,
+    op: &'static str,
+    params: Value,
+    deadline: Instant,
+) -> Result<Value, CliError> {
+    let client = inv.client_for(op)?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    client.call_cancellable(op, params, remaining).await
+}
+
+enum Observation {
+    Result(Result<Option<(Value, String)>, CliError>),
+    Timeout,
+    Interrupted,
+}
+
 pub fn watch(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     let id = inv.args.pos(0).unwrap_or("").to_owned();
     let timeout = inv
@@ -60,6 +79,7 @@ pub fn watch(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
             .map_err(|e| CliError::invalid(e.to_string()))?
     };
+    let result = runtime.block_on(async {
     let mut state = String::new();
     let mut source: Option<Value> = None;
     let mut offsets = json!({"stdout":0,"stderr":0});
@@ -74,8 +94,12 @@ pub fn watch(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
             );
             return Ok(2);
         }
-        let observed = (|| -> Result<bool, CliError> {
-            let task = inv.call("task.get", json!({"id":id}))?;
+        let observed = tokio::select! {
+            biased;
+            _ = interrupt.recv() => Observation::Interrupted,
+            _ = tokio::time::sleep_until(deadline.into()) => Observation::Timeout,
+            result = async {
+            let task = call(inv, "task.get", json!({"id":id}), deadline).await?;
             let next_state = task["state"].as_str().unwrap_or("");
             if next_state != state {
                 state = next_state.into();
@@ -88,10 +112,10 @@ pub fn watch(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
                 );
             }
             loop {
-                let page = inv.call(
+                let page = call(inv,
                     "task.log",
-                    json!({"id":id,"stdout":offsets["stdout"],"stderr":offsets["stderr"]}),
-                )?;
+                    json!({"id":id,"stdout":offsets["stdout"],"stderr":offsets["stderr"]}), deadline
+                ).await?;
                 if let Some(next_source) = page.get("source")
                     && source.as_ref() != Some(next_source)
                 {
@@ -121,7 +145,7 @@ pub fn watch(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
                 }
             }
             if ["queued", "running"].contains(&state.as_str()) {
-                return Ok(false);
+                return Ok(None);
             }
             let reviewable = ["done", "partial"].contains(&state.as_str())
                 && task["review"].is_null()
@@ -155,12 +179,32 @@ pub fn watch(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
             if let Some(summary) = task.get("summary") {
                 fields["summary"] = summary.clone();
             }
-            emit(inv, "settled", fields, &text, &id);
-            Ok(true)
-        })();
+            Ok(Some((fields, text)))
+        } => Observation::Result(result),
+        };
         match observed {
-            Ok(true) => return Ok(0),
-            Err(error) => {
+            Observation::Timeout => continue,
+            Observation::Interrupted => {
+                emit(inv, "interrupted", json!({}), &format!("\n{id}: stopped watching; task continues independently.\n"), &id);
+                return Ok(130);
+            }
+            Observation::Result(Ok(Some((fields, text)))) => {
+                // Cancellation wins even when the last log page settled the task.
+                let cancelled = tokio::select! {
+                    biased;
+                    _ = interrupt.recv() => Some(130),
+                    _ = tokio::time::sleep_until(deadline.into()) => Some(2),
+                    _ = tokio::task::yield_now() => None,
+                };
+                if let Some(code) = cancelled {
+                    let kind = if code == 2 { "timeout" } else { "interrupted" };
+                    emit(inv, kind, json!({}), &format!("\n{id}: {kind}; task continues independently.\n"), &id);
+                    return Ok(code);
+                }
+                emit(inv, "settled", fields, &text, &id);
+                return Ok(0);
+            }
+            Observation::Result(Err(error)) => {
                 if inv.args.has("json") {
                     emit(inv, "error", json!({"message":error.message}), "", &id);
                 }
@@ -168,7 +212,7 @@ pub fn watch(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
             }
             _ => {}
         }
-        let stopped = runtime.block_on(async {tokio::select! {_ = interrupt.recv() => true, _ = tokio::time::sleep(Duration::from_millis(500).min(deadline.saturating_duration_since(Instant::now())) ) => false}});
+        let stopped = tokio::select! {_ = interrupt.recv() => true, _ = tokio::time::sleep(Duration::from_millis(500).min(deadline.saturating_duration_since(Instant::now())) ) => false};
         if stopped {
             emit(
                 inv,
@@ -180,4 +224,7 @@ pub fn watch(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
             return Ok(130);
         }
     }
+    });
+    runtime.shutdown_background();
+    result
 }

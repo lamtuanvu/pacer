@@ -201,3 +201,115 @@ fn run_blocking(inv: &Invocation<'_>) -> Result<(), CliError> {
     runtime.shutdown_background();
     result
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use crate::{args::Parsed, client, env::CliEnv, router, table::VERBS};
+    use std::{
+        collections::HashMap,
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        os::unix::fs::PermissionsExt,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    struct Peer {
+        stop: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+    impl Drop for Peer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    #[test]
+    fn rejected_session_handshake_never_retries_with_the_owner_bearer() {
+        // Exercise the handler's scoped endpoint directly. The public dispatcher additionally
+        // refuses grant callers before this handler; a future role-table change cannot turn
+        // an authentication failure here into an owner-token retry.
+        let root = tempfile::tempdir().unwrap();
+        let grant = format!("pwg_{}", "a".repeat(64));
+        let token = root.path().join("token");
+        std::fs::write(&token, "tempting-owner-token").unwrap();
+        std::fs::set_permissions(token, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let requests = seen.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let mut peer = Peer { stop, thread: None };
+        peer.thread = Some(std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !stopped.load(Ordering::SeqCst) && Instant::now() < deadline {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(1)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    head.push_str(&line);
+                }
+                requests.lock().unwrap().push(head.clone());
+                let (status, body) = if head.starts_with("GET /v3/hello ") {
+                    (200, r#"{"protocol":"3.0.0","ops":[]}"#)
+                } else {
+                    (401, "scoped authentication refused")
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        }));
+        let env = CliEnv::from_vars(HashMap::from([
+            ("HOME".into(), root.path().display().to_string()),
+            ("PACER_HOME".into(), root.path().display().to_string()),
+            ("PACER_PORT".into(), port.to_string()),
+            ("PACER_WORK_GRANT".into(), grant.clone()),
+            ("PACER_LOGIN_ENV".into(), "off".into()),
+        ]));
+        let verb = VERBS.iter().find(|v| v.path == ["session"]).unwrap();
+        let args = Parsed {
+            positionals: vec!["io".into(), "t-20261214-000000-c506".into()],
+            flags: vec![("timeout", "1".into()), ("json", String::new())],
+            ..Parsed::default()
+        };
+        let (io, result, _) = router::execute(verb, args, &env, client::Options::default());
+        assert_eq!(result.unwrap(), 1);
+        assert!(String::from_utf8_lossy(&io.err).contains("Session handshake failed"));
+        std::thread::sleep(Duration::from_millis(100));
+        drop(peer);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "no handshake or owner-token retry: {seen:?}");
+        assert!(seen[0].starts_with("GET /v3/hello "));
+        assert!(seen[1].starts_with("GET /v3/tasks/t-20261214-000000-c506/session "));
+        for head in seen.iter() {
+            assert!(
+                head.to_ascii_lowercase()
+                    .contains(&format!("authorization: bearer {grant}"))
+            );
+            assert!(!head.contains("tempting-owner-token"));
+        }
+    }
+}

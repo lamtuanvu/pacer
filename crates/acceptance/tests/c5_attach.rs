@@ -78,7 +78,7 @@ fn every_terminal_exit_signal_restores_the_private_pty() {
 
 #[test]
 fn read_only_viewer_can_detach_and_restores_termios() {
-    use std::io::Write;
+    use std::io::{Read, Write};
     let sb = Sandbox::new(Opts::core_off());
     let dir = sb.pacer_home().join("terminals").join(TERMINAL);
     fs::create_dir_all(&dir).unwrap();
@@ -110,9 +110,33 @@ fn read_only_viewer_can_detach_and_restores_termios() {
                 .local_flags
                 .contains(LocalFlags::ICANON)
     }));
+    let mut peer = peer.unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    // Negotiate the current protocol, then try ordinary input, a control request
+    // and a resize notification before detaching. None may reach the host.
+    let body = br#"{"versions":[2,2]}"#;
+    let mut control = vec![5];
+    control.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    control.extend_from_slice(body);
+    peer.write_all(&control).unwrap();
+    master.write_all(b"abc\x1b[A").unwrap();
+    kill(Pid::from_raw(child.pid() as i32), Signal::SIGWINCH).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
     master.write_all(b"q").unwrap();
     assert_eq!(child.wait(Duration::from_secs(5)), Some(0));
     assert_restored(&tcgetattr(&pty.slave).unwrap(), &original);
+    let mut frames = Vec::new();
+    peer.read_to_end(&mut frames).unwrap();
+    assert!(frames.len() >= 5);
+    assert_eq!(frames[0], 1, "only the read-only hello is allowed");
+    let len = u32::from_be_bytes(frames[1..5].try_into().unwrap()) as usize;
+    assert_eq!(
+        frames.len(),
+        5 + len,
+        "input, size, focus and take frames are forbidden: {frames:?}"
+    );
+    let hello: serde_json::Value = serde_json::from_slice(&frames[5..]).unwrap();
+    assert_eq!(hello["readOnly"], true);
 }
 
 fn assert_restored(actual: &nix::sys::termios::Termios, original: &nix::sys::termios::Termios) {

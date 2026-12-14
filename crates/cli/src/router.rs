@@ -235,8 +235,9 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
     if verb.run.is_none() {
         return Outcome::Pass;
     }
-    // S5.12 is still TypeScript-owned, including its parser and errors.
-    if verb.path == ["question"] && env.core {
+    // S5.12 is still TypeScript-owned. Message coexistence also keeps the core
+    // caller resolver and live delivery effects (grants, worktrees and receipts).
+    if matches!(verb.path, ["question"] | ["msg"] | ["tree"]) && env.core {
         return Outcome::Pass;
     }
     let json = rest.iter().any(|a| a == "--json");

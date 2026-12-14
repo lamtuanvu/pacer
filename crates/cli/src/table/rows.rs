@@ -47,8 +47,7 @@ pub static VERBS: &[Verb] = &[
         .text("[--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>] [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force] [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>] [--interactive] [--group <name>]")
         .json_fields(&[DELEGATE_JSON]),
     Verb::new(&["wait"], CoreLoop, "wait for a task to settle (default 600, max 3000); exit 2 on timeout", P)
-        .text("<task-id> [--timeout <seconds>] [--json]")
-        .args(verbs::watch::ARGS).flags(verbs::watch::FLAGS).native(verbs::watch::watch),
+        .text("<task-id> [--timeout <seconds>] [--json]"),
     Verb::new(&["review"], CoreLoop, "record a review", P.or(W).or(RUN))
         .text("<task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json]"),
     Verb::new(&["task", "request-review"], CoreLoop, "request a human decision", P)
@@ -119,7 +118,6 @@ pub static VERBS: &[Verb] = &[
         .exit(&[exit("failure during the run", 1)]),
     Verb::new(&["doctor"], Install, "check strategy, CLIs, usage and installed integrations", P)
         .text("[--json]")
-        .args(verbs::hosts::ARGS).flags(verbs::hosts::FLAGS).native(verbs::hosts::host)
         .exit(&[exit("check failed", 1)]),
     Verb::new(&["integrations"], Install, "refresh previously connected agent integrations", P)
         .text("refresh [--json]")
