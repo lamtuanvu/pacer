@@ -1,6 +1,6 @@
 //! Native stdio MCP front door. Each connection owns its caller identity.
 #![allow(clippy::result_large_err)]
-use crate::{caller_role, native};
+use crate::{caller_role, caller_role::Ports, native};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
@@ -70,9 +70,21 @@ impl NativeBackend {
                 grants: &pacer_hooks::NoopGrant,
             }
             .check(op, &params)?;
+            let executor = ctx.env.get("PACER_ROLE").is_some_and(|v| v == "executor")
+                || ports.executor_session();
+            let mut local_ctx = ctx.clone();
+            if executor {
+                local_ctx.env.insert("PACER_ROLE".into(), "executor".into());
+                if op == "canvas.check.run" {
+                    return Err(CoreError::new(
+                        Code::NotAllowed,
+                        "PACER_ROLE=executor: running the design checks is for the pacer service; ask the person or the planner to run them, and read the findings with canvas_findings.",
+                    ));
+                }
+            }
             let service_only = matches!(op, "canvas.check.run" | "canvas.board.screenshot");
             let inprocess = ctx.env.get("PACER_API").is_some_and(|v| v == "inprocess");
-            if service_only && inprocess {
+            if service_only && inprocess && !executor {
                 return Err(CoreError::new(
                     Code::NotAllowed,
                     "This operation requires a running service",
@@ -84,10 +96,11 @@ impl NativeBackend {
                 || !ctx.env.contains_key("PACER_PORT")
                     && std::fs::symlink_metadata(ctx.pacer_home.join("token"))
                         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-            if service_only
-                || op == "canvas.board.set"
-                    && !local_board_write
-                    && matches!(params["status"].as_str(), Some("ready" | "approved"))
+            if !executor
+                && (service_only
+                    || op == "canvas.board.set"
+                        && !local_board_write
+                        && matches!(params["status"].as_str(), Some("ready" | "approved")))
             {
                 let token = canvas_service_token(ctx)?;
                 return scoped_call(ctx, &token, op, params).await.map_err(|e| {
@@ -100,7 +113,7 @@ impl NativeBackend {
             }
             let registry = native::registry("");
             let entry = registry.get(op).ok_or_else(|| unavailable(op))?;
-            (entry.call)(ctx, params).await
+            (entry.call)(&local_ctx, params).await
         };
         tokio::select! {
             value = tokio::time::timeout(std::time::Duration::from_secs(timeout), run) =>

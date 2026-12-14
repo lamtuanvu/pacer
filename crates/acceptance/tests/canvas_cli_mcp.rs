@@ -31,7 +31,7 @@ fn ok(sb: &Sandbox, service: &Service, op: &str, p: Value) -> Value {
     r.json()["result"].clone()
 }
 fn cli(sb: &Sandbox, args: &[&str]) -> Value {
-    let r = sb.cli(args);
+    let r = sb.cli_with_input(args, std::process::Stdio::null());
     assert_eq!(r.code, 0, "{args:?}: {r:?}");
     serde_json::from_str(&r.stdout).unwrap()
 }
@@ -569,4 +569,202 @@ fn terminal_approval_with_checks_without_service_refuses_before_running_plugins(
         "pacer: check plugins apply to this project and pacer is not running: start pacer, then try again\n"
     );
     assert!(!dir.join("ran").exists());
+}
+
+fn ungranted_executor(explicit_role: bool) {
+    let (mut sb, service, id) = fixture();
+    let tid = "t-20261214-180001-abcd";
+    let work = sb.pacer_home().join("worktrees/fixture").join(tid);
+    fs::create_dir_all(work.parent().unwrap()).unwrap();
+    for args in [
+        vec!["add", "design"],
+        vec![
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-m",
+            "canvas fixture",
+        ],
+        vec![
+            "worktree",
+            "add",
+            "-b",
+            "canvas-executor",
+            work.to_str().unwrap(),
+        ],
+    ] {
+        let out = std::process::Command::new("/usr/bin/git")
+            .args(args)
+            .current_dir(sb.repo())
+            .env_clear()
+            .env("HOME", sb.home())
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    fs::write(work.join("design/one.html"), "<p>task copy</p>").unwrap();
+    pacer_store::TaskStore::open(sb.pacer_home()).unwrap().insert(
+        &json!({"id":tid,"rev":1,"state":"running","createdAt":1.0,"brief":{"repo":sb.repo(),"goal":"canvas"},"attempts":[],"worktree":work}),1.0).unwrap();
+    ok(
+        &sb,
+        &service,
+        "canvas.project.open",
+        json!({"path":work.join("design")}),
+    );
+    let foreign = sb.scratch("foreign");
+    fs::create_dir_all(&foreign).unwrap();
+    fs::write(
+        foreign.join("canvas.json"),
+        fs::read(sb.repo().join("design/canvas.json")).unwrap(),
+    )
+    .unwrap();
+    fs::write(foreign.join("one.html"), "foreign").unwrap();
+    let other = ok(
+        &sb,
+        &service,
+        "canvas.project.open",
+        json!({"path":foreign}),
+    )["project"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    sb.set_env("PACER_TASK_ID", tid);
+    if explicit_role {
+        sb.set_env("PACER_ROLE", "executor");
+    } else {
+        sb.set_cwd(work.clone());
+    }
+    // An owner token and live service are present: neither may widen this identity.
+    let own = cli(&sb, &["canvas", "board", "get", &id, "one", "--json"]);
+    assert_eq!(own["view"], format!("task:{tid}"));
+    let attachment = cli(&sb, &["canvas", "attach", &id, "--json"]);
+    assert_eq!(attachment["attachment"]["view"], format!("task:{tid}"));
+    for args in [
+        vec!["canvas", "board", "get", &other, "one"],
+        vec!["canvas", "attach", &other],
+        vec![
+            "canvas",
+            "board",
+            "get",
+            &id,
+            "one",
+            "--view",
+            "task:t-20261214-180002-abcd",
+        ],
+        vec!["canvas", "board", "set", &id, "one", "--status", "approved"],
+        vec!["canvas", "open", foreign.to_str().unwrap()],
+        vec!["canvas", "check", &other],
+    ] {
+        let r = sb.cli_with_input(&args, std::process::Stdio::null());
+        assert_eq!(r.code, 2, "{args:?}: {r:?}");
+    }
+    let mut rpc = sb.mcp();
+    for project in [&id, &other] {
+        let r = tool(&mut rpc, "canvas_check_run", json!({"id":project}));
+        assert_eq!(r["isError"], true, "{r}");
+        assert!(
+            r.to_string()
+                .contains("running the design checks is for the pacer service"),
+            "{r}"
+        );
+    }
+    for p in [
+        json!({"id":other,"board":"one"}),
+        json!({"id":id,"board":"one","view":"task:t-20261214-180002-abcd"}),
+    ] {
+        let r = tool(&mut rpc, "canvas_get", p);
+        assert_eq!(r["isError"], true, "{r}");
+    }
+    let own = tool(&mut rpc, "canvas_get", json!({"id":id,"board":"one"}));
+    assert_eq!(own["structuredContent"]["view"], format!("task:{tid}"));
+    let rev = cli(&sb, &["canvas", "show", &id, "--json"])["project"]["rev"].clone();
+    let set = tool(
+        &mut rpc,
+        "canvas_board_set",
+        json!({"id":id,"board":"one","expect_rev":rev,"status":"ready","title":"Scoped MCP"}),
+    );
+    assert_ne!(set["isError"], true, "{set}");
+    assert_eq!(rpc.finish(), Some(0));
+    let base: Value =
+        serde_json::from_slice(&fs::read(sb.repo().join("design/canvas.json")).unwrap()).unwrap();
+    let copy: Value =
+        serde_json::from_slice(&fs::read(work.join("design/canvas.json")).unwrap()).unwrap();
+    assert_eq!(base["boards"][0]["status"], "draft");
+    assert_eq!(base["boards"][0]["title"], "One");
+    assert_eq!(copy["boards"][0]["status"], "ready");
+    assert_eq!(copy["boards"][0]["title"], "Scoped MCP");
+    cli(
+        &sb,
+        &[
+            "canvas",
+            "board",
+            "set",
+            &id,
+            "one",
+            "--title",
+            "Scoped CLI",
+            "--json",
+        ],
+    );
+    let copy: Value =
+        serde_json::from_slice(&fs::read(work.join("design/canvas.json")).unwrap()).unwrap();
+    assert_eq!(copy["boards"][0]["title"], "Scoped CLI");
+    cli(
+        &sb,
+        &[
+            "canvas",
+            "detach",
+            &id,
+            "--lease",
+            attachment["attachment"]["lease"].as_str().unwrap(),
+            "--json",
+        ],
+    );
+}
+#[test]
+fn ungranted_explicit_executor_keeps_local_canvas_scope() {
+    ungranted_executor(true);
+}
+#[test]
+fn ungranted_cwd_executor_keeps_local_canvas_scope() {
+    ungranted_executor(false);
+}
+
+#[test]
+fn reply_literal_json_after_separator_keeps_text_output() {
+    let (sb, service, id) = fixture();
+    let t = ok(
+        &sb,
+        &service,
+        "canvas.comment.add",
+        json!({"id":id,"anchor":{"board":"one","view":"base","file":"one.html","boardX":0,"boardY":0},"text":"Please edit"}),
+    );
+    let thread = t["thread"]["id"].as_str().unwrap();
+    pacer_store::TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .connection()
+        .unwrap()
+        .execute(
+            "UPDATE canvas_comments SET sent=1,delivered=1 WHERE thread_id=?",
+            [thread],
+        )
+        .unwrap();
+    let r = sb.cli(&["canvas", "reply", thread, "--", "--json"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.stdout.contains(thread), "{r:?}");
+    assert!(serde_json::from_str::<Value>(&r.stdout).is_err(), "{r:?}");
+    let list = cli(&sb, &["canvas", "comments", &id, "--json"]);
+    assert_eq!(
+        list["threads"][0]["comments"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["text"],
+        "--json"
+    );
 }

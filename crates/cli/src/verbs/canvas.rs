@@ -295,8 +295,8 @@ pub fn parse(args: &[String]) -> crate::args::Parse {
         parsed.separator = Some(parsed.positionals.len());
         parsed.positionals.extend_from_slice(&tail[1..]);
     }
-    // canvasCmd computes its JSON projection from the raw rest, even after --.
-    if args.iter().skip(1).any(|a| a == "--json") && !parsed.has("json") {
+    // canvasCmd computes JSON from the raw pre-separator rest, including option values.
+    if head.iter().skip(1).any(|a| a == "--json") && !parsed.has("json") {
         parsed.flags.push(("json", String::new()));
     }
     Parse::Ok(parsed)
@@ -428,7 +428,20 @@ fn call(
     local: bool,
 ) -> Result<Value, CliError> {
     let cwd = std::env::current_dir().map_err(|e| CliError::invalid(e.to_string()))?;
-    crate::caller_policy::check(inv.env, op, p.as_object().ok_or_else(usage)?, Some(&cwd))?;
+    // Ungranted executor canvas calls stay in process, where native operations
+    // enforce path, view and person checks using the caller's task identity.
+    let executor = crate::caller_policy::executor_session(inv.env, &cwd)
+        && inv.env.work_grant.is_none()
+        && inv.env.run_grant.is_none()
+        && inv.env.assistant_grant.is_none();
+    if !executor {
+        crate::caller_policy::check(inv.env, op, p.as_object().ok_or_else(usage)?, Some(&cwd))?;
+    } else if op == "canvas.check.run" {
+        return Err(CliError::new(
+            Code::NotAllowed,
+            "PACER_ROLE=executor: running the design checks is for the pacer service; ask the person or the planner to run them, and read the findings with canvas findings.",
+        ));
+    }
     if inv.env.work_grant.is_some()
         || inv.env.run_grant.is_some()
         || inv.env.assistant_grant.is_some()
@@ -463,7 +476,7 @@ fn call(
             "check plugins apply to this project and pacer is not running: start pacer, then try again",
         ));
     }
-    if !local && !(human && op == "canvas.board.set") {
+    if !local && !executor && !(human && op == "canvas.board.set") {
         return inv.call(op, p);
     }
     let registry = pacer_server::native::registry("");
