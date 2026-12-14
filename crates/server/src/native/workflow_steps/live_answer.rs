@@ -191,6 +191,12 @@ fn deliver_interleaved(
                 }
                 let v: Value =
                     serde_json::from_slice(&bytes).map_err(|e| AnswerError::Io(e.to_string()))?;
+                if v["request"] != r["driverRequest"]
+                    || v["text"] != r["body"]
+                    || v["deliveryId"] != r["deliveryId"]
+                {
+                    return Err(AnswerError::Duplicate);
+                }
                 if v["ok"] == true {
                     Ok(Some(()))
                 } else {

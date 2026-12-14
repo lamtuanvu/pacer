@@ -1185,6 +1185,22 @@ fn live_delivery_crash_retry_adopts_receipt_and_never_answers_the_next_request()
             .collect::<std::collections::BTreeSet<_>>()
     };
     let files = mailboxes();
+    let reservation = read()["workflowQuestionDeliveries"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    let receipt = files
+        .iter()
+        .find(|name| name.to_string_lossy().ends_with(".result"))
+        .unwrap();
+    let receipt: Value = serde_json::from_slice(&fs::read(dir.join(receipt)).unwrap()).unwrap();
+    assert_eq!(receipt["ok"], true);
+    assert_eq!(receipt["request"], reservation["driverRequest"]);
+    assert_eq!(receipt["text"], reservation["body"]);
+    assert_eq!(receipt["deliveryId"], reservation["deliveryId"]);
     assert!(s.kill_hard(Duration::from_secs(10)).is_some());
     drop(s);
     let s = sb.serve();

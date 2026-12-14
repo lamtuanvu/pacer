@@ -20,7 +20,11 @@ fn confirmed_delivery_is_adopted_after_marker_removal_without_posting_again() {
         json!({"request":"old","text":"yes","deliveryId":request}).to_string(),
     )
     .unwrap();
-    std::fs::write(dir.join("answer._old_.result"), r#"{"ok":true}"#).unwrap();
+    std::fs::write(
+        dir.join("answer._old_.result"),
+        json!({"ok":true,"request":"old","text":"yes","deliveryId":request}).to_string(),
+    )
+    .unwrap();
     let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
     store.insert(&json!({"id":"t-20261214-000010-aabb","rev":1,"state":"running","createdAt":1,"attempts":[],"brief":{"goal":"fixture","repo":home.path()},"workflowQuestionDeliveries":{request:r}}),1.0).unwrap();
     // Tracker has removed the old marker and the task now asks something newer.
@@ -112,4 +116,45 @@ fn ordinary_publication_after_ownership_scan_cannot_supply_structured_success() 
         .unwrap();
         assert_eq!(winner["text"], "ordinary");
     }
+}
+
+#[test]
+fn replacement_of_taken_cannot_rebind_an_ordinary_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = json!({"dir":dir.path(),"pid":0,"driverRequest":"old","body":"structured","deliveryId":"question.answer:q:2"});
+    let pending = dir.path().join("answer._old_.json");
+    let taken = dir.path().join("answer._old_.taken");
+    let receipt = dir.path().join("answer._old_.result");
+    let ordinary = json!({"request":"old","text":"ordinary","at":1});
+    let structured = json!({"request":"old","text":"structured","deliveryId":r["deliveryId"]});
+    let e = deliver_interleaved(&r, 1.0, Duration::ZERO, || {
+        // Ordinary writer wins and is taken. Structured publication then reuses
+        // the vacant name; the tracker takes it before replacing the old result.
+        std::fs::write(&pending, ordinary.to_string()).unwrap();
+        std::fs::rename(&pending, &taken).unwrap();
+        std::fs::write(
+            &receipt,
+            json!({"ok":true,"request":"old","text":"ordinary","deliveryId":null}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(&pending, structured.to_string()).unwrap();
+        std::fs::rename(&pending, &taken).unwrap();
+    })
+    .unwrap_err();
+    assert_eq!(delivery_error(e).code, Code::Conflict);
+    assert!(!pending.exists());
+    // Every receipt identity field is required, even alongside our own taken payload.
+    let matching =
+        json!({"ok":true,"request":"old","text":"structured","deliveryId":r["deliveryId"]});
+    for field in ["request", "text", "deliveryId"] {
+        let mut wrong = matching.clone();
+        wrong[field] = json!("other");
+        std::fs::write(&receipt, wrong.to_string()).unwrap();
+        assert_eq!(
+            delivery_error(deliver(&r, 1.0, Duration::ZERO).unwrap_err()).code,
+            Code::Conflict
+        );
+    }
+    std::fs::write(&receipt, matching.to_string()).unwrap();
+    deliver(&r, 1.0, Duration::ZERO).unwrap();
 }

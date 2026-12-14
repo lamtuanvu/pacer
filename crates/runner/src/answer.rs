@@ -84,6 +84,7 @@ fn file(dir: &Path, key: &str, suffix: &str) -> PathBuf {
 pub(crate) struct Pending {
     pub request: Value,
     pub text: String,
+    delivery_id: Value,
     key: String,
     dir: PathBuf,
 }
@@ -91,10 +92,15 @@ pub(crate) struct Pending {
 impl Pending {
     /// Reports the delivery to the service waiting in [`answer_live`].
     pub(crate) fn report(self, outcome: Result<(), String>) {
-        let body = match outcome {
+        let mut body = match outcome {
             Ok(()) => json!({"ok": true}),
             Err(why) => json!({"ok": false, "error": why}),
         };
+        // Bind the receipt to the payload taken by this tracker, even if a later
+        // publication has replaced `.taken` before this result is observed.
+        body["request"] = self.request;
+        body["text"] = json!(self.text);
+        body["deliveryId"] = self.delivery_id;
         // 0600, written whole under its own name then renamed (SEC-7).
         let _ = pacer_foundation::fsutil::write_private(
             &file(&self.dir, &self.key, "result"),
@@ -130,6 +136,7 @@ pub(crate) fn take_pending(dir: &Path) -> Vec<Pending> {
         out.push(Pending {
             request: body["request"].clone(),
             text: body["text"].as_str().unwrap_or_default().to_owned(),
+            delivery_id: body["deliveryId"].clone(),
             key: key.to_owned(),
             dir: dir.to_path_buf(),
         });
@@ -259,6 +266,46 @@ mod tests {
         first.report(Err("not open".into()));
         assert_eq!(
             wait_result(dir.path(), &key, Duration::from_millis(100)),
+            Some(Err("not open".into()))
+        );
+    }
+
+    #[test]
+    fn receipts_keep_the_taken_payload_when_a_later_answer_replaces_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = post(dir.path(), &question(1), "ordinary", 1.0).unwrap();
+        let ordinary = take_pending(dir.path()).pop().unwrap();
+        let receipt = || -> Value {
+            serde_json::from_slice(&std::fs::read(file(dir.path(), &key, "result")).unwrap())
+                .unwrap()
+        };
+        let old = json!({"ok":true,"request":"req-1","text":"ordinary","deliveryId":null});
+        assert!(!file(dir.path(), &key, "result").exists());
+        // Simulate a structured publisher that passed its ownership scan before
+        // the ordinary winner and now reuses the vacant pending filename.
+        std::fs::write(
+            file(dir.path(), &key, "json"),
+            json!({
+                "request":"req-1","text":"structured","deliveryId":"question.answer:q:2"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let structured = take_pending(dir.path()).pop().unwrap();
+        ordinary.report(Ok(()));
+        assert_eq!(wait_result(dir.path(), &key, Duration::ZERO), Some(Ok(())));
+        assert_eq!(
+            receipt(),
+            old,
+            "taking another payload cannot rebind the old receipt"
+        );
+        structured.report(Err("not open".into()));
+        assert_eq!(
+            receipt(),
+            json!({"ok":false,"error":"not open","request":"req-1", "text":"structured","deliveryId":"question.answer:q:2"})
+        );
+        assert_eq!(
+            wait_result(dir.path(), &key, Duration::ZERO),
             Some(Err("not open".into()))
         );
     }
