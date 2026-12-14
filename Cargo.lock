@@ -1469,6 +1469,7 @@ dependencies = [
  "pacer-admission",
  "pacer-agents",
  "pacer-desktop-native",
+ "pacer-desktop-update",
  "pacer-exec",
  "pacer-foundation",
  "pacer-install",

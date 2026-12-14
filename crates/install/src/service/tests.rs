@@ -1120,3 +1120,83 @@ fn ts_linux_recording_reregisters_through_fake_on_either_platform() {
     assert!(render::parse_unit(&fs::read_to_string(svc.file()).unwrap()).is_ok());
     assert!(!svc.migrate_registration().unwrap());
 }
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn interrupted_migration_retries_activation_and_restart_loads_unloaded_label() {
+    use crate::service_manager::fake::Fake;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Interrupted {
+        fake: Fake,
+        interrupt: AtomicBool,
+    }
+    impl ServiceManager for Interrupted {
+        fn kind(&self) -> &'static str {
+            "launchd"
+        }
+        fn state(&self, label: &str) -> Result<JobState, ServiceError> {
+            self.fake.state(label)
+        }
+        fn bootstrap(&self, label: &str, file: &Path) -> Result<(), ServiceError> {
+            assert!(
+                !self.interrupt.swap(false, Ordering::SeqCst),
+                "simulated process interruption before bootstrap"
+            );
+            self.fake.bootstrap(label, file)
+        }
+        fn bootout(&self, label: &str) -> Result<(), ServiceError> {
+            self.fake.bootout(label)
+        }
+        fn restart(&self, label: &str) -> Result<(), ServiceError> {
+            self.fake.restart(label)
+        }
+        fn daemon_reload(&self, label: &str) -> Result<(), ServiceError> {
+            self.fake.daemon_reload(label)
+        }
+    }
+    let r = rig();
+    let root = r.w.dir.path().join("fake-interruption");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("pid"), "4242").unwrap();
+    let manager = Interrupted {
+        fake: Fake::new(r.w.guard.clone(), root).with_kind("launchd"),
+        interrupt: AtomicBool::new(false),
+    };
+    let probe = healthy(4242);
+    let make_service = || {
+        let mut svc = Service::new(&r.w.roots, &r.w.guard, &manager, &r.env, &r.exe);
+        svc.probe = &probe;
+        svc.me = Me { pid: 1, ppid: 2 };
+        svc.wait = Duration::from_millis(100);
+        svc
+    };
+    let svc = make_service();
+    let old = render::render_plist(&def_for(&r, r.w.roots.pacer_home.to_str().unwrap(), None))
+        .unwrap()
+        .replace("<string>Standard</string>", "<string>Background</string>");
+    fs::create_dir_all(svc.file().parent().unwrap()).unwrap();
+    fs::write(svc.file(), svc.render(&svc.definition(&r.exe)).unwrap()).unwrap();
+    manager.fake.bootstrap(LABEL, &svc.file()).unwrap();
+    fs::write(svc.file(), old).unwrap();
+    manager.interrupt.store(true, Ordering::SeqCst);
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| svc.migrate_registration()))
+            .is_err()
+    );
+    assert!(!manager.state(LABEL).unwrap().loaded);
+    assert!(
+        !fs::read_to_string(svc.file())
+            .unwrap()
+            .contains("<string>Background</string>")
+    );
+    // A new invocation sees a current definition but no loaded job, and completes activation.
+    let retry = make_service();
+    assert!(retry.migrate_registration().unwrap());
+    let status = retry.status(Duration::from_millis(100)).unwrap();
+    assert!(status.loaded && status.running && status.healthy);
+    assert!(!retry.migrate_registration().unwrap());
+    manager.bootout(LABEL).unwrap();
+    make_service().restart().unwrap();
+    let status = make_service().status(Duration::from_millis(100)).unwrap();
+    assert!(status.loaded && status.running && status.healthy);
+}

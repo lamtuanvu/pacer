@@ -704,7 +704,9 @@ impl<'a> Service<'a> {
         let stale = def.argv != vec![exe.display().to_string(), "serve".into()]
             || text.contains("<string>Background</string>")
             || (!self.plist() && render::parse_unit(&text).is_err());
-        if !ours || !stale {
+        // A process may have died after writing this definition and booting out the
+        // old job. Registration bytes alone cannot prove activation completed.
+        if !ours || (!stale && self.manager.state(self.label())?.loaded) {
             return Ok(false);
         }
         self.check_owner(Some(&(text, Some(def))), false)?;

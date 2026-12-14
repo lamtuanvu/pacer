@@ -48,6 +48,7 @@ fn seed(sb: &Sandbox, bin: &Path, port: u16) -> Vec<(PathBuf, Vec<u8>)> {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
     }
     fs::create_dir_all(sb.home().join(".claude")).unwrap();
+    fs::set_permissions(sb.home().join(".claude"), fs::Permissions::from_mode(0o700)).unwrap();
     fs::create_dir_all(sb.pacer_home().join("desktop-updates")).unwrap();
     fs::set_permissions(
         sb.pacer_home().join("desktop-updates"),
@@ -122,8 +123,22 @@ fn world() -> (Sandbox, PathBuf, PathBuf) {
 
 #[test]
 fn old_bridge_installs_rust_only_then_first_start_preserves_ts_data_and_undo() {
+    bridge_upgrade(false);
+}
+
+#[test]
+fn old_bridge_no_reinstall_preserves_ts_data_and_undo() {
+    bridge_upgrade(true);
+}
+
+fn bridge_upgrade(no_reinstall: bool) {
     let (mut sb, bin, manager) = world();
     let saved = seed(&sb, &bin, 0);
+    if no_reinstall {
+        sb.set_env("TS_UPGRADE_NO_REINSTALL", "1");
+    }
+    let events_path = sb.scratch("observed").join("orchestration.json");
+    sb.set_env("TS_UPGRADE_EVENTS", events_path.to_str().unwrap());
     // A private service supplies real health. Fake models activation only, never spawns a job.
     let mut service = sb.serve();
     sb.set_env("PACER_PORT", &service.port.to_string());
@@ -199,23 +214,92 @@ fn old_bridge_installs_rust_only_then_first_start_preserves_ts_data_and_undo() {
     let out = sb.cli(&["update"]);
     assert_eq!(out.code, 0, "{out:?}");
     assert!(out.stdout.contains("restarted pacer serve"), "{out:?}");
+    if no_reinstall {
+        assert!(!out.stdout.contains("WARNING"), "{out:?}");
+    } else {
+        // This legacy record lacks a resolvable folder. The real refresh must report
+        // its conflict, preserve custom settings/undo and still reach TS restart.
+        assert!(
+            out.stdout.contains(
+                "claude-code: conflict: recorded integration folder cannot be established"
+            ),
+            "{out:?}"
+        );
+        assert!(
+            !out.stdout.contains("could not refresh integrations"),
+            "{out:?}"
+        );
+    }
+    let orchestration: Vec<String> =
+        serde_json::from_slice(&fs::read(events_path).unwrap()).unwrap();
+    assert_eq!(
+        orchestration.last().unwrap(),
+        "manager-restart",
+        "{orchestration:?}"
+    );
+    if no_reinstall {
+        assert!(!orchestration.contains(&"refresh".into()));
+    } else {
+        assert_eq!(
+            &orchestration[..3],
+            &["refresh", "integrations refresh --json", "restart-decision"]
+        );
+    }
     assert_eq!(fs::read(&bin).unwrap(), rust);
     assert_eq!(fs::read(bin.with_extension("bak")).unwrap(), old);
     assert_eq!(fs::read(snapshot).unwrap(), old_core.as_bytes());
     let events = fs::read_to_string(manager.join("events.log")).unwrap();
-    assert!(events.contains("bootstrap"), "{events}");
+    assert!(events.contains("restart"), "{events}");
     let status = sb.cli(&["service", "status", "--json"]);
     let status: Value = serde_json::from_str(&status.stdout).unwrap();
     assert_eq!(status["healthy"], true, "{status}");
     assert!(service.terminate(Duration::from_secs(10)).is_some());
+    let mut replacement = sb.serve();
+    assert_modes_and_admission(&sb);
+    for (path, bytes) in &saved {
+        assert_eq!(
+            &fs::read(path).unwrap(),
+            bytes,
+            "TS data changed on first start"
+        );
+    }
+    assert!(replacement.terminate(Duration::from_secs(10)).is_some());
     let replacement = sb.serve();
     assert!(
         !core.exists(),
         "first Rust-only start removes standalone companion"
     );
     for (path, bytes) in saved {
-        assert_eq!(fs::read(path).unwrap(), bytes, "TS data changed on upgrade");
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            bytes,
+            "TS data changed on upgrade"
+        );
     }
+    assert_modes_and_admission(&sb);
+    let record = pacer_desktop_update::record::read(&sb.pacer_home(), "ts-fixture").unwrap();
+    assert_eq!(record.revision, 0);
+    assert_eq!(record.phase, pacer_desktop_update::record::Phase::Idle);
+    assert!(pacer_admission::has_reservation(&sb.pacer_home(), "tx-ts-existing").unwrap());
+    assert_eq!(pacer_admission::lease_count(&sb.pacer_home()).unwrap(), 1);
+    pacer_admission::release(&sb.pacer_home(), "tx-ts-existing").unwrap();
+    // Explicitly retire the historical work only after checking it survived both starts.
+    assert_eq!(
+        fs::metadata(sb.home().join(".claude/settings.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    let db = rusqlite::Connection::open(sb.pacer_home().join("desktop-updates/admission.sqlite"))
+        .unwrap();
+    db.execute(
+        "UPDATE admission SET state = json_set(state, '$.leases', json('[]')) WHERE id = 1",
+        [],
+    )
+    .unwrap();
+    drop(db);
     assert!(
         pacer_admission::reserve(&sb.pacer_home(), "tx-ts-upgrade", &[])
             .unwrap()
@@ -255,4 +339,61 @@ fn recorded_desktop_owner_defers_without_touching_pair_or_state() {
             assert_eq!(fs::read(path).unwrap(), bytes);
         }
     }
+}
+
+fn assert_modes_and_admission(sb: &Sandbox) {
+    assert_eq!(
+        fs::metadata(sb.home().join(".claude"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    for name in ["", "undo", "undo/claude-code", "desktop-updates"] {
+        assert_eq!(
+            fs::metadata(sb.pacer_home().join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700,
+            "{name}"
+        );
+    }
+    for name in [
+        "install-manifest.json",
+        "owner.json",
+        "undo/claude-code/meta.json",
+        "undo/claude-code/f-0",
+        "desktop-updates/ts-fixture.json",
+        "desktop-updates/admission.sqlite",
+    ] {
+        assert_eq!(
+            fs::metadata(sb.pacer_home().join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600,
+            "{name}"
+        );
+    }
+    assert_eq!(
+        fs::metadata(sb.home().join(".claude/settings.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    let db = rusqlite::Connection::open(sb.pacer_home().join("desktop-updates/admission.sqlite"))
+        .unwrap();
+    let state: String = db
+        .query_row("SELECT state FROM admission WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    let expected: Value =
+        serde_json::from_str(&fs::read_to_string(fixtures().join("admission-state.json")).unwrap())
+            .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&state).unwrap(), expected);
 }
