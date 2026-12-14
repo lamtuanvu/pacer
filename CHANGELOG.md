@@ -4,6 +4,16 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.26.2] - 2026-12-14
+
+### Changed
+
+- Release 0.26.1 (#1547).
+
+### Fixed
+
+- Keep task builds from filling the disk (#1538) (tasks).
+
 ## [0.26.1] - 2026-12-14
 
 ### Changed
