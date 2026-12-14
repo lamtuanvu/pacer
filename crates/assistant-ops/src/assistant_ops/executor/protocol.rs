@@ -480,7 +480,7 @@ async fn run_acp(pipe: &mut Pipe, p: &Prepared, session: Option<&str>) -> Result
             "ACP returned no completed turn.",
         ));
     }
-    if raw["stopReason"] != "end_turn" {
+    if !matches!(raw["stopReason"].as_str(), Some("end_turn" | "max_tokens")) {
         return Err(error("ACP did not complete its answer."));
     }
     pipe.io.fact(Fact::Answered);

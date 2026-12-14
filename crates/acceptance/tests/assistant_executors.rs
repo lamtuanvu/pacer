@@ -9,7 +9,6 @@ use pacer_store::{TaskStore, assistant};
 use serde_json::{Value, json};
 use std::{
     fs,
-    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -139,16 +138,7 @@ fn scenario(kind: Kind, hang: bool) -> Value {
     value
 }
 
-fn pacer_path() -> PathBuf {
-    std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("pacer-test-seams")
-}
-fn sandbox(kind: Kind, mut script: Value) -> Sandbox {
+fn sandbox(kind: Kind, script: Value) -> Sandbox {
     let mut sb = Sandbox::new(Opts {
         strategy_yaml: Some(STRATEGY.into()),
         ..Opts::core_off()
@@ -161,6 +151,11 @@ fn sandbox(kind: Kind, mut script: Value) -> Sandbox {
         "agent",
         "opencode",
         "grok",
+        "agy",
+        "arkcli",
+        "ollama",
+        "lms",
+        "orca",
         "launchctl",
         "systemctl",
         "security",
@@ -177,7 +172,6 @@ fn sandbox(kind: Kind, mut script: Value) -> Sandbox {
         ),
     );
     let config = sb.scratch("ask");
-    script["ask_mcp_command"] = json!(pacer_path());
     fs::write(config.join("scenario.json"), script.to_string()).unwrap();
     sb.set_env(kind.env(), config.join("scenario.json").to_str().unwrap());
     sb.set_env(
@@ -296,6 +290,7 @@ fn every_driver_denies_external_tools_calls_scoped_mcp_and_keeps_grants_private(
         assert_eq!(snapshot["grantPresent"], true);
         assert_eq!(snapshot["grantInArgv"], false);
         assert_eq!(snapshot["ambientToken"], false);
+        assert_eq!(snapshot["unrelatedChildGrant"], false);
         assert!(
             snapshot["files"]
                 .as_array()
@@ -576,4 +571,125 @@ fn claude_init_drift_and_hook_events_fail_closed() {
     assert_eq!(row["state"], "error", "{row}");
     assert!(row["answer"].is_null());
     drop(service);
+}
+
+fn streamed_text(sb: &Sandbox, service: &Service, id: &str) -> String {
+    let mut stream = sb.sse(service, &format!("/v3/assistant/turns/{id}/stream"));
+    assert_eq!(stream.status, 200);
+    let mut text = String::new();
+    loop {
+        let data = stream
+            .next_data(Duration::from_secs(25))
+            .expect("stream closed before done");
+        let frame: Value = serde_json::from_str(&data).unwrap();
+        if let Some(delta) = frame["delta"].as_str() {
+            text.push_str(delta);
+        }
+        if frame.get("done").is_some() {
+            break;
+        }
+    }
+    text
+}
+
+#[test]
+fn complete_captured_answers_survive_stream_storage_and_replay() {
+    for kind in [Kind::Acp, Kind::Codex] {
+        let mut script = scenario(kind, false);
+        let parts: Vec<String> = match kind {
+            Kind::Acp => (0..70)
+                .map(|i| format!("{i:03} {} ", "a".repeat(1019)))
+                .collect(),
+            _ => vec![
+                "First agent message. ".into(),
+                "Second agent message.".into(),
+            ],
+        };
+        let expected = parts.concat();
+        let mut acts = vec![json!({"sleep_ms":250})];
+        acts.extend(parts.iter().map(|t| json!({"text":t})));
+        if matches!(kind, Kind::Acp) {
+            acts.push(json!({"end":"end_turn"}));
+        }
+        script["turns"][0] = json!(acts);
+        let sb = sandbox(kind, script);
+        let service = sb.serve();
+        let start = ask(&sb, &service, None);
+        let id = start["turnId"].as_str().unwrap();
+        assert_eq!(streamed_text(&sb, &service, id), expected);
+        let turn = wait(&sb, &service, id);
+        assert_eq!(turn["state"], "done");
+        assert_eq!(turn["answer"], expected);
+        assert_eq!(streamed_text(&sb, &service, id), expected);
+        drop(service);
+        let service = sb.serve();
+        let loaded = wait(&sb, &service, id);
+        assert_eq!(loaded["answer"], expected);
+        drop(service);
+    }
+}
+
+#[test]
+fn acp_token_limit_preserves_answer_and_usage_but_other_stops_fail() {
+    for reason in ["max_tokens", "refusal", "cancelled", "failed"] {
+        let mut script = scenario(Kind::Acp, false);
+        script["turns"][0] = json!([{"text":"Useful partial answer."}, {"end":reason}]);
+        let sb = sandbox(Kind::Acp, script);
+        let service = sb.serve();
+        let start = ask(&sb, &service, None);
+        let turn = wait(&sb, &service, start["turnId"].as_str().unwrap());
+        if reason == "max_tokens" {
+            assert_eq!(turn["state"], "done", "{turn}");
+            assert_eq!(turn["answer"], "Useful partial answer.");
+            assert_eq!(turn["usage"]["input"], 120, "{turn}");
+            assert_eq!(turn["usage"]["output"], 40, "{turn}");
+        } else {
+            assert_eq!(turn["state"], "error", "{turn}");
+            assert!(turn["answer"].is_null());
+        }
+        drop(service);
+    }
+}
+
+#[test]
+fn absent_or_malformed_mcp_injection_cannot_call_the_worker() {
+    for kind in [Kind::Claude, Kind::Codex, Kind::Acp] {
+        for fault in ["absent", "malformed"] {
+            let mut script = scenario(kind, false);
+            script["ask_mcp_fault"] = json!(fault);
+            let sb = sandbox(kind, script);
+            let service = sb.serve();
+            let start = ask(&sb, &service, None);
+            let turn = wait(&sb, &service, start["turnId"].as_str().unwrap());
+            assert!(
+                !logs(&sb)
+                    .iter()
+                    .any(|v| v["mcp_result"]["result"].is_object()),
+                "{kind:?} {fault}"
+            );
+            if matches!(kind, Kind::Codex | Kind::Acp) {
+                assert_eq!(turn["state"], "error", "{kind:?} {fault}: {turn}");
+            }
+            let mut store = TaskStore::open(sb.pacer_home()).unwrap();
+            let db = assistant::database(&mut store).unwrap();
+            let calls: String = db
+                .query_row(
+                    "SELECT tool_calls FROM assistant_turns WHERE id=?1",
+                    [start["turnId"].as_str().unwrap()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let calls: Value = serde_json::from_str(&calls).unwrap();
+            assert!(
+                calls
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|call| call["status"] == "denied"),
+                "{calls}"
+            );
+            drop(store);
+            drop(service);
+        }
+    }
 }

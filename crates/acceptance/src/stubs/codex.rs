@@ -177,6 +177,7 @@ enum Stop {
 }
 
 struct Stub {
+    mcp: Value,
     scenario: Value,
     log: Option<std::fs::File>,
     out: std::io::Stdout,
@@ -273,7 +274,7 @@ impl Stub {
                 false
             }
             "mcpServerStatus/list" if self.scenario["ask"] == true => {
-                self.emit(ok(json!({"data":[{"name":"pacer","runtimeStatus":if self.scenario["ask_unhealthy"] == true {"failed"} else {"connected"},"tools":{"tasks_list":{}}}]})));
+                self.emit(ok(json!({"data":[{"name":"pacer","runtimeStatus":if self.scenario["ask_unhealthy"] == true || !super::ask::valid_mcp(&self.mcp) {"failed"} else {"connected"},"tools":{"tasks_list":{}}}]})));
                 false
             }
             "model/list" if self.scenario["ask"] == true => {
@@ -287,6 +288,15 @@ impl Stub {
                 false
             }
             "thread/start" => {
+                if self.scenario["ask"] == true {
+                    self.mcp = super::ask::codex_mcp(&params["config"], &self.scenario);
+                    let enabled = params["config"]["mcp_servers.pacer.enabled"] == true;
+                    if enabled && !super::ask::valid_mcp(&self.mcp) {
+                        self.emit(fail(-32602, "invalid injected MCP config"));
+                        return false;
+                    }
+                }
+
                 let reply = if self.initialized {
                     self.thread = Some(THREAD.into());
                     ok(self.thread_result(THREAD))
@@ -297,6 +307,15 @@ impl Stub {
                 false
             }
             "thread/resume" => {
+                if self.scenario["ask"] == true {
+                    self.mcp = super::ask::codex_mcp(&params["config"], &self.scenario);
+                    let enabled = params["config"]["mcp_servers.pacer.enabled"] == true;
+                    if enabled && !super::ask::valid_mcp(&self.mcp) {
+                        self.emit(fail(-32602, "invalid injected MCP config"));
+                        return false;
+                    }
+                }
+
                 let thread = params["threadId"].as_str().unwrap_or("").to_string();
                 let reply = if !self.initialized {
                     fail(-32600, "not initialized")
@@ -385,7 +404,7 @@ impl Stub {
             let answer = self.await_answer(&id)?;
             self.log(json!({"decision": {"method": method, "answer": answer}}));
             if self.scenario["ask"] == true && answer["result"]["action"] == "accept" {
-                let result = super::ask::call_mcp(&self.scenario);
+                let result = super::ask::call_mcp(&self.mcp);
                 self.log(json!({"mcp_result":result}));
             }
         } else if let Some(cmd) = act.get("command").and_then(Value::as_str) {
@@ -565,6 +584,7 @@ pub fn main() -> i32 {
         let _ = tx.send(Input::Eof);
     });
     let mut stub = Stub {
+        mcp: Value::Null,
         scenario,
         log,
         out: std::io::stdout(),

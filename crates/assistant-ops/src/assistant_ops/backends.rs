@@ -646,16 +646,7 @@ pub(crate) fn record_models(
     let Some(adapter) = ask_adapter_for(ctx, &strategy["accounts"][account]) else {
         return Ok(());
     };
-    let models: Vec<_> = clean_models(&json!(models))
-        .into_iter()
-        .filter_map(|model| {
-            let id = model["id"].as_str()?;
-            if redactor.text(id) != id {
-                return None;
-            }
-            Some(json!({"id":id,"name":redactor.text(model["name"].as_str().unwrap_or(id))}))
-        })
-        .collect();
+    let models = redact_models(models, redactor);
     if models.is_empty() {
         return Ok(());
     }
@@ -663,4 +654,45 @@ pub(crate) fn record_models(
         db.execute("INSERT INTO assistant_models(account,models,at,adapter) VALUES (?1,?2,?3,?4) ON CONFLICT(account) DO UPDATE SET models=excluded.models,at=excluded.at,adapter=excluded.adapter",
             (account, json!(models).to_string(), ctx.at_now().now, adapter.id())).map(|_| ()).map_err(pacer_store::StoreError::from)
     })
+}
+
+/// Redact raw labels before normalization can change or truncate an exact secret.
+fn redact_models(models: Vec<Value>, redactor: &super::redact::Redactor) -> Vec<Value> {
+    let raw: Vec<_> = models
+        .into_iter()
+        .filter_map(|model| {
+            let id = model["id"].as_str()?;
+            if redactor.text(id) != id {
+                return None;
+            }
+            Some(json!({"id": id, "name": redactor.text(model["name"].as_str().unwrap_or(id))}))
+        })
+        .collect();
+    clean_models(&json!(raw))
+}
+
+#[cfg(test)]
+mod model_redaction_tests {
+    use super::*;
+
+    #[test]
+    fn raw_names_are_redacted_before_clipping_and_character_normalization() {
+        let secret = "boundary-private-value";
+        let normalized_secret = "private\u{202e}\nvalue";
+        let redactor = super::super::redact::Redactor::new(
+            vec![secret.into(), normalized_secret.into()],
+            String::new(),
+        );
+        let models = redact_models(
+            vec![
+                json!({"id":"boundary", "name":format!("{} {secret}", "a".repeat(69))}),
+                json!({"id":"normalized", "name":format!("Model\n{normalized_secret}\u{202e} One")}),
+                json!({"id":secret, "name":"rejected"}),
+            ],
+            &redactor,
+        );
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0]["name"], format!("{} [redacted]", "a".repeat(69)));
+        assert_eq!(models[1]["name"], "Model [redacted] One");
+    }
 }

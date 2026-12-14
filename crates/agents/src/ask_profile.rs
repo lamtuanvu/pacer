@@ -21,7 +21,10 @@ impl Adapter {
 }
 
 pub const GRANT_ENV: &str = "PACER_ASSISTANT_GRANT";
-pub const MCP_ENV: [&str; 4] = [
+pub const MCP_ENV: [&str; 7] = [
+    "HOME",
+    "PATH",
+    "PACER_LOGIN_ENV",
     GRANT_ENV,
     "PACER_ASSISTANT_URL",
     "PACER_ASSISTANT_TURN",

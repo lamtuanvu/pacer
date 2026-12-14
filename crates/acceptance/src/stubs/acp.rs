@@ -200,6 +200,7 @@ enum Stop {
 }
 
 struct Stub {
+    mcp: Value,
     scenario: Value,
     log: Option<std::fs::File>,
     out: std::io::Stdout,
@@ -281,6 +282,14 @@ impl Stub {
                 self.respond(&id, result);
             }
             "session/new" => {
+                if self.scenario["ask"] == true {
+                    self.mcp = super::ask::acp_mcp(&params["mcpServers"], &self.scenario);
+                    if params["mcpServers"] != json!([]) && !super::ask::valid_mcp(&self.mcp) {
+                        self.fail(&id, -32602, "invalid injected MCP config");
+                        return;
+                    }
+                }
+
                 let ok = params["cwd"]
                     .as_str()
                     .is_some_and(|c| canonical(c) == self.cwd)
@@ -298,10 +307,18 @@ impl Stub {
                 let session = self.session.clone();
                 self.respond(
                     &id,
-                    json!({"sessionId": session, "configOptions": [], "_meta": {"mcpTools": if self.scenario["ask"] == true && self.scenario["ask_unhealthy"] != true {super::ask::tool_names().iter().map(|t|format!("pacer_{t}")).collect::<Vec<_>>()} else {vec![]}}}),
+                    json!({"sessionId": session, "configOptions": [], "_meta": {"mcpTools": if super::ask::valid_mcp(&self.mcp) && self.scenario["ask_unhealthy"] != true {super::ask::tool_names().iter().map(|t|format!("pacer_{t}")).collect::<Vec<_>>()} else {vec![]}}}),
                 );
             }
             "session/load" => {
+                if self.scenario["ask"] == true {
+                    self.mcp = super::ask::acp_mcp(&params["mcpServers"], &self.scenario);
+                    if params["mcpServers"] != json!([]) && !super::ask::valid_mcp(&self.mcp) {
+                        self.fail(&id, -32602, "invalid injected MCP config");
+                        return;
+                    }
+                }
+
                 let wanted = params["sessionId"].as_str().unwrap_or("").to_string();
                 let ok = params["cwd"]
                     .as_str()
@@ -322,7 +339,7 @@ impl Stub {
                     self.update(json!({"sessionUpdate": "agent_message_chunk",
                         "content": {"type": "text", "text": text}}));
                 }
-                self.respond(&id, json!({"modes": null,"_meta":{"mcpTools":if self.scenario["ask"] == true {super::ask::tool_names().iter().map(|t|format!("pacer_{t}")).collect::<Vec<_>>()} else {vec![]}}}));
+                self.respond(&id, json!({"modes": null,"_meta":{"mcpTools":if super::ask::valid_mcp(&self.mcp) {super::ask::tool_names().iter().map(|t|format!("pacer_{t}")).collect::<Vec<_>>()} else {vec![]}}}));
             }
             "session/set_config_option" => {
                 let value = params["value"].clone();
@@ -386,7 +403,7 @@ impl Stub {
                     .any(|o| o["optionId"] == chosen && o["kind"] == "allow_once")
             });
         if allowed && self.scenario["ask"] == true {
-            let result = super::ask::call_mcp(&self.scenario);
+            let result = super::ask::call_mcp(&self.mcp);
             self.log(json!({"mcp_result":result}));
         }
         self.update(
@@ -575,6 +592,7 @@ pub fn main() -> i32 {
         let _ = tx.send(Input::Eof);
     });
     let mut stub = Stub {
+        mcp: Value::Null,
         scenario,
         log,
         out: std::io::stdout(),

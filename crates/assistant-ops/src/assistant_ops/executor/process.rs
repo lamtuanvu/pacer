@@ -165,9 +165,18 @@ impl Pipe {
                     if !matches!(status, TurnStatus::Completed | TurnStatus::MaxTokens) {
                         return Err(error("The assistant CLI did not complete its answer."));
                     }
-                    self.outcome.message = final_text
-                        .filter(|t| !t.is_empty())
-                        .unwrap_or_else(|| self.text.clone());
+                    // S1 final_text is a bounded checkpoint (and Codex's last message only).
+                    // Ask owns the complete streamed answer independently of that checkpoint.
+                    self.outcome.message = if self.text.is_empty() {
+                        let text = final_text.unwrap_or_default();
+                        if text.len() > 256 * 1024 {
+                            return Err(error("The assistant answer exceeded its limit."));
+                        }
+                        self.io.delta(Delta::Text, &text);
+                        text
+                    } else {
+                        self.text.clone()
+                    };
                     self.ended = true;
                 }
                 _ => {}

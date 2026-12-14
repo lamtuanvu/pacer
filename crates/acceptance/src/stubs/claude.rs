@@ -181,6 +181,7 @@ enum Input {
 }
 
 struct Stub {
+    mcp: Value,
     scenario: Value,
     log: Option<std::fs::File>,
     out: std::io::Stdout,
@@ -268,7 +269,7 @@ impl Stub {
             }
             "mcp_status" if self.scenario["ask"] == true => {
                 let tools = super::ask::tool_names();
-                self.respond(&id, json!({"mcpServers":[{"name":"pacer","status":if self.scenario["ask_unhealthy"] == true {"failed"} else {"connected"},"tools":tools}]}));
+                self.respond(&id, json!({"mcpServers":[{"name":"pacer","status":if self.scenario["ask_unhealthy"] == true || !super::ask::valid_mcp(&self.mcp) {"failed"} else {"connected"},"tools":tools}]}));
                 false
             }
             "get_context_usage" if self.scenario["ask"] == true => {
@@ -389,7 +390,7 @@ impl Stub {
             let body = &answer["response"];
             let allowed = answer["subtype"] == "success" && body["behavior"] == "allow";
             if allowed && self.scenario["ask"] == true {
-                let result = super::ask::call_mcp(&self.scenario);
+                let result = super::ask::call_mcp(&self.mcp);
                 self.log(json!({"mcp_result":result}));
             }
             let content = if allowed {
@@ -576,6 +577,7 @@ pub fn main() -> i32 {
         let _ = tx.send(Input::Eof);
     });
     let mut stub = Stub {
+        mcp: super::ask::claude_mcp(&args, &scenario),
         session: flag(&args, "--session-id")
             .or_else(|| flag(&args, "--resume"))
             .unwrap_or_else(|| "00000000-0000-4000-8000-000000000000".into()),
