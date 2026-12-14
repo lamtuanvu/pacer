@@ -515,6 +515,13 @@
       "x": 0,
       "y": 35500
     },
+    "CanvasPhoneFit.dc.html": {
+      "h": 1954,
+      "title": "29j · Canvas Fit on a phone: the widest row fills the width, the rest by scrolling, a too-wide row pans sideways",
+      "w": 1660,
+      "x": 0,
+      "y": 37500
+    },
     "CanvasNewDesign.dc.html": {
       "h": 12700,
       "title": "29h · Canvas new design: start form, run strip, run view link",
@@ -703,6 +710,7 @@
     "CanvasEnable.dc.html",
     "CanvasNewDesign.dc.html",
     "CanvasPhone.dc.html",
+    "CanvasPhoneFit.dc.html",
     "CanvasVerify.dc.html",
     "AssistantSheet2.dc.html",
     "AssistantFull.dc.html",

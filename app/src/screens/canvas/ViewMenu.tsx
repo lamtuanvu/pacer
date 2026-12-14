@@ -17,6 +17,8 @@ export interface ViewMenuProps {
   kind: { title: string; on: boolean; onClick: () => void } | null;
   /** The View button, so a dialog opened from the menu can return focus to it. */
   triggerRef?: { current: HTMLButtonElement | null };
+  /** Called when the menu was open and its toolbar group went away (the toolbar widened): the menu is closed and the caller moves focus on. */
+  onHidden?: () => void;
 }
 
 /**
@@ -37,6 +39,17 @@ export function ViewMenu(p: ViewMenuProps) {
     return () => document.removeEventListener("pointerdown", outside, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- close only resets local state
   }, [open]);
+  // The desktop toolbar shows this menu only while it is narrow: if it widens while the menu is open, close it rather than leave it open in a hidden group.
+  useEffect(() => {
+    if (!open || typeof ResizeObserver === "undefined" || !wrap.current) return;
+    const observer = new ResizeObserver(() => {
+      const r = wrap.current?.getBoundingClientRect?.();
+      if (r && r.width === 0 && r.height === 0) { setOpen(false); p.onHidden?.(); }
+    });
+    observer.observe(wrap.current);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-observe when the menu opens or closes
+  }, [open]);
   return <div ref={wrap} className="cv-viewmenu" onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); close(); } }}
     onFocusOut={e => { const next = e.relatedTarget as Node | null; if (open && next && !wrap.current?.contains(next)) close(false); }}>
     <Button ref={(node: HTMLButtonElement | null) => { trigger.current = node; if (p.triggerRef) p.triggerRef.current = node; }} size="sm" className="cv-viewmenu__button" aria-expanded={open} aria-controls={open ? "cv-view-menu" : undefined} onClick={() => open ? close() : setOpen(true)}>
@@ -48,7 +61,10 @@ export function ViewMenu(p: ViewMenuProps) {
         <IconButton size="sm" variant="quiet" aria-label="Zoom out (−)" disabled={!p.zoom.canOut} onClick={p.zoom.onOut}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></IconButton>
         <span className="cv-zoom" aria-hidden="true">{p.zoom.pct}%</span>
         <IconButton size="sm" variant="quiet" aria-label="Zoom in (+)" disabled={!p.zoom.canIn} onClick={p.zoom.onIn}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></IconButton>
-        <Button size="sm" variant="quiet" aria-label="Fit all boards (0)" onClick={p.zoom.onFit}>Fit</Button>
+      </div>}
+      {p.zoom && <div className="cv-viewmenu__row cv-viewmenu__row--fit">
+        <Button size="sm" aria-label="Fit width (0)" onClick={p.zoom.onFit}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4" /></svg>Fit width</Button>
+        <span className="cv-cap">fills the screen with the widest row; never below 30%</span>
       </div>}
       {p.comment && <div className="cv-viewmenu__row cv-viewmenu__row--comment">
         <label className="cv-viewmenu__switch"><strong>Comment mode</strong><span className="cv-cap" aria-hidden="true">{p.comment.on ? "On" : "Off"}</span>

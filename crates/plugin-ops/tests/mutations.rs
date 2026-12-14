@@ -664,9 +664,16 @@ async fn enable_refuses_a_plugin_that_is_off_by_default_like_typescript() {
     let (_dir, ctx, mut host, ops) = fixture();
     host.entries[0].bundled = true;
     host.entries[0].off_by_default = true;
-    host.entries[0].state = "disabled".into();
     let before = std::fs::read_to_string(ctx.pacer_home.join("strategy.yaml")).unwrap();
-    for grant in [false, true] {
+    // A refused manifest is refused the same way first: TypeScript checks off-by-default before the state.
+    for (state, grant) in [
+        ("disabled", false),
+        ("disabled", true),
+        ("refused", false),
+        ("refused", true),
+    ] {
+        host.entries[0].state = state.into();
+        host.entries[0].error = (state == "refused").then(|| "manifest is invalid".into());
         let error = ops
             .call(
                 &ctx,
@@ -676,7 +683,7 @@ async fn enable_refuses_a_plugin_that_is_off_by_default_like_typescript() {
             )
             .await
             .unwrap_err();
-        assert_eq!(error.code, Code::NotAllowed);
+        assert_eq!(error.code, Code::NotAllowed, "{state}");
         assert!(
             error
                 .message

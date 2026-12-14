@@ -7112,7 +7112,7 @@ Params JSON Schema:
 
 ### `plugin.enable`
 
-Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow, tool, command and skill names) until called with grant: true.
+Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow, tool, command and skill names) until called with grant: true. A bundled plugin that is off by default returns not_allowed: it is turned on with its canvas kind (canvas.kind.enable). A plugin whose manifest is refused returns plugin_refused.
 
 Params JSON Schema:
 
@@ -12112,7 +12112,7 @@ HTTP `subscribe` reconnects with `Last-Event-ID` to resume from the last seen ev
 
 `canvas.board.report` asks a pacer page that shows the project's canvas to render a board out of sight; without one it fails with `unavailable` (`no_renderer`). Such a page offers this, while it shows the project, with a worker of its own: `client.control.enroll` with `features: ["canvas.report:<project id>"]` (main window only). The first page to claim a request gets it; a `control` event with `{ action: "canvas.report", recipients }` tells it to claim at once, and the claimed action is `{ type: "canvas.report", project, view, board, hash, viewport, theme, timeout_ms }`. The page uploads the result before it acknowledges:
 
-`POST /v3/canvas/report/<request_id>` with `X-Pacer-Client-Worker: <worker_token>` and a JSON body `{ v: 1, truncated, elements }` of at most 2 MiB and 5,000 elements. Only the page that claimed the request may upload, once; the normal authentication, Host and Origin checks apply. Returns `{ result: { ok: true } }`.
+`POST /v3/canvas/report/<request_id>` with `X-Pacer-Client-Worker: <worker_token>` and a JSON body `{ v: 1, truncated, elements, pageBackground? }` of at most 2 MiB and 5,000 elements. `pageBackground` (optional, at most 200 characters) is the computed colour the browser renders behind the board in the requested theme: its root's background, else its body's, else the canvas colour of its colour scheme; reports without it stay valid, and checks then guess the page colour. Only the page that claimed the request may upload, once; the normal authentication, Host and Origin checks apply. Returns `{ result: { ok: true } }`.
 
 A report is measured inside the board, whose own script can forge it: treat it as evidence of quality, never as a permission.
 

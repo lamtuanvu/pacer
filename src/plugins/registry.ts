@@ -1861,7 +1861,20 @@ export class PluginRegistry {
       apply(e, refusal, this.offByDefault(b.manifest.id) ? cfg.installed[b.manifest.id] ?? null : null);
     }
     const root = join(ctx.pacerHome, "plugins");
-    const folders = existsSync(root) ? readdirSync(root).filter(f => statSync(join(root, f)).isDirectory()) : [];
+    // A dangling link (ENOENT) is skipped; any other entry that can't be stat'ed (EACCES, EIO, ELOOP) is listed as refused
+    // with its code. Neither ends discovery for the other plugins.
+    const folders: string[] = [], unreadable = new Map<string, string>();
+    for (const f of existsSync(root) ? readdirSync(root) : []) {
+      try { if (statSync(join(root, f)).isDirectory()) folders.push(f); }
+      catch (e) {
+        const code = (e as NodeJS.ErrnoException).code ?? "unknown";
+        // A bundled plugin's id is never replaced: such an entry is refused as a shadow below, like a readable one.
+        if (code === "ENOENT") continue;
+        if (this.deps.bundled.some(b => b.manifest.id === f)) folders.push(f);
+        else unreadable.set(f, code);
+      }
+    }
+    for (const [folder, code] of unreadable) apply(this.entry(folder, null, false, join(root, folder)), `plugin folder cannot be read: ${code}`, null);
     for (const id of this.refusedShadows) if (!folders.includes(id)) this.refusedShadows.delete(id);
     for (const folder of folders) {
       const dir = join(root, folder);
@@ -1874,7 +1887,11 @@ export class PluginRegistry {
         }
         continue;
       }
-      const read = readManifestFile(join(dir, "pacer-plugin.json"));
+      // A manifest whose check throws (one nested past what the recursive check can walk, say) refuses that plugin
+      // only: the rest of the folders are still discovered.
+      let read: ReturnType<typeof readManifestFile>;
+      try { read = readManifestFile(join(dir, "pacer-plugin.json")); }
+      catch (e) { read = { ok: false, error: `manifest cannot be read: ${e instanceof Error ? e.message : String(e)}` }; }
       if (!read.ok) { apply(this.entry(folder, null, false, dir), read.error, null); continue; }
       const m = read.manifest;
       let refusal: string | null = null;

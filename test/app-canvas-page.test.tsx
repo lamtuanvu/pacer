@@ -8,6 +8,7 @@ import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
 import { Rail } from "../app/src/shell/Rail";
 import { pageOwnsTitle, resolveRoute, type Route } from "../app/src/router";
 import { generateTokensCss, readTokens } from "../app/tokens-gen";
+import { SECTION_LABEL_ROOM } from "../app/src/screens/canvas/canvas-layout";
 import { PAN_STEP } from "../app/src/screens/runs/live-board-view";
 import type { ApiEvent } from "../src/api/protocol";
 import { domText, installDom, mount, tick, until, unmount, type TestDom } from "./app-setup-health-dom";
@@ -66,8 +67,10 @@ afterEach(async () => {
   for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete g[key]; else g[key] = value; }
 });
 
-async function open(handlers: Record<string, Handler>, props: { projectId?: string; board?: string } = { projectId: PROJECT_ID }, state = stateWith()) {
+async function open(handlers: Record<string, Handler>, props: { projectId?: string; board?: string } = { projectId: PROJECT_ID }, state = stateWith(), narrow = false, appDark = false) {
   dom = installDom();
+  if (appDark) (globalThis as unknown as { window: Record<string, unknown> }).window.matchMedia = (q: string) => ({ matches: /dark/.test(q), addEventListener() {}, removeEventListener() {} });
+  if (narrow) (globalThis as unknown as { window: Record<string, unknown> }).window.matchMedia = (q: string) => ({ matches: /<=|max-width/.test(q), addEventListener() {}, removeEventListener() {} });
   const fake = fakeClient({ "canvas.project.list": () => ({ projects: [] }), "canvas.board.revisions": () => ({ revisions: [] }), ...handlers });
   const render = (s: StoreState) => <TaskContext.Provider value={{ state: s, api: fake.client as never }}><CanvasPage projectId={props.projectId} board={props.board} query={query} /></TaskContext.Provider>;
   await mount(dom, render(state));
@@ -323,6 +326,18 @@ test("closing a compare returns focus to Compare selected", async () => {
   expect(doc.activeElement).toBe(button(container, "Compare selected"));
 });
 
+test("a compare names when each revision was made as the app writes times everywhere (UI-17), not as a locale date string", async () => {
+  const { container } = await open({ "canvas.project.get": () => spread(), "canvas.board.revisions": () => ({ revisions: REVS }) }, { projectId: PROJECT_ID, board: "sign-in-a" });
+  await until(() => domText(container as never).includes("3 revisions"), 3000);
+  await act(async () => { fire(button(container, /^Revisions/), "click"); await tick(); });
+  const boxes = all(container).filter(n => n.tagName === "input" && attr(n, "type") === "checkbox");
+  await act(async () => { fire(boxes[0]!, "change"); fire(boxes[1]!, "change"); await tick(); });
+  await act(async () => { fire(button(container, "Compare selected"), "click"); await tick(); });
+  const captions = all(container).filter(n => /cv-compare__caption/.test(attr(n, "class") ?? "")).map(text);
+  expect(captions.length).toBe(2);
+  for (const c of captions) { expect(c).not.toMatch(/\d+\/\d+\/\d+|AM|PM/); expect(c).toMatch(/\d{2}:\d{2}|Yesterday|\d{1,2} \w{3}/); }
+});
+
 test("section labels use the index's titles and count the incoming boards with them; the toolbar names the branch", async () => {
   const { container } = await open({ "canvas.project.get": () => projectState({ branch: "design/signup", sections: [{ id: "sign-in", title: "Sign in" }], boards: [
     boardState("sign-in-a", { title: "Sign in · A", section: "sign-in" }),
@@ -331,6 +346,74 @@ test("section labels use the index's titles and count the incoming boards with t
   const label = must(all(container).find(n => /cv-section__label/.test(attr(n, "class") ?? "")), "section label");
   expect(text(label)).toBe("Sign in · 2 boards");
   expect(domText(container as never)).toContain("design/signup");
+});
+
+test("on a phone the top row gets section-label room only when it starts a section", async () => {
+  const fitted = async (sections: { top?: string; second?: string }) => {
+    const boards = [boardState("a", { title: "A", y: 0, ...(sections.top ? { section: sections.top } : {}) }), boardState("b", { title: "B", y: 1000, ...(sections.second ? { section: sections.second } : {}) })];
+    const { container } = await open({ "canvas.project.get": () => projectState({ boards, sections: [{ id: "s1", title: "One" }] }) }, { projectId: PROJECT_ID }, stateWith(), true);
+    const cam = Number(/, ([-\d.]+)px\)/.exec(String(world(container).style?.transform))?.[1]);
+    await unmount(dom!); dom!.restore(); dom = null;
+    return cam;
+  };
+  const none = await fitted({}), onSecond = await fitted({ second: "s1" }), onFirst = await fitted({ top: "s1" });
+  // The camera's vertical offset is the label room plus the fit's padding: a section on row 2 adds none, one on row 1 adds SECTION_LABEL_ROOM.
+  expect(Math.abs(onSecond - none)).toBeLessThan(1);
+  expect(Math.round(onFirst - none)).toBe(SECTION_LABEL_ROOM);
+});
+
+const phoneObs: (() => void)[] = [];
+/** A phone stage 375 px wide (the test DOM has no layout), then Fit width from the View menu. */
+async function fitWidth(container: unknown, width = 375) {
+  (stage(container) as unknown as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => ({ left: 0, top: 0, width, height: 292 });
+  await act(async () => { for (const cb of phoneObs) cb(); await tick(); });
+  await act(async () => { fire(button(container, "View"), "click"); await tick(); });
+  await act(async () => { fire(button(container, "Fit width (0)"), "click"); await tick(); });
+}
+const chip = (container: unknown) => all(container).map(text).find(t => /scroll sideways/.test(t) && t.length < 60);
+
+test("on a phone Fit width fills the stage with the widest row (351 of 375 px), and a row that fits has no sideways chip", async () => {
+  const boards = [boardState("a", { title: "A", x: 0, y: 0, w: 1000, h: 700 }), boardState("b", { title: "B", x: 0, y: 900, w: 390, h: 800 }), boardState("c", { title: "C", x: 470, y: 900, w: 390, h: 800 })];
+  phoneObs.length = 0;
+  g.ResizeObserver = class { constructor(cb: () => void) { phoneObs.push(cb); } observe() {} unobserve() {} disconnect() {} };
+  const { container } = await open({ "canvas.project.get": () => projectState({ boards }) }, { projectId: PROJECT_ID }, stateWith(), true);
+  await fitWidth(container);
+  // Board c sits at x = 470 board px: its screen offset is 470 * zoom.
+  const k = Number(/translate\(([-\d.e]+)px/.exec(String(boardEl(container, "base/c").style?.transform))?.[1]) / 470;
+  expect(k).toBeCloseTo(351 / 1000, 3);
+  expect(chip(container)).toBeUndefined();
+  // The View menu reads the percent, offers Fit width and says what it does.
+  expect(domText(container as never)).toContain("fills the screen with the widest row; never below 30%");
+  expect(domText(container as never)).toContain("30%");
+});
+
+test("on a phone a row too wide at 30% pans sideways: the chip names the board and follows the pan; desktop has no chip", async () => {
+  const boards = [0, 1, 2, 3].map(i => boardState(`w${i}`, { title: `W${i}`, x: i * 1250, y: 0, w: 1170, h: 780 }));
+  phoneObs.length = 0;
+  g.ResizeObserver = class { constructor(cb: () => void) { phoneObs.push(cb); } observe() {} unobserve() {} disconnect() {} };
+  const { container } = await open({ "canvas.project.get": () => projectState({ boards }) }, { projectId: PROJECT_ID }, stateWith(), true);
+  await fitWidth(container);
+  expect(chip(container)).toBe("Board 1 of 4 · scroll sideways");
+  // Fit says what it did on a phone; the board in the middle is said politely only once the person pans, not after a Fit.
+  const said = () => all(container).filter(n => attr(n, "role") === "status").map(text);
+  expect(said()).toContain("Fitted to the width; scroll down for more rows");
+  expect(said().some(t => /^Board \d/.test(t))).toBe(false);
+  expect(all(container).some(n => /cv-fade--right/.test(attr(n, "class") ?? ""))).toBe(true);
+  expect(all(container).some(n => /cv-fade--left/.test(attr(n, "class") ?? ""))).toBe(false);
+  for (let i = 0; i < 10; i++) await act(async () => { fire(stage(container), "keydown", { key: "ArrowRight" }); });
+  expect(chip(container)).toBe("Board 2 of 4 · scroll sideways");
+  expect(said()).toContain("Board 2 of 4");
+  expect(all(container).some(n => /cv-fade--left/.test(attr(n, "class") ?? ""))).toBe(true);
+  for (let i = 0; i < 10; i++) await act(async () => { fire(stage(container), "keydown", { key: "ArrowLeft" }); });
+  expect(said()).toContain("Board 1 of 4");
+  // A Fit from board 2 back to board 1 is said by the Fit message alone.
+  for (let i = 0; i < 10; i++) await act(async () => { fire(stage(container), "keydown", { key: "ArrowRight" }); });
+  await act(async () => { fire(stage(container), "keydown", { key: "0" }); await tick(); });
+  expect(chip(container)).toBe("Board 1 of 4 · scroll sideways");
+  expect(said().some(t => /^Board \d/.test(t))).toBe(false);
+  await unmount(dom!); dom!.restore(); dom = null;
+  const desktop = await open({ "canvas.project.get": () => projectState({ boards }) });
+  expect(chip(desktop.container)).toBeUndefined();
 });
 
 test("a drag that starts on a board pans after 4 px; a click without movement selects it", async () => {
@@ -343,8 +426,8 @@ test("a drag that starts on a board pans after 4 px; a click without movement se
     fire(stage(container), "pointermove", { pointerId: 1, clientX: 102, clientY: 101 });
   });
   expect(camera(container)).toEqual(fitted);
-  await act(async () => { fire(stage(container), "pointermove", { pointerId: 1, clientX: 120, clientY: 100 }); });
-  expect(camera(container).x).toBe(fitted.x + 20);
+  await act(async () => { fire(stage(container), "pointermove", { pointerId: 1, clientX: 80, clientY: 100 }); });
+  expect(camera(container).x).toBe(fitted.x - 20);
   await act(async () => { fire(stage(container), "pointerup", { pointerId: 1 }); });
   // The click that ends the pan does not select the board.
   let stopped = false;
@@ -381,6 +464,96 @@ test("a restore names the latest earlier revision with the same content, in any 
   expect(restoredFrom(list[4]!, list)).toBe(3);
   expect(restoredFrom(list[4]!, [...list].reverse())).toBe(3);
   expect(restoredFrom(list[1]!, list)).toBeNull();
+});
+
+const stageTheme = (container: unknown) => attr(stage(container), "data-theme");
+const mediaOf = (dark: boolean) => (q: string) => ({ matches: /dark/.test(q) ? dark : false, addEventListener() {}, removeEventListener() {} });
+
+test("the preview theme starts as the app's own, and what the person chose for the project wins", async () => {
+  const w = () => (globalThis as unknown as { window: Record<string, unknown> }).window;
+  const dark = await open({ "canvas.project.get": () => spread() });
+  expect(stageTheme(dark.container)).toBe("light");
+  await unmount(dom!); dom!.restore(); dom = null;
+  const d2 = await open({ "canvas.project.get": () => spread() }, { projectId: PROJECT_ID }, stateWith(), false, true);
+  expect(stageTheme(d2.container)).toBe("dark");
+  // The person picks Light: it holds although the app is dark.
+  await act(async () => { fire(button(d2.container, "Light"), "click"); await tick(); });
+  expect(stageTheme(d2.container)).toBe("light");
+  expect(w().matchMedia).toBeDefined();
+});
+
+/** A localStorage that remembers, installed for one test. */
+function withStorage(initial: Record<string, string> = {}) {
+  const store = new Map(Object.entries(initial));
+  const g2 = globalThis as unknown as Record<string, unknown>, before = g2.localStorage;
+  g2.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
+  return { store, restore: () => { if (before === undefined) delete g2.localStorage; else g2.localStorage = before; } };
+}
+
+test("a theme chosen on an earlier visit wins over the app's theme, and picking the app's own theme forgets the choice", async () => {
+  const ls = withStorage({ "pacer.canvas.theme": JSON.stringify({ [PROJECT_ID]: "light" }) });
+  try {
+    // The app is dark, the saved choice is light: the stage is light.
+    const { container } = await open({ "canvas.project.get": () => spread() }, { projectId: PROJECT_ID }, stateWith(), false, true);
+    expect(stageTheme(container)).toBe("light");
+    // Picking Dark (the app's own theme) is not kept: the saved choice goes and the stage follows the app.
+    await act(async () => { fire(button(container, "Dark"), "click"); await tick(); });
+    expect(stageTheme(container)).toBe("dark");
+    expect(JSON.parse(ls.store.get("pacer.canvas.theme") ?? "{}")[PROJECT_ID]).toBeUndefined();
+    // Picking Light (not the app's) is kept for this project.
+    await act(async () => { fire(button(container, "Light"), "click"); await tick(); });
+    expect(JSON.parse(ls.store.get("pacer.canvas.theme")!)[PROJECT_ID]).toBe("light");
+  } finally { ls.restore(); }
+});
+
+test("without a choice the stage follows a live change of the app's theme (the system scheme)", async () => {
+  let dark = false; const listeners: (() => void)[] = [];
+  dom = installDom();
+  (globalThis as unknown as { window: Record<string, unknown> }).window.matchMedia = (q: string) => ({ matches: /dark/.test(q) ? dark : false, addEventListener: (_: string, f: () => void) => { listeners.push(f); }, removeEventListener() {} });
+  const fake = fakeClient({ "canvas.project.list": () => ({ projects: [] }), "canvas.board.revisions": () => ({ revisions: [] }), "canvas.project.get": () => spread() });
+  await mount(dom, <TaskContext.Provider value={{ state: stateWith(), api: fake.client as never }}><CanvasPage projectId={PROJECT_ID} query={query} /></TaskContext.Provider>);
+  const root = dom.container as unknown;
+  await until(() => all(root).some(n => attr(n, "data-stage") !== null), 3000);
+  expect(stageTheme(root)).toBe("light");
+  expect(listeners.length).toBeGreaterThan(0);
+  dark = true;
+  await act(async () => { for (const f of listeners) f(); await tick(); });
+  expect(stageTheme(root)).toBe("dark");
+  dark = false;
+  await act(async () => { for (const f of listeners) f(); await tick(); });
+  expect(stageTheme(root)).toBe("light");
+});
+
+test("a desktop fit stops at 25% and says which way more boards are; panning is held inside the boards by keys", async () => {
+  const { container } = await open({ "canvas.project.get": () => spread() });
+  // spread() has a board a million pixels away: the fit is at the floor, starts at the left edge and says there is more to the right.
+  expect(camera(container).k).toBeCloseTo(0.25, 3);
+  expect(domText(container as never)).toContain("More boards right · drag, scroll or use the arrow keys");
+  expect(all(container).some(n => /cv-fade--right/.test(attr(n, "class") ?? ""))).toBe(true);
+  await unmount(dom!); dom!.restore(); dom = null;
+  const row = () => projectState({ boards: [0, 1, 2, 3, 4, 5].map(i => boardState(i === 1 ? "pricing" : `b${i}`, { title: `B${i}`, x: i * 1280, w: 1200 })) });
+  const wide = await open({ "canvas.project.get": () => row() });
+  const x0 = camera(wide.container).x;
+  // Left (content moves right) stops with the first board 48 px in; right stops with the last board's edge 48 px from the far side (1200 px fallback stage).
+  for (let i = 0; i < 60; i++) await act(async () => { fire(stage(wide.container), "keydown", { key: "ArrowLeft" }); });
+  expect(camera(wide.container).x).toBeCloseTo(48, 1);
+  for (let i = 0; i < 120; i++) await act(async () => { fire(stage(wide.container), "keydown", { key: "ArrowRight" }); });
+  const end = camera(wide.container).x, k = camera(wide.container).k;
+  expect(end).toBeCloseTo(1200 - 48 - (5 * 1280 + 1200) * k, 1);
+  await act(async () => { fire(stage(wide.container), "keydown", { key: "ArrowRight" }); });
+  expect(camera(wide.container).x).toBe(end);
+  // Fit is unchanged by the clamp.
+  await act(async () => { fire(stage(wide.container), "keydown", { key: "0" }); });
+  expect(camera(wide.container).x).toBeCloseTo(x0, 1);
+  await unmount(dom!); dom!.restore(); dom = null;
+  const small = await open({ "canvas.project.get": () => projectState() });
+  expect(domText(small.container as never)).not.toContain("More boards");
+});
+
+test("on a phone the stage is the Canvas phone board's ~380 px, not a short strip", () => {
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  expect(css).toContain(".cv-stage { min-height: min(calc(var(--size-360) + var(--size-20)), 50dvh); }");
+  expect(css).not.toMatch(/\.cv-stage \{ min-height: var\(--size-240\)/);
 });
 
 test("the stage scopes color-scheme with its theme", () => {

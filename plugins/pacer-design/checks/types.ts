@@ -10,7 +10,11 @@ export interface ReportElement {
   radius: number[]; padding: number[]; gap: number | null; overflowX: boolean; overflowY: boolean; clipped: boolean;
   role: string | null; name: string | null; focusable: boolean; href: string | null;
 }
-export interface Report { v: 1; board: string; hash: string; viewport: { w: number; h: number }; theme: "light" | "dark"; truncated: boolean; elements: ReportElement[] }
+export interface Report {
+  v: 1; board: string; hash: string; viewport: { w: number; h: number }; theme: "light" | "dark"; truncated: boolean; elements: ReportElement[];
+  /** The colour the browser rendered behind everything in this theme; absent from reports made before it was measured. */
+  pageBackground?: string;
+}
 
 /** A component of the design system that a board's element may repeat without using it. */
 export interface ComponentSignature { name: string; cls: string; tag: string; radius?: number[]; padding?: number[] }

@@ -19,6 +19,7 @@ import { neverEnabled, OFF_BY_DEFAULT_HINT } from "../core/plugins";
 import { pluginRegistry } from "../plugins";
 import { callPluginTool, listedPluginTools, runPluginCommand } from "../plugins/tool-call";
 import { setPlannerTools } from "../plugins/tool-consent";
+import { assertLocalTask } from "../plugins/tree-grant";
 import { COMMAND_ARG_MAX, COMMAND_ARGV_MAX, PLUGIN_ID, TOOL_INPUT_MAX_BYTES, type PluginCaller } from "../plugins/tools-protocol";
 import { readTask } from "../tasks/store";
 import type { Ctx } from "../types";
@@ -41,6 +42,8 @@ export function pluginCallerOf(ctx: Ctx, deps: OpDeps): PluginCaller {
 function executorCaller(ctx: Ctx, grant: string): PluginCaller {
   const { taskId } = authorizeWorkGrant(ctx, grant);
   const task = readTask(ctx, taskId);
+  // First, so a task on another machine lists nothing and is refused before its input or the plugin is looked at.
+  if (task) assertLocalTask(task);
   const workdir = task?.worktree ?? task?.run?.workdir;
   if (!workdir || !isAbsolute(workdir)) return refuse("This task has no local folder to call plugin tools from");
   const repo = task?.brief.repo;

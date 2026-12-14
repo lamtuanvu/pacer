@@ -41,7 +41,7 @@ test("pacer x passes the arguments as typed and prints the output", optedIn([EXA
 test("pacer x prints no escape sequences and returns the exit code", optedIn([ODD], async () => {
   expect(await xCmd([ODD, "color"], s.ctx, noInput)).toEqual({ code: 3, out: "red ok\n", err: "warn\n" });
   const broken = await xCmd([ODD, "broken"], s.ctx, noInput);
-  expect(broken).toEqual({ code: 1, out: "", err: "pacer: broken" });
+  expect(broken).toEqual({ code: 1, out: "", err: "pacer: plugin fx-odd: broken" });
   expect(pluginText("a\u001b]8;;http://x\u001b\\link\u001b]8;;\u001b\\\r\u0008\tb‮\n")).toBe("alink\tb\n");
   for (const text of ["\u001b", "\u001b[", "\u001b]0;open", "\u001b\u001b[[31m", "\u009b31m", "\u001b[\u001b[0m31m"]) expect(pluginText(text)).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
 }));
@@ -126,6 +126,29 @@ test("an executor's MCP server calls tools with its grant, and errors are marked
     expect((await client.callTool({ name: "msg_inbox", arguments: {} }) as Called).isError).toBeFalsy();
   });
 });
+
+test("a service slow to answer its health check still lists its plugin tools", optedIn([EXAMPLE], async () => {
+  // Forwards to the service, but answers /health only after `delay` ms; an ordinary client's probe gives up at 300 ms.
+  let delay = 0;
+  const slow = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === "/health") await Bun.sleep(delay);
+      const headers = new Headers(request.headers);
+      headers.delete("host");
+      const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
+      const answer = await fetch(`${s.origin}${url.pathname}${url.search}`, { method: request.method, headers, body });
+      return new Response(answer.body, { status: answer.status, headers: answer.headers });
+    },
+  });
+  try {
+    for (const wait of [0, 600]) {
+      delay = wait;
+      await mcp(as({ PACER_PORT: String(slow.port) }), async client => expect((await pluginTools(client)).length).toBe(3));
+    }
+  } finally { slow.stop(true); }
+}));
 
 test("an orchestrator, an ungranted executor and a session without a service get pacer's own tools only", async () => {
   await setPlannerTools(s.ctx, EXAMPLE, true);

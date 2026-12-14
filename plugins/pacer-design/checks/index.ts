@@ -48,7 +48,10 @@ export function readReport(value: unknown): Report | null {
     });
   }
   const viewport = rec(value.viewport) ? { w: num(value.viewport.w), h: num(value.viewport.h) } : { w: 0, h: 0 };
-  return { v: 1, board: str(value.board, 128), hash: str(value.hash, 128), viewport, theme: value.theme === "dark" ? "dark" : "light", truncated: value.truncated === true || value.elements.length > RENDER_ELEMENTS_MAX, elements };
+  return {
+    v: 1, board: str(value.board, 128), hash: str(value.hash, 128), viewport, theme: value.theme === "dark" ? "dark" : "light", truncated: value.truncated === true || value.elements.length > RENDER_ELEMENTS_MAX, elements,
+    ...(typeof value.pageBackground === "string" ? { pageBackground: value.pageBackground.slice(0, 200) } : {}),
+  };
 }
 
 /** Sorted by rule, then selector (then message, theme and viewport so the order never depends on the input order); repeats dropped; each rule capped. */

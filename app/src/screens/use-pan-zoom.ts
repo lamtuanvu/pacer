@@ -23,9 +23,11 @@ export interface PanZoomOptions {
   deferDrag?: (target: Element | null) => boolean;
   /** A plain wheel scrolls the page ("page", default) or pans the board ("pan"); Ctrl/Cmd wheel always zooms. */
   plainWheel?: "page" | "pan";
+  /** Holds a panned view inside what is worth looking at: given the panned view, the view before it and the stage size. A fit and a zoom are not clamped. */
+  clamp?: (next: BoardView, prev: BoardView, size: PanZoomSize) => BoardView;
 }
 
-export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt, skipDrag, deferDrag, plainWheel = "page" }: PanZoomOptions) {
+export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt, skipDrag, deferDrag, plainWheel = "page", clamp }: PanZoomOptions) {
   /** `held`: a deferred drag that has not moved DRAG_SLOP yet; `startX/startY` measure that movement. */
   const drag = useRef<{ id: number; x: number; y: number; held: boolean; startX: number; startY: number } | null>(null);
   /** Set when a drag panned, so the click that ends it does not also select what it started on. */
@@ -33,15 +35,23 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
   const [view, setView] = useState<BoardView>({ x: 0, y: 0, k: 1 });
   const [dragging, setDragging] = useState(false);
   const [announce, setAnnounce] = useState("");
+  /** How many fits there were, the person's and the screen's own (`refit`), so a caller can tell a fit's change of view from a pan's. */
+  const [fits, setFits] = useState(0);
+  /** The same count, current the moment a fit is asked for (the state shows it on the next render): an effect in the same commit reads this one. */
+  const fitCount = useRef(0);
 
   const size = (): PanZoomSize => {
     const r = viewport.current?.getBoundingClientRect?.();
     return r && r.width > 0 && r.height > 0 ? { width: r.width, height: r.height } : fallback;
   };
+  /** A pan by (dx, dy) screen pixels, held inside what clamp allows. */
+  const pan = (dx: number, dy: number) => setView(v => { const next = panBy(v, dx, dy); return clamp ? clamp(next, v, size()) : next; });
+  /** A fit the screen makes itself (on load, or when the canvas grows): a change of view like the person's Fit, but said nowhere. */
+  const refit = () => { setView(fit(size())); fitCount.current++; setFits(n => n + 1); };
   const act = (a: BoardKeyAction | null) => {
     if (!a) return;
-    if (a.type === "pan") { setView(v => panBy(v, a.dx, a.dy)); return; }
-    if (a.type === "fit") { setView(fit(size())); setAnnounce(fitMessage); return; }
+    if (a.type === "pan") { pan(a.dx, a.dy); return; }
+    if (a.type === "fit") { setView(fit(size())); setAnnounce(fitMessage); fitCount.current++; setFits(n => n + 1); return; }
     const s = size();
     setView(v => {
       const next = zoom(v, a.factor, s.width / 2, s.height / 2);
@@ -75,7 +85,7 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     drag.current = { ...d, held: false, x: e.clientX, y: e.clientY };
     if (dx || dy) panned.current = true;
-    setView(v => panBy(v, dx, dy));
+    pan(dx, dy);
   };
   /** Swallows the click that ends a pan, so a drag across an item does not select it. */
   const onClickCapture = (e: MouseEvent) => {
@@ -93,7 +103,7 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
     if (!(e.ctrlKey || e.metaKey)) {
       if (plainWheel !== "pan") return;
       e.preventDefault();
-      setView(v => panBy(v, -e.deltaX, -e.deltaY));
+      pan(-e.deltaX, -e.deltaY);
       return;
     }
     e.preventDefault();
@@ -101,7 +111,7 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
     setView(v => zoom(v, e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, e.clientX - (r?.left ?? 0), e.clientY - (r?.top ?? 0)));
   };
   return {
-    view, setView, dragging, announce, setAnnounce, size, act,
+    view, setView, dragging, announce, setAnnounce, size, act, fits, fitCount, refit,
     handlers: { onKeyDown, onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag, onWheel, onClickCapture },
   };
 }

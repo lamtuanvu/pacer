@@ -17,6 +17,9 @@ export { BRIDGE_VERSION } from "./bridge-protocol";
 /**
  * The layout report's collector: how one element is described (`layoutOf`) and which elements are walked and in what order (`walker`).
  * Shared by the bridge and by the loopback report (url-report.ts), so a board and a built screen are measured by one function.
+ * `pageColour` gives the colour the browser renders behind everything: the root's background, else the body's, else (nothing
+ * paints the page) the canvas colour of the page's colour scheme, read from a probe element of its own tag that asks for
+ * `Canvas` under the root's scheme and is removed at once.
  * It expects `win`, `doc`, `mark`, `LIMITS` and `REPORT` in scope.
  */
 export const LAYOUT_SOURCE = `function words(s) { return String(s || "").slice(0, 10000).replace(/\\s+/g, " ").trim().slice(0, LIMITS.text).trim(); }
@@ -91,6 +94,19 @@ function walker() {
     paths.set(el, s);
     return s;
   } };
+}
+function pageColour() {
+  function see(el) { return el ? String(win.getComputedStyle(el).backgroundColor || "") : ""; }
+  function clear(c) { return !c || c === "transparent" || /(a\\(.*,|\\/) 0\\)$/.test(c); }
+  var c = see(doc.documentElement), p;
+  if (clear(c)) c = see(doc.body);
+  if (clear(c) && doc.documentElement) {
+    p = doc.createElement("pacer-probe");
+    p.style.cssText = "position:absolute;color-scheme:inherit!important;background-color:Canvas!important";
+    doc.documentElement.appendChild(p);
+    try { c = see(p); } finally { p.remove(); }
+  }
+  return c.slice(0, REPORT.style);
 }`;
 
 const BODY = `
@@ -205,7 +221,9 @@ function report(id) {
         if (out >= REPORT.elements || total + len > REPORT.total) { cut = true; at = w.n; break; }
         els.push(one); out++; size += len; total += len;
       }
-      if (at >= w.n || els.length) send({ t: "report", id: id, seq: seq++, last: at >= w.n, truncated: cut, elements: els });
+      var m = { t: "report", id: id, seq: seq, last: at >= w.n, truncated: cut, elements: els };
+      if (m.last) try { m.pageBackground = pageColour(); } catch (e) {}
+      if (m.last || els.length) { seq++; send(m); }
       if (at >= w.n) { reporting = false; resized(); } else setTimeout(tick, 40);
     }
     tick();
@@ -262,8 +280,9 @@ export const BRIDGE_SOURCE = `(function(){"use strict";var LIMITS=${scriptLitera
 /**
  * The same layout report for a page that is not a board: the built screen on a loopback address. pacer evaluates this in an
  * isolated world of the page (its own copies of the built-in objects, so the page's scripts cannot patch what runs here), after
- * the page's fonts are ready or 1.5 s, and gets one JSON text back: `{ v: 1, truncated, elements }` within the report's limits.
- * Nothing is installed in the page and nothing is sent from it.
+ * the page's fonts are ready or 1.5 s, and gets one JSON text back: `{ v: 1, truncated, elements, pageBackground }` within the
+ * report's limits. Nothing is installed in the page (a page that paints no background of its own gets a probe element for
+ * one moment, to read its canvas colour) and nothing is sent from it.
  */
 export const PAGE_REPORT_SOURCE = `(async function(){"use strict";var win=window,doc=document,mark=null;var LIMITS=${scriptLiteral(LIMITS)};var REPORT=${scriptLiteral(REPORT)};
 ${LAYOUT_SOURCE}
@@ -277,5 +296,7 @@ for (at = 0; at < w.n; at++) {
   if (out >= REPORT.elements || total + len > REPORT.total) { cut = true; break; }
   els.push(one); out++; total += len;
 }
-return JSON.stringify({ v: 1, truncated: cut, elements: els });
+var page = "";
+try { page = pageColour(); } catch (e) {}
+return JSON.stringify(page ? { v: 1, truncated: cut, elements: els, pageBackground: page } : { v: 1, truncated: cut, elements: els });
 })()`.replace(/\n +/g, "\n");

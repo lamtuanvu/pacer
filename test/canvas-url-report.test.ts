@@ -202,6 +202,27 @@ realTest("a real page: its elements are measured, on 127.0.0.1, localhost and ::
   } finally { app.stop(true); outside.close(); v6?.stop(true); }
 }, 90000);
 
+realTest("a real page's report carries the page colour the browser rendered: its own, else the canvas of its colour scheme", async () => {
+  const pages: Record<string, string> = {
+    "/own": `<style>html{background:rgb(1,2,3)}</style><h1>x</h1>`,
+    "/scheme": `<meta name=color-scheme content="light dark"><h1>x</h1>`,
+    "/plain": `<h1>x</h1>`,
+  };
+  const app = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: req => html(pages[new URL(req.url).pathname] ?? "") });
+  try {
+    const colour = async (path: string, theme: "light" | "dark") => (await reportUrl(realCtx(), `http://127.0.0.1:${app.port}${path}`, { ...opts, theme })).report.pageBackground;
+    expect(await colour("/own", "dark")).toBe("rgb(1, 2, 3)");
+    expect(await colour("/scheme", "light")).toBe("rgb(255, 255, 255)");
+    // A page that opts into dark gets the browser's dark canvas, whatever the project's tokens say.
+    const dark = await colour("/scheme", "dark");
+    expect(dark).toMatch(/^rgb\(\d+, \d+, \d+\)$/);
+    expect(dark).not.toBe("rgb(255, 255, 255)");
+    // A page that does not opt into dark stays white in the dark theme.
+    expect(await colour("/plain", "dark")).toBe("rgb(255, 255, 255)");
+    expect(profiles()).toEqual([]);
+  } finally { app.stop(true); }
+}, 90000);
+
 realTest("a real redirect to another host aborts with not_allowed; a server that is down is report_failed; a server that never answers is a timeout", async () => {
   const redirect = await pageServer(() => new Response(null, { status: 302, headers: { location: "http://example.com/" } }));
   const hang = await pageServer(() => new Promise<Response>(() => {}));

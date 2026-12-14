@@ -183,10 +183,21 @@ test("a report is put together from its chunks, in order", async () => {
   expect(await answer).toEqual({ truncated: true, elements: [item(), item({ tag: "b" })] });
 });
 
+test("a report keeps the page colour its last chunk measured", async () => {
+  const f = frame();
+  f.connect();
+  f.load();
+  const answer = f.bridge.report();
+  await wait();
+  f.docs[0]!.port.postMessage(chunk({ pageBackground: "rgb(18, 18, 18)" }));
+  expect(await answer).toEqual({ truncated: false, elements: [item()], pageBackground: "rgb(18, 18, 18)" });
+});
+
 for (const [why, messages] of Object.entries({
   "a chunk fails the schema": [chunk({ last: false }), chunk({ seq: 1, elements: [item({ extra: 1 })] })],
   "a chunk has over 200 elements": [chunk({ elements: Array.from({ length: 201 }, () => item()) })],
   "text is over its bound": [chunk({ elements: [item({ text: "x".repeat(201) })] })],
+  "the page colour is over its bound": [chunk({ pageBackground: "x".repeat(201) })],
   "a chunk is missing": [chunk({ last: false }), chunk({ seq: 2 })],
   "there are over 5000 elements": Array.from({ length: 26 }, (_, seq) => chunk({ seq, last: seq === 25, elements: Array.from({ length: 200 }, () => item()) })),
 })) test(`a report fails when ${why}`, async () => {

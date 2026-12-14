@@ -190,6 +190,28 @@ test("Confirm enables once and the panel tabs appear; focus starts on Cancel", a
   await until(() => all(root).some(n => attr(n, "role") === "tab" && /System/.test(text(n))), 2000);
 });
 
+test("in one session: Turn off Design says Not checked in the headers, and Turn on brings the counts back", async () => {
+  let on = true;
+  const held = { id: "f_a", projectId: PROJECT_ID, board: "sign-in-a", view: "base", hash: "a".repeat(64), plugin: "pacer-design", rule: "a11y.contrast", severity: "block", message: "contrast 2.56:1 is below 4.5:1" };
+  const { root } = await open({
+    "canvas.kind.list": () => ({ kinds: [kind(on)] }),
+    // The service keeps answering with the findings it stored, as the live one did after Turn off.
+    "canvas.finding.list": () => ({ findings: [held] }),
+    "canvas.kind.disable": () => { on = false; return { applied: true }; },
+    "canvas.kind.enable": (p: Ev) => { if (p.preview) return PREVIEW; on = true; return { applied: true, kind: kind(true), skillNotes: [] }; },
+  });
+  const header = () => text(all(root).find(n => attr(n, "data-board") === "base/sign-in-a")!);
+  await until(() => /1 blocking/.test(header()), 3000);
+  await fire(button(root, /^Turn off Design$/), "click");
+  await fire(all(root).filter(n => n.tagName === "button" && /^Turn off Design$/.test(text(n))).at(-1)!, "click");
+  await until(() => /Not checked/.test(header()), 3000);
+  expect(header()).not.toContain("blocking");
+  await fire(button(root, /^Turn on Design$/), "click");
+  await fire(all(root).filter(n => n.tagName === "button" && /^Turn on Design$/.test(text(n))).at(-1)!, "click");
+  await until(() => /1 blocking/.test(header()), 3000);
+  expect(header()).not.toContain("Not checked");
+});
+
 test("Cancel changes nothing and the page says so", async () => {
   const { root, calls } = await open(offKind);
   await fire(button(root, /^Turn on Design$/), "click");
