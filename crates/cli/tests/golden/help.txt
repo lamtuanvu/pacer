@@ -1,0 +1,134 @@
+usage: pacer <command>
+
+Core loop
+  status [--line | --json | --hook <planner>]               budget status (default: text report)
+  pause <for>                                               pause delegation
+  resume                                                    resume delegation
+  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json] | --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]
+                                                            executors pacer would use, in order (default repo: current directory)
+  project strategy list | show | set | remove (--repo, --executors, --json)
+                                                            repository executor policy
+  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>] [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force] [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>] [--interactive] [--group <name>]
+                                                            create and route a task
+  wait <task-id> [--timeout <seconds>] [--json]             wait for a task to settle (default 600, max 3000); exit 2 on timeout
+  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json]
+                                                            record a review
+  task request-review <task-id> --note <text> [--expect-rev <n>] [--json]
+                                                            request a human decision
+  dismiss <task-id...>                                      hide settled tasks
+  tasks prune [--dry-run] [--json]                          archive old settled tasks
+  tasks restore <task-id> [--json]                          restore archived artifacts
+  tasks [<task-id>] [--all] [--json] [--include-run-steps]  recent tasks; --include-run-steps adds workflow step tasks
+  stop <task-id> [--json]                                   stop a running task
+  answer <task|question> "<text>" [--note <text>] [--expect-rev <n>] [--json] [--]
+                                                            answer a question; resumes the session or retries
+  send <task> "<message>" [--force] [--json]                deliver a message into a running interactive lane's live terminal
+  retry <task-id> [--executor <id>] [--json]                re-delegate a task's stored brief
+  clean [--dry-run] [--force] [--json]                      remove worktrees of reviewed or dismissed tasks (branches stay)
+  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>
+                                                            report a delegated task's outcome
+  report-limit <provider> [--until <unix-seconds>]          record an executor limit
+  limits check [--json] | refresh [account] [--json]        inspect or refresh account usage
+  use <strategy>                                            switch strategy ("default" is strategy.yaml)
+  strategy list|show|preview|save|use|rm|build              inspect, draft and build strategies
+  config get [key] [--json] | set <key> <value> | migrate   read and change settings
+  dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]
+                                                            select models and manage scoped work
+  attachment list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]
+                                                            draft attachments
+  ask "<question>" [--scope dispatch|task:<id>|repo:<path>] [--json] | --type <kind> [--option ...] [--recommend] [--blocks] [--artifact] [--step] [--attempt] "<text>"
+                                                            ask the assistant (executors: record one question and stop the task)
+  dashboard [--plain] [--once [--screen home|review|sessions|settings] [--width N]]
+                                                            live interactive terminal dashboard
+  bench [--decision d] [--adapters rules,ollama,jev] [--since 30d] [--limit n] [--json]
+                                                            benchmark classifier adapters
+
+Accounts and plugins
+  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]
+                                                            accounts
+  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>
+                                                            runners
+  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>] | models <id> [--default <m>] [--allow <m>:<tier>] [--remove <m>] | block <id> [--for <duration>] [--reason <text>] | unblock <id> | list
+                                                            executor settings, models and blocks
+  plugin list|enable|disable|remove|doctor | settings get|set | ui list | tools [id on|off]
+                                                            manage plugins
+  x <plugin> <command> [args...]                            run a plugin's command; its arguments are passed as typed
+  orca status [--json]                                      Orca runtime, bound run and live pacer workers
+
+Install and service
+  install <planner> [--mcp|--no-mcp]                        wire pacer into claude-code, codex, cursor or opencode
+  uninstall <planner> | --all [--yes] [--binary]            undo pacer install (restores backups); --all removes everything
+  init [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]
+                                                            set up strategy, service, agents and Orca live panel
+  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]
+                                                            connect detected agent CLIs
+  doctor [--json]                                           check strategy, CLIs, usage and installed integrations
+  integrations refresh [--json]                             refresh previously connected agent integrations
+  update [--check [--json]] [--to <v>] [--base <url>] [--no-restart] [--no-reinstall] [--release-ownership [--force]]
+                                                            update binary, refresh integrations, restart the service
+  service install [--replace] [--release-ownership [--force]] | uninstall [--stop-work] [--yes] | status [--json] | restart | logs [-n N]
+                                                            install, remove and inspect the background service
+  desktop-update status|check|download|restart|cancel|configure|adopt|adopt-cancel --installation <id> [--json] [--revision <n>] [--request-id <id>] [--version <v>] [--auto-download on|off] [--from-service <path> --to-service <path>]
+                                                            desktop app updates
+  open [--print] [--logout] [--browser] [<screen>]          open the pacer app (requires pacer serve)
+  self-repair [--base <url>]                                install pacer-core next to pacer
+
+Sessions and messaging
+  session start|end|resume|io                               work interactively or stream JSON session I/O
+  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]
+                                                            attach a terminal to a running task
+  takeover <task-id> [--no-attach]                          take over a headless run
+  watch <task-id> [--timeout <seconds>] [--json]            stream output until settled (default 600, max 3000)
+  msg hook session|stop|prompt --planner <planner>          planner message hook
+  msg send|inbox|log|read|confirm|close|policy              message other agents
+  tree <task>                                               turn state of a task tree
+  question escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]
+                                                            workflow questions
+  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]
+                                                            remote hosts
+  machine show|rename|rotate                                show, rename or rotate this machine's identity
+  discovery ls|on|off|pair|later|ignore|mute-network|network
+                                                            pacer machines on this LAN and whether this one is advertised
+  mcp [--assistant]                                         run the MCP server on stdio
+
+Workflow and canvas
+  run show <id> [--json]                                    show a run
+  run list [--status <s>] [--json]                          list runs
+  run decide <id> ...                                       record a run decision
+  run choose <id> ...                                       choose among a run's options
+  run submit-graph --file <path> --id <run> ...             submit a run graph
+  run sync <id> ...                                         sync a run's base
+  run publish <id> ...                                      publish a run
+  run start|graph|answer|stop|retry-orchestrator|cleanup|auto|planner|budget|priority|pause|resume|seen ...
+                                                            start and follow runs
+  step result --json '<JSON object>' | --file <path>        report a step's result
+  step artifact <path> --label <text>                       attach an artifact to a step
+  step skip <id> <step> [--branch <name>]                   skip a step
+  step retry <id> <step> [--branch <name>]                  retry a step
+  step result|artifact|skip|retry ...                       report or resolve a workflow step
+  workflow validate <file>                                  check a workflow file
+  workflow list [--json]                                    list workflow files
+  workflow add <file>                                       install a workflow file
+  workflow validate|add <file> | list                       check, install and list workflow files
+  canvas list|open|create|show|boards|board get|board set|board remove|findings|check|revisions|restore|export|close|screenshot|set|attach|detach|comments|reply|addressed|resolve|reopen|comment|send|wait
+                                                            design canvas projects, boards and comments
+
+Meta
+  api list [--json] [--prefix <prefix>] [--search <text>]   discover protocol v3 operations
+  api describe <op> [--json]                                describe one operation
+  api call <op> [--json] [--params <json>] [--params-file <path|->]
+                                                            invoke one operation
+  api --stdio                                               JSON-RPC over stdio (v2 default, v3 negotiation)
+  serve [--port <n>]                                        local HTTP service (default port 4317)
+  help                                                      print this message
+  version                                                   print the pacer version
+  statusline                                                capture Claude rate limits and print budget status
+  session-start --planner <p>                               print planner policy and budget context
+  guard --planner <p>                                       guard planner subagent execution
+
+JSON:
+  status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.
+  status --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.
+  route: kind, ranked, excluded.
+  delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).
+  tasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.

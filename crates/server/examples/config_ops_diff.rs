@@ -32,12 +32,6 @@ impl UpdateEffects for Effects {
     }
 }
 
-impl pacer_update::handover::HandoverBridge for Effects {
-    fn call(&mut self, request: Value) -> OpFuture<'_> {
-        self.record(request)
-    }
-}
-
 impl pacer_update::onboarding::OnboardingBridge for Effects {
     fn call(&mut self, request: Value) -> OpFuture<'_> {
         self.record(request)
@@ -293,19 +287,19 @@ async fn main() -> io::Result<()> {
             stdout.write_all(b"\n")?;
             continue;
         }
-        if pacer_update::handover::uses_effects(name) {
-            let mut effects = Effects {
-                reply: input.get("effectResult").cloned().unwrap_or(Value::Null),
-                requests: Vec::new(),
-            };
+        if matches!(name, "service.handover" | "service.work") {
+            // Native since S4.10: no Core effect; the reply is the op's own answer.
             let params = input["params"].clone();
-            let result =
-                pacer_update::handover::call(&ctx, name, params, false, &mut effects).await;
+            let result = if name == "service.handover" {
+                pacer_update::handover::service_handover(&ctx, params).await
+            } else {
+                pacer_update::handover::service_work(&ctx, params).await
+            };
             let mut output = match result {
                 Ok(value) => json!({"result":value}),
                 Err(error) => error.body(),
             };
-            output["effects"] = json!(effects.requests);
+            output["effects"] = json!([]);
             serde_json::to_writer(&mut stdout, &output)?;
             stdout.write_all(b"\n")?;
             continue;
@@ -402,7 +396,6 @@ async fn main() -> io::Result<()> {
             None,
             host_read_sync,
             core_bridge_sync,
-            None,
             None,
             None,
             None,

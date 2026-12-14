@@ -91,6 +91,7 @@ pub struct Sandbox {
     logs: Arc<Mutex<Vec<PathBuf>>>,
     allowed_skips: Vec<String>,
     extra_env: Vec<(String, String)>,
+    cwd: Option<PathBuf>,
 }
 
 /// Process groups this harness created whose leader it has not reaped yet. A group is only
@@ -212,7 +213,7 @@ fn git(dir: &Path, args: &[&str]) {
         .args(args)
         .current_dir(dir)
         .env_clear()
-        .env("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
+        .env("PATH", "/usr/bin:/bin")
         .env("HOME", dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -284,6 +285,7 @@ impl Sandbox {
             logs: Arc::default(),
             allowed_skips: Vec::new(),
             extra_env: Vec::new(),
+            cwd: None,
         }
     }
 
@@ -291,6 +293,11 @@ impl Sandbox {
     pub fn set_env(&mut self, key: &str, value: &str) {
         self.extra_env.retain(|(k, _)| k != key);
         self.extra_env.push((key.into(), value.into()));
+    }
+
+    /// Runs the pacer binary from `dir` instead of the repository (an executor's worktree).
+    pub fn set_cwd(&mut self, dir: PathBuf) {
+        self.cwd = Some(dir);
     }
 
     /// Removes one variable set with `set_env`, for every process started afterwards.
@@ -317,6 +324,10 @@ impl Sandbox {
 
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+    /// The pacer binary every scenario runs (a service registration names it).
+    pub fn pacer_bin(&self) -> &std::path::Path {
+        &self.pacer
     }
     pub fn home(&self) -> PathBuf {
         self.root.path().join("home")
@@ -361,6 +372,13 @@ impl Sandbox {
             ("PACER_NO_UPDATE_CHECK".into(), "1".into()),
             ("PACER_SERVE_ANNOUNCE".into(), "1".into()),
             ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
+            // Never run the user's login shell: its PATH would put real agent CLIs first.
+            ("PACER_LOGIN_ENV".into(), "off".into()),
+            // Control sockets live under the sandbox, never in the shared `/tmp/pacer-<uid>`.
+            (
+                "PACER_RUNTIME_DIR".into(),
+                self.root.path().join("rt").to_string_lossy().into_owned(),
+            ),
         ];
         if self.mode == Mode::CoreOff {
             env.push(("PACER_CORE".into(), "off".into()));
@@ -375,7 +393,7 @@ impl Sandbox {
             .args(args)
             .env_clear()
             .envs(self.env())
-            .current_dir(self.repo())
+            .current_dir(self.cwd.clone().unwrap_or_else(|| self.repo()))
             .process_group(0);
         command
     }
@@ -525,6 +543,23 @@ impl Sandbox {
         )
     }
 
+    /// `POST /v3/ops/<op>` presenting `token` instead of the service token.
+    pub fn http_with_token(
+        &self,
+        service: &Service,
+        token: &str,
+        op: &str,
+        params: Value,
+    ) -> HttpReply {
+        http::send(
+            "POST",
+            &format!("/v3/ops/{op}"),
+            service.port,
+            token,
+            Some(&params.to_string()),
+        )
+    }
+
     /// Any authenticated request.
     pub fn http_raw(&self, service: &Service, method: &str, path: &str) -> HttpReply {
         http::send(method, path, service.port, &service.token, None)
@@ -551,10 +586,67 @@ impl Sandbox {
         SseReader::open(service.port, &service.token, &path)
     }
 
+    /// Runs prompts with a real terminal on stdin, retaining the sandbox environment.
+    pub fn cli_tty(&self, args: &[&str], answers: &str) -> Output {
+        use std::{fs::File, io::Write, process::Child};
+        struct OwnedChild(Option<Child>);
+        impl Drop for OwnedChild {
+            fn drop(&mut self) {
+                if let Some(child) = &mut self.0 {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        let pty = nix::pty::openpty(None, None).unwrap_or_else(|e| panic!("pty: {e}"));
+        let mut master = File::from(pty.master);
+        let child = self
+            .command(args)
+            .stdin(Stdio::from(File::from(pty.slave)))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("tty spawn: {e}"));
+        let mut guard = OwnedChild(Some(child));
+        master
+            .write_all(answers.as_bytes())
+            .unwrap_or_else(|e| panic!("tty input: {e}"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let child = guard.0.as_mut().unwrap_or_else(|| unreachable!());
+        while child
+            .try_wait()
+            .unwrap_or_else(|e| panic!("tty wait: {e}"))
+            .is_none()
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "tty command timed out"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = guard
+            .0
+            .take()
+            .unwrap_or_else(|| unreachable!())
+            .wait_with_output()
+            .unwrap_or_else(|e| panic!("tty output: {e}"));
+        Output {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
     /// Runs one CLI invocation to completion.
     pub fn cli(&self, args: &[&str]) -> Output {
+        self.cli_in(&self.repo(), args)
+    }
+
+    /// Runs one CLI invocation to completion from `cwd`.
+    pub fn cli_in(&self, cwd: &Path, args: &[&str]) -> Output {
         let output = self
             .command(args)
+            .current_dir(cwd)
             .stdin(Stdio::null())
             .output()
             .unwrap_or_else(|e| panic!("cannot run pacer {args:?}: {e}"));
@@ -664,6 +756,79 @@ impl Sandbox {
     }
 }
 
+/// Whether `pid` is alive, leads group `pgid` and started at `lstart` (`ps -o lstart=`).
+fn leader_is(pid: i64, pgid: i64, lstart: &str) -> bool {
+    let Ok(out) = Command::new("/bin/ps")
+        .args(["-o", "pgid=,lstart=", "-p", &pid.to_string()])
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut fields = text.split_whitespace();
+    let Some(group) = fields.next().and_then(|g| g.parse::<i64>().ok()) else {
+        return false;
+    };
+    let now = fields.collect::<Vec<_>>().join(" ");
+    let recorded = lstart.split_whitespace().collect::<Vec<_>>().join(" ");
+    group == pgid && !now.is_empty() && now == recorded
+}
+
+impl Sandbox {
+    /// Attempt wrappers outlive the service that started them (they are their own session), so
+    /// the groups above do not cover them. Kill every wrapper whose command names this sandbox
+    /// and every agent group recorded in its run directories.
+    fn kill_run_groups(&self) {
+        let root = self.root.path().to_string_lossy().into_owned();
+        let mut groups = std::collections::BTreeSet::new();
+        if let Ok(out) = Command::new("/bin/ps")
+            .args(["-A", "-o", "pid=,pgid=,command="])
+            .output()
+        {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let mut fields = line.split_whitespace();
+                let (_pid, pgid) = (fields.next(), fields.next());
+                let command = fields.collect::<Vec<_>>().join(" ");
+                if command.contains(&root)
+                    && let Some(pgid) = pgid.and_then(|g| g.parse::<i32>().ok())
+                    && pgid > 1
+                {
+                    groups.insert(pgid);
+                }
+            }
+        }
+        let runs = self.pacer_home().join("runs");
+        for task in std::fs::read_dir(runs).into_iter().flatten().flatten() {
+            for attempt in std::fs::read_dir(task.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let child = std::fs::read(attempt.path().join("child"))
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+                // A recorded group is signalled only while its leader is still the process the
+                // wrapper recorded: same pid, same group, same start time. A group that ended
+                // has its id free for anybody.
+                if let Some(child) = child
+                    && let (Some(pid), Some(pgid), Some(lstart)) = (
+                        child["pid"].as_i64(),
+                        child["pgid"].as_i64(),
+                        child["lstart"].as_str(),
+                    )
+                    && pgid > 1
+                    && leader_is(pid, pgid, lstart)
+                {
+                    groups.insert(pgid as i32);
+                }
+            }
+        }
+        for pgid in groups {
+            let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
+        }
+    }
+}
+
 impl Drop for Sandbox {
     fn drop(&mut self) {
         // Strays first, so the checks below see the final state of the world. Only groups whose
@@ -678,6 +843,7 @@ impl Drop for Sandbox {
                 let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
             }
         }
+        self.kill_run_groups();
         if self.mode != Mode::CoreOff || std::thread::panicking() {
             return;
         }

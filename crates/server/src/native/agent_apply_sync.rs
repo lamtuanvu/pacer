@@ -1,12 +1,9 @@
 //! Front-door dispatch for native `agent.preview`, `agent.connect`, `agent.undo` and
 //! `agent.disconnect`.
 //!
-//! Rust refuses callers and validates params. Core runs the reference agent operation, because
-//! the planner-plugin file plan and undo (ARCH-12) live only in the TypeScript plugin host.
-//! Over HTTP an admitted request crosses the private effects bridge with no deadline, as a
-//! forwarded request has none. Over stdio it is forwarded unchanged: the bridge would hold the
-//! request loop for the whole connect/undo, while the core child answers forwarded requests
-//! concurrently.
+//! Rust admits callers and runs the compiled-in planners in either core mode. Requests without
+//! a native planner retain the private Core effects bridge; work grants and executor worktrees
+//! retain their existing forwarded authorization path.
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
@@ -71,43 +68,37 @@ impl AgentEffects for HttpEffects {
     }
 }
 
-/// The native effects for a request whose agent has a compiled-in planner; `None` leaves the
-/// request with the core. Only where Rust owns the agent ops (core off, or a seam build): until
-/// S4.5 the core-on service leaves the install state to the TypeScript core, because the engine's
-/// guard refuses the real data home (test `the_engine_guard_refuses_the_real_data_home...` in pacer-agent-connect).
+/// The effects for a compiled-in planner, independently of the TypeScript core's presence.
+/// The engine still applies the installed-identity guard before any filesystem operation.
 pub(crate) fn native_effects(
     ctx: &Ctx,
     params: &Value,
 ) -> Option<pacer_agent_connect::ops::NativeEffects> {
-    if !native_allowed(
-        pacer_foundation::core_off::is_off(),
-        cfg!(feature = "test-seams"),
-    ) {
+    let agent = params.get("agent").and_then(Value::as_str)?;
+    // TypeScript selects the canonical bundle before installed providers. If the operator
+    // disabled it, leave selection and invocation of an external provider with the plugin
+    // owner. A malformed strategy likewise must not silently choose a built-in fallback.
+    let config = pacer_plugin_ops::public_config(ctx).ok()?;
+    if config["disabled"]
+        .as_array()
+        .is_some_and(|ids| ids.iter().any(|id| id == "pacer-planners"))
+    {
         return None;
     }
-    let agent = params.get("agent").and_then(Value::as_str)?;
+    // External skill discovery still belongs to the plugin owner. Its enabled manifests,
+    // grants and captured text must travel together; do not silently drop those skills by
+    // substituting an empty native source list during coexistence.
+    if config["installed"].as_object().is_some_and(|plugins| {
+        plugins.values().any(|grant| {
+            grant["agentSkills"]
+                .as_array()
+                .is_some_and(|skills| !skills.is_empty())
+        })
+    }) {
+        return None;
+    }
     pacer_planners::has_planner(agent).then(|| pacer_agent_connect::ops::NativeEffects {
         ctx: ctx.clone(),
         registry: std::sync::Arc::new(pacer_planners::registry()),
     })
-}
-
-/// Whether the native agent ops answer: only where Rust owns them (core off, or a seam build).
-pub(crate) fn native_allowed(core_off: bool, test_seams: bool) -> bool {
-    core_off || test_seams
-}
-
-#[cfg(test)]
-mod gate_tests {
-    use super::native_allowed;
-
-    #[test]
-    fn the_core_on_service_forwards_agent_ops_to_typescript() {
-        assert!(
-            !native_allowed(false, false),
-            "core on, release build: forward"
-        );
-        assert!(native_allowed(true, false), "core off: native");
-        assert!(native_allowed(false, true), "seam build: native");
-    }
 }

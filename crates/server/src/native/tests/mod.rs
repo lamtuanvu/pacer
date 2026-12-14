@@ -257,7 +257,7 @@ fn agent_ops_are_native_with_a_core_effects_bridge() {
         assert!(super::service_registry("").get(name).is_some(), "{name}");
         assert!(super::agent_apply_sync::uses_effects(name), "{name}");
     }
-    // `agent.detect` stays a pure forward left wholly to TypeScript.
+    // `agent.detect` is native (it reads and writes no plugin files), so it has no effects phase.
     assert!(!super::agent_apply_sync::uses_effects("agent.detect"));
     assert!(!super::agent_apply_sync::uses_effects("service.status"));
     let ctx = |env: &[(&str, &str)]| {
@@ -292,7 +292,6 @@ async fn install_apply_bridge_names_reach_core_endpoints() {
     for bridge in [
         "service.effects",
         "update.effects",
-        "handover.effects",
         "onboarding.effects",
         "host.effects",
     ] {
@@ -310,7 +309,6 @@ fn install_apply_bridges_wait_like_the_forwarded_path() {
     use crate::native::core_bridge_sync::deadline;
     assert_eq!(deadline("service.effects"), None);
     assert_eq!(deadline("update.effects"), None);
-    assert_eq!(deadline("handover.effects"), None);
     assert_eq!(deadline("onboarding.effects"), None);
     assert_eq!(deadline("host.effects"), None);
     assert_eq!(
@@ -320,17 +318,14 @@ fn install_apply_bridges_wait_like_the_forwarded_path() {
 }
 
 #[test]
-fn service_handover_and_work_are_native_with_a_core_effects_bridge() {
-    // service.handover and service.work answer refusals natively and run the
-    // reference operation through the handover effects bridge; work-grant callers
-    // forward. The stores they read live on the TS side.
+fn service_handover_and_work_are_native_without_a_core_bridge() {
+    // S4.10: service.handover and service.work are answered natively (no handover effects
+    // bridge); work-grant callers still forward, as Core checks their scope.
     for name in ["service.handover", "service.work"] {
         assert!(registry("").get(name).is_some(), "{name}");
         assert!(super::service_registry("").get(name).is_some(), "{name}");
         assert!(registry(name).get(name).is_none(), "{name}");
-        assert!(super::handover_sync::uses_effects(name), "{name}");
     }
-    assert!(!super::handover_sync::uses_effects("service.status"));
     let ctx = |env: &[(&str, &str)]| {
         let env = env
             .iter()
@@ -340,8 +335,8 @@ fn service_handover_and_work_are_native_with_a_core_effects_bridge() {
     };
     let grant = ctx(&[("PACER_WORK_GRANT", "g")]);
     let params = serde_json::json!({});
-    assert!(super::handover_sync::stays_forwarded(&grant));
-    assert!(!super::handover_sync::stays_forwarded(&ctx(&[])));
+    assert!(pacer_update::handover::stays_forwarded(&grant));
+    assert!(!pacer_update::handover::stays_forwarded(&ctx(&[])));
     assert!(!super::service_agent_stays_forwarded(
         &ctx(&[]),
         "service.handover",
@@ -355,10 +350,9 @@ fn service_handover_and_work_are_native_with_a_core_effects_bridge() {
 }
 
 #[test]
-fn onboarding_try_is_native_with_a_core_effects_bridge() {
-    // onboarding.try answers executor refusals natively and runs the whole
-    // tryDelegation through the onboarding effects bridge. There is no work-grant
-    // scope for Core to check, so no caller forwards.
+#[allow(clippy::unwrap_used)]
+fn onboarding_try_is_native_without_an_effects_bridge() {
+    // Onboarding queues through native admission; no effects bridge remains.
     assert!(
         registry("").get("onboarding.try").is_some(),
         "onboarding.try"
@@ -371,30 +365,22 @@ fn onboarding_try_is_native_with_a_core_effects_bridge() {
         registry("onboarding.try").get("onboarding.try").is_none(),
         "onboarding.try"
     );
-    assert!(
-        super::onboarding_sync::uses_effects("onboarding.try"),
-        "onboarding.try"
+    let executor = pacer_foundation::Ctx::with(
+        "/nonexistent".into(),
+        "/nonexistent".into(),
+        [("PACER_ROLE".into(), "executor".into())].into(),
+        1.0,
     );
-    assert!(!super::onboarding_sync::uses_effects("onboarding.skip"));
-    let ctx = |env: &[(&str, &str)]| {
-        let env = env
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        pacer_foundation::Ctx::with("/nonexistent".into(), "/nonexistent".into(), env, 1.0)
-    };
-    let params = serde_json::json!({});
-    let executor = ctx(&[("PACER_ROLE", "executor")]);
-    let refused = super::onboarding_sync::admit(&executor, "onboarding.try", &params);
-    assert!(
-        matches!(
-            &refused,
-            Err(e) if e.code == pacer_foundation::api::Code::NotAllowed
-        ),
-        "onboarding.try must refuse executor sessions"
-    );
-    // Work-grant callers have no scope for Core to check.
-    assert!(super::onboarding_sync::admit(&ctx(&[]), "onboarding.try", &params).is_ok());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let registry = registry("");
+    let op = registry.get("onboarding.try").unwrap();
+    let error = runtime
+        .block_on((op.call)(&executor, serde_json::json!({})))
+        .unwrap_err();
+    assert_eq!(error.code, pacer_foundation::api::Code::NotAllowed);
 }
 
 #[test]

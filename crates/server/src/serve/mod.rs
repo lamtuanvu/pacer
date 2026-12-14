@@ -31,6 +31,10 @@ mod log_sse;
 #[cfg(test)]
 #[path = "tests/log_sse.rs"]
 mod log_sse_tests;
+// The drain and the supervise loop run only in test-seams builds with the core off. S1.10 landed
+// recovery and stop; the release registration waits for answer and review (S1.11) and a live run.
+#[cfg(feature = "test-seams")]
+mod drain_loop;
 mod loops;
 pub(crate) mod meta_routes;
 #[cfg(test)]
@@ -40,6 +44,8 @@ mod meta_routes_tests;
 mod native_bootstrap;
 #[cfg(target_os = "macos")]
 pub mod native_bundle;
+#[cfg(target_os = "macos")]
+pub mod native_channel;
 #[cfg(target_os = "macos")]
 pub mod native_context;
 #[cfg(target_os = "macos")]
@@ -52,12 +58,15 @@ pub mod native_listener;
 #[cfg(target_os = "macos")]
 pub mod native_trust;
 pub mod proxy;
+mod pump_loop;
 pub(crate) mod read_cache;
 mod session_ws;
 #[cfg(test)]
 #[path = "tests/session_ws.rs"]
 mod session_ws_tests;
 pub mod sessions;
+mod status_loops;
+mod undo_prune;
 
 use crate::native::{call_native, service_registry};
 use axum::{
@@ -340,8 +349,12 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 .await;
         }
         if crate::native::task_delegation_ops::is_delegation_op(op.name) {
-            use crate::native::task_delegation_ops::{Admission, admit};
-            let reply = match admit(&ctx, op.name, &params) {
+            use crate::native::task_delegation_ops::Admission;
+            let admitted = {
+                let (c, n, p) = (ctx.clone(), op.name, params.clone());
+                spawn_admit(c, n, p).await
+            };
+            let reply = match admitted {
                 Ok(Admission::Core) => {
                     let Some(target) = state.core.target().await else {
                         return proxy::unavailable(false);
@@ -454,8 +467,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::preview_ops::needs_dispatch_parts(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
-            let mut bridge = crate::native::dispatch_preview_sync::HttpBridge {
-                target: state.core.target().await,
+            let mut bridge = crate::native::preview_bridge::HttpBridge {
                 ctx: ctx.clone(),
                 status: Arc::clone(&state.status),
             };
@@ -486,6 +498,18 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 Err(error) => native_error(error),
             };
         }
+        if op.name == "setup.health" {
+            return match pacer_setup::doctor_ops::native_health(&ctx, params, true).await {
+                Ok(value) => native_json(StatusCode::OK, serde_json::json!({"result": value})),
+                Err(error) => native_error(error),
+            };
+        }
+        if op.name == "setup.check" {
+            return match pacer_setup::facts::check(&ctx, params, true).await {
+                Ok(value) => native_json(StatusCode::OK, serde_json::json!({"result": value})),
+                Err(error) => native_error(error),
+            };
+        }
         if pacer_config_ops::setup_effects::uses_effects(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
             let mut effects = crate::native::setup_effects_sync::HttpEffects {
@@ -506,28 +530,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             };
             let result =
                 crate::native::install_apply_sync::call(&ctx, op.name, params, &mut effects);
-            return match result.await {
-                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                Err(error) => native_error(error),
-            };
-        }
-        if crate::native::handover_sync::uses_effects(op.name) {
-            crate::native::msg_write_sync::trace(op.name, None);
-            let mut effects = crate::native::handover_sync::HttpEffects {
-                target: state.core.target().await,
-            };
-            let result = crate::native::handover_sync::call(&ctx, op.name, params, &mut effects);
-            return match result.await {
-                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                Err(error) => native_error(error),
-            };
-        }
-        if crate::native::onboarding_sync::uses_effects(op.name) {
-            crate::native::msg_write_sync::trace(op.name, None);
-            let mut effects = crate::native::onboarding_sync::HttpEffects {
-                target: state.core.target().await,
-            };
-            let result = crate::native::onboarding_sync::call(&ctx, op.name, params, &mut effects);
             return match result.await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error) => native_error(error),
@@ -611,6 +613,19 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         } else {
             None
         };
+        // The core off: stop is native, with no probe or effects bridge (R52). Only where the
+        // supervise loop that carries a recorded stop out is registered (test-seams, until the
+        // release flip).
+        if op.name == "task.stop"
+            && cfg!(feature = "test-seams")
+            && pacer_foundation::core_off::is_off()
+        {
+            crate::native::msg_write_sync::trace(op.name, None);
+            return match crate::native::task_stop_native(&ctx, params).await {
+                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
+                Err(error) => native_error(error),
+            };
+        }
         let task_stop_probe_cache = if op.name == "task.stop" {
             let Some(id) = params
                 .get("id")
@@ -848,7 +863,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 task_stop_effects,
                 task_review_probe_cache,
                 task_review_effects,
-                None,
             )
             .await
         };
@@ -1002,7 +1016,49 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
     // escape hatches still reach Core. The escape-hatch decisions stay with
     // the native handlers above; this is only their final hop.
     // `client.*` belongs to the person's own front door: a scoped grant is refused here, never forwarded.
-    if (auth == auth::AuthKind::Task || state.scoped_work) && path.starts_with("/v3/ops/client.") {
+    // The refusal comes after the grant is known to be live: a dead or unknown bearer is a 401
+    // (S5.3 finding 5), answered here when no core can, else left to the core.
+    if auth == auth::AuthKind::Task && path.starts_with("/v3/ops/") {
+        let bearer = req
+            .headers()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .unwrap_or("")
+            .to_owned();
+        let at = ctx.at_now();
+        let op = path["/v3/ops/".len()..].to_owned();
+        // Liveness and the `client.*` refusal only (the op-level table over HTTP is S1.14).
+        let verdict = {
+            let (op, bearer) = (op.clone(), bearer.clone());
+            tokio::task::spawn_blocking(move || {
+                let ports = crate::caller_role::StoreCaller {
+                    ctx: &at,
+                    cwd: std::path::PathBuf::new(),
+                };
+                crate::caller_role::http_grant_gate(
+                    &ports,
+                    &pacer_hooks::NoopGrant,
+                    &bearer,
+                    &op,
+                    &Value::Null,
+                )
+            })
+            .await
+            .unwrap_or_else(|_| Some(Err(CoreError::new(Code::Internal, "grant check failed"))))
+        };
+        match verdict {
+            None if pacer_foundation::core_off::is_off() => {
+                return native_json(
+                    StatusCode::UNAUTHORIZED,
+                    CoreError::new(Code::NotAllowed, "Expired or revoked grant").body(),
+                );
+            }
+            Some(Err(error)) if op.starts_with("client.") => return native_error(error),
+            _ => {}
+        }
+    }
+    if state.scoped_work && path.starts_with("/v3/ops/client.") {
         return native_error(CoreError::new(
             Code::NotAllowed,
             "client operations are not available to a scoped grant",
@@ -1219,9 +1275,8 @@ pub async fn run_serve(
     };
     // An interrupted agent-connect transaction rolls back and expired undo snapshots go, before
     // any request. Best effort: a busy lock means a connect is in flight and does the same.
-    // Only where Rust owns the agent ops (core off, or a seam build); until S4.5 the core-on
-    // service leaves the install state to the TypeScript core.
-    if crate::native::agent_apply_sync::native_allowed(core_off, cfg!(feature = "test-seams")) {
+    // Compiled-in planners own their transaction in both core modes.
+    {
         let ctx = ctx.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let registry = pacer_planners::registry();
@@ -1265,6 +1320,14 @@ pub async fn run_serve(
     };
     #[cfg(target_os = "macos")]
     let _native_socket_watch = native.as_ref().map(|native| native.spawn_socket_watch());
+    // With the core off the service answers the desktop's and the helper's control socket
+    // itself and runs native desktop updates (S4.12, S4.11).
+    #[cfg(target_os = "macos")]
+    let _native_channel = if core_off {
+        native_channel::start(&ctx, port, _version)
+    } else {
+        None
+    };
     if std::env::var("PACER_SERVE_ANNOUNCE").as_deref() == Ok("1") {
         println!("{}", serde_json::json!({"port":port}));
     }
@@ -1307,13 +1370,9 @@ pub async fn run_serve(
     // `pacer serve` reads the login environment at start-up (src/cli.ts:931) so
     // status can use the login PATH without waiting on a shell.
     crate::native::status_runtime::warm_login(&status, &ctx);
-    // One service-owned status cache: its timer refreshes status every 60 s,
+    // One service-owned status cache: the `status` loop refreshes it every 60 s,
     // and the snapshot read cache takes status from it rather than from Core.
-    let status_cache = crate::native::status_runtime::status_cache(&status);
-    let status_ctx = {
-        let base = ctx.clone();
-        move || base.at_now()
-    };
+    let status_cache = crate::native::status_runtime::status_cache(&status, &ctx);
     let beats = Arc::new(heartbeat::Heartbeat::new());
     // Pair is handed to the plugins the core's registry holds, until the plugin owner is native.
     if let Some(handler) = crate::native::pairing::installed(core_off, || {
@@ -1332,14 +1391,24 @@ pub async fn run_serve(
     });
     // The one scheduler for background loops (pacer-runtime): it takes run/runtime.lock, so a
     // second serve on this home runs none. Health shows in /health and service.status.
-    let loops = loops::start(
-        &ctx,
-        core_off,
-        radio
-            .iter()
-            .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
-            .collect(),
-    );
+    let status_parts = status_loops::StatusParts {
+        runtime: status.clone(),
+        cache: status_cache.clone(),
+        ctx: ctx.clone(),
+        handle: tokio::runtime::Handle::current(),
+    };
+    #[allow(unused_mut)]
+    let mut service_loops: Vec<Arc<dyn pacer_runtime::Loop>> = radio
+        .iter()
+        .map(|r| r.clone() as Arc<dyn pacer_runtime::Loop>)
+        .collect();
+    #[cfg(feature = "test-seams")]
+    if core_off {
+        let (drain, supervise) = drain_loop::loops(&ctx, status_parts.clone());
+        service_loops.push(drain);
+        service_loops.extend(supervise);
+    }
+    let loops = loops::start(&ctx, core_off, service_loops, Some(status_parts));
     beats.attach_runtime(loops.clone());
     let probe = if core_off {
         // No core to probe: the service itself is the only thing health can speak for.
@@ -1382,7 +1451,7 @@ pub async fn run_serve(
     // Start the 60 s status refresher once the listener is up. The first tick
     // is immediate, so a cold reader either waits up to 300 ms or answers
     // "starting" rather than holding the request open.
-    let status_timer = status_cache.start(status_ctx);
+    // The 60 s status refresh is the `status` loop (pacer-runtime), registered with the others.
     #[cfg(target_os = "macos")]
     let native_shutdown = async {
         match &native {
@@ -1399,7 +1468,6 @@ pub async fn run_serve(
     let _ = server.await;
     // Loops stop phase by phase within 5 s; agents they launched keep running.
     loops.shutdown().await;
-    status_timer.abort();
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
     pacer_discovery_ops::handover::set_pairing_handler(None);
@@ -1437,4 +1505,17 @@ pub fn run_serve_blocking(
             native_host::exit_code(&error)
         }
     }
+}
+
+#[allow(clippy::result_large_err)]
+async fn spawn_admit(
+    ctx: Ctx,
+    op: &'static str,
+    params: Value,
+) -> Result<crate::native::task_delegation_ops::Admission, CoreError> {
+    tokio::task::spawn_blocking(move || {
+        crate::native::task_delegation_ops::admit(&ctx, op, &params)
+    })
+    .await
+    .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
 }

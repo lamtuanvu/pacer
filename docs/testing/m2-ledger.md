@@ -341,8 +341,8 @@ Cross-runtime coverage: `test/task-diff-parity.test.ts`,
 filesystem or process I/O; production spawn stays in TypeScript (`spawnRunnerProcess`).
 Queue drain in Rust already accepts a launch callback returning `Option<u32>`; P6b
 documents that the callback must honor `RunSpawnPlan` (`validate_run_spawn_plan`)
-before a future native supervisor performs effectful spawn. Cross-runtime coverage:
-`test/run-spawn-parity.test.ts` and `cargo test -p pacer-lifecycle run_spawn`.
+before a future native supervisor performs effectful spawn. Removed in S1.9a: the Rust
+`run_spawn` module and its parity test; the attempt runner (S1.9b) replaces `_run`.
 
 ## P6e-run `_run` launch guards (library, no new native ops)
 
@@ -352,8 +352,7 @@ P6e-run deepens P6b without registering `task.delegate` or activating
 `drain_launch_run_spawn_plan` and `guard_run_spawn_plan` are the required drain
 hook checks before effectful spawn; `SupervisorRunSpawnSpec` maps a guarded plan
 into ProcessOwner fields but returns an error while `RUN_SPAWN_OWNER` remains
-TypeScript. Cross-runtime coverage: `test/run-spawn-launch-parity.test.ts` and
-`cargo test -p pacer-lifecycle run_spawn`.
+TypeScript. Removed in S1.9a with `run_spawn` (see above).
 
 ## P6c delegate lifecycle triage (library, no new native ops)
 

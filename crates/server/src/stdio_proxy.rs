@@ -63,7 +63,7 @@ fn rpc_line(id: &Value, result: Result<Value, CoreError>) -> io::Result<Vec<u8>>
     Ok(bytes)
 }
 
-/// A finished `msg.wait`; a wait that panicked still answers its request.
+/// A finished native request; a task that panicked still answers its request.
 async fn wait_done<O: AsyncWrite + Unpin>(
     out: &Mutex<O>,
     ids: &mut HashMap<tokio::task::Id, Value>,
@@ -77,7 +77,7 @@ async fn wait_done<O: AsyncWrite + Unpin>(
         Err(error) => ids
             .remove(&error.id())
             .map(|id| {
-                let failed = CoreError::new(Code::Internal, "message wait failed");
+                let failed = CoreError::new(Code::Internal, "native request failed");
                 rpc_line(&id, Err(failed))
             })
             .transpose()?,
@@ -136,7 +136,8 @@ async fn forward_input<
     let mut line = Vec::new();
     // Nothing is served until `hello` negotiates protocol 3; protocol 2 was removed (S8.2).
     let mut protocol = 0;
-    // `msg.wait` blocks for minutes; the core answers other requests meanwhile, so waits run beside the loop.
+    // Native waits and agent effects run beside the input loop, as forwarded Core calls do.
+    // IDs survive panics; EOF drains these tasks, and dropping the connection aborts them.
     let mut waits = tokio::task::JoinSet::<Option<Vec<u8>>>::new();
     let mut wait_ids = HashMap::new();
     loop {
@@ -275,12 +276,40 @@ async fn forward_input<
             }
             continue;
         }
+        // The caller-role table (R28b, FIX21), once, for every operation this door answers or
+        // forwards. A scoped session with the core on is judged by the core.
+        let judged = protocol == 3 && (pacer_foundation::core_off::is_off() || !scoped_work);
+        if judged
+            && valid
+            && native_id
+            && let Some(request) = request.as_ref()
+            && let Some(name) = method
+            && let Err(error) = door_verdict(
+                ctx,
+                name,
+                request.get("params").cloned().unwrap_or(Value::Null),
+            )
+            .await
+        {
+            if let Some(id) = request.get("id") {
+                write_line(out, &rpc_line(id, Err::<Value, _>(error))?).await?;
+            }
+            continue;
+        }
         // Plugin ops decode with the JavaScript-compatible codec, which also
         // reads lines serde refuses (lone surrogates, nesting past 128).
         if let Some(plugin) =
             stdio_plugins::classify(&line, request.as_ref(), registry, natively_answered_id)
         {
             match plugin {
+                // A line serde refused (lone surrogate, deep nesting) is judged all the same.
+                Line::Answer { op, id, params }
+                    if judged && let Err(error) = door_verdict(ctx, op, params.clone()).await =>
+                {
+                    if let Some(id) = id {
+                        write_line(out, &rpc_line(&id, Err::<Value, _>(error))?).await?;
+                    }
+                }
                 Line::Answer { op, id, params } => stdio_plugins::spawn(
                     &mut plugins.tasks,
                     &mut plugins.ids,
@@ -308,8 +337,9 @@ async fn forward_input<
             if !crate::native::forward::stays_forwarded(&ctx.at_now(), op.name, &params) {
                 let request_ctx = ctx.at_now();
                 if crate::native::task_delegation_ops::is_delegation_op(op.name) {
-                    use crate::native::task_delegation_ops::{Admission, admit};
-                    let result = match admit(&request_ctx, op.name, &params) {
+                    use crate::native::task_delegation_ops::Admission;
+                    let admitted = admit_blocking(&request_ctx, op.name, &params).await;
+                    let result = match admitted {
                         Ok(Admission::Core) => {
                             core.write_all(&line).await?;
                             core.flush().await?;
@@ -471,12 +501,9 @@ async fn forward_input<
                 }
                 if crate::native::preview_ops::needs_dispatch_parts(op.name) {
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
-                    let mut bridge = crate::native::dispatch_preview_sync::StdioBridge {
+                    let mut bridge = crate::native::preview_bridge::StdioBridge {
                         core: &mut core,
                         frames: &mut plugins.frames,
-                        prefix: sync.0,
-                        key: sync.1,
-                        replies: &mut *sync.2,
                         ctx: request_ctx.clone(),
                         status: std::sync::Arc::clone(&status),
                     };
@@ -570,42 +597,36 @@ async fn forward_input<
                     }
                     continue;
                 }
-                if crate::native::handover_sync::uses_effects(op.name) {
-                    crate::native::msg_write_sync::trace(op.name, request.get("id"));
-                    match crate::native::handover_sync::admit(&request_ctx, op.name, &params) {
-                        Ok(()) => {
-                            core.write_all(&line).await?;
-                            core.flush().await?;
-                        }
-                        Err(error) => {
-                            if let Some(id) = request.get("id") {
-                                write_line(out, &rpc_line(id, Err(error))?).await?;
-                            }
-                        }
-                    }
-                    continue;
-                }
-                if crate::native::onboarding_sync::uses_effects(op.name) {
-                    crate::native::msg_write_sync::trace(op.name, request.get("id"));
-                    match crate::native::onboarding_sync::admit(&request_ctx, op.name, &params) {
-                        Ok(()) => {
-                            core.write_all(&line).await?;
-                            core.flush().await?;
-                        }
-                        Err(error) => {
-                            if let Some(id) = request.get("id") {
-                                write_line(out, &rpc_line(id, Err(error))?).await?;
-                            }
-                        }
-                    }
-                    continue;
-                }
                 if crate::native::agent_apply_sync::uses_effects(op.name) {
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     match crate::native::agent_apply_sync::admit(&request_ctx, op.name, &params) {
                         Ok(()) => {
-                            core.write_all(&line).await?;
-                            core.flush().await?;
+                            if let Some(mut effects) =
+                                crate::native::agent_apply_sync::native_effects(
+                                    &request_ctx,
+                                    &params,
+                                )
+                            {
+                                let id = request.get("id").cloned();
+                                let reply = id.clone();
+                                let name = op.name.to_owned();
+                                let task = waits.spawn(async move {
+                                    let result = crate::native::agent_apply_sync::call(
+                                        &request_ctx,
+                                        &name,
+                                        params,
+                                        &mut effects,
+                                    )
+                                    .await;
+                                    id.and_then(|id| rpc_line(&id, result).ok())
+                                });
+                                if let Some(id) = reply {
+                                    wait_ids.insert(task.id(), id);
+                                }
+                            } else {
+                                core.write_all(&line).await?;
+                                core.flush().await?;
+                            }
                         }
                         Err(error) => {
                             if let Some(id) = request.get("id") {
@@ -753,7 +774,6 @@ async fn forward_input<
                                     sync.2,
                                 ))
                                     as pacer_foundation::api::OpFuture<'_>),
-                                None,
                             )
                             .await;
                             if let Some(id) = request.get("id") {
@@ -846,7 +866,6 @@ async fn forward_input<
                                     as pacer_foundation::api::OpFuture<'_>),
                                 None,
                                 None,
-                                None,
                             )
                             .await;
                             if let Some(id) = request.get("id") {
@@ -900,7 +919,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                     );
                     crate::native::status_runtime::pump_frames(
                         status_op,
@@ -926,7 +944,6 @@ async fn forward_input<
                                     &mut core, sync.0, sync.1, &ids, sync.2,
                                 ))
                                     as pacer_foundation::api::OpFuture<'_>),
-                                None,
                                 None,
                                 None,
                                 None,
@@ -968,7 +985,6 @@ async fn forward_input<
                             None,
                             None,
                             None,
-                            None,
                         )) as pacer_foundation::api::OpFuture<'_>,
                         Err(error) => Box::pin(async move { Err(error) })
                             as pacer_foundation::api::OpFuture<'_>,
@@ -986,7 +1002,6 @@ async fn forward_input<
                         op,
                         params,
                         request.get("id"),
-                        None,
                         None,
                         None,
                         None,
@@ -1041,7 +1056,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                     )
                     .await
                 } else if crate::native::needs_account_list_bridge(op.name) {
@@ -1061,7 +1075,6 @@ async fn forward_input<
                             &mut core, sync.0, sync.1, sync.2,
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
-                        None,
                         None,
                         None,
                         None,
@@ -1097,7 +1110,6 @@ async fn forward_input<
                                 None,
                                 None,
                                 None,
-                                None,
                             )
                             .await
                         }
@@ -1113,7 +1125,6 @@ async fn forward_input<
                             &mut core, sync.0, sync.1, op.name, sync.2,
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
-                        None,
                         None,
                         None,
                         None,
@@ -1292,6 +1303,8 @@ async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::R
         value: tokio::sync::OnceCell::new(),
     };
     let mut ctx = Ctx::from_env();
+    // The caller-role table judges the environment this connection was given.
+    ctx.env = env.clone();
     // Only the HTTP front door may assert how a message caller authenticated.
     ctx.env.remove(crate::native::msg_ops::CALLER_AUTH_ENV);
     ctx.env.remove(core_secrets::ANNOUNCE_ENV);
@@ -1425,6 +1438,33 @@ async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::R
 #[allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 fn pump_failed(error: impl std::fmt::Display) -> Result<Value, CoreError> {
     Err(CoreError::new(Code::Internal, error.to_string()))
+}
+
+/// The caller-role verdict for `op`, off the async workers: it reads the grant store.
+#[allow(clippy::result_large_err)]
+async fn door_verdict(ctx: &Ctx, op: &str, params: Value) -> Result<(), CoreError> {
+    let (ctx, op) = (ctx.at_now(), op.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let env = ctx.env.clone();
+        crate::caller_role::door_check(&ctx, &env, &op, &params)
+    })
+    .await
+    .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
+}
+
+/// `admit` off the async workers: it takes locks and reads the stores.
+#[allow(clippy::result_large_err)]
+async fn admit_blocking(
+    ctx: &Ctx,
+    op: &'static str,
+    params: &Value,
+) -> Result<crate::native::task_delegation_ops::Admission, CoreError> {
+    let (ctx, params) = (ctx.clone(), params.clone());
+    tokio::task::spawn_blocking(move || {
+        crate::native::task_delegation_ops::admit(&ctx, op, &params)
+    })
+    .await
+    .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
 }
 
 #[cfg(test)]

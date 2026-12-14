@@ -13,9 +13,10 @@ default = ["core"]
 core = []
 test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops"]
 # Fault-injection loops for the acceptance harness (`PACER_TEST_SEAM_*`). Never in a release build.
-test-seams = ["pacer-runtime/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams"]
+test-seams = ["pacer-runtime/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-doctor/test-seams", "pacer-setup/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-events/test-seams"]
 
 [dependencies]
+pacer-setup = { path = "../setup" }
 tokio.workspace = true
 serde_json.workspace = true
 serde.workspace = true
@@ -27,10 +28,15 @@ pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-plugin-host = { path = "../plugin-host" }
 pacer-plugin-runtime = { path = "../plugin-runtime" }
 pacer-status = { path = "../status" }
+pacer-routing = { path = "../routing" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 pacer-config = { path = "../config" }
 pacer-engine = { path = "../engine" }
+pacer-events = { path = "../events" }
+pacer-desktop-update = { path = "../desktop-update" }
 pacer-lifecycle = { path = "../lifecycle" }
+pacer-hooks = { path = "../hooks" }
+rusqlite = { version = "0.41", features = ["bundled"] }
 pacer-store = { path = "../store" }
 pacer-read-model = { path = "../read-model" }
 pacer-sessions = { path = "../sessions" }
@@ -46,11 +52,14 @@ pacer-agent-connect = { path = "../agent-connect" }
 pacer-planners = { path = "../planners" }
 pacer-update = { path = "../update" }
 pacer-runtime = { path = "../runtime" }
+pacer-runner = { path = "../runner" }
+pacer-exec = { path = "../exec" }
 pacer-assistant-ops = { path = "../assistant-ops" }
 pacer-workflow = { path = "../workflow" }
 pacer-machine-ops = { path = "../machine-ops" }
 pacer-desktop-capture = { path = "../desktop-capture" }
 pacer-discovery-ops = { path = "../discovery-ops" }
+pacer-doctor = { path = "../doctor" }
 pacer-account-ops = { path = "../account-ops" }
 pacer-mdns = { path = "../mdns" }
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
@@ -73,7 +82,7 @@ icu_collator = { version = "=2.4.0", features = ["unstable"] }
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["signal"] }
+nix = { version = "0.31", features = ["signal", "user", "fs"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "0.31", features = ["socket", "uio", "fs", "user", "signal", "process"] }
@@ -81,11 +90,11 @@ security-framework = "3.7"
 core-foundation = "0.10"
 libproc = "0.14"
 socket2 = { version = "0.6", features = ["all"] }
+pacer-desktop-native = { path = "../desktop-native" }
 
 [dev-dependencies]
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
-rusqlite = { version = "0.41", features = ["bundled"] }
 
 [lints]
 workspace = true

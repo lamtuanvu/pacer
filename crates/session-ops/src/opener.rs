@@ -1,6 +1,6 @@
 //! Built-in and external terminal opener (`src/terminal/open.ts`).
 #![allow(clippy::result_large_err, clippy::type_complexity)]
-use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_work};
 use pacer_config::host::shell_quote;
 use pacer_foundation::{
     Ctx,
@@ -233,7 +233,7 @@ pub async fn open_in_terminal(
     }
     let _ = std::fs::create_dir_all(&ctx.pacer_home);
     let operation_id = uuid::Uuid::new_v4().to_string();
-    let operation = begin_blocker(
+    let operation = begin_work(
         &ctx.pacer_home,
         Blocker {
             kind: BlockerKind::Operation,

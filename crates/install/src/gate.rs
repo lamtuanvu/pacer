@@ -44,7 +44,7 @@ pub(crate) struct Decision {
 /// True when the executable is the account's own installed command or lies in the real bundle,
 /// and is not a development build: a development binary symlinked or copied to the command
 /// link has the link's identity but never acts as the installed pacer.
-fn installed_identity(exe: &Path, home: &Path) -> bool {
+pub fn installed_identity(exe: &Path, home: &Path) -> bool {
     let real = RealInstall::at(home);
     let exe = canonical(exe);
     (exe == canonical(&real.cli) || exe.starts_with(canonical(&real.app).join("Contents")))
@@ -83,11 +83,24 @@ pub(crate) fn guard_for(
 ) -> Result<Guard, String> {
     let guarded = Guard::from_env(env).map_err(|e| e.to_string())?;
     let home = account_home().map_err(|e| e.to_string())?;
-    Ok(if decide(env, exe, roots, &home).unguarded {
+    Ok(choose(decide(env, exe, roots, &home), guarded))
+}
+
+fn choose(decision: Decision, guarded: Guard) -> Guard {
+    if decision.unguarded {
         Guard::user_verb_unguarded()
     } else {
         guarded
-    })
+    }
+}
+
+/// The guard for writes to agent configuration and the data home (agent-connect, S4.5): off only
+/// for the installed binary acting on the account's own roots, the same decision as a user verb.
+/// Any other binary or root keeps the real-install guard, so a development build never writes the
+/// maintainer's data home.
+pub fn engine_guard(env: &HashMap<String, String>, exe: &Path) -> Result<Guard, String> {
+    let roots = InstallRoots::resolve(env).map_err(|e| e.to_string())?;
+    guard_for(env, exe, &roots)
 }
 
 /// A manager that refuses everything: what a run that must not reach launchd or systemd gets.

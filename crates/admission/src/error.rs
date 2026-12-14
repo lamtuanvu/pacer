@@ -15,6 +15,9 @@ pub enum AdmissionError {
     /// A different transaction already holds the reservation.
     #[error("Desktop reservation conflict")]
     Conflict,
+    /// A desktop service adoption is still pending (`assertNoPendingAdoption`).
+    #[error("Desktop service adoption is pending")]
+    AdoptionPending,
 }
 
 pub(crate) fn denied() -> AdmissionError {

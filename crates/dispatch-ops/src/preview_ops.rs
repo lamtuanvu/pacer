@@ -24,6 +24,7 @@ use pacer_lifecycle::{
     TASK_KINDS, files_search::executor_session, project_selection, read_project_strategies,
     resolve_runner, slot_limit, slot_use,
 };
+use pacer_routing::support::{LocalHost, mark_unsupported};
 use pacer_store::TaskFilter;
 use serde_json::{Map, Value, json};
 use std::time::Instant;
@@ -191,7 +192,7 @@ fn strategy_of(ctx: &Ctx, input: &Object) -> Option<Result<Value, CoreError>> {
 
 /// Inputs only TypeScript answers: input Rust does not validate exactly like zod; an
 /// explain without `kind` (the rules classifier), a conversation's ranking, or from an
-/// executor session; a plugin engine; a host runner (remote eligibility); a repository,
+/// executor session; a plugin engine; a repository,
 /// policy or registry only TypeScript reads; live agent sessions holding slots. The caller
 /// checks that Rust loads the strategy Bun loads and reads a `strategyDraft` alike.
 pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
@@ -227,17 +228,9 @@ pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     let plugin = strategy["dispatch"]["engine"]
         .as_str()
         .is_some_and(|engine| engine.starts_with("plugin:"));
-    let hosted = strategy["runners"]
-        .as_object()
-        .is_some_and(|runners| runners.values().any(|r| truthy(&r["host"])));
     plugin && !ranked
-        || hosted
         || repo_needs_core(ctx, text(&input, "repo").unwrap_or_default(), !explain)
         || agent_sessions_may_hold_slots(ctx)
-}
-
-fn truthy(value: &Value) -> bool {
-    !matches!(value, Value::Null | Value::Bool(false)) && value != "" && value != 0
 }
 
 /// Status providers by id.
@@ -294,7 +287,11 @@ impl Request<'_> {
                 .ok_or_else(|| invalid_reply("usage broker"))?,
             None => parts,
         };
-        Ok(usage_broker::routing_status(ctx, self.strategy, &parts))
+        let mut status = usage_broker::routing_status(ctx, self.strategy, &parts);
+        if let Some(providers) = status["providers"].as_array_mut() {
+            mark_unsupported(self.strategy, providers, &LocalHost);
+        }
+        Ok(status)
     }
 
     /// `executorExclusion` for each runner, and whether the classifier is configured.

@@ -121,6 +121,33 @@ fn crash_after() -> Option<usize> {
         .ok()
 }
 
+/// A bounded handshake lets a subprocess test edit a later destination during apply.
+#[cfg(any(test, feature = "test-seams"))]
+fn pause_after_write(fs: &Fs, count: usize) -> Result<(), CoreError> {
+    if std::env::var("PACER_TEST_INSTALL_PAUSE_AFTER_WRITES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        != Some(count)
+    {
+        return Ok(());
+    }
+    let ready = fs.pacer_home().join("install-test-paused");
+    let resume = fs.pacer_home().join("install-test-resume");
+    fs.write(&ready, "paused", None)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while fs.read_text(&resume)?.is_none() {
+        if std::time::Instant::now() >= deadline {
+            return Err(CoreError::new(
+                Code::Internal,
+                "install test pause timed out",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    fs.remove(&ready)?;
+    fs.remove(&resume)
+}
+
 /// Roll an interrupted transaction back. The caller holds the install lock.
 pub fn recover_install(fs: &Fs) -> Result<(), CoreError> {
     let journal = journal_path(fs.pacer_home());
@@ -192,6 +219,8 @@ pub fn commit_install(fs: &Fs, files: &[PendingFile], manifest: &str) -> Result<
                 Some(text) => fs.write(path, text, f.mode)?,
             }
             #[cfg(any(test, feature = "test-seams"))]
+            pause_after_write(fs, n + 1)?;
+            #[cfg(any(test, feature = "test-seams"))]
             if crash_after() == Some(n + 1) {
                 std::process::exit(137);
             }
@@ -199,6 +228,10 @@ pub fn commit_install(fs: &Fs, files: &[PendingFile], manifest: &str) -> Result<
             let _ = n;
         }
         fs.write(&manifest_path(fs.pacer_home()), manifest, None)?;
+        #[cfg(any(test, feature = "test-seams"))]
+        if std::env::var("PACER_TEST_CRASH_AFTER_MANIFEST").as_deref() == Ok("1") {
+            std::process::exit(137);
+        }
         fs.remove(&journal)
     })();
     if let Err(error) = applied {

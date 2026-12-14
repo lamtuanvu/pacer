@@ -1,8 +1,8 @@
 use pacer_foundation::api::NativeOp;
 use pacer_task_ops::{
     attention_ops, lifecycle_ops, session_lifecycle_ops, session_ops, snapshot_get_ops,
-    task_delegation_ops, task_diff_ops, task_dismiss_ops, task_get_ops, task_reads,
-    task_review_ops, task_send_ops, task_stop_ops, task_wait_ops,
+    task_diff_ops, task_dismiss_ops, task_get_ops, task_reads, task_review_ops, task_send_ops,
+    task_stop_ops, task_wait_ops,
 };
 
 pub(crate) fn ops() -> &'static [NativeOp] {
@@ -70,30 +70,6 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         NativeOp {
             name: "task.send",
             call: task_send_ops::task_send_stub,
-        },
-        NativeOp {
-            name: "task.delegate",
-            call: task_delegation_ops::task_delegation_stub,
-        },
-        NativeOp {
-            name: "task.retry",
-            call: task_delegation_ops::task_delegation_stub,
-        },
-        NativeOp {
-            name: "task.retry_all",
-            call: task_delegation_ops::task_delegation_stub,
-        },
-        NativeOp {
-            name: "task.answer",
-            call: task_delegation_ops::task_delegation_stub,
-        },
-        NativeOp {
-            name: "task.ask",
-            call: task_delegation_ops::task_delegation_stub,
-        },
-        NativeOp {
-            name: "doctor.fix.delegate",
-            call: task_delegation_ops::task_delegation_stub,
         },
         NativeOp {
             name: "task.wait",

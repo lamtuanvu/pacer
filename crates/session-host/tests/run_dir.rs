@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_work};
 use pacer_session_host::{
     pipe::pipe_streams,
     run_dir::{RunSpec, SessionMode, StopOptions, start_run, stop_run, stop_run_with, with_umask},
@@ -316,7 +316,7 @@ fn interactive_run_writes_private_metadata_and_failed_prespawn_releases_lease() 
         .is_err()
     );
     // An unrelated lease verifies no leaked blocker remains when we begin+finish one.
-    let check = begin_blocker(
+    let check = begin_work(
         &home,
         Blocker {
             kind: BlockerKind::Operation,

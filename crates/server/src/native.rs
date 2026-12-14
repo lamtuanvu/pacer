@@ -13,7 +13,6 @@ pub(crate) mod account_list_sync;
 pub(crate) use account_list_ops::needs_account_list_bridge;
 use pacer_account_ops::account_list_ops;
 use pacer_config_ops::config_writes;
-use pacer_config_ops::doctor_ops;
 pub(crate) use pacer_core_bridge::config_sync;
 pub(crate) use pacer_core_bridge::core_bridge_sync;
 pub(crate) use pacer_core_bridge::dispatch_parts_sync;
@@ -21,8 +20,9 @@ use pacer_dispatch_ops::dependency_writes;
 use pacer_dispatch_ops::insights_ops;
 use pacer_dispatch_ops::planning_ops;
 pub(crate) use pacer_dispatch_ops::preview_ops;
-pub(crate) mod dispatch_preview_sync;
-pub use dispatch_preview_sync::dispatch_preview_stays_forwarded;
+use pacer_setup::doctor_ops;
+pub(crate) mod preview_bridge;
+pub use preview_bridge::dispatch_preview_stays_forwarded;
 pub(crate) mod dispatch_enforcement_sync;
 pub use dispatch_enforcement_sync::dispatch_enforcement_stays_forwarded;
 pub(crate) use pacer_dispatch_ops::enforcement_ops;
@@ -35,9 +35,7 @@ use pacer_config_ops::host_read_ops;
 pub(crate) use pacer_core_bridge::host_mut_sync;
 pub(crate) use pacer_core_bridge::host_read_sync;
 use pacer_task_ops::attention_ops;
-pub(crate) mod handover_sync;
 pub(crate) mod install_apply_sync;
-pub(crate) mod onboarding_sync;
 pub(crate) use pacer_machine_ops::client_ops;
 use pacer_machine_ops::machine_identity;
 pub(crate) use pacer_task_ops::session_lifecycle_ops;
@@ -79,7 +77,9 @@ pub use machine_identity::set_identity_platform_for_tests;
 pub(crate) use msg_ops::{msg_answer_stays_forwarded, msg_stays_forwarded};
 #[doc(hidden)]
 pub use p8_bridge_ops::bridge_params as core_bridge_params;
-pub(crate) use p8_bridge_ops::needs_core_bridge;
+pub(crate) fn needs_core_bridge(op: &str) -> bool {
+    !matches!(op, "setup.check" | "setup.health") && p8_bridge_ops::needs_core_bridge(op)
+}
 pub use pacer_account_ops::account_stays_forwarded;
 use pacer_config_ops::strategy_preview_ops;
 #[doc(hidden)]
@@ -110,6 +110,7 @@ pub use forward::status::stays_forwarded as status_residue_stays_forwarded;
 pub(crate) use task_dismiss_ops::{needs_task_clean_bridge, workflow_hold_stays_forwarded};
 pub(crate) use task_review_ops::needs_task_review_bridge;
 pub(crate) use task_stop_ops::needs_task_stop_bridge;
+pub(crate) use task_stop_ops::task_stop_native;
 
 /// Operations a front door answers without a Core plugin channel (examples, parity tools).
 pub fn registry(forward: &str) -> Registry<'static> {
@@ -154,7 +155,6 @@ pub async fn call_native(
     task_stop_effects: Option<pacer_foundation::api::OpFuture<'_>>,
     task_review_probe: Option<Value>,
     task_review_effects: Option<pacer_foundation::api::OpFuture<'_>>,
-    _handover_bridge: Option<&mut dyn pacer_update::handover::HandoverBridge>,
 ) -> Result<Value, CoreError> {
     let mut host_read_bridge = host_read_sync;
     if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
@@ -201,21 +201,9 @@ pub async fn call_native(
     } else if op.name == "mode.hold" {
         engine_ops::mode_hold(ctx, params, broker_sync).await?
     } else if needs_usage_broker(op.name) {
-        // These two rank executors from usage readings, which arrive with the status slice (S1.5).
-        // Core-off there is no plugin channel to read them from: answer at once, never a 500
-        // or a wait for the channel's timeout.
-        if pacer_foundation::core_off::is_off()
-            && matches!(op.name, "strategy.preview" | "runner.list")
-        {
-            // A missing, legacy or invalid strategy is still the more useful answer.
+        // A missing, legacy or invalid strategy is the more useful answer, before any reading.
+        if matches!(op.name, "strategy.preview" | "runner.list") {
             pacer_config::strategy::load_strategy(&ctx.pacer_home)?;
-            return Err(op_slice::unavailable_until(
-                op.name,
-                format!(
-                    "{} needs usage readings, which arrive with the status slice (S1.5)",
-                    op.name
-                ),
-            ));
         }
         let parts = broker_sync.ok_or_else(|| {
             CoreError::new(
@@ -324,6 +312,28 @@ pub async fn call_native(
             )
         })?;
         account_list_ops::account_list(ctx, params, parts).await?
+    } else if op.name == "doctor.run" && pacer_foundation::core_off::is_off() {
+        // No core to supply checks: the doctor crate's registry answers and stores the report.
+        pacer_doctor::ops::doctor_run(ctx, params).await?
+    } else if pacer_config_ops::desktop_update_ops::needs_update_bridge(op.name)
+        && (core_bridge_sync.is_none()
+            || pacer_desktop_update::ops::runtime(&ctx.pacer_home).is_some())
+    {
+        // With the core off (or a native runtime registered) the Rust state machine answers;
+        // without a registered runtime the operation is unavailable, as in TypeScript.
+        // The validated, strict params (`{op, params}` as the bridge would send them).
+        let parsed =
+            pacer_config_ops::desktop_update_ops::bridge_params(op.name, &params)?["params"].take();
+        let home = ctx.pacer_home.clone();
+        let name = op.name.to_owned();
+        tokio::task::spawn_blocking(move || pacer_desktop_update::ops::call(&home, &name, &parsed))
+            .await
+            .map_err(|_| {
+                CoreError::new(
+                    pacer_foundation::api::Code::Internal,
+                    "desktop update operation failed",
+                )
+            })??
     } else if needs_core_bridge(op.name) {
         let parsed = p8_bridge_ops::bridge_params(op.name, &params)?;
         let parts = core_bridge_sync.ok_or_else(|| {

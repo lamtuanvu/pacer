@@ -9,25 +9,41 @@ rust-version.workspace = true
 [features]
 default = ["core"]
 core = ["pacer-server/core"]
-test-seams = ["pacer-server/test-seams", "pacer-install/test-seams"]
+test-seams = ["pacer-server/test-seams", "pacer-exec/test-seams", "pacer-install/test-seams"]
 test-ops = ["pacer-server/test-ops"]
 
 [dependencies]
+pacer-config-ops = { path = "../config-ops" }
+pacer-setup = { path = "../setup" }
 serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 pacer-foundation = { path = "../foundation" }
+pacer-doctor = { path = "../doctor" }
 pacer-install = { path = "../install" }
 ureq = { version = "3.4.2", default-features = false, features = ["rustls", "gzip", "brotli"] }
 sha2 = "0.10"
 flate2 = "1"
 url = "2"
 tokio.workspace = true
+nix = { version = "0.31", features = ["user", "fs"] }
 jiff = "0.2.38"
 pacer-server = { path = "../server", default-features = false }
 pacer-session-host = { path = "../session-host" }
+pacer-exec = { path = "../exec" }
+pacer-lifecycle = { path = "../lifecycle" }
+pacer-config = { path = "../config" }
+pacer-agent-connect = { path = "../agent-connect" }
+pacer-planners = { path = "../planners" }
+pacer-agents = { path = "../agents" }
+
+pacer-update = { path = "../update" }
+uuid = { version = "1", features = ["v4"] }
 
 [build-dependencies]
 serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile = "3"

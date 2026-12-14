@@ -44,6 +44,8 @@ pub struct PlanEnv {
     pub skills: Option<Vec<PlanSkill>>,
     /// Installed names a plugin holds in place: neither written nor retired.
     pub skills_keep: Vec<String>,
+    /// What collecting the skills said about those it left out; shown with the connect's notes.
+    pub skill_notes: Vec<String>,
     pub now: i64,
     pub pacer_argv: Vec<String>,
     pub mcp: Option<bool>,

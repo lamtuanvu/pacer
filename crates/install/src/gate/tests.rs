@@ -194,3 +194,45 @@ fn a_development_build_behind_the_command_link_is_not_the_installed_pacer() {
     assert!(!installed_identity(&bin.join("pacer"), &home));
     assert!(decide(&with_switch, &bin.join("pacer"), &roots, &home).real_manager);
 }
+
+/// The agent-connect engine writes the data home only as the installed pacer on its own roots;
+/// a development build, or any other root, keeps the real-install guard (S4.5).
+#[test]
+fn the_engine_guard_is_off_only_for_the_installed_pacer_on_its_own_roots() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("acct");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("pacer"), "x").unwrap();
+    let env = env_with(&[("HOME", home.display().to_string())]);
+    let roots = InstallRoots::resolve(&env).unwrap();
+    let real = RealInstall::at(&home);
+    let guarded = || Guard::new(RealInstall::at(&home), false);
+    let installed = decide(&env, &bin.join("pacer"), &roots, &home);
+    assert!(
+        choose(installed, guarded())
+            .check_path(&real.pacer_home.join("install-manifest.json"), "write")
+            .is_ok()
+    );
+    // The same roots with a binary that is not the installed one stay protected.
+    let dev = home.join("build/target/debug/pacer");
+    fs::create_dir_all(dev.parent().unwrap()).unwrap();
+    fs::write(&dev, "x").unwrap();
+    let not_installed = decide(&env, &dev, &roots, &home);
+    assert!(
+        choose(not_installed, guarded())
+            .check_path(&real.pacer_home.join("install-manifest.json"), "write")
+            .is_err()
+    );
+    // The installed binary on somebody else's data home stays protected too.
+    let other = env_with(&[
+        ("HOME", home.display().to_string()),
+        (
+            "PACER_HOME",
+            dir.path().join("elsewhere").display().to_string(),
+        ),
+    ]);
+    let other_roots = InstallRoots::resolve(&other).unwrap();
+    let foreign = decide(&other, &bin.join("pacer"), &other_roots, &home);
+    assert!(!foreign.unguarded);
+}

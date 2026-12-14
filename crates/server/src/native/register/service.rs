@@ -2,8 +2,9 @@ use pacer_foundation::{
     Ctx,
     api::{NativeOp, OpFuture},
 };
-use pacer_install::{agent_detect, agent_ops as agent_ops_mod, install_ops};
-use pacer_update::{apply, handover, onboarding, service_status, update_check};
+use pacer_install::{agent_ops as agent_ops_mod, install_ops};
+use pacer_planners::detect::agent_detect;
+use pacer_update::{apply, handover, service_status, update_check};
 
 pub(crate) fn ops() -> &'static [NativeOp] {
     &[
@@ -29,15 +30,15 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "service.handover",
-            call: handover::handover_effect_stub,
+            call: handover::service_handover,
         },
         NativeOp {
             name: "service.work",
-            call: handover::handover_effect_stub,
+            call: handover::service_work,
         },
         NativeOp {
             name: "onboarding.try",
-            call: onboarding::onboarding_effect_stub,
+            call: super::setup::onboarding_try,
         },
         NativeOp {
             name: "agent.preview",

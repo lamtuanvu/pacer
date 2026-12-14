@@ -12,7 +12,7 @@ default = []
 test-seams = []
 
 [dependencies]
-nix = { version = "0.31", features = ["signal"] }
+nix = { version = "0.31", features = ["signal", "fs"] }
 pacer-foundation = { path = "../foundation" }
 pacer-install = { path = "../install" }
 pacer-js-json = { path = "../js-json" }

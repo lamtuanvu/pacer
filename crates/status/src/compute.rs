@@ -24,7 +24,10 @@ use crate::{
     usage::{NativeUsage, PluginDoor, ReadMode, UsageReads},
 };
 use futures::future::join_all;
-use pacer_foundation::{Ctx, api::CoreError};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -36,6 +39,36 @@ pub type Readings = Mutex<HashMap<String, Value>>;
 
 /// Endpoint rows the computation probed, reused by `account.list`.
 pub type Endpoints = Mutex<HashMap<String, Value>>;
+
+/// Marks the provider rows this build cannot run. `pacer-routing` owns the rules and sits in
+/// the same layer, so the serving binary installs them once at start-up.
+pub type ProviderExclusions = fn(&Value, &mut [Value]);
+static EXCLUSIONS: std::sync::OnceLock<ProviderExclusions> = std::sync::OnceLock::new();
+
+/// Installs the build's runner exclusions (the first call wins).
+pub fn set_provider_exclusions(exclusions: ProviderExclusions) {
+    let _ = EXCLUSIONS.set(exclusions);
+}
+
+/// Whether the build's exclusions have been installed.
+pub fn exclusions_installed() -> bool {
+    EXCLUSIONS.get().is_some()
+}
+
+/// Applies the installed exclusions to status provider rows. Before installation (the status
+/// crate's own tests and probes) the rows are left alone; a serving process that gets here
+/// without them would offer runners the build refuses, so that is logged loudly, once.
+pub fn exclude_unsupported(strategy: &Value, providers: &mut [Value]) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    match EXCLUSIONS.get() {
+        Some(exclusions) => exclusions(strategy, providers),
+        None => WARNED.call_once(|| {
+            eprintln!(
+                "pacer: status provider exclusions are not installed; the status may offer runners this build cannot run"
+            );
+        }),
+    }
+}
 
 /// One per door process: what `computeStatus` needs from its process.
 pub struct StatusRuntime {
@@ -477,7 +510,7 @@ pub async fn compute_status(
 ) -> Result<Value, CoreError> {
     let zone = zone_from_env(&ctx.env);
     let mut trace = StatusTimer::new(ctx);
-    let warnings: Vec<Value> = strategy["accounts"]
+    let mut warnings: Vec<Value> = strategy["accounts"]
         .as_object()
         .into_iter()
         .flat_map(|accounts| accounts.values())
@@ -496,6 +529,10 @@ pub async fn compute_status(
             ))
         })
         .collect();
+    // FIX12: a corrupt pause file holds launches, and says so.
+    if let Some(warning) = pacer_engine::pause::corrupt_warning(ctx) {
+        warnings.push(json!(warning));
+    }
     let blocked: Map<String, Value> = read_blocked(ctx)
         .into_iter()
         .map(|(id, mark)| (resolved_runner_id(strategy, &id), mark))
@@ -567,6 +604,44 @@ pub async fn compute_status(
         }
     };
 
+    // B2: the Cursor/Grok CLIs are identified, not just found. A read-only or cache-only
+    // status never probes.
+    let probe = !(opts.read_only || opts.cache_only);
+    let build_agents: std::collections::BTreeSet<String> = runners_all
+        .iter()
+        .filter(|r| r.get("host").is_none_or(|h| h.is_null()))
+        .filter_map(|r| r.get("agent").and_then(Value::as_str))
+        .filter(|a| crate::cursor_cli::is_cursor_family(a))
+        .map(str::to_owned)
+        .collect();
+    let mut build_clis: HashMap<String, crate::cursor_cli::Identity> = HashMap::new();
+    for agent in build_agents {
+        let (ctx2, path, name) = (ctx.clone(), login_path.clone(), agent.clone());
+        let mut env = ctx.env.clone();
+        env.insert("HOME".into(), ctx.home.to_string_lossy().into_owned());
+        if let Some(path) = &path {
+            env.insert("PATH".into(), path.clone());
+        }
+        let identity = tokio::task::spawn_blocking(move || {
+            crate::cursor_cli::resolve_build_cli(&ctx2, path.as_deref(), &env, &name, probe)
+        })
+        .await
+        .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+        build_clis.insert(agent, identity);
+    }
+    // Both aliases enter the same Grok login; keep the Cursor budget authoritative while enabled.
+    let shared_grok = build_clis
+        .get("cursor")
+        .is_some_and(|c| c.kind == Some("grok"))
+        && build_clis
+            .get("grok")
+            .is_some_and(|c| c.kind == Some("grok"))
+        && runners_all.iter().any(|r| {
+            r.get("agent").and_then(Value::as_str) == Some("cursor")
+                && r.get("host").is_none_or(|h| h.is_null())
+                && r.get("enabled") != Some(&json!(false))
+        });
+
     let providers: Vec<Value> = runners_all
         .iter()
         .map(|runner| {
@@ -581,6 +656,8 @@ pub async fn compute_status(
                 &blocked,
                 &broken,
                 &installed,
+                &build_clis,
+                shared_grok,
                 &profile,
                 zone,
                 opts,
@@ -593,6 +670,9 @@ pub async fn compute_status(
     let policy_value = crate::policy::policy_summary(ctx, &fetch_entries(ctx, rt).await?)?;
 
     let accounts = account_records(ctx, &budgets);
+    // The ranking must not offer a runner this build refuses to run (R11, R23, R38).
+    let mut providers = providers;
+    exclude_unsupported(strategy, &mut providers);
     let mut input = json!({
         "now": ctx.now,
         "strategy": strategy,
@@ -1108,6 +1188,8 @@ fn provider_row(
     _blocked: &Map<String, Value>,
     _broken: &Map<String, Value>,
     installed: &dyn Fn(&str) -> bool,
+    build_clis: &HashMap<String, crate::cursor_cli::Identity>,
+    shared_grok: bool,
     profile: &Value,
     zone: chrono_tz::Tz,
     opts: &StatusOptions<'_>,
@@ -1200,13 +1282,32 @@ fn provider_row(
     let planner_agent = string(&strategy["planner"]["agent"]);
     let planner_account = string(&strategy["planner"]["account"]);
     let runner_host = runner.get("host").and_then(Value::as_str);
-    let sign_in = if (include_planner
+    let agent_name = string(&runner["agent"]);
+    let cli = (runner_host.is_none_or(|h| h.is_empty())
+        && crate::cursor_cli::is_cursor_family(agent_name))
+    .then(|| build_clis.get(agent_name))
+    .flatten();
+    let uses_grok = cli.is_some_and(|c| c.kind == Some("grok")) || agent_name == "grok";
+    let sign_in = if (uses_grok
+        || include_planner
         || !(runner.get("agent").and_then(Value::as_str) == Some(planner_agent)
             && runner.get("account").and_then(Value::as_str) == Some(planner_account)))
         && runner_host.is_none_or(|h| h.is_empty())
         && account_kind != "endpoint"
     {
-        account_sign_in(ctx, &account["account"], &runner_scope)
+        if uses_grok {
+            match cli {
+                Some(c) if c.signed_in == Some(true) && c.observed_at.is_some() => {
+                    json!({"signedIn": true})
+                }
+                _ => json!({
+                    "signedIn": cli.and_then(|c| c.signed_in).map_or(Value::Null, Value::Bool),
+                    "reason": cli.and_then(|c| c.reason.clone()).map_or(Value::Null, Value::String),
+                }),
+            }
+        } else {
+            account_sign_in(ctx, &account["account"], &runner_scope)
+        }
     } else {
         json!({"signedIn": Value::Null})
     };
@@ -1242,7 +1343,19 @@ fn provider_row(
     if endpoint_not_tested {
         provider["endpointNotTested"] = json!(true);
     }
-    let installed_flag = runner_host.is_some() || installed(binary_for(string(&runner["agent"])));
+    let installed_flag = runner_host.is_some()
+        || match cli {
+            Some(c) => c.path.is_some(),
+            None => installed(binary_for(agent_name)),
+        };
+    if uses_grok {
+        provider["cliSignedIn"] = sign_in.get("signedIn").cloned().unwrap_or(Value::Null);
+    }
+    if shared_grok && agent_name == "grok" {
+        provider["unavailableReason"] = json!(
+            "The Cursor route already uses this Grok account. Disable Cursor to route it as grok."
+        );
+    }
     let reading_stale = reading
         .get("stale")
         .and_then(Value::as_bool)
@@ -1258,6 +1371,12 @@ fn provider_row(
     }
     if let Some(broken) = _broken.get(runner_name) {
         provider["brokenReason"] = broken.get("reason").cloned().unwrap_or(Value::Null);
+    } else if let Some(c) = cli
+        && c.path.is_some()
+        && c.signed_in != Some(false)
+        && let Some(reason) = &c.reason
+    {
+        provider["brokenReason"] = json!(reason);
     }
     let reading_error = reading.get("error").cloned();
     let has_error = reading_error.as_ref().is_some_and(|e| !e.is_null());

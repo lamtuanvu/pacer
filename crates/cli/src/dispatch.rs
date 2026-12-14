@@ -1,4 +1,9 @@
 use crate::core_exec::{CoreMissing, CoreMode, child_env, core_mode, exec_core, resolve_core};
+use crate::{
+    env::CliEnv,
+    router::{Outcome, Unknown, route},
+    table::VERBS,
+};
 use std::collections::HashMap;
 
 mod guard;
@@ -53,6 +58,16 @@ pub fn main(argv: Vec<String>) -> i32 {
     {
         return dispatch_session(cmd, &args[1..], &env, version);
     }
+    if let Some(cmd) = args.first().map(String::as_str)
+        && matches!(cmd, "_attempt" | "_attempt-exec")
+    {
+        return pacer_exec::wrapper::main(cmd, &args[1..], &pacer_agents::registry());
+    }
+    // The installer's detached helper is private plumbing, outside the public command table.
+    // Its install gate still checks roots, identity and executor refusals before any effect.
+    if args.first().is_some_and(|arg| arg == "_service-reload") {
+        return run_install(args, &env, &exe).unwrap_or(2);
+    }
     let mode = match core_mode(&env) {
         Ok(mode) => mode,
         Err(error) => {
@@ -60,6 +75,45 @@ pub fn main(argv: Vec<String>) -> i32 {
             return 2;
         }
     };
+    // The table answers native rows, refuses a caller its role does not allow, and rejects an
+    // unknown verb when no core exists. Everything else passes to the paths below.
+    {
+        let unknown = if mode == CoreMode::Off {
+            Unknown::Refuse
+        } else {
+            Unknown::Pass
+        };
+        let mut cli_env = CliEnv::from_vars(env.clone());
+        cli_env.core = mode != CoreMode::Off;
+        if let Outcome::Done(code) = route(VERBS, args, &cli_env, unknown) {
+            return code;
+        }
+    }
+    if args
+        .first()
+        .is_some_and(|a| matches!(a.as_str(), "setup" | "init"))
+    {
+        return crate::verbs::setup::run(&args[1..], &env);
+    }
+    // S4 verbs share their native implementation with and without the companion core.
+    // Installation ownership must be checked before any fallback or self-repair.
+    if let Some(code) = run_install(args, &env, &exe) {
+        return code;
+    }
+    if let Some(code) = crate::verbs::agents::run(args, &env) {
+        return code;
+    }
+    if args.first().is_some_and(|arg| arg == "doctor") {
+        return pacer_doctor::cli::run(&args[1..], &env);
+    }
+    if args.first().is_some_and(|arg| arg == "open") {
+        return crate::verbs::open::run(&args[1..], &env);
+    }
+    if args.first().is_some_and(|arg| arg == "desktop-update")
+        && let Some(code) = crate::verbs::desktop_update::run(&args[1..], &env)
+    {
+        return code;
+    }
     if mode == CoreMode::Off {
         return run_core_off(args, &env, &exe, version);
     }
@@ -175,6 +229,32 @@ pub fn main(argv: Vec<String>) -> i32 {
     }
 }
 
+/// Installation policy shares the API caller's role/grant/task-worktree detection.
+fn run_install(
+    args: &[String],
+    env: &HashMap<String, String>,
+    exe: &std::path::Path,
+) -> Option<i32> {
+    if !args.first().is_some_and(|verb| {
+        matches!(
+            verb.as_str(),
+            "update" | "service" | "_service-reload" | "uninstall"
+        )
+    }) {
+        return None;
+    }
+    let cli_env = CliEnv::from_vars(env.clone());
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(error) => {
+            eprintln!("pacer: could not read working directory: {error}");
+            return Some(1);
+        }
+    };
+    let executor = crate::caller_policy::executor_session_by_role(&cli_env, &cwd);
+    pacer_install::cli::run(args, env, exe, executor)
+}
+
 /// `PACER_CORE=off`: the verbs the Rust build answers itself, and exit 69 for the rest. No
 /// `pacer-core` is looked for, repaired, resolved or started on this path.
 fn run_core_off(
@@ -183,12 +263,6 @@ fn run_core_off(
     exe: &std::path::Path,
     version: &str,
 ) -> i32 {
-    // The installation owner decides first: a desktop-owned install defers `update` and
-    // `service install|uninstall`, `--release-ownership` hands it back, `uninstall --all`
-    // removes what was recorded.
-    if let Some(code) = pacer_install::cli::run(args, env, exe) {
-        return code;
-    }
     let env = child_env(env, exe);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     if words == ["api", "--stdio"] {
@@ -208,6 +282,8 @@ fn run_core_off(
         let mut service_argv = vec![exe.to_string_lossy().into_owned()];
         service_argv.extend_from_slice(args);
         pacer_server::run_serve_blocking(None, env, port, version, service_argv)
+    } else if words.first() == Some(&"doctor") {
+        pacer_doctor::cli::run(&args[1..], &env)
     } else {
         let verb = words.first().copied().unwrap_or("(no command)");
         eprintln!("pacer: `{verb}` is not available in this build yet (PACER_CORE=off)");

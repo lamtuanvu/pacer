@@ -89,6 +89,8 @@ fn the_fake_registers_restarts_and_removes_a_job_and_records_events() {
     use super::fake::Fake;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("svc");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("record-calls"), "").unwrap();
     let file = dir.path().join("job.plist");
     fs::write(&file, plist_for(&test_label("t1"))).unwrap();
     let fake = Fake::new(guard(&dir.path().join("account")), root.clone());
@@ -111,6 +113,27 @@ fn the_fake_registers_restarts_and_removes_a_job_and_records_events() {
             format!("restart {label}"),
             format!("bootout {label}")
         ]
+    );
+    let calls: Vec<_> = fs::read_to_string(root.join("calls.log"))
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "state",
+            "bootstrap",
+            "state",
+            "bootstrap",
+            "state",
+            "restart",
+            "state",
+            "bootout",
+            "state",
+            "bootout"
+        ]
+        .map(|op| format!("{op} {label}"))
     );
 }
 

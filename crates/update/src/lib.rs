@@ -18,7 +18,9 @@ mod service;
 #[cfg(test)]
 mod tests;
 
-pub use check::update_check;
+pub use check::{
+    checks_enabled, compare_versions, is_version, update_channel_is_nightly, update_check,
+};
 pub use handover::{service_handover, service_work};
 pub use manager::{Manager, install_manager, update_manager};
 pub use service::service_status;

@@ -91,6 +91,8 @@ layer = 1
 layer = 2
 [crates.pacer-admission]
 layer = 2
+[crates.pacer-desktop-native]
+layer = 3
 [crates.pacer-screen]
 layer = 2
 [crates.pacer-mdns]
@@ -150,6 +152,10 @@ layer = 7
 layer = 4
 [crates.pacer-models]
 layer = 4
+[crates.pacer-decisions]
+layer = 5
+[crates.pacer-task-files]
+layer = 5
 [crates.pacer-lifecycle]
 layer = 6
 [crates.pacer-dispatch]
@@ -165,6 +171,8 @@ layer = 6
 [crates.pacer-planners]
 layer = 7
 [crates.pacer-config-ops]
+layer = 7
+[crates.pacer-doctor]
 layer = 7
 [crates.pacer-dispatch-ops]
 layer = 7
@@ -225,6 +233,13 @@ forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 layer = 7
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 
+[crates.pacer-desktop-update]
+layer = 7
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
 [crates.pacer-runtime]
 layer = 8
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-setup]
+layer = 8

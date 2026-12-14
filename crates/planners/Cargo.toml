@@ -6,17 +6,23 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+test-seams = ["pacer-agent-connect/test-seams"]
+
 [dependencies]
 pacer-account-ops = { path = "../account-ops" }
 pacer-agent-connect = { path = "../agent-connect" }
 pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
 pacer-install = { path = "../install" }
+pacer-js-json = { path = "../js-json" }
 serde_json.workspace = true
+sha2 = "0.10"
+hex = "0.4"
+tokio.workspace = true
 toml = "0.8"
 
 [dev-dependencies]
-sha2 = "0.10"
 tempfile = "3"
 
 [lints]
