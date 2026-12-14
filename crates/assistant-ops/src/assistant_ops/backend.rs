@@ -100,6 +100,8 @@ pub type ToolFuture<'a> = BoxFuture<'a, Result<String, String>>;
 
 /// The engine's side of a backend call.
 pub trait TurnIo: Send + Sync {
+    /// Transient driver frames for the native canary judge. Never persist raw frames or secrets.
+    fn protocol(&self, _message: &Value) {}
     fn delta(&self, kind: Delta, text: &str);
     fn fact(&self, fact: Fact);
     /// Run one tool call under the turn; `Err` is a refusal the model reads.

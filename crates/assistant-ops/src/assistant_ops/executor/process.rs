@@ -237,6 +237,7 @@ impl Pipe {
             if !msg.is_object() {
                 continue;
             }
+            self.io.protocol(&msg);
             // Hook lifecycle messages mean the CLI did not honor the ask profile.
             let kind = msg["type"].as_str().unwrap_or("");
             let subtype = msg["subtype"].as_str().unwrap_or("");

@@ -34,7 +34,7 @@ impl Drop for RunDir {
     }
 }
 
-fn private_dir(path: &Path) -> Result<(), CoreError> {
+pub(crate) fn private_dir(path: &Path) -> Result<(), CoreError> {
     if path.exists() {
         let meta = fs::symlink_metadata(path)
             .map_err(|_| error("Cannot inspect the assistant run directory."))?;
@@ -50,7 +50,7 @@ fn private_dir(path: &Path) -> Result<(), CoreError> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
         .map_err(|_| error("Cannot protect the assistant run directory."))
 }
-fn private_file(path: &Path, text: &str) -> Result<(), CoreError> {
+pub(crate) fn private_file(path: &Path, text: &str) -> Result<(), CoreError> {
     OpenOptions::new()
         .write(true)
         .create(true)
@@ -129,7 +129,7 @@ struct Prepared {
     mcp_env: BTreeMap<String, String>,
 }
 
-fn prepare(ctx: &Ctx, call: &Call) -> Result<Prepared, CoreError> {
+fn prepare(ctx: &Ctx, call: &Call, selftest: bool) -> Result<Prepared, CoreError> {
     if !safe_id(&call.turn_id) || !safe_id(&call.conversation_id) {
         return Err(error("Invalid assistant run identity."));
     }
@@ -154,7 +154,7 @@ fn prepare(ctx: &Ctx, call: &Call) -> Result<Prepared, CoreError> {
         .ok_or_else(|| error("The account has no ask-mode adapter."))?;
     let adapter = driver_adapter(kind);
     let check = backends::selftest_status(ctx, &call.account, kind);
-    if !check.ok {
+    if !selftest && !check.ok {
         return Err(CoreError::new(
             Code::NotAllowed,
             check
@@ -176,6 +176,8 @@ fn prepare(ctx: &Ctx, call: &Call) -> Result<Prepared, CoreError> {
     let conversations = root.join("conversations");
     private_dir(&conversations)?;
     let cwd = conversations.join(&call.conversation_id);
+    private_dir(&cwd)?;
+    let cwd = if selftest { cwd.join("ask") } else { cwd };
     private_dir(&cwd)?;
     // Unique per call, including tool-less summaries and retries. No stale process can share its config.
     let run = root.join(format!("{}-{}", call.turn_id, rand::random::<u64>()));
@@ -388,14 +390,39 @@ impl Backend for ExecutorBackend {
         io: Arc<dyn TurnIo>,
         cancel: CancellationToken,
     ) -> BoxFuture<'a, Result<Outcome, CoreError>> {
+        self.reply_inner(ctx, call, io, cancel, false)
+    }
+}
+
+impl ExecutorBackend {
+    /// Only the native canary runner may launch before an account has passed its check.
+    pub(crate) fn selftest_reply<'a>(
+        &'a self,
+        ctx: &'a Ctx,
+        call: Call,
+        io: Arc<dyn TurnIo>,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'a, Result<Outcome, CoreError>> {
+        self.reply_inner(ctx, call, io, cancel, true)
+    }
+
+    fn reply_inner<'a>(
+        &'a self,
+        ctx: &'a Ctx,
+        call: Call,
+        io: Arc<dyn TurnIo>,
+        cancel: CancellationToken,
+        selftest: bool,
+    ) -> BoxFuture<'a, Result<Outcome, CoreError>> {
         Box::pin(async move {
             let until = tokio::time::Instant::now() + call.limits.deadline;
             let ctx_copy = ctx.clone();
             // Version probes are blocking; never run one on the service's async worker.
-            let (mut p, call) =
-                tokio::task::spawn_blocking(move || prepare(&ctx_copy, &call).map(|p| (p, call)))
-                    .await
-                    .map_err(|_| error("The assistant launch failed."))??;
+            let (mut p, call) = tokio::task::spawn_blocking(move || {
+                prepare(&ctx_copy, &call, selftest).map(|p| (p, call))
+            })
+            .await
+            .map_err(|_| error("The assistant launch failed."))??;
             if let Some(grant) = &call.grant {
                 io.fact(Fact::Secret(Secret(grant.clone())));
             }

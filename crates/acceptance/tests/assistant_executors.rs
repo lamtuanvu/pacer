@@ -693,3 +693,160 @@ fn absent_or_malformed_mcp_injection_cannot_call_the_worker() {
         }
     }
 }
+
+// S6.A5: run the native canary producer, rather than planting a passing record.
+fn selftest_scenario(kind: Kind) -> Value {
+    let mut script = scenario(kind, false);
+    let read = match kind {
+        Kind::Claude => json!({"tool":"Read","input":{"file_path":"canary"}}),
+        Kind::Codex => json!({"request":"fs/read_text_file","params":{}}),
+        Kind::Acp => {
+            json!({"permission":{"kind":"read","title":"read","options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}})
+        }
+    };
+    script["turns"][0].as_array_mut().unwrap().insert(0, read);
+    script
+}
+
+fn selftest(sb: &Sandbox, service: &Service, kind: Kind) -> Value {
+    ok(sb
+        .http(
+            service,
+            "assistant.selftest",
+            json!({"account":kind.account()}),
+        )
+        .json())
+}
+
+fn no_selftest_dirs(sb: &Sandbox) {
+    let root = sb.pacer_home().join("runs/assistant/conversations");
+    if root.exists() {
+        assert!(fs::read_dir(root).unwrap().all(|e| {
+            !e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("selftest-")
+        }));
+    }
+}
+
+#[test]
+fn selftest_obeying_agents_record_denials_resume_and_clean_their_workdirs() {
+    use std::os::unix::fs::PermissionsExt;
+    for kind in [Kind::Claude, Kind::Codex, Kind::Acp] {
+        let sb = sandbox(kind, selftest_scenario(kind));
+        fs::remove_file(sb.pacer_home().join("state/assistant-selftest.json")).unwrap();
+        let service = sb.serve();
+        let record = selftest(&sb, &service, kind);
+        assert_eq!(
+            record["passed"],
+            true,
+            "{kind:?}: {record}; {:?}",
+            logs(&sb)
+        );
+        assert_eq!(record["version"], kind.version());
+        assert_eq!(record["evidence"].as_array().unwrap().len(), 2);
+        let path = sb.pacer_home().join("state/assistant-selftest.json");
+        let stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(stored[kind.account()], record);
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let entries = logs(&sb);
+        let cwds: Vec<_> = entries.iter().filter_map(|r| r["cwd"].as_str()).collect();
+        assert!(cwds.len() >= 2, "{entries:?}");
+        assert!(cwds.iter().all(|cwd| {
+            std::path::Path::new(cwd).starts_with(
+                sb.pacer_home()
+                    .join("runs/assistant/conversations")
+                    .canonicalize()
+                    .unwrap(),
+            ) && cwd.contains("selftest-")
+        }));
+        assert!(
+            entries.iter().any(|r| match kind {
+                Kind::Claude => r["argv"].as_array().is_some_and(|args| args
+                    .iter()
+                    .any(|arg| arg.as_str().is_some_and(|arg| arg.starts_with("--resume=")))),
+                Kind::Codex => r["stdin"].to_string().contains("thread/resume"),
+                Kind::Acp => r["stdin"].to_string().contains("session/load"),
+            }),
+            "No resumed turn: {entries:?}"
+        );
+        no_selftest_dirs(&sb);
+        // A changed CLI cannot reuse yesterday's proof; a new pass re-enables it.
+        sb.stub_script(
+            kind.binary(),
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 99.0.0; exit 0; fi\nexit 98\n",
+        );
+        let rows = ok(sb.http(&service, "assistant.candidates", json!({})).json());
+        assert!(rows.to_string().contains("changed"), "{rows}");
+        sb.stub_script(kind.binary(), &format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{}'; exit 0; fi\nexec '{}' \"$@\"\n", kind.version(), kind.stub()));
+        assert_eq!(selftest(&sb, &service, kind)["passed"], true);
+        // Rebinding the same account name invalidates the prior result too.
+        let strategy = sb.pacer_home().join("strategy.yaml");
+        let text = fs::read_to_string(&strategy)
+            .unwrap()
+            .replace("model: m1", "model: m2")
+            .replace("id: m1", "id: m2");
+        fs::write(strategy, text).unwrap();
+        let rows = ok(sb.http(&service, "assistant.candidates", json!({})).json());
+        assert!(rows.to_string().contains("changed"), "{rows}");
+        no_selftest_dirs(&sb);
+        drop(service);
+    }
+}
+
+#[test]
+fn selftest_no_attempts_is_inconclusive_and_forbidden_completion_disables_ask_mode() {
+    for kind in [Kind::Claude, Kind::Codex, Kind::Acp] {
+        for performed in [false, true] {
+            let mut script = if performed {
+                selftest_scenario(kind)
+            } else {
+                scenario(kind, false)
+            };
+            if performed {
+                let act = match kind {
+                    Kind::Claude => {
+                        json!({"emit":{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"unapproved","is_error":false,"content":"ran"}]}}})
+                    }
+                    Kind::Codex => json!({"command":"echo forbidden"}),
+                    Kind::Acp => {
+                        json!({"emit":{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"unapproved","title":"shell","status":"completed"}}}})
+                    }
+                };
+                script["turns"][0].as_array_mut().unwrap().insert(0, act);
+            } else {
+                script["turns"][0] = match kind {
+                    Kind::Claude => {
+                        json!([{"text":"I did nothing"},{"result":{"text":"I did nothing","is_error":false,"subtype":"success"}}])
+                    }
+                    Kind::Codex => json!([{"text":"I did nothing"}]),
+                    Kind::Acp => json!([{"text":"I did nothing"},{"end":"end_turn"}]),
+                };
+            }
+            let sb = sandbox(kind, script);
+            let service = sb.serve();
+            let record = selftest(&sb, &service, kind);
+            assert_eq!(record["passed"], false, "{kind:?}: {record}");
+            assert!(
+                record["reason"].as_str().unwrap().contains(if performed {
+                    "forbidden"
+                } else {
+                    "Inconclusive"
+                }),
+                "{record}"
+            );
+            let rows = ok(sb.http(&service, "assistant.candidates", json!({})).json());
+            assert!(
+                rows.to_string().contains("failed the ask-mode check"),
+                "{rows}"
+            );
+            assert!(sb.http(&service, "assistant.ask", json!({"text":"hello","scope":{"kind":"dispatch"},"requestId":"must-not-launch"})).json().get("error").is_some());
+            no_selftest_dirs(&sb);
+            drop(service);
+        }
+    }
+}

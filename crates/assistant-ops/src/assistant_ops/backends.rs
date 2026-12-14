@@ -250,6 +250,18 @@ pub(crate) fn selftest_status(ctx: &Ctx, account: &str, adapter: Adapter) -> Che
             .unwrap_or("no reason recorded");
         return refused(format!("{account} failed the ask-mode check: {why}"));
     }
+    if let Some(binding) = record.get("accountIdentity").and_then(Value::as_str) {
+        let current = super::strategy::load(ctx).ok();
+        let identity = current
+            .as_ref()
+            .and_then(|s| s["accounts"].get(account))
+            .map(|cfg| crate::selftest::identity(ctx, cfg));
+        if identity.as_deref() != Some(binding) {
+            return refused(format!(
+                "{account} changed since it passed the ask-mode check."
+            ));
+        }
+    }
     // Only a recorded pass can reach the version probe, so a home with no record never runs the CLI.
     let installed = cli_version(ctx, adapter);
     let same = match record.get("version") {

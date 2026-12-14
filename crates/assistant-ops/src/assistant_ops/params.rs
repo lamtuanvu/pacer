@@ -344,6 +344,7 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
             };
             Params::Page { before, limit }
         }
+        "assistant.selftest" => Params::Id(issues.string("account", p.get("account"), 1, 64)),
         "assistant.conversation" | "assistant.summarise" => {
             Params::Id(issues.string("id", p.get("id"), 1, 128))
         }

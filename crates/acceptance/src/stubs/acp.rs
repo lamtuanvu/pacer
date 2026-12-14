@@ -423,7 +423,9 @@ impl Stub {
 
     /// Plays one prompt. `Ok(true)` when it ended the prompt already.
     fn act(&mut self, act: &Value, id: &Value) -> Result<bool, Stop> {
-        if let Some(t) = act.get("text").and_then(Value::as_str) {
+        if let Some(frame) = act.get("emit") {
+            self.emit(frame.clone());
+        } else if let Some(t) = act.get("text").and_then(Value::as_str) {
             self.update(json!({"sessionUpdate": "agent_message_chunk",
                 "content": {"type": "text", "text": t}}));
         } else if let Some(p) = act.get("permission") {
