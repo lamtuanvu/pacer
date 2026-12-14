@@ -9,6 +9,8 @@ const fixturePath = join(import.meta.dir, "fixtures/config-settings/settings.jso
 test("all pure config settings match shared Rust parity corpus", async () => {
   const fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
   const cases = fixture.cases;
+  // A refresh rebuilds the deduplicated views, so views no case uses any more are dropped.
+  if (process.env.UPDATE_CONFIG_SETTINGS === "1") fixture.views = [];
   for (const c of cases) {
     const ctx = fakeCtx({ env: c.env ?? {} });
     mkdirSync(ctx.pacerHome, { recursive: true });

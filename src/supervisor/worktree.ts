@@ -25,7 +25,8 @@ export async function createTaskWorktree(ctx: Ctx, info: RepoInfo, taskId: strin
 }
 
 export async function worktreeDirty(ctx: Ctx, path: string): Promise<boolean | null> {
-  const r = await ctx.run(["git", "-C", path, "status", "--porcelain"], 15_000);
+  // A user's status.showUntrackedFiles=no must not hide untracked files from a check that precedes deletion.
+  const r = await ctx.run(["git", "-C", path, "status", "--porcelain", "--untracked-files=all"], 15_000);
   return r.code === 0 ? r.stdout.trim() !== "" : null;
 }
 
