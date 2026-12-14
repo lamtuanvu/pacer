@@ -1,4 +1,5 @@
 //! Bounded Git probes and registered writers with fixed operations and environment.
+use crate::ports::Store;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
@@ -15,7 +16,7 @@ use std::{
 thread_local! {
     static MERGE_LOCK: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
-pub(crate) fn under_lock<T>(name: &str, body: impl FnOnce() -> T) -> T {
+pub fn under_lock<T>(name: &str, body: impl FnOnce() -> T) -> T {
     struct Restore(Option<String>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -43,7 +44,7 @@ fn helper_executable() -> std::io::Result<std::path::PathBuf> {
 }
 
 /// Internal argv-only helper. Nothing can execute until the owner releases stdin.
-pub fn helper(args: &[String]) -> i32 {
+pub fn helper<S: Store>(args: &[String]) -> i32 {
     let Some(parent) = args
         .first()
         .and_then(|p| p.parse::<i32>().ok())
@@ -74,7 +75,7 @@ pub fn helper(args: &[String]) -> i32 {
     if !pacer_foundation::lock::is_registered_child(&ctx, &name, parent as u32).unwrap_or(false) {
         return 1;
     }
-    let Ok(mut cmd) = operation_command(&ctx, id, &args[2..]) else {
+    let Ok(mut cmd) = operation_command(&ctx, id, &args[2..], S::require_run) else {
         return 2;
     };
     // Exec keeps the registered PID and start identity. Git never reads the gate.
@@ -112,7 +113,12 @@ fn git_command(ctx: &Ctx) -> Command {
 }
 
 // The helper accepts operation codes, never argv, paths, config or aliases.
-fn operation_command(ctx: &Ctx, id: &str, request: &[String]) -> Result<Command, CoreError> {
+fn operation_command(
+    ctx: &Ctx,
+    id: &str,
+    request: &[String],
+    read_run: impl FnOnce(&rusqlite::Connection, &str) -> Result<crate::model::RunRow, CoreError>,
+) -> Result<Command, CoreError> {
     let request = request.iter().map(String::as_str).collect::<Vec<_>>();
     match request.as_slice() {
         ["branch-create", sha] if crate::branch::is_sha(sha) => {}
@@ -125,7 +131,7 @@ fn operation_command(ctx: &Ctx, id: &str, request: &[String]) -> Result<Command,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .map_err(internal)?;
-    let run = crate::db::require_run(&db, id)?;
+    let run = read_run(&db, id)?;
     let branch = crate::branch::run_branch_name(id);
     if !valid_ref(&branch) || run.branch.as_ref().is_some_and(|b| b != &branch) {
         return Err(internal("invalid run branch"));

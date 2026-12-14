@@ -1,146 +1,35 @@
-//! Root-run planning and message budgets, matching `src/workflow/budget.ts`.
-use crate::{db, model::RunRow};
+//! Compatibility adapter to the extracted orchestration domain.
+use crate::model::RunRow;
 use pacer_foundation::api::CoreError;
-use pacer_workflow::defs::internal;
-use rusqlite::{Connection, params};
-use serde_json::{Value, json};
-
+use rusqlite::Connection;
+use serde_json::Value;
 pub fn parse(raw: Option<&str>, planning: f64, messages: f64) -> Value {
-    let mut v = raw
-        .and_then(|s| serde_json::from_str::<Value>(s).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}));
-    for (wire, legacy) in [
-        ("orchestrator_turns", "orchestratorTurns"),
-        ("message_turns", "messageTurns"),
-        ("attention_at", "attentionAt"),
-        ("attention_at_by_kind", "attentionAtByKind"),
-        ("blocked_by", "blockedBy"),
-        ("unresolved_wakes", "unresolvedWakes"),
-    ] {
-        if v.get(wire).is_none()
-            && let Some(value) = v.get(legacy).cloned()
-        {
-            v[wire] = value;
-        }
-        if let Some(obj) = v.as_object_mut() {
-            obj.remove(legacy);
-        }
-    }
-    for (key, default) in [
-        ("orchestrator_turns", planning),
-        ("message_turns", messages),
-    ] {
-        if !v[key].is_number() {
-            v[key] = crate::model::num(default);
-        }
-    }
-    v
+    pacer_workflow_orchestration::budget::parse::<crate::orchestration_ports::Owner>(
+        raw, planning, messages,
+    )
 }
 pub fn limits(run: &RunRow) -> Value {
-    let b = parse(run.budget.as_deref(), 60.0, 20.0);
-    json!({"orchestrator_turns":b["orchestrator_turns"],"message_turns":b["message_turns"]})
+    pacer_workflow_orchestration::budget::limits::<crate::orchestration_ports::Owner>(&run.into())
 }
 pub fn spent(run: &RunRow) -> Value {
-    parse(run.spent.as_deref(), 0.0, 0.0)
-}
-fn n(v: &Value, key: &str) -> f64 {
-    v[key].as_f64().unwrap_or(0.0)
-}
-fn stamp(v: &mut Value, kind: &str, now: f64) {
-    if !v["attention_at"].as_f64().is_some_and(|at| at > 0.0) {
-        v["attention_at"] = json!(now);
-    }
-    if !v["attention_at_by_kind"].is_object() {
-        v["attention_at_by_kind"] = json!({});
-    }
-    if !v["attention_at_by_kind"][kind]
-        .as_f64()
-        .is_some_and(|at| at > 0.0)
-    {
-        v["attention_at_by_kind"][kind] = json!(now);
-    }
-}
-fn clear(v: &mut Value, kinds: &[&str]) {
-    if let Some(map) = v["attention_at_by_kind"].as_object_mut() {
-        for kind in kinds {
-            map.remove(*kind);
-        }
-        if map.is_empty()
-            && let Some(m) = v.as_object_mut()
-        {
-            m.remove("attention_at_by_kind");
-            m.remove("attention_at");
-        }
-    } else {
-        if let Some(m) = v.as_object_mut() {
-            m.remove("attention_at");
-        }
-    }
+    pacer_workflow_orchestration::budget::spent::<crate::orchestration_ports::Owner>(&run.into())
 }
 pub fn allows_turn(conn: &Connection, run: &RunRow) -> Result<bool, CoreError> {
-    let root = db::require_run(conn, &db::root_run_id(conn, &run.id)?)?;
-    Ok(n(&spent(&root), "orchestrator_turns") < n(&limits(&root), "orchestrator_turns"))
-}
-
-/// Called inside the turn transaction. The final allowed turn remains live; the
-/// budget block is reasserted when it finishes successfully, as in TS startTurn.
-pub fn count(conn: &Connection, run: &str, delta: i64, now: f64) -> Result<(), CoreError> {
-    let root = db::root_run_id(conn, run)?;
-    let row = db::require_run(conn, &root)?;
-    let b = limits(&row);
-    let mut s = spent(&row);
-    s["orchestrator_turns"] =
-        crate::model::num((n(&s, "orchestrator_turns") + delta as f64).max(0.0));
-    let used = n(&s, "orchestrator_turns");
-    let limit = n(&b, "orchestrator_turns");
-    if delta > 0 {
-        if s["blocked_by"] == "budget"
-            && let Some(obj) = s.as_object_mut()
-        {
-            obj.remove("blocked_by");
-        }
-        if used >= limit {
-            stamp(&mut s, "budget_spent", now);
-        } else if limit > 0.0 && used / limit >= 0.8 {
-            stamp(&mut s, "budget_warn", now);
-        }
-    } else if used < limit
-        && (s["blocked_by"] == "budget" || row.reason.as_deref() == Some("turn budget spent"))
-    {
-        if let Some(m) = s.as_object_mut() {
-            m.remove("blocked_by");
-        }
-        clear(&mut s, &["budget_spent", "budget_warn"]);
-        conn.execute(
-            "UPDATE workflow_runs SET orchestrator_state='idle',reason=NULL WHERE id=?",
-            [&root],
-        )
-        .map_err(internal)?;
-    }
-    conn.execute(
-        "UPDATE workflow_runs SET spent=?,rev=rev+1,meaningful_at=COALESCE(meaningful_at,updated_at),updated_at=? WHERE id=?",
-        params![s.to_string(), now, root],
+    pacer_workflow_orchestration::budget::allows_turn::<crate::orchestration_ports::Owner>(
+        conn,
+        &run.into(),
     )
-    .map_err(internal)?;
-    Ok(())
 }
-
+pub fn count(conn: &Connection, run: &str, delta: i64, now: f64) -> Result<(), CoreError> {
+    pacer_workflow_orchestration::budget::count::<crate::orchestration_ports::Owner>(
+        conn, run, delta, now,
+    )
+}
 pub fn block_after_done(conn: &Connection, run: &str, now: f64) -> Result<(), CoreError> {
-    let row = db::require_run(conn, run)?;
-    let b = limits(&row);
-    let mut s = spent(&row);
-    if !row.is_terminal()
-        && n(&b, "orchestrator_turns") > 0.0
-        && n(&s, "orchestrator_turns") >= n(&b, "orchestrator_turns")
-    {
-        s["blocked_by"] = json!("budget");
-        stamp(&mut s, "budget_spent", now);
-        conn.execute("UPDATE workflow_runs SET orchestrator_state='blocked',reason='turn budget spent',next_wake_at=NULL,spent=?,rev=rev+1,meaningful_at=COALESCE(meaningful_at,updated_at),updated_at=? WHERE id=?", params![s.to_string(),now,run]).map_err(internal)?;
-    }
-    Ok(())
+    pacer_workflow_orchestration::budget::block_after_done::<crate::orchestration_ports::Owner>(
+        conn, run, now,
+    )
 }
-
 pub fn set(
     conn: &mut Connection,
     run: &str,
@@ -149,63 +38,18 @@ pub fn set(
     messages: Option<i64>,
     now: f64,
 ) -> Result<RunRow, CoreError> {
-    db::immediate(conn, |tx| {
-        let row = db::require_run(tx, run)?;
-        if row.rev != rev {
-            return Err(db::conflict_rev(run, rev));
-        }
-        let mut b = limits(&row);
-        if let Some(v) = planning {
-            b["orchestrator_turns"] = json!(v);
-        }
-        if let Some(v) = messages {
-            b["message_turns"] = json!(v);
-        }
-        let mut s = spent(&row);
-        let room = n(&s, "orchestrator_turns") < n(&b, "orchestrator_turns");
-        let budget_block =
-            s["blocked_by"] == "budget" || row.reason.as_deref() == Some("turn budget spent");
-        if room {
-            if s["blocked_by"] == "budget"
-                && let Some(m) = s.as_object_mut()
-            {
-                m.remove("blocked_by");
-            }
-            clear(&mut s, &["budget_spent", "budget_warn"]);
-        } else {
-            stamp(&mut s, "budget_spent", now);
-        }
-        let unblock = room && budget_block && row.orchestrator_state.as_deref() == Some("blocked");
-        tx.execute("UPDATE workflow_runs SET budget=?,spent=?,orchestrator_state=CASE WHEN ? THEN 'idle' ELSE orchestrator_state END,reason=CASE WHEN ? THEN NULL ELSE reason END,rev=rev+1,meaningful_at=COALESCE(meaningful_at,updated_at),updated_at=? WHERE id=?",params![b.to_string(),s.to_string(),unblock,unblock,now,run]).map_err(internal)?;
-        db::require_run(tx, run)
-    })
+    pacer_workflow_orchestration::budget::set::<crate::orchestration_ports::Owner>(
+        conn, run, rev, planning, messages, now,
+    )
+    .map(Into::into)
 }
-
-/// Cross-run message accounting shares the sender's root budget.
 pub fn allows_message(conn: &Connection, run: &str) -> Result<bool, CoreError> {
-    let root = db::root_run_id(conn, run)?;
-    let Some(row) = db::get_run(conn, &root)? else {
-        return Ok(true);
-    };
-    Ok(n(&spent(&row), "message_turns") < n(&limits(&row), "message_turns"))
+    pacer_workflow_orchestration::budget::allows_message::<crate::orchestration_ports::Owner>(
+        conn, run,
+    )
 }
 pub fn count_message(conn: &Connection, run: &str, now: f64) -> Result<(), CoreError> {
-    let root = db::root_run_id(conn, run)?;
-    let row = db::require_run(conn, &root)?;
-    let b = limits(&row);
-    let mut s = spent(&row);
-    let used = n(&s, "message_turns") + 1.0;
-    let limit = n(&b, "message_turns");
-    s["message_turns"] = crate::model::num(used);
-    if used >= limit {
-        stamp(&mut s, "budget_msg_spent", now);
-    } else if limit > 0.0 && used / limit >= 0.8 {
-        stamp(&mut s, "budget_msg_warn", now);
-    }
-    conn.execute(
-        "UPDATE workflow_runs SET spent=?,rev=rev+1,meaningful_at=COALESCE(meaningful_at,updated_at),updated_at=? WHERE id=?",
-        params![s.to_string(), now, root],
+    pacer_workflow_orchestration::budget::count_message::<crate::orchestration_ports::Owner>(
+        conn, run, now,
     )
-    .map_err(internal)?;
-    Ok(())
 }

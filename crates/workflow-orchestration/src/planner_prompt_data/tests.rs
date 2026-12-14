@@ -13,7 +13,7 @@ fn block(template: &str, brief: &str) -> String {
         Default::default(),
         100.0,
     );
-    let conn = db::open(&ctx).unwrap();
+    let conn = Fixture::open(&ctx).unwrap();
     let def = json!({"id":"test","version":1,"entry":"work","steps":{"work":{"type":"agent","role":"orchestrator","prompt":template}},"edges":[]});
     conn.execute(
         "INSERT INTO workflow_defs(id,version,source,def,added_at) VALUES ('test',1,'',?,1)",
@@ -22,8 +22,8 @@ fn block(template: &str, brief: &str) -> String {
     .unwrap();
     conn.execute("INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at) VALUES ('root','test',1,'repo',?,'title','running','{}',1,1,1)", [brief]).unwrap();
     conn.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at) VALUES ('root','work',1,'','running',1)", []).unwrap();
-    let root = db::require_run(&conn, "root").unwrap();
-    let turn = crate::planner_prompt::turn(&conn, &root, "turn").unwrap();
+    let root = Fixture::require_run(&conn, "root").unwrap();
+    let turn = crate::planner_prompt::turn::<Fixture>(&conn, &root, "turn").unwrap();
     let outer_nonce = turn
         .split("carries the nonce ")
         .nth(1)
@@ -32,10 +32,10 @@ fn block(template: &str, brief: &str) -> String {
         .next()
         .unwrap();
     assert_eq!(outer_nonce.len(), 16, "TS newPromptNonce uses eight bytes");
-    let rendered = open_blocks(
+    let rendered = open_blocks::<Fixture>(
         &conn,
         &root,
-        &tree_steps(&conn, "root").unwrap(),
+        &tree_steps::<Fixture>(&conn, "root").unwrap(),
         "0123456789abcdef",
     )
     .unwrap()
@@ -93,3 +93,6 @@ fn prompt_boundaries_match_typescript_bytes_and_retained_text() {
         }
     }
 }
+
+mod fixture;
+use fixture::Fixture;

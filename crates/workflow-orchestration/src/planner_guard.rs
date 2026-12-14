@@ -1,5 +1,6 @@
 //! Planner pacing needs executorGuard's reset detail as well as its refusal.
 //! Same evidence reconciliation as the dispatch guard; no provider I/O or routing.
+
 use pacer_engine::evaluate_eligibility;
 use pacer_foundation::Ctx;
 use pacer_lifecycle::resolve_runner;

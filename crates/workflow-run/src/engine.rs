@@ -1579,5 +1579,5 @@ pub fn skip_or_retry_tx(
 }
 
 #[cfg(test)]
-#[path = "engine_tests.rs"]
+#[path = "tests/engine.rs"]
 pub(crate) mod tests;

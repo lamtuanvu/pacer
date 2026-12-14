@@ -120,13 +120,13 @@ layer = 8
 layer = 8
 heavy = ["axum", "hyper"]
 [crates.pacer-server]
-layer = 10
+layer = 11
 heavy = ["axum", "hyper"]
 [crates.pacer-cli]
-layer = 11
+layer = 12
 heavy = ["clap"]
 [crates.pacer]
-layer = 12
+layer = 13
 binary = true
 [crates.pacer-plugin]
 layer = "sdk"
@@ -181,7 +181,7 @@ layer = 8
 [crates.pacer-workflow]
 layer = 8
 [crates.pacer-workflow-run]
-layer = 9
+layer = 10
 
 [crates.pacer-tui]
 layer = 8
@@ -245,3 +245,8 @@ layer = 2
 [crates.pacer-jobs]
 layer = 7
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+[crates.pacer-workflow-branch]
+layer = 9
+[crates.pacer-workflow-orchestration]
+layer = 9

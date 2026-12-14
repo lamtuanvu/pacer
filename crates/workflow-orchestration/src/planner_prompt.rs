@@ -1,13 +1,15 @@
 //! Durable planner turn and handover prompts. Untrusted values are fenced with a fresh nonce; whole
 //! blocks, rather than open fences, are dropped at the total UTF-8 limit.
 use crate::model::RunRow;
+use crate::ports::Store;
+
 use pacer_foundation::api::CoreError;
 use pacer_workflow::{defs::internal, template::data_preamble};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
 const TRUNCATED: &str = "…[truncated]";
-pub(super) fn cap(s: &str, bytes: usize) -> String {
+pub fn cap(s: &str, bytes: usize) -> String {
     if s.len() <= bytes {
         return s.into();
     }
@@ -17,7 +19,7 @@ pub(super) fn cap(s: &str, bytes: usize) -> String {
     }
     format!("{}{TRUNCATED}", &s[..end])
 }
-pub(super) fn fence(nonce: &str, label: &str, body: &str) -> String {
+pub fn fence(nonce: &str, label: &str, body: &str) -> String {
     let overhead = format!("--- data {nonce} {label} ---\n\n--- end data {nonce} ---").len();
     format!(
         "--- data {nonce} {label} ---\n{}\n--- end data {nonce} ---",
@@ -32,30 +34,34 @@ fn lines(rows: Vec<String>) -> String {
     }
 }
 
-pub fn handover(conn: &Connection, run: &RunRow, turn: &str) -> Result<String, CoreError> {
-    render(conn, run, turn, true)
+pub fn handover<S: Store>(
+    conn: &Connection,
+    run: &RunRow,
+    turn: &str,
+) -> Result<String, CoreError> {
+    render::<S>(conn, run, turn, true)
 }
 
 /// TypeScript buildTurnPrompt: first turns and successful native resumes receive
 /// the current wake-up payloads and definition instructions, just like handovers.
-pub fn turn(conn: &Connection, run: &RunRow, turn: &str) -> Result<String, CoreError> {
-    render(conn, run, turn, false)
+pub fn turn<S: Store>(conn: &Connection, run: &RunRow, turn: &str) -> Result<String, CoreError> {
+    render::<S>(conn, run, turn, false)
 }
 
 // TS renderPrompt uses randomBytes(4), independently of the 8-byte outer turn nonce.
-pub(super) fn template_nonce() -> String {
+pub fn template_nonce() -> String {
     format!("{:08x}", rand::random::<u32>())
 }
 
-fn render(
+fn render<S: Store>(
     conn: &Connection,
     run: &RunRow,
     turn: &str,
     handover: bool,
 ) -> Result<String, CoreError> {
     let nonce = format!("{:016x}", rand::random::<u64>());
-    let steps = super::planner_prompt_data::tree_steps(conn, &run.id)?;
-    let def = crate::engine::load_def(conn, run)?;
+    let steps = super::planner_prompt_data::tree_steps::<S>(conn, &run.id)?;
+    let def = S::load_def(conn, run)?;
     let mut blocks = Vec::new();
     // The turn_id persisted by claim is the durable batch. Admission replay and
     // same-turn handover read this ownership, never the root's unclaimed wakes.
@@ -64,7 +70,7 @@ fn render(
         .map(|w| (w.cause, w.reference, w.created_at, w.by_person))
         .collect();
     for (cause, reference, created, person) in &wakeups {
-        let payload = super::planner_prompt_data::wake_payload(
+        let payload = super::planner_prompt_data::wake_payload::<S>(
             conn, run, &steps, cause, reference, *created, *person,
         )?;
         blocks.push(fence(
@@ -143,7 +149,7 @@ fn render(
     if let Some(summary) = &run.summary {
         blocks.push(fence(&nonce, "since you last looked", summary));
     }
-    blocks.extend(super::planner_prompt_data::open_blocks(
+    blocks.extend(super::planner_prompt_data::open_blocks::<S>(
         conn, run, &steps, &nonce,
     )?);
     blocks.push(fence(&nonce, "from the brief", &run.brief));

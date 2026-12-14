@@ -1,9 +1,10 @@
 //! Durable, owning-run prompt inputs; only definition-authored step text is instruction.
+use crate::ports::Store;
 use crate::{
-    db,
-    model::{RunRow, StepKey, StepRow, step_wake_ref},
+    model::{RunRow, StepKey, StepRow},
     planner_prompt::{cap, fence},
 };
+
 use pacer_foundation::api::CoreError;
 use pacer_workflow::{
     defs::internal,
@@ -13,9 +14,9 @@ use pacer_workflow::{
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 
-pub(super) fn tree_steps(conn: &Connection, root: &str) -> Result<Vec<StepRow>, CoreError> {
+pub fn tree_steps<S: Store>(conn: &Connection, root: &str) -> Result<Vec<StepRow>, CoreError> {
     let mut stmt = conn.prepare("WITH RECURSIVE tree(id) AS (SELECT ?1 UNION SELECT r.id FROM workflow_runs r JOIN tree t ON r.parent_run_id = t.id) SELECT s.* FROM workflow_steps s JOIN tree t ON s.run_id = t.id ORDER BY started_at, run_id, step_id, attempt, branch").map_err(internal)?;
-    stmt.query_map([root], StepRow::from_row)
+    stmt.query_map([root], S::step_from_row)
         .map_err(internal)?
         .collect::<Result<_, _>>()
         .map_err(internal)
@@ -61,7 +62,7 @@ fn questions(conn: &Connection, run: &str) -> Result<Vec<Value>, CoreError> {
     .map_err(internal)
 }
 
-pub(super) fn wake_payload(
+pub fn wake_payload<S: Store>(
     conn: &Connection,
     root: &RunRow,
     steps: &[StepRow],
@@ -71,7 +72,7 @@ pub(super) fn wake_payload(
     person: bool,
 ) -> Result<Value, CoreError> {
     let step = steps.iter().find(|s| {
-        step_wake_ref(&s.key) == reference
+        S::step_wake_ref(&s.key) == reference
             || format!("{}#{}", s.key.step_id, s.key.attempt) == reference
     });
     let question_run: Option<String> = if cause == "question" && reference.starts_with("q_") {
@@ -106,16 +107,16 @@ pub(super) fn wake_payload(
     if cause == "review_due"
         && let Some(s) = step
         && let Some(id) = &s.task_id
-        && let Some(task) = db::read_task(conn, id)?
+        && let Some(task) = S::read_task(conn, id)?
     {
-        let mut run = db::require_run(conn, owning)?;
+        let mut run = S::require_run(conn, owning)?;
         // A chosen child shares its nearest ancestor's run branch.
         let mut seen = std::collections::HashSet::new();
         while run.branch.is_none() && seen.insert(run.id.clone()) {
             let Some(parent) = &run.parent_run_id else {
                 break;
             };
-            run = db::require_run(conn, parent)?;
+            run = S::require_run(conn, parent)?;
         }
         if run.branch.is_none() {
             return Ok(out);
@@ -168,18 +169,21 @@ pub(super) fn wake_payload(
 /// One step.result identity per turn, preserving the old shared task's owner on
 /// switch/refusal. Never bind an ordinary agent, a completed result, or a step
 /// held by its own unanswered blocking question.
-pub(super) fn owning_step(conn: &Connection, root: &RunRow) -> Result<Option<StepKey>, CoreError> {
-    let mut steps = tree_steps(conn, &root.id)?;
+pub fn owning_step<S: Store>(
+    conn: &Connection,
+    root: &RunRow,
+) -> Result<Option<StepKey>, CoreError> {
+    let mut steps = tree_steps::<S>(conn, &root.id)?;
     steps.sort_by_key(|s| !(s.task_id.is_some() && s.task_id == root.orchestrator_task_id));
     for s in steps {
         if s.status != "running" || s.result.is_some() {
             continue;
         }
-        let run = db::require_run(conn, &s.key.run_id)?;
+        let run = S::require_run(conn, &s.key.run_id)?;
         if run.is_terminal() {
             continue;
         }
-        let def = crate::engine::load_def(conn, &run)?;
+        let def = S::load_def(conn, &run)?;
         if !matches!(def.as_ref().and_then(|d| d.steps.get(&s.key.step_id)),
             Some(StepDef::Agent(a)) if a.role == Some(AgentRole::Orchestrator))
         {
@@ -200,7 +204,7 @@ pub(super) fn owning_step(conn: &Connection, root: &RunRow) -> Result<Option<Ste
     Ok(None)
 }
 
-pub(super) fn open_blocks(
+pub fn open_blocks<S: Store>(
     conn: &Connection,
     root: &RunRow,
     steps: &[StepRow],
@@ -221,8 +225,8 @@ pub(super) fn open_blocks(
     });
     let mut blocks = Vec::new();
     for s in candidates {
-        let run = db::require_run(conn, &s.key.run_id)?;
-        let Some(def) = crate::engine::load_def(conn, &run)? else {
+        let run = S::require_run(conn, &s.key.run_id)?;
+        let Some(def) = S::load_def(conn, &run)? else {
             continue;
         };
         let Some(step) = def.steps.get(&s.key.step_id) else {
@@ -240,18 +244,18 @@ pub(super) fn open_blocks(
         }) {
             continue;
         }
-        let key = step_wake_ref(&s.key);
+        let key = S::step_wake_ref(&s.key);
         let result = s.result.as_ref().unwrap_or(&Value::Null);
         let block = match step {
             StepDef::Agent(agent) if agent.role == Some(AgentRole::Orchestrator) => {
                 let header = format!("## Orchestrator step {key}\nThis block is the step to perform. End with `pacer step result --json '<object>'`.");
-                let scope = RenderScope { brief: run.brief.clone(), steps: step_results(conn, &run.id)?, branch: s.branch().map(str::to_owned), run_id: run.id.clone(), step_id: s.key.step_id.clone() };
-                let raw = crate::engine::prompt_source(conn, &run, &agent.prompt)?;
+                let scope = RenderScope { brief: run.brief.clone(), steps: step_results::<S>(conn, &run.id)?, branch: s.branch().map(str::to_owned), run_id: run.id.clone(), step_id: s.key.step_id.clone() };
+                let raw = S::prompt_source(conn, &run, &agent.prompt)?;
                 orchestrator_block(&header, &raw, &scope, &super::planner_prompt::template_nonce())
             }
             StepDef::ChooseWorkflow(choose) if result["childRunId"].as_str().is_none() => format!("## choose_workflow {key}\nThis block is the step to perform. End with `pacer run choose '{}' <step> <workflow> --reason <text>`.\n{}", run.id, cap(&json!({"step":s.key.step_id,"attempt":s.key.attempt,"from":choose.from.as_deref().unwrap_or_default(),"op":"run.choose","runId":run.id}).to_string(), 7000)),
             StepDef::Generate(gen_step) if result["childRunId"].as_str().is_none() && result["choosing"] != true && result["pendingApproval"] != true => {
-                let mut payload = json!({"step":s.key.step_id,"attempt":s.key.attempt,"op":"run.submit_graph","runId":run.id,"prompt":crate::engine::prompt_source(conn, &run, &gen_step.prompt)?,"limits":gen_step.limits,"errors":result.get("errors").unwrap_or(&json!([]))});
+                let mut payload = json!({"step":s.key.step_id,"attempt":s.key.attempt,"op":"run.submit_graph","runId":run.id,"prompt":S::prompt_source(conn, &run, &gen_step.prompt)?,"limits":gen_step.limits,"errors":result.get("errors").unwrap_or(&json!([]))});
                 for key in ["reviseNote","replanFinished","replanFailedStep","replanMode"] { payload[key] = result[key].clone(); }
                 format!("## generate {key}\nThis block is the step to perform. End with `pacer run submit-graph --file <path> --id '{}' --step '{}'`.\n{}", run.id, s.key.step_id, fence(nonce, &format!("generate {key}"), &cap(&payload.to_string(), 7168)))
             }
@@ -336,7 +340,7 @@ fn orchestrator_block(header: &str, raw: &str, scope: &RenderScope, nonce: &str)
 }
 
 // TS stepResultsMap / speaksFor: a retried branch must not replace its join's result.
-fn step_results(
+fn step_results<S: Store>(
     conn: &Connection,
     run: &str,
 ) -> Result<std::collections::HashMap<String, Option<Value>>, CoreError> {
@@ -353,7 +357,7 @@ fn step_results(
         (group, row.key.branch.is_empty(), row.key.attempt)
     }
     let mut latest: std::collections::HashMap<String, StepRow> = std::collections::HashMap::new();
-    for row in db::steps_of_run(conn, run)?
+    for row in S::steps_of_run(conn, run)?
         .into_iter()
         .filter(|r| r.status == "done")
     {

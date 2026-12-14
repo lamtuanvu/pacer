@@ -11,15 +11,18 @@
 //! [`engine::advance_tx`] and [`engine::settle_task_tx`], which defer what they do not run
 //! yet instead of failing it.
 #![allow(clippy::result_large_err)]
+#[macro_use]
+mod row_views;
 pub mod branch;
-mod branch_git;
 pub mod budget;
 pub mod budget_attention;
 pub mod choose;
 pub mod controls;
-pub use branch_git::helper as git_helper;
+pub fn git_helper(args: &[String]) -> i32 {
+    pacer_workflow_branch::git_helper::<branch_ports::Owner>(args)
+}
 #[cfg(feature = "test-seams")]
-pub use branch_git::set_helper_executable as set_git_helper_executable;
+pub use pacer_workflow_branch::set_git_helper_executable;
 pub mod db;
 mod decide;
 pub mod deps;
@@ -35,10 +38,7 @@ pub mod pacing;
 pub mod params;
 pub mod participant;
 pub mod planner;
-mod planner_guard;
 pub mod planner_hold;
-mod planner_prompt;
-mod planner_prompt_data;
 pub mod priority;
 pub mod replan;
 pub mod review;
@@ -61,3 +61,7 @@ mod w3_tests;
 #[cfg(test)]
 #[path = "tests/w4.rs"]
 mod w4_tests;
+
+mod branch_ports;
+mod credentials;
+mod orchestration_ports;

@@ -152,7 +152,8 @@ fn only_fixed_operations_and_environment_are_forwarded() {
             operation_command(
                 &ctx,
                 "run_fixture",
-                &request.into_iter().map(str::to_owned).collect::<Vec<_>>()
+                &request.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                |_, _| unreachable!("invalid requests cannot read the run store"),
             )
             .is_err()
         );

@@ -7,9 +7,11 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-test-seams = []
+test-seams = ["pacer-workflow-branch/test-seams", "pacer-workflow-orchestration/test-seams"]
 
 [dependencies]
+pacer-workflow-branch = { path = "../workflow-branch" }
+pacer-workflow-orchestration = { path = "../workflow-orchestration" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 pacer-js-json = { path = "../js-json" }
 pacer-status = { path = "../status" }

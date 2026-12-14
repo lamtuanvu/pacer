@@ -6,25 +6,9 @@ use pacer_foundation::{
     api::{Code, CoreError},
 };
 use pacer_plugin_registry::{Host, HostConfig};
-use serde_json::Value;
 use std::sync::{Arc, OnceLock, RwLock};
 
-/// One step task delegation: `task.delegate` input in its public (flat) form, the parent work
-/// node, and the record fields set at creation (`workflowStep`). Returns the task record.
-pub struct StepDelegation {
-    pub input: Value,
-    pub work_parent: Option<String>,
-    pub extra: serde_json::Map<String, Value>,
-}
-
-/// The task-layer calls the engine makes. `delegate` is `task.delegate` with the step's request
-/// id (a replay returns the task already created), `stop` is `task.stop`, and `new_task_id`
-/// names the engine-owned root work node.
-pub trait StepTasks: Send + Sync {
-    fn delegate(&self, ctx: &Ctx, request: StepDelegation) -> Result<Value, CoreError>;
-    fn stop(&self, ctx: &Ctx, task_id: &str) -> Result<(), CoreError>;
-    fn new_task_id(&self, ctx: &Ctx) -> String;
-}
+pub use pacer_workflow_orchestration::{StepDelegation, StepTasks};
 
 static TASKS: OnceLock<RwLock<Option<Arc<dyn StepTasks>>>> = OnceLock::new();
 static HOST: OnceLock<RwLock<Option<Arc<Host>>>> = OnceLock::new();
