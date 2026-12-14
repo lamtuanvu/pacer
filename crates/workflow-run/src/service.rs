@@ -306,10 +306,18 @@ pub fn answer(
     }
     drop(db);
     let mut db = db::open(ctx)?;
+    pacer_workflow_branch::publish::adopt_for_answer::<crate::branch_ports::Owner>(
+        ctx,
+        &mut db,
+        &run.into(),
+        step_id,
+        given,
+        expect_rev,
+    )?;
     let fx = db::immediate(&mut db, |tx| {
         let mut fx = Effects::default();
         engine::answer_tx(
-            tx, run_id, step_id, given, note, expect_rev, ctx.now, &mut fx,
+            ctx, tx, run_id, step_id, given, note, expect_rev, ctx.now, &mut fx,
         )?;
         Ok(fx)
     })?;

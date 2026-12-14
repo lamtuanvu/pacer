@@ -4,6 +4,7 @@
 //! `run.start` with `auto` runs. A choose step waits for the run's planner to pick a workflow;
 //! the chosen child run starts under the same root orchestrator, and its end finishes the
 //! step with the child's result in the child's own terminal transaction.
+use crate::branch_ports::Owner;
 use crate::db::{self, StepPatch};
 use crate::deps::StepTasks;
 use crate::engine::{self, Effects, advance_tx, conflict, load_def};
@@ -17,6 +18,7 @@ use pacer_plugin_registry::Host;
 use pacer_workflow::defs::internal;
 use pacer_workflow::plugins::{assert_definition_startable, probe_definition_startable};
 use pacer_workflow::schema::StepDef;
+use pacer_workflow_branch::publish_hold;
 use rusqlite::{Connection, Transaction, params};
 use serde_json::{Map, Value, json};
 
@@ -443,9 +445,19 @@ pub fn settle_parent_tx(
             let failed =
                 db::get_step(tx, &row.key)?.ok_or_else(|| internal("step row vanished"))?;
             let (retry, skip) = crate::fanout::actions(&rows, &failed);
-            if retry || skip {
+            if retry || (skip && publish_hold::skip_allowed::<Owner>(tx, failed.result.as_ref())?) {
                 let root = db::root_run_id(tx, parent_id)?;
                 db::enqueue_wakeup(tx, &root, "step_failed", &step_wake_ref(&row.key), now)?;
+            }
+            if !publish_hold::dead_ends::<Owner>(tx, parent_id)?.is_empty() {
+                crate::engine::fail_run_tx(
+                    tx,
+                    parent_id,
+                    "publishing was approved but did not happen",
+                    None,
+                    now,
+                    fx,
+                )?;
             }
         }
         return Ok(());

@@ -322,6 +322,9 @@ pub fn patch_run(
         return Err(conflict_rev(id, rev));
     }
     let status = patch.status.clone().unwrap_or(current.status.clone());
+    if status == "done" {
+        pacer_workflow_branch::publish_hold::guard_done::<crate::branch_ports::Owner>(db, id)?;
+    }
     let reason = match &patch.reason {
         Some(r) => r.clone(),
         None => current.reason.clone(),

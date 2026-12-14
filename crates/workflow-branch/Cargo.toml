@@ -16,7 +16,7 @@ pacer-foundation = { path = "../foundation" }
 pacer-repos = { path = "../repos" }
 pacer-store = { path = "../store" }
 pacer-workflow = { path = "../workflow" }
-nix = { version = "0.31", features = ["signal"] }
+nix = { version = "0.31", features = ["signal", "fs"] }
 uuid = { version = "1", features = ["v4"] }
 regex = "1"
 rusqlite = { version = "0.41", features = ["bundled"] }

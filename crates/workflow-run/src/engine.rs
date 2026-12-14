@@ -209,6 +209,9 @@ pub fn set_status(
     if current.is_terminal() {
         return Ok(None);
     }
+    let (status, reason) = pacer_workflow_branch::publish_hold::finish_status::<
+        crate::branch_ports::Owner,
+    >(tx, &current.into(), status, reason, now)?;
     let patch = RunPatch {
         status: Some(status.to_owned()),
         reason,
@@ -1176,6 +1179,7 @@ pub fn apply(ctx: &Ctx, db: &mut Connection, tasks: &dyn StepTasks, mut fx: Effe
         .into_iter()
         .filter(|id| seen.insert(id.clone()))
         .filter_map(|id| db::get_run(db, &id).ok().flatten())
+        .inspect(|run| pacer_workflow_branch::cleanup::schedule::<crate::branch_ports::Owner>(ctx, run.into()))
         .map(|run| json!({"type": "entity", "data": {"kind": "run", "id": run.id, "value": run.entity_value()}}))
         .collect();
     if !events.is_empty() {
@@ -1212,6 +1216,7 @@ pub fn sanitize_note(note: &str) -> String {
 /// advances, all in one transaction.
 #[allow(clippy::too_many_arguments)]
 pub fn answer_tx(
+    ctx: &Ctx,
     tx: &Transaction<'_>,
     run_id: &str,
     step_id: &str,
@@ -1254,11 +1259,13 @@ pub fn answer_tx(
         given.to_owned()
     };
     if human.approves.as_deref() == Some("publish") && (answer == "approve" || answer == "yes") {
-        // The publish gate reads the run branch tip, which the run branch (S6.W7) owns.
-        return Err(CoreError::new(
-            Code::Unavailable,
-            "cannot read branch tip for publish approval",
-        ));
+        pacer_workflow_branch::publish::approve::<crate::branch_ports::Owner>(
+            ctx,
+            tx,
+            &run.clone().into(),
+            &row.key.clone().into(),
+            &answer,
+        )?;
     }
     let note = note.map(sanitize_note).filter(|n| !n.trim().is_empty());
     let result = match &note {
@@ -1491,6 +1498,12 @@ pub fn skip_or_retry_tx(
     }
     let rows = db::steps_of_run(tx, run_id)?;
     let row = failed_for_action(&rows, run_id, step_id, branch, retry)?;
+    if !retry {
+        pacer_workflow_branch::publish_hold::guard_skip::<crate::branch_ports::Owner>(
+            tx,
+            row.result.as_ref(),
+        )?;
+    }
     let Some(def) = def else {
         return Err(CoreError::new(
             Code::NotFound,

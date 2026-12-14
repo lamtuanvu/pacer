@@ -92,7 +92,7 @@ pub fn step(
             return Ok(Err(CoreError::new(Code::NotAllowed, message)));
         }
         let mut fx = engine::Effects::default();
-        engine::answer_tx(tx, id, step, choice, None, run.rev, ctx.now, &mut fx)?;
+        engine::answer_tx(ctx, tx, id, step, choice, None, run.rev, ctx.now, &mut fx)?;
         db::record_decision(tx, &key, "orchestrator", "decide", choice, reason, ctx.now)?;
         Ok(Ok(Some(fx)))
     })?;

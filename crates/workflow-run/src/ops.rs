@@ -9,7 +9,7 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-pub const RUN_OPS: [&str; 20] = [
+pub const RUN_OPS: [&str; 22] = [
     "run.set_priority",
     "run.set_planner",
     "run.set_auto",
@@ -18,6 +18,8 @@ pub const RUN_OPS: [&str; 20] = [
     "run.pause",
     "run.resume",
     "run.set_budget",
+    "run.cleanup",
+    "run.publish",
     "run.sync_base",
     "run.start",
     "run.get",
@@ -475,6 +477,58 @@ fn sync_base(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         blocking(ctx, move |ctx| crate::branch::sync_base(&ctx, &id, rev)).await
     })
 }
+fn publish(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(
+            &[
+                ("id", params::Field::RunId, true),
+                ("expect_rev", params::Field::PositiveInt, true),
+                ("draft", params::Field::Bool, true),
+                ("title", params::Field::Str(1, 256), true),
+                ("body", params::Field::Str(0, 60 * 1024), true),
+            ],
+            &params,
+        )?;
+        if set(ctx, "PACER_RUN_GRANT") {
+            crate::grant::authorize(ctx, "run.publish", &params)?;
+        } else {
+            person(ctx)?;
+        }
+        let id = owned(&p, "id");
+        let input = pacer_workflow_branch::publish::Input {
+            draft: p["draft"].as_bool().unwrap_or(false),
+            title: owned(&p, "title"),
+            body: owned(&p, "body"),
+            expect_rev: params::int(&p, "expect_rev").unwrap_or(0),
+        };
+        blocking(ctx, move |ctx| {
+            pacer_workflow_branch::publish::publish::<crate::branch_ports::Owner>(&ctx, &id, &input)
+        })
+        .await
+    })
+}
+fn cleanup(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(
+            &[
+                ("id", params::Field::RunId, true),
+                ("expect_rev", params::Field::PositiveInt, true),
+                ("delete_branch", params::Field::Bool, true),
+            ],
+            &params,
+        )?;
+        person(ctx)?;
+        blocking(ctx, move |ctx| {
+            pacer_workflow_branch::cleanup::cleanup::<crate::branch_ports::Owner>(
+                &ctx,
+                &owned(&p, "id"),
+                params::int(&p, "expect_rev").unwrap_or(0),
+                p["delete_branch"].as_bool().unwrap_or(false),
+            )
+        })
+        .await
+    })
+}
 fn retry_orchestrator(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = checked(params::STOP, &params)?;
@@ -661,7 +715,15 @@ fn seen(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         .await
     })
 }
-pub const OPS: [NativeOp; 20] = [
+pub const OPS: [NativeOp; 22] = [
+    NativeOp {
+        name: "run.cleanup",
+        call: cleanup,
+    },
+    NativeOp {
+        name: "run.publish",
+        call: publish,
+    },
     NativeOp {
         name: "run.set_priority",
         call: set_priority,

@@ -272,13 +272,18 @@ pub fn task_run<S: Store>(db: &Connection, task_id: &str) -> Result<Option<RunRo
     }
     Ok(None)
 }
-fn conflicts(run: &RunRow) -> Vec<Value> {
+pub(crate) fn conflicts(run: &RunRow) -> Vec<Value> {
     run.conflict
         .as_deref()
         .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
         .unwrap_or_default()
 }
-fn set_conflicts(ctx: &Ctx, db: &Connection, id: &str, entries: &[Value]) -> Result<(), CoreError> {
+pub(crate) fn set_conflicts(
+    ctx: &Ctx,
+    db: &Connection,
+    id: &str,
+    entries: &[Value],
+) -> Result<(), CoreError> {
     let raw = (!entries.is_empty()).then(|| json!(entries).to_string());
     db.execute(
         "UPDATE workflow_runs SET conflict = ?, meaningful_at = ? WHERE id = ?",
@@ -288,7 +293,7 @@ fn set_conflicts(ctx: &Ctx, db: &Connection, id: &str, entries: &[Value]) -> Res
     Ok(())
 }
 
-fn clear_resolved<S: Store>(
+pub(crate) fn clear_resolved<S: Store>(
     ctx: &Ctx,
     db: &Connection,
     run: &RunRow,
@@ -340,7 +345,7 @@ fn clear_resolved<S: Store>(
 }
 
 /// Returns the conflicting paths, or `None` after a clean merge. Never leaves MERGE_HEAD.
-fn merge<S: Store>(
+pub(crate) fn merge<S: Store>(
     ctx: &Ctx,
     db: &Connection,
     run: &RunRow,
@@ -389,7 +394,7 @@ fn merge<S: Store>(
     Ok(Some(files))
 }
 
-fn conflict_task<S: Store>(
+pub(crate) fn conflict_task<S: Store>(
     ctx: &Ctx,
     db: &mut Connection,
     run: &RunRow,

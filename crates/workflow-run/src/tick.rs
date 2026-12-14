@@ -374,6 +374,22 @@ pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
     crate::generate::reconcile(ctx, &mut db, tasks)?;
     let reviews = crate::review::settle_reviewed(ctx, &mut db)?;
     apply(ctx, &mut db, tasks, reviews);
+    for run in db::live_runs(&db)? {
+        if !pacer_workflow_branch::publish_hold::dead_ends::<crate::branch_ports::Owner>(
+            &db, &run.id,
+        )?
+        .is_empty()
+        {
+            fail(
+                ctx,
+                &mut db,
+                tasks,
+                &run.id,
+                "publishing was approved but did not happen",
+                &mut report,
+            );
+        }
+    }
     Ok(report)
 }
 

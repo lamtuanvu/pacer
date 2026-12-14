@@ -35,7 +35,7 @@ static HELPER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::ne
 pub fn set_helper_executable(path: std::path::PathBuf) {
     let _ = HELPER.set(path);
 }
-fn helper_executable() -> std::io::Result<std::path::PathBuf> {
+pub(crate) fn helper_executable() -> std::io::Result<std::path::PathBuf> {
     #[cfg(feature = "test-seams")]
     if let Some(path) = HELPER.get() {
         return Ok(path.clone());
@@ -60,7 +60,7 @@ pub fn helper<S: Store>(args: &[String]) -> i32 {
         return 1;
     }
     let mut gate = [0];
-    if std::io::stdin().read_exact(&mut gate).is_err()
+    if !matches!(nix::unistd::read(std::io::stdin(), &mut gate), Ok(1))
         || gate != [1]
         || nix::unistd::getppid().as_raw() != parent
         || args.len() < 2
@@ -75,11 +75,25 @@ pub fn helper<S: Store>(args: &[String]) -> i32 {
     if !pacer_foundation::lock::is_registered_child(&ctx, &name, parent as u32).unwrap_or(false) {
         return 1;
     }
-    let Ok(mut cmd) = operation_command(&ctx, id, &args[2..], S::require_run) else {
+    let publishing = args.get(2).is_some_and(|s| s.starts_with("publish-"));
+    let command = if publishing {
+        crate::publish_process::command::<S>(&ctx, id, &args[2..])
+    } else if args.get(2).is_some_and(|s| s.starts_with("cleanup-")) {
+        crate::cleanup::command::<S>(&ctx, id, &args[2..])
+    } else {
+        operation_command(&ctx, id, &args[2..], S::require_run)
+    };
+    let Ok(mut cmd) = command else {
         return 2;
     };
     // Exec keeps the registered PID and start identity. Git never reads the gate.
-    let error = cmd.stdin(Stdio::null()).exec();
+    let error = cmd
+        .stdin(if publishing {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        })
+        .exec();
     eprintln!("pacer: git exec failed: {error}");
     1
 }
@@ -90,7 +104,7 @@ fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
-fn valid_ref(value: &str) -> bool {
+pub(crate) fn valid_ref(value: &str) -> bool {
     !value.is_empty()
         && !value.starts_with(['-', '/'])
         && !value.ends_with(['.', '/'])
@@ -104,7 +118,7 @@ fn valid_ref(value: &str) -> bool {
             .bytes()
             .all(|b| b > b' ' && b != 127 && !b"~^:?*[\\".contains(&b))
 }
-fn git_command(ctx: &Ctx) -> Command {
+pub(crate) fn git_command(ctx: &Ctx) -> Command {
     let mut cmd = Command::new("git");
     quiet_env(ctx, &mut cmd);
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
@@ -218,8 +232,11 @@ fn writer_request(args: &[&str]) -> Result<Option<Vec<String>>, CoreError> {
         | ["symbolic-ref", "--quiet", "--short", "HEAD"]
         | ["status", "--porcelain"]
         | ["diff", "--name-only", "--diff-filter=U"] => return Ok(None),
+        ["log", "-1", "--format=%ct", value] if valid_ref(value) => return Ok(None),
         ["rev-parse", "--verify", value]
-            if *value == "MERGE_HEAD" || value.strip_suffix("^{commit}").is_some_and(valid_ref) =>
+            if *value == "MERGE_HEAD"
+                || valid_ref(value)
+                || value.strip_suffix("^{commit}").is_some_and(valid_ref) =>
         {
             return Ok(None);
         }
@@ -255,7 +272,7 @@ pub fn clean(raw: &str) -> String {
 // Deliberate RUST-7 deviation for the gated helper: retain 1d's extra
 // repository/config/exec/namespace redirection strips (including config injection).
 // Otherwise match TS gitQuietEnv, including inherited askpass/prompt overrides.
-fn quiet_env(ctx: &Ctx, cmd: &mut Command) {
+pub(crate) fn quiet_env(ctx: &Ctx, cmd: &mut Command) {
     cmd.env_clear()
         .env(
             "PATH",
@@ -409,3 +426,7 @@ pub fn run(ctx: &Ctx, top: &str, args: &[&str], timeout: Duration) -> Result<Out
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn lock_name() -> Option<String> {
+    MERGE_LOCK.with(|slot| slot.borrow().clone())
+}
