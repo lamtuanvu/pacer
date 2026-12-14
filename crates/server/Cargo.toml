@@ -13,10 +13,11 @@ default = ["core"]
 core = []
 test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops"]
 # Fault-injection loops for the acceptance harness (`PACER_TEST_SEAM_*`). Never in a release build.
-test-seams = ["pacer-runtime/test-seams", "pacer-events/test-seams", "pacer-session-ops/test-seams", "pacer-cleanup/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-messaging-ops/test-seams"]
+test-seams = ["pacer-canvas/test-seams", "pacer-runtime/test-seams", "pacer-events/test-seams", "pacer-session-ops/test-seams", "pacer-cleanup/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-messaging-ops/test-seams"]
 
 [dependencies]
 pacer-remote = { path = "../remote" }
+pacer-canvas = { path = "../canvas" }
 tokio.workspace = true
 serde_json.workspace = true
 serde.workspace = true
@@ -34,6 +35,7 @@ pacer-config = { path = "../config" }
 uuid = { version = "1", features = ["v4"] }
 pacer-engine = { path = "../engine" }
 pacer-events = { path = "../events" }
+pacer-desktop-update = { path = "../desktop-update" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-hooks = { path = "../hooks" }
 rusqlite = { version = "0.41", features = ["bundled"] }
@@ -93,6 +95,7 @@ security-framework = "3.7"
 core-foundation = "0.10"
 libproc = "0.14"
 socket2 = { version = "0.6", features = ["all"] }
+pacer-desktop-native = { path = "../desktop-native" }
 
 [dev-dependencies]
 tempfile = "3"

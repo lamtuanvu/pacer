@@ -1,14 +1,13 @@
-//! `service.handover` and `service.work`: running work inventory for post-upgrade reopen.
+//! `service.handover` and `service.work`, answered natively (S4.10).
 //!
-//! Rust refuses callers and validates params. Core runs the reference operation
-//! through the `handover.effects` bridge (`/_internal/handover-effects`,
-//! `_internal.handover.effects`): the handover wait and the running-work
-//! inventory read the service's live runners and sessions on the TypeScript
-//! side. Over HTTP an admitted request crosses the bridge with no deadline; over
-//! stdio it is forwarded unchanged, because an inline bridge call would hold the
-//! request loop for the wait.
-pub mod bridge;
-pub use bridge::HandoverBridge;
+//! An attempt's `_attempt` wrapper outlives a service restart and an update (S1.10), so there
+//! is nothing to hand over for the attempts this service starts: `service.handover` keeps the
+//! old reply shape with zero moved and no wait, and never signals a runner (the TypeScript
+//! SIGUSR2 protocol is retired). Runners and attempts of the TypeScript era are left to finish
+//! on the code they started with; `service.work` marks them `finish_on_old_code`.
+mod work;
+
+pub use work::{RunningSession, RunningTask, RunningWork, running_work};
 
 use crate::{object, refuse_enforcement};
 use pacer_foundation::{
@@ -17,26 +16,11 @@ use pacer_foundation::{
 };
 use serde_json::{Value, json};
 
-/// Ops a front door dispatches via [`call`] with a Core effects bridge.
-pub fn uses_effects(op: &str) -> bool {
-    matches!(op, "service.handover" | "service.work")
-}
-
 /// Work-grant callers, whose scope Core checks, forward like every operation.
 pub fn stays_forwarded(ctx: &Ctx) -> bool {
     ctx.env
         .get("PACER_WORK_GRANT")
         .is_some_and(|grant| !grant.is_empty())
-}
-
-/// Registry stubs: the ops run only with a Core effects bridge.
-pub fn handover_effect_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
-    Box::pin(async move {
-        Err(CoreError::new(
-            Code::Unavailable,
-            "handover effects bridge unavailable",
-        ))
-    })
 }
 
 /// `z.object({wait_s: z.number().int().min(0).max(60).optional()})` issue text.
@@ -117,54 +101,55 @@ pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<(), CoreError> {
     Ok(())
 }
 
-pub async fn call<'a>(
-    ctx: &'a Ctx,
-    op: &str,
-    params: Value,
-    _app: bool,
-    bridge: &'a mut dyn crate::handover::HandoverBridge,
-) -> Result<Value, CoreError> {
-    admit(ctx, op, &params)?;
-    match op {
-        "service.handover" => service_handover(ctx, params, bridge).await,
-        "service.work" => service_work(ctx, params, bridge).await,
-        _ => Err(CoreError::new(Code::UnknownOp, "unknown operation")),
-    }
-}
-
-pub fn service_handover<'a>(
-    ctx: &'a Ctx,
-    params: Value,
-    bridge: &'a mut dyn crate::handover::HandoverBridge,
-) -> OpFuture<'a> {
+/// `service.handover`: the old reply with zero handed over. While a desktop update can still
+/// roll back, or a reservation refuses new work, the reply is `deferred` (the desktop keeps
+/// its remembered version and asks again).
+pub fn service_handover(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse_enforcement(ctx)?;
-        object(&params)?;
-        let wait_s = params
-            .get("wait_s")
-            .and_then(Value::as_u64)
-            .unwrap_or(60)
-            .min(60);
-
-        // Call the bridge for the handover effect
-        bridge
-            .call(json!({"kind": "handover", "wait_s": wait_s}))
-            .await
+        admit(ctx, "service.handover", &params)?;
+        let current = crate::check::current_version();
+        let home = &ctx.pacer_home;
+        let work = running_work(ctx, current);
+        let counts = work.counts();
+        if work::desktop_transaction_open(home) || pacer_admission::admission_reserved(home) {
+            return Ok(
+                json!({"pacer": current, "tasks": counts.tasks, "sessions": counts.sessions,
+                "handed_over": 0, "kept_on_previous_runner": 0, "deferred": true,
+                "summary": "A desktop update is still finishing; running work hands over when it commits."}),
+            );
+        }
+        let kept = counts.older_runners;
+        let summary = upgrade_summary(
+            &format!("Updated to v{current}."),
+            counts.tasks,
+            counts.sessions,
+            kept,
+        );
+        // One line per handover request, as before, so update evidence can count them.
+        eprintln!("pacer: handover (request): signalled=0; {summary}");
+        Ok(
+            json!({"pacer": current, "tasks": counts.tasks, "sessions": counts.sessions,
+            "handed_over": 0, "kept_on_previous_runner": kept, "summary": summary}),
+        )
     })
 }
 
-pub fn service_work<'a>(
-    ctx: &'a Ctx,
-    params: Value,
-    bridge: &'a mut dyn crate::handover::HandoverBridge,
-) -> OpFuture<'a> {
+/// `service.work`: running tasks and live session hosts with versions only, never paths.
+pub fn service_work(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        refuse_enforcement(ctx)?;
-        object(&params)?;
-
-        // Call the bridge for the work inventory effect
-        bridge.call(json!({"kind": "work"})).await
+        admit(ctx, "service.work", &params)?;
+        Ok(running_work(ctx, crate::check::current_version()).to_json())
     })
+}
+
+/// `upgradeSummary` in `src/tasks/handover-service.ts`.
+pub fn upgrade_summary(prefix: &str, tasks: usize, sessions: usize, kept: usize) -> String {
+    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    format!(
+        "{prefix} {} and {} kept running; {kept} stayed on the previous runner.",
+        plural(tasks, "task"),
+        plural(sessions, "session")
+    )
 }
 
 #[cfg(test)]

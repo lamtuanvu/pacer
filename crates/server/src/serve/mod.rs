@@ -8,6 +8,7 @@ mod app_pages_tests;
 pub mod attachment_routes;
 pub mod auth;
 mod broker_loop;
+mod canvas_preview;
 pub mod capture_routes;
 mod certify_loop;
 mod cleanup_loops;
@@ -48,6 +49,8 @@ mod meta_routes_tests;
 mod native_bootstrap;
 #[cfg(target_os = "macos")]
 pub mod native_bundle;
+#[cfg(target_os = "macos")]
+pub mod native_channel;
 #[cfg(target_os = "macos")]
 pub mod native_context;
 #[cfg(target_os = "macos")]
@@ -259,8 +262,21 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         auth::Decision::Forward { auth } => auth,
     };
-    // A board preview goes straight to the core, which owns the token check.
+    // Core-on parity: TS owns canvas operations and preview state. Core-off serves natively.
     if auth == auth::AuthKind::Preview {
+        if state.core_off {
+            let method = req.method().as_str().to_owned();
+            let path = req.uri().path().to_owned();
+            let query = req.uri().query().unwrap_or_default().to_owned();
+            return match tokio::task::spawn_blocking(move || {
+                pacer_canvas::preview::handle(&ctx, &method, &path, &query, usize::MAX)
+            })
+            .await
+            {
+                Ok(reply) => canvas_preview::response(reply),
+                Err(_) => canvas_preview::response(pacer_canvas::preview::empty(404)),
+            };
+        }
         let Some(target) = state.core.target().await else {
             return proxy::unavailable(false);
         };
@@ -324,7 +340,9 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         && let Some(name) = req.uri().path().strip_prefix("/v3/ops/")
         && let Some(op) = state.registry.get(name)
     {
-        let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name) {
+        let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name)
+            || op.name.starts_with("canvas.")
+        {
             let human_session = auth == auth::AuthKind::Bearer
                 && header_value(req.headers(), "x-pacer-session").is_some_and(|session| {
                     session.len() == 64
@@ -616,17 +634,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             };
             let result =
                 crate::native::install_apply_sync::call(&ctx, op.name, params, &mut effects);
-            return match result.await {
-                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                Err(error) => native_error(error),
-            };
-        }
-        if crate::native::handover_sync::uses_effects(op.name) {
-            crate::native::msg_write_sync::trace(op.name, None);
-            let mut effects = crate::native::handover_sync::HttpEffects {
-                target: state.core.target().await,
-            };
-            let result = crate::native::handover_sync::call(&ctx, op.name, params, &mut effects);
             return match result.await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error) => native_error(error),
@@ -932,7 +939,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 task_stop_effects,
                 task_review_probe_cache,
                 task_review_effects,
-                None,
             )
             .await
         };
@@ -1391,6 +1397,14 @@ pub async fn run_serve(
     };
     #[cfg(target_os = "macos")]
     let _native_socket_watch = native.as_ref().map(|native| native.spawn_socket_watch());
+    // With the core off the service answers the desktop's and the helper's control socket
+    // itself and runs native desktop updates (S4.12, S4.11).
+    #[cfg(target_os = "macos")]
+    let _native_channel = if core_off {
+        native_channel::start(&ctx, port, _version)
+    } else {
+        None
+    };
     if std::env::var("PACER_SERVE_ANNOUNCE").as_deref() == Ok("1") {
         println!("{}", serde_json::json!({"port":port}));
     }
@@ -1524,11 +1538,14 @@ pub async fn run_serve(
         .with_state(state.clone());
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            let _ = stopped.await;
+        })
+        .await
     });
     // Start the 60 s status refresher once the listener is up. The first tick
     // is immediate, so a cold reader either waits up to 300 ms or answers

@@ -31,7 +31,6 @@ pub(crate) mod dispatch_lifecycle_sync;
 use pacer_config_ops::engine_ops;
 use pacer_config_ops::host_check_clean_setup_ops;
 use pacer_task_ops::attention_ops;
-pub(crate) mod handover_sync;
 pub(crate) mod install_apply_sync;
 pub(crate) mod onboarding_sync;
 pub(crate) use pacer_machine_ops::client_ops;
@@ -200,7 +199,6 @@ pub async fn call_native(
     task_stop_effects: Option<pacer_foundation::api::OpFuture<'_>>,
     task_review_probe: Option<Value>,
     task_review_effects: Option<pacer_foundation::api::OpFuture<'_>>,
-    _handover_bridge: Option<&mut dyn pacer_update::handover::HandoverBridge>,
 ) -> Result<Value, CoreError> {
     if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
         if let Some(id) = request_id {
@@ -320,6 +318,25 @@ pub async fn call_native(
             )
         })?;
         account_list_ops::account_list(ctx, params, parts).await?
+    } else if pacer_config_ops::desktop_update_ops::needs_update_bridge(op.name)
+        && (core_bridge_sync.is_none()
+            || pacer_desktop_update::ops::runtime(&ctx.pacer_home).is_some())
+    {
+        // With the core off (or a native runtime registered) the Rust state machine answers;
+        // without a registered runtime the operation is unavailable, as in TypeScript.
+        // The validated, strict params (`{op, params}` as the bridge would send them).
+        let parsed =
+            pacer_config_ops::desktop_update_ops::bridge_params(op.name, &params)?["params"].take();
+        let home = ctx.pacer_home.clone();
+        let name = op.name.to_owned();
+        tokio::task::spawn_blocking(move || pacer_desktop_update::ops::call(&home, &name, &parsed))
+            .await
+            .map_err(|_| {
+                CoreError::new(
+                    pacer_foundation::api::Code::Internal,
+                    "desktop update operation failed",
+                )
+            })??
     } else if needs_core_bridge(op.name) {
         let parsed = p8_bridge_ops::bridge_params(op.name, &params)?;
         let parts = core_bridge_sync.ok_or_else(|| {

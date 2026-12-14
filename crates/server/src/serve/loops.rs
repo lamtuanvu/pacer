@@ -23,6 +23,10 @@ pub(super) fn start(
         Some(health_path(&ctx.pacer_home, core_off)),
     );
     let runtime = Runtime::new(opts);
+    let mut loops = loops;
+    if core_off {
+        loops.push(Arc::new(pacer_canvas::watch::CanvasLoop::new(ctx.clone())));
+    }
     register(&runtime, loops, status, core_off);
     pacer_jobs::engine(ctx).set_daemon(true);
     if core_off {

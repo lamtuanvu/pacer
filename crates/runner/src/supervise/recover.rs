@@ -1,7 +1,7 @@
 //! Recovery of one native attempt: gather the facts, decide ([`super::plan`]), act.
 use super::{Facts, Plan, Report, STOP_DEADLINE_S, decide};
 use crate::attempt::{Attached, AttemptRunner, Ready, settle, store, track};
-use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_blocker};
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_work};
 use pacer_exec::{
     client::AttemptClient,
     driver::{AgentDriver, DriverState},
@@ -152,7 +152,7 @@ fn offline_seen(runner: &AttemptRunner, ready: &Ready, driver: &dyn AgentDriver)
 /// A lease for an attempt whose original lease belonged to an earlier service life. It is the
 /// same guard the launch holds: the desktop updater cannot swap the binary under the attempt.
 fn lease_for(home: &Path, id: &str, dir: &Path) -> Option<WorkLease> {
-    let lease = begin_blocker(
+    let lease = begin_work(
         home,
         Blocker {
             kind: BlockerKind::Task,
@@ -168,14 +168,32 @@ fn lease_for(home: &Path, id: &str, dir: &Path) -> Option<WorkLease> {
 
 /// Moves a run directory out of the way so the same attempt number can be prepared again; the
 /// evidence stays on disk next to it. Its control socket goes too.
-fn archive_dir(dir: &Path, now: f64) {
+/// Moves the attempt's directory aside and returns where it now is (the same path if the move
+/// failed), so its receipt can be closed there once the outcome is committed.
+fn archive_dir(dir: &Path, now: f64) -> PathBuf {
     if let Ok(socket) = pacer_exec::runtime::socket_path(dir) {
         let _ = std::fs::remove_file(socket);
     }
     if dir.exists() {
         let mut to = dir.as_os_str().to_owned();
         to.push(format!(".recovered-{}", now as i64));
-        let _ = std::fs::rename(dir, PathBuf::from(to));
+        let to = PathBuf::from(to);
+        if std::fs::rename(dir, &to).is_ok() {
+            return to;
+        }
+    }
+    dir.to_path_buf()
+}
+
+/// Archives the attempt's directory and closes its receipt there at once, before the outcome
+/// is committed. Planning never reads an archived directory, so the after-commit rule of
+/// `close_receipt` does not apply; closing it now means a failed commit or a crash after the
+/// rename never leaves an archived run that blocks desktop updates until the next boot. The
+/// wrapper and the agent's group are confirmed gone before every call.
+fn archive_closed(dir: &Path, now: f64) {
+    let archived = archive_dir(dir, now);
+    if archived != dir {
+        track::close_receipt(&archived);
     }
 }
 
@@ -242,7 +260,7 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
                 report.kept.push(id);
                 return;
             }
-            archive_dir(&dir, ctx.now);
+            archive_closed(&dir, ctx.now);
             match plan {
                 Plan::StoppedBeforeRun => {
                     match settle::settle_stopped_without_run(&inner.home, &id, None) {
@@ -352,11 +370,15 @@ fn attach(
             let Some(_g) = inner.claim_active(&id) else {
                 return;
             };
+            // Not archived: the receipt is closed only once the outcome is committed (see
+            // `close_receipt`).
             if !task["stopPending"].is_null() {
-                let _ = settle::settle_stopped_without_run(&inner.home, &id, None);
+                if settle::settle_stopped_without_run(&inner.home, &id, None).is_ok() {
+                    track::close_receipt(dir);
+                }
                 report.stopped.push(id);
             } else {
-                archive_dir(dir, ctx.now);
+                archive_closed(dir, ctx.now);
                 let _ = requeue(&inner.home, &id, ctx.now);
                 report.requeued.push(id);
             }
@@ -451,6 +473,10 @@ fn settle_gone(
     };
     let current = store::read(&inner.home, &id).unwrap_or_else(|| task.clone());
     let ok = settle::settle(inner, ctx, &current, &ready, seen, code, failure.as_deref());
+    // After the commit only, and never for an unverified stop (R46; see `close_receipt`).
+    if ok && plan != Plan::Unverified {
+        track::close_receipt(dir);
+    }
     drop(guard);
     if ok {
         crate::attempt::run_ended(inner, &id);

@@ -1,0 +1,438 @@
+<script>(function(){"use strict";
+var w = window, d = document, A = Reflect.apply, O = Object.defineProperty, S = String, D = Document.prototype, E = Element.prototype;
+var exec = RegExp.prototype.exec, swap = RegExp.prototype[Symbol.replace], get = E.getAttribute, remove = E.remove;
+var MO = MutationObserver, observe = MO.prototype.observe, make = D.createElement, makeNS = D.createElementNS, attach = E.attachShadow;
+var text = Object.getOwnPropertyDescriptor(Node.prototype, "textContent").set, find = DocumentFragment.prototype.querySelector;
+function is(re, s) { return A(exec, re, [s]) !== null; }
+function hook(o, k, v) { O(o, k, { __proto__: null, value: v, writable: true, configurable: true }); }
+function kill(o, k, v) { try { O(o, k, { __proto__: null, value: v, writable: false, configurable: false }); } catch (e) {} }
+Object.getOwnPropertyNames(w).concat("RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection").forEach(function (k) {
+if (/RTC|^WebTransport|^WebSocketStream$|^XSLTProcessor$/.test(k)) kill(w, k);
+});
+kill(w, "open", function () { return null; });
+[w.Element, w.ShadowRoot, w.Document, w.TrustedHTML].forEach(function (c) {
+if (c) [c, c.prototype].forEach(function (o) {
+Object.getOwnPropertyNames(o).forEach(function (k) { if (/^(?!inner|outer|insertAdj|get).*HTML|^fromLiteral$/.test(k)) kill(o, k); });
+});
+});
+function own(re) { hook(re, "exec", exec); hook(re, "flags", "gi"); hook(re, "global", true); hook(re, "unicode", false); return re; }
+var LINK = own(/<([^\s<>\/:]*:)?link(?=[\s\/>])/gi), ATTRS = own(/srcdoc|shadowrootmode|<!entity|<!attlist/gi);
+function clean(s) { return A(swap, ATTRS, [A(swap, LINK, [S(s), "<$1meta"]), "x-$&"]); }
+if (w.trustedTypes) {
+try { w.trustedTypes.createPolicy("default", { __proto__: null, createHTML: clean, createScript: function (s, t, k) { return is(/^location/i, S(k)) ? null : S(s); }, createScriptURL: function (s) { return S(s); } }); } catch (e) {}
+kill(w, "trustedTypes");
+}
+var json = JSON.stringify;
+function sheets(root, all) {
+all.forEach(function (s, e) { if (!root.contains(e) || !e.matches(SHEET)) { s.remove(); all.delete(e); } });
+root.querySelectorAll(SHEET).forEach(function (e) {
+var s = all.get(e), n = e.nextElementSibling, rule = "@import " + json(e.getAttribute("href")) + ";", m = e.hasAttribute("disabled") ? "not all" : e.getAttribute("media") || "";
+if (!s) {
+s = n && n.matches("style[data-pacer-sheet]") ? n : d.createElement("style");
+all.set(e, s);
+["load", "error"].forEach(function (k) { s.addEventListener(k, function () { e.dispatchEvent(new Event(k)); }); });
+s.rule = s === n ? rule : "";
+}
+if (s.rule !== rule) s.textContent = s.rule = rule;
+if (s.media !== m) s.media = m;
+if (!s.isConnected) e.after(s);
+});
+}
+var SHEET = "meta[rel~=stylesheet i][href]:not([rel~=alternate i],[href=''])";
+function watch(root, find) {
+var all = new Map();
+A(observe, new MO(function () {
+var e;
+while ((e = A(find, root, ["iframe,frame"]))) A(remove, e, []);
+sheets(root, all);
+}), [root, { __proto__: null, childList: true, subtree: true, attributes: true, attributeFilter: ["rel", "href", "media", "disabled"] }]);
+}
+watch(d, D.querySelector);
+hook(E, "attachShadow", function attachShadow(i) {
+var r = A(attach, this, [{ __proto__: null, mode: "open", delegatesFocus: i.delegatesFocus, slotAssignment: i.slotAssignment || "named", clonable: false, serializable: false }]);
+watch(r, find);
+return r;
+});
+["rel", "href", "disabled"].forEach(function (k) {
+O(HTMLMetaElement.prototype, k, { __proto__: null, configurable: true,
+get: function () { var v = this.getAttribute(k); return k === "disabled" ? v !== null : k === "href" && v ? new URL(v, d.baseURI).href : v || ""; },
+set: function (v) { if (k === "disabled") this.toggleAttribute(k, !!v); else this.setAttribute(k, v); } });
+});
+hook(D, "createElement", function createElement(n, o) { n = S(n); return is(/^link$/i, n) ? A(make, this, ["meta"]) : A(make, this, [n, o]); });
+hook(D, "createElementNS", function createElementNS(u, n, o) { n = S(n); return A(makeNS, this, [u, is(/^([^:]*:)?link$/i, n) ? "meta" : n, o]); });
+var I = DOMImplementation.prototype, makeDoc = I.createDocument;
+hook(I, "createDocument", function createDocument(u, n, t) { n = n === null ? n : S(n); return A(makeDoc, this, [u, n !== null && is(/^([^:]*:)?link$/i, n) ? "meta" : n, t]); });
+var C = CustomElementRegistry.prototype, def = C.define;
+hook(C, "define", function define(n, c, o) { var x = o && o.extends; return A(def, this, [n, c, { __proto__: null, extends: x === undefined || is(/^link$/i, x = S(x)) ? undefined : x }]); });
+var frag = Range.prototype.createContextualFragment, inside = Range.prototype.selectNodeContents, before = Node.prototype.insertBefore;
+function write() {
+var h = "", i, s = d.currentScript, r = d.createRange(), p = s && s.parentNode || d.body || d.documentElement;
+for (i = 0; i < arguments.length; i++) h += S(arguments[i]);
+if (this !== d) return;
+A(inside, r, [p]);
+A(before, p, [A(frag, r, [clean(h)]), s && s.parentNode === p ? s : null]);
+}
+hook(D, "write", write);
+hook(D, "writeln", function writeln() { A(write, this, arguments); });
+hook(D, "open", function open() { if (this === d && d.body) A(text, d.body, [""]); return this; });
+hook(D, "close", function close() {});
+function read(o, k) { return Object.getOwnPropertyDescriptor(o.prototype, k).get; }
+var Url = URL, here = w.location.origin, originOf = read(URL, "origin"), nameOf = read(Element, "localName"), typeOf = read(Event, "type"), keys = ["button", "ctrlKey", "metaKey", "shiftKey", "altKey"].map(function (k) { return read(MouseEvent, k); }), controlOf = read(HTMLLabelElement, "control"), getNS = E.getAttributeNS;
+var ups = [[Element, "assignedSlot"], [Text, "assignedSlot"], [Node, "parentNode"], [ShadowRoot, "host"]].map(function (u) { return read(u[0], u[1]); });
+function isLink(n) { try { return is(/^(a|area)$/, A(nameOf, n, [])); } catch (e) { return false; } }
+function hrefOf(n) { var h = A(get, n, ["href"]); return h === null ? A(getNS, n, ["http://www.w3.org/1999/xlink", "href"]) : h; }
+function away(n) {
+if (!isLink(n)) return false;
+var h = hrefOf(n), o;
+if (h === null) return false;
+try { o = A(originOf, new Url(h, here), []); } catch (e) { return false; }
+return o !== "null" && o !== here;
+}
+function up(n) { for (var i = 0, p; i < 4; i++) { try { if ((p = A(ups[i], n, []))) return p; } catch (e) {} } return null; }
+function linkOf(n, inner) {
+for (var c; n; n = up(n)) {
+if (isLink(n)) return n;
+try { if (!inner && (c = A(controlOf, n, [])) && (c = linkOf(c, true))) return c; } catch (e) {}
+}
+return null;
+}
+var T = EventTarget.prototype, H = HTMLElement.prototype, dispatch = T.dispatchEvent, click = H.click, path = Event.prototype.composedPath, prevent = Event.prototype.preventDefault, Ev = MouseEvent, mine;
+// The browser follows no link for the right button, so the page decides first and the guard follows a local link itself.
+function press(t, l) {
+var ev = new Ev("click", { __proto__: null, bubbles: true, cancelable: true, composed: true, button: 2 }), go, h;
+mine = ev;
+O(ev, "button", { __proto__: null, value: 0 });
+go = A(dispatch, t, [ev]);
+h = hrefOf(l);
+if (go && h !== null && !away(l)) w.location.assign(h);
+return go;
+}
+hook(T, "dispatchEvent", function dispatchEvent(e) {
+var t = this || w, l = A(typeOf, e, []) === "click" ? linkOf(t) : null;
+return l ? press(t, l) : A(dispatch, t, [e]);
+});
+hook(H, "click", function () { var l = linkOf(this); if (l) press(this, l); else A(click, this, []); });
+// On any element: composedPath does not show a link that <use> draws.
+function odd(e) { for (var i = 0; i < 5; i++) if (A(keys[i], e, [])) return true; return false; }
+["click", "auxclick", "mousedown"].forEach(function (k) {
+w.addEventListener(k, function (e) {
+try { if (k !== "mousedown" && e !== mine && odd(e)) return A(prevent, e, []); } catch (x) {}
+for (var p = A(path, e, []), i = 0; i < p.length; i++) if (away(p[i])) return A(prevent, e, []);
+}, true);
+});
+})();</script><script>(function(){"use strict";var LIMITS={"selector":512,"text":200,"items":200,"key":128};var REPORT={"elements":5000,"chunk":200,"size":131072,"total":2097152,"scan":50000,"style":200,"href":512};var buildSelector=function buildSelector(el, count) {
+const segs = [];
+let cur = el;
+for (let depth = 0;cur && depth < 512; depth++) {
+const id = cur.id;
+if (typeof id === "string" && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) && count("#" + id) === 1) {
+segs.unshift("#" + id);
+break;
+}
+const tag = String(cur.tagName).toLowerCase();
+if (!/^[a-z][a-z0-9-]*$/.test(tag))
+return null;
+const parent = cur.parentElement;
+if (!parent) {
+segs.unshift(tag);
+break;
+}
+let n = 0;
+for (let i = 0;i < parent.children.length; i++) {
+const sibling = parent.children[i];
+if (String(sibling.tagName).toLowerCase() === tag)
+n++;
+if (sibling === cur)
+break;
+}
+segs.unshift(tag + ":nth-of-type(" + n + ")");
+cur = parent;
+}
+const full = segs.join(" > ");
+if (full.length <= LIMITS.selector)
+return full;
+for (let i = segs.length - 1;i >= 0; i--) {
+const tail = segs.slice(i).join(" > ");
+if (tail.length > LIMITS.selector)
+break;
+if (count(tail) === 1)
+return tail;
+}
+return null;
+};var parseToFrame=function parseToFrame(data) {
+const str = (v, max) => typeof v === "string" && v.length <= max, int = (v) => Number.isInteger(v);
+if (!data || typeof data !== "object")
+return null;
+const d = data;
+if (d.t === "pick")
+return typeof d.on === "boolean" ? { t: "pick", on: d.on } : null;
+if (d.t === "scroll")
+return str(d.selector, LIMITS.selector) ? { t: "scroll", selector: d.selector } : null;
+if (d.t === "highlight") {
+if (d.selector === null)
+return { t: "highlight", selector: null };
+return str(d.selector, LIMITS.selector) ? { t: "highlight", selector: d.selector } : null;
+}
+if (d.t === "locate") {
+if (!int(d.id) || !Array.isArray(d.anchors) || d.anchors.length > LIMITS.items)
+return null;
+const anchors = [];
+for (const a of d.anchors) {
+if (!a || typeof a !== "object")
+return null;
+const r = a;
+if (!str(r.key, LIMITS.key))
+return null;
+const out = { key: r.key };
+if (r.selector !== void 0) {
+if (!str(r.selector, LIMITS.selector))
+return null;
+out.selector = r.selector;
+}
+if (r.text !== void 0) {
+if (!str(r.text, LIMITS.text))
+return null;
+out.text = r.text;
+}
+anchors.push(out);
+}
+return { t: "locate", id: d.id, anchors };
+}
+if (d.t === "report")
+return int(d.id) ? { t: "report", id: d.id } : null;
+if (d.t === "probe")
+return int(d.id) && Number.isFinite(d.x) && Number.isFinite(d.y) ? { t: "probe", id: d.id, x: d.x, y: d.y } : null;
+if (d.t === "step") {
+if (!int(d.id) || d.by !== 1 && d.by !== -1 || d.from !== null && !str(d.from, LIMITS.selector))
+return null;
+return { t: "step", id: d.id, from: d.from, by: d.by };
+}
+return null;
+};
+var win = window, doc = document, host = win.parent;
+var post = MessagePort.prototype.postMessage;
+var PICK = ["click", "pointerdown", "mousedown"];
+var port = null, done = false, pick = false, mark = null, queued = false, last = "";
+function count(s) { try { return doc.querySelectorAll(s).length; } catch (e) { return 0; } }
+function norm(el) { return (el.textContent || "").slice(0, 10000).replace(/\s+/g, " ").trim(); }
+function send(m) { if (port) { try { post.call(port, m); } catch (e) {} } }
+function hitOf(el) {
+if (!el || el.nodeType !== 1) return null;
+var sel = buildSelector(el, count);
+if (!sel) return null;
+var r = el.getBoundingClientRect();
+return { selector: sel, text: norm(el).slice(0, LIMITS.text).trim(), rect: { x: r.left + (win.pageXOffset || 0), y: r.top + (win.pageYOffset || 0), w: r.width, h: r.height } };
+}
+function bySel(s) { try { return hitOf(doc.querySelector(s)); } catch (e) { return null; } }
+var budget = 0;
+function starts(el, t) {
+var n = el.tagName;
+if (n === "SCRIPT" || n === "STYLE" || n === "NOSCRIPT") return false;
+var x = el.textContent || "";
+budget -= x.length;
+return x.length <= 10000 && budget >= 0 && x.replace(/\s+/g, " ").trim().indexOf(t) === 0;
+}
+function byText(t) {
+budget = 2000000;
+var all = doc.body ? doc.body.getElementsByTagName("*") : [], n = Math.min(all.length, 2000), m = null, i;
+for (i = 0; i < n && budget >= 0; i++) { if (starts(all[i], t)) { m = all[i]; break; } }
+while (m) {
+var next = null, j;
+for (j = 0; j < m.children.length && j < 2000; j++) { if (starts(m.children[j], t)) { next = m.children[j]; break; } }
+if (!next) break;
+m = next;
+}
+return hitOf(m);
+}
+// While a report goes out nothing else does: the host's rate limit could drop a part of it.
+var reporting = false;
+var scrolling = false;
+function scrolled() {
+if (scrolling) return;
+scrolling = true;
+setTimeout(function () { scrolling = false; if (!reporting) send({ t: "scrolled", x: win.pageXOffset || 0, y: win.pageYOffset || 0 }); }, 50);
+}
+function stop(el) {
+var n = el.tagName.toUpperCase(), r = el.getBoundingClientRect(), c = el.firstChild, i;
+if (el === mark || el.ownerSVGElement || r.width <= 0 || r.height <= 0 || /^(SCRIPT|STYLE|NOSCRIPT|OPTION)$/.test(n)) return false;
+if (/^(A|BUTTON|INPUT|SELECT|TEXTAREA|IMG|SVG|VIDEO|CANVAS)$/.test(n)) return true;
+for (i = 0; c && i < 50; i++, c = c.nextSibling) if (c.nodeType === 3 && /\S/.test(c.data)) return true;
+return false;
+}
+function step(from, by) {
+var all = doc.body ? doc.body.getElementsByTagName("*") : [], n = Math.min(all.length, 2000), at = by > 0 ? -1 : n, i, h = null;
+if (from !== null) { try { var el = doc.querySelector(from); for (i = 0; i < n; i++) if (all[i] === el) at = i; } catch (e) {} }
+for (i = at + by; i >= 0 && i < n; i += by) {
+if (!stop(all[i])) continue;
+var r = all[i].getBoundingClientRect();
+if (r.top < 0 || r.bottom > win.innerHeight) win.scrollTo({ top: r.top + (win.pageYOffset || 0) - win.innerHeight / 3, behavior: "instant" });
+if ((h = hitOf(all[i]))) return h;
+}
+return null;
+}
+function size() { var e = doc.documentElement; return { w: Math.ceil(e.scrollWidth), h: Math.ceil(e.scrollHeight) }; }
+function resized() {
+if (queued) return;
+queued = true;
+win.requestAnimationFrame(function () {
+queued = false;
+var s = size(), k = s.w + "x" + s.h;
+if (k !== last && !reporting) { last = k; send({ t: "resized", size: s }); }
+});
+}
+function onClick(e) {
+if (!e.isTrusted) return;
+e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+if (e.type !== "click") return;
+send({ t: "hit", hit: hitOf(doc.elementFromPoint(e.clientX, e.clientY)), point: { x: e.clientX + (win.pageXOffset || 0), y: e.clientY + (win.pageYOffset || 0) } });
+}
+function highlight(s) {
+if (mark) { mark.remove(); mark = null; }
+if (s === null) return;
+var el = null;
+try { el = doc.querySelector(s); } catch (e) {}
+if (!el) return;
+var r = el.getBoundingClientRect();
+mark = doc.createElement("div");
+mark.style.cssText = "position:absolute;pointer-events:none;z-index:2147483647;outline:2px solid #2f7bff;outline-offset:1px;left:" + (r.left + (win.pageXOffset || 0)) + "px;top:" + (r.top + (win.pageYOffset || 0)) + "px;width:" + r.width + "px;height:" + r.height + "px";
+doc.documentElement.appendChild(mark);
+}
+function words(s) { return String(s || "").slice(0, 10000).replace(/\s+/g, " ").trim().slice(0, LIMITS.text).trim(); }
+function px(v) { v = parseFloat(v); return isFinite(v) ? Math.round(v * 100) / 100 : 0; }
+var ROLES = { BUTTON: "button", SUMMARY: "button", H1: "heading", H2: "heading", H3: "heading", H4: "heading", H5: "heading", H6: "heading", IMG: "img", NAV: "navigation", MAIN: "main", ASIDE: "complementary", UL: "list", OL: "list", LI: "listitem", TABLE: "table", TR: "row", TD: "cell", TH: "columnheader", TEXTAREA: "textbox", SELECT: "combobox", OPTION: "option", DIALOG: "dialog", FORM: "form", HR: "separator", PROGRESS: "progressbar", METER: "meter", FIELDSET: "group" };
+var INPUTS = { checkbox: "checkbox", radio: "radio", range: "slider", number: "spinbutton", search: "searchbox", button: "button", submit: "button", reset: "button", image: "button" };
+function roleOf(el, tag) {
+var r = words(el.getAttribute("role")).toLowerCase().split(" ")[0].slice(0, 64);
+if (r) return r;
+if (tag === "A" || tag === "AREA") return el.getAttribute("href") === null ? null : "link";
+if (tag === "INPUT") return INPUTS[el.type] || "textbox";
+return ROLES[tag] || null;
+}
+function inside(el) {
+var s = words(el.textContent), q = s ? null : el.querySelector("[aria-label],img[alt]");
+return s || q && words(q.getAttribute("aria-label") || q.getAttribute("alt")) || "";
+}
+function nameOf(el, tag, role) {
+var by = el.getAttribute("aria-labelledby"), s = "", i, n;
+if (by) {
+by = by.trim().split(/\s+/);
+for (i = 0; i < by.length && i < 10; i++) if ((n = doc.getElementById(by[i]))) s += " " + (n.getAttribute("aria-label") || words(n.textContent));
+}
+s = words(s) || words(el.getAttribute("aria-label"));
+if (!s && (tag === "IMG" || tag === "AREA" || el.type === "image")) s = words(el.getAttribute("alt"));
+if (!s && el.labels) for (i = 0; i < el.labels.length && i < 10; i++) s = words(s + " " + el.labels[i].textContent);
+if (!s && tag === "INPUT" && role === "button") s = words(el.value || el.type);
+if (!s && /^svg$/i.test(tag) && (n = el.querySelector("title"))) s = words(n.textContent);
+if (!s && /^(button|link|heading|tab|menuitem|option|checkbox|radio|switch|cell|columnheader|rowheader|treeitem|tooltip)$/.test(role)) s = inside(el);
+return s || words(el.getAttribute("title")) || words(el.getAttribute("placeholder")) || null;
+}
+function layoutOf(el, selector) {
+var c, r, n, i, s = "", tag = el.tagName, role, size, wide, tall, flow;
+if (el === mark || el.ownerSVGElement || !el.getClientRects().length || (c = win.getComputedStyle(el)).visibility !== "visible") return null;
+r = el.getBoundingClientRect();
+for (i = 0, n = el.firstChild; n && i < 50 && s.length < 1000; i++, n = n.nextSibling) if (n.nodeType === 3) s += " " + n.data.slice(0, 1000);
+role = roleOf(el, tag);
+size = px(c.fontSize);
+wide = el.clientWidth > 0 && el.scrollWidth - el.clientWidth > 1;
+tall = el.clientHeight > 0 && el.scrollHeight - el.clientHeight > 1;
+flow = c.flexDirection && /^column/.test(c.flexDirection) && /flex/.test(c.display) ? c.rowGap : c.columnGap;
+function box(a, b) { return ["Top", "Right", "Bottom", "Left"].map(function (k) { return px(c[a + k + b]); }); }
+function corner(k) { var v = c["border" + k + "Radius"]; return /^[^ ]*%/.test(v) ? px(parseFloat(v) * r.width / 100) : px(v); }
+return {
+selector: selector, tag: tag.toLowerCase().slice(0, 64), rect: { x: px(r.left + (win.pageXOffset || 0)), y: px(r.top + (win.pageYOffset || 0)), w: px(r.width), h: px(r.height) }, text: words(s),
+color: c.color.slice(0, REPORT.style), background: (c.backgroundColor + (c.backgroundImage === "none" ? "" : " " + c.backgroundImage.slice(0, 10000).replace(/url\((?:"[^"]*"?|[^)]*)\)?/g, "url()"))).slice(0, REPORT.style),
+fontFamily: c.fontFamily.slice(0, REPORT.style), fontSize: size, fontWeight: px(c.fontWeight), lineHeight: px(parseFloat(c.lineHeight) || size * 1.2),
+radius: ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map(corner), padding: box("padding", ""),
+gap: /flex|grid/.test(c.display) ? px(flow) : null,
+overflowX: wide, overflowY: tall, clipped: wide && /hidden|clip/.test(c.overflowX) || tall && /hidden|clip/.test(c.overflowY),
+role: role, name: nameOf(el, tag, role), focusable: el.tabIndex >= 0 && !el.disabled, href: tag === "A" || tag === "AREA" ? (el.getAttribute("href") || "").slice(0, REPORT.href) || null : null
+};
+}
+function walker() {
+var all = doc.querySelectorAll("*"), n = Math.min(all.length, REPORT.scan), ids = Object.create(null), nth = new Map(), paths = new Map(), i, id;
+for (i = 0; i < n; i++) if ((id = all[i].getAttribute("id"))) ids[id] = (ids[id] || 0) + 1;
+function count(p) {
+var k = Object.create(null), c = p.children, j, t;
+for (j = 0; j < c.length; j++) { t = c[j].tagName; nth.set(c[j], k[t] = (k[t] || 0) + 1); }
+for (j = 0; j < c.length; j++) if (k[c[j].tagName] === 1) nth.set(c[j], 0);
+}
+return { all: all, n: n, path: function (el) {
+var id = el.getAttribute("id"), p = el.parentElement, t = el.tagName.toLowerCase(), s = "";
+if (id && ids[id] === 1 && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) s = "#" + id;
+else if (!/^[a-z][a-z0-9-]*$/.test(t)) s = "";
+else if (!p) s = t;
+else if (paths.get(p)) {
+if (!nth.has(el)) count(p);
+s = paths.get(p) + " > " + t + (nth.get(el) ? ":nth-of-type(" + nth.get(el) + ")" : "");
+}
+if (s.length > LIMITS.selector) s = "";
+paths.set(el, s);
+return s;
+} };
+}
+function report(id) {
+if (reporting) return;
+reporting = true;
+function start() {
+// A frame in a process of its own is told its size a moment after it loads.
+if (win.innerWidth === 0) return setTimeout(start, 50);
+var w = walker(), at = 0, seq = 0, out = 0, total = 0, cut = w.all.length > w.n;
+function tick() {
+var els = [], size = 0, stop = Math.min(w.n, at + 1000), el, one, len;
+for (; at < stop && els.length < REPORT.chunk && size < REPORT.size; at++) {
+one = null;
+try { el = w.all[at]; one = layoutOf(el, w.path(el)); if (el.shadowRoot) cut = true; } catch (e) { cut = true; }
+if (!one) continue;
+len = JSON.stringify(one).length;
+if (out >= REPORT.elements || total + len > REPORT.total) { cut = true; at = w.n; break; }
+els.push(one); out++; size += len; total += len;
+}
+if (at >= w.n || els.length) send({ t: "report", id: id, seq: seq++, last: at >= w.n, truncated: cut, elements: els });
+if (at >= w.n) { reporting = false; resized(); } else setTimeout(tick, 40);
+}
+tick();
+}
+size();
+if (!doc.fonts || !doc.fonts.ready) return start();
+var go = function () { go = function () {}; start(); };
+doc.fonts.ready.then(function () { go(); });
+setTimeout(function () { go(); }, 1500);
+}
+function onMessage(e) {
+var m = parseToFrame(e.data);
+if (!m) return;
+if (m.t === "pick") {
+if (m.on !== pick) for (var k = 0; k < PICK.length; k++) win[m.on ? "addEventListener" : "removeEventListener"](PICK[k], onClick, true);
+pick = m.on;
+} else if (m.t === "locate") {
+send({ t: "located", id: m.id, items: m.anchors.map(function (a) { return { key: a.key, bySelector: a.selector ? bySel(a.selector) : null, byText: a.text ? byText(a.text) : null }; }) });
+} else if (m.t === "probe") {
+var at = doc.elementFromPoint(m.x, m.y);
+send({ t: "element", id: m.id, hit: at === doc.body || at === doc.documentElement ? null : hitOf(at) });
+} else if (m.t === "step") {
+send({ t: "element", id: m.id, hit: step(m.from, m.by) });
+} else if (m.t === "report") {
+report(m.id);
+} else if (m.t === "highlight") {
+highlight(m.selector);
+} else if (m.t === "scroll") {
+try { var el = doc.querySelector(m.selector); if (el) el.scrollIntoView({ block: "center", inline: "nearest" }); } catch (e) {}
+}
+}
+function onInit(e) {
+var d = e.data;
+if (!e.isTrusted || host === win || e.source !== host || !d || d.t !== "pacer-canvas-init" || d.v !== 1) return;
+e.stopImmediatePropagation();
+if (done) return;
+done = true;
+if (!e.ports || !e.ports[0]) return;
+port = e.ports[0];
+port.onmessage = onMessage;
+var s = size();
+last = s.w + "x" + s.h;
+send({ t: "ready", v: 1, size: s });
+win.addEventListener("scroll", scrolled);
+if (win.ResizeObserver) new win.ResizeObserver(resized).observe(doc.documentElement);
+}
+win.addEventListener("message", onInit, true);
+})();</script><script>new MutationObserver(function(_,o){if(!document.body)return;o.disconnect();var r=document.documentElement;r.classList.remove("theme-light","theme-dark");r.classList.add("theme-light");r.style.colorScheme="light"}).observe(document,{childList:true,subtree:true})</script><html><head><meta rel="stylesheet" href="system/a.css?x=1&amp;y=2" media="(width > 9px)"><style data-pacer-sheet media="(width > 9px)">@import "system/a.css?x=1&y=2";</style><meta rel=preconnect href="https://remote.invalid"></head><body><iframe srcdo\u0063="x"></iframe><template shadowrootmod\u0065=closed></template><script>let srcdo\u0063 = "<lin\u006b rel=x>";</script></body></html>

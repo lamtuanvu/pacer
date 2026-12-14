@@ -32,6 +32,8 @@ pacer-read-model = { path = "../read-model" }
 pacer-store = { path = "../store" }
 # S1.7: worktree and verification scenarios run on the sandbox repository and its bare origin.
 pacer-repos = { path = "../repos" }
+# S4.12: speaks the helper side of the native control socket against the real service.
+pacer-desktop-native = { path = "../desktop-native" }
 pacer-exec = { path = "../exec" }
 # Issues the grants a managed-dispatch scenario presents.
 pacer-lifecycle = { path = "../lifecycle" }
@@ -65,6 +67,16 @@ path = "src/bin/stub_acp.rs"
 [[bin]]
 name = "pacer-stub-codex"
 path = "src/bin/stub_codex.rs"
+
+# S4.11: a desktop that registers on the native socket, and an update helper that answers
+# check and download from a feed served on 127.0.0.1. Copied into a temporary fixture bundle.
+[[bin]]
+name = "pacer-stub-desktop"
+path = "src/bin/stub_desktop.rs"
+
+[[bin]]
+name = "pacer-stub-update-helper"
+path = "src/bin/stub_update_helper.rs"
 
 # `pacer _attempt` / `_attempt-exec` with the protocol drivers registered, so
 # driver scenarios run the real wrapper without the whole CLI.

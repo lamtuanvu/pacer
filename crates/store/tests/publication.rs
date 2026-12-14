@@ -1324,3 +1324,30 @@ await publish(c,[
         );
     }
 }
+
+#[test]
+fn generated_events_are_read_under_the_outbox_lock_and_failed_builds_append_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(dir.path());
+    let report = pacer_store::publish::publish_from(
+        &c,
+        || {
+            assert!(c.pacer_home.join("orca/link.lock").exists());
+            Ok(vec![
+                json!({"type":"entity","data":{"kind":"canvas_board","id":"cnv_fixture/base/one","value":{"hash":"first"}}}),
+            ])
+        },
+        None,
+        None,
+    );
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.seq, 1);
+    let failed = pacer_store::publish::publish_from(
+        &c,
+        || Err(std::io::Error::other("scan refused")),
+        None,
+        None,
+    );
+    assert_eq!(failed.errors.len(), 1);
+    assert_eq!(read_outbox_since(&c, 0.0).unwrap().len(), 1);
+}

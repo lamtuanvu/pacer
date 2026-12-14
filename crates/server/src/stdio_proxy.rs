@@ -717,21 +717,6 @@ async fn forward_input<
                     }
                     continue;
                 }
-                if crate::native::handover_sync::uses_effects(op.name) {
-                    crate::native::msg_write_sync::trace(op.name, request.get("id"));
-                    match crate::native::handover_sync::admit(&request_ctx, op.name, &params) {
-                        Ok(()) => {
-                            core.write_all(&line).await?;
-                            core.flush().await?;
-                        }
-                        Err(error) => {
-                            if let Some(id) = request.get("id") {
-                                write_line(out, &rpc_line(id, Err(error))?).await?;
-                            }
-                        }
-                    }
-                    continue;
-                }
                 if crate::native::onboarding_sync::uses_effects(op.name) {
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     match crate::native::onboarding_sync::admit(&request_ctx, op.name, &params) {
@@ -882,7 +867,6 @@ async fn forward_input<
                                     sync.2,
                                 ))
                                     as pacer_foundation::api::OpFuture<'_>),
-                                None,
                             )
                             .await;
                             if let Some(id) = request.get("id") {
@@ -972,7 +956,6 @@ async fn forward_input<
                                     sync.2,
                                 ))
                                     as pacer_foundation::api::OpFuture<'_>),
-                                None,
                                 None,
                                 None,
                             )
@@ -1117,7 +1100,6 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
                     )
                     .await
                 } else if crate::native::needs_core_bridge(op.name) {
@@ -1144,7 +1126,6 @@ async fn forward_input<
                                     sync.2,
                                 ))
                                     as pacer_foundation::api::OpFuture<'_>),
-                                None,
                                 None,
                                 None,
                                 None,

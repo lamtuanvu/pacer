@@ -15,9 +15,7 @@ pub use host::{DrainError, DrainHost, LaunchError, Launcher};
 
 use epoch::{Check, capture, needs_of, stopped};
 use hold::Written;
-use pacer_admission::{
-    AdmissionError as LeaseError, Blocker, BlockerKind, WorkLease, begin_blocker,
-};
+use pacer_admission::{AdmissionError as LeaseError, Blocker, BlockerKind, WorkLease, begin_work};
 use pacer_engine::pause::read_pause;
 use pacer_foundation::{
     Ctx,
@@ -90,7 +88,7 @@ impl Drain {
         if order::queued(&mut state)?.is_empty() {
             return Ok(report);
         }
-        let operation = match begin_blocker(
+        let operation = match begin_work(
             &self.home,
             Blocker {
                 kind: BlockerKind::Operation,
@@ -106,7 +104,7 @@ impl Drain {
         let outcome = (|| -> Result<(), DrainError> {
             for entry in order::queued(&mut state)? {
                 let id = entry.task["id"].as_str().unwrap_or("").to_owned();
-                match begin_blocker(
+                match begin_work(
                     &self.home,
                     Blocker {
                         kind: BlockerKind::Task,

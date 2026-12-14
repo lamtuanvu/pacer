@@ -129,11 +129,80 @@ pub(crate) fn inspect<T>(
     run(home, false, |state, fence| action(state, fence)).map(Some)
 }
 
+/// Runs `action` while holding the coordinator transaction, without touching the admission
+/// row (`withDesktopCoordinator` plus `assertNoPendingAdoption` in the TypeScript store): the
+/// desktop update record writer serialises with every admission writer through it. A pending
+/// service adoption refuses.
+pub(crate) fn coordinate<T>(home: &Path, action: impl FnOnce() -> T) -> Result<T, AdmissionError> {
+    let mut action = Some(action);
+    let mut result = None;
+    run_mode(home, Mode::Coordinate, |_, _| {
+        result = action.take().map(|f| f());
+        Ok(())
+    })?;
+    result.ok_or_else(denied)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Read,
+    Write,
+    Coordinate,
+}
+
+/// `adoptionPending` over the `desktop_adoptions` rows: any row whose phase is not settled.
+/// An unreadable row counts as pending, so a damaged table never lets a record write through.
+fn adoption_pending(tx: &rusqlite::Transaction<'_>) -> Result<bool, AdmissionError> {
+    let table = tx
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_adoptions'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(sql)?
+        .is_some();
+    if !table {
+        return Ok(false);
+    }
+    let mut statement = tx
+        .prepare("SELECT body FROM desktop_adoptions LIMIT 1025")
+        .map_err(sql)?;
+    let rows = statement
+        .query_map([], |r| match r.get_ref(0)? {
+            ValueRef::Text(bytes) => Ok(Some(String::from_utf8_lossy(bytes).into_owned())),
+            _ => Ok(None),
+        })
+        .map_err(sql)?;
+    for row in rows {
+        let Some(body) = row.map_err(sql)? else {
+            return Ok(true);
+        };
+        let phase = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("phase").and_then(|p| p.as_str()).map(str::to_owned));
+        match phase.as_deref() {
+            Some("committed" | "restored" | "cancelled") => {}
+            _ => return Ok(true),
+        }
+    }
+    Ok(false)
+}
+
 fn run<T>(
     home: &Path,
     write: bool,
     action: impl FnOnce(&mut AdmissionState, bool) -> Result<T, AdmissionError>,
 ) -> Result<T, AdmissionError> {
+    run_mode(home, if write { Mode::Write } else { Mode::Read }, action)
+}
+
+fn run_mode<T>(
+    home: &Path,
+    mode: Mode,
+    action: impl FnOnce(&mut AdmissionState, bool) -> Result<T, AdmissionError>,
+) -> Result<T, AdmissionError> {
+    let write = mode == Mode::Write;
     let dir = home.join("desktop-updates");
     // Like the TS coordinator: create home recursively, then make the new
     // directories durable by syncing each directory that gained an entry.
@@ -208,6 +277,18 @@ fn run<T>(
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(sql)?;
+    if mode == Mode::Coordinate {
+        if adoption_pending(&tx)? {
+            return Err(AdmissionError::AdoptionPending);
+        }
+        let result = action(&mut AdmissionState::empty(), false)?;
+        let current = private(&path, false)?;
+        if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
+            return Err(denied());
+        }
+        tx.commit().map_err(sql)?;
+        return Ok(result);
+    }
     let fence = optional_fence(&tx)?;
     let admission_table = tx
         .query_row(

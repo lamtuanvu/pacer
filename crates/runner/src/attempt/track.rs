@@ -120,23 +120,57 @@ pub(crate) fn run(
         seen.lost = read(&ready.dir, "exit").trim().parse::<i32>().is_err();
     }
     // A stop that landed before the agent was given any work: no executor ran (FIX16).
-    if seen.stopped && !journal_has_turn(&ready.dir) {
-        return super::settle::settle_stopped_without_run(
-            &inner.home,
-            &ready.id,
-            Some(&ready.executor),
-        )
-        .is_ok();
+    let committed = if seen.stopped && !journal_has_turn(&ready.dir) {
+        super::settle::settle_stopped_without_run(&inner.home, &ready.id, Some(&ready.executor))
+            .is_ok()
+    } else {
+        seen.unverified = false;
+        let code = exit
+            .or_else(|| read(&ready.dir, "exit").trim().parse().ok())
+            .unwrap_or(137);
+        let failure = failure.or_else(|| {
+            let f = read(&ready.dir, "failure");
+            (!f.is_empty()).then_some(f)
+        });
+        super::settle::settle(&inner, &ctx, &task, &ready, seen, code, failure.as_deref())
+    };
+    if committed {
+        close_receipt(&ready.dir);
     }
-    seen.unverified = false;
-    let code = exit
-        .or_else(|| read(&ready.dir, "exit").trim().parse().ok())
-        .unwrap_or(137);
-    let failure = failure.or_else(|| {
-        let f = read(&ready.dir, "failure");
-        (!f.is_empty()).then_some(f)
-    });
-    super::settle::settle(&inner, &ctx, &task, &ready, seen, code, failure.as_deref())
+    committed
+}
+
+/// Called once the wrapper and the agent's group are confirmed gone and the attempt's outcome
+/// is committed: a wrapper that ended without writing its `exit` receipt (killed, or lost)
+/// leaves the run looking unfinished to a desktop update's stored blockers (D2), so the receipt
+/// TypeScript's `stopRun` writes in that case (137) is written. Written after the commit, never
+/// before, so a crash or a failed settle leaves no receipt and the next supervise tick still
+/// plans the attempt as lost (not finished). Atomic: the code is written to a private temporary
+/// file and hard-linked to `exit`, which fails if a receipt exists, so a real receipt is never
+/// replaced and an `exit` is never seen empty. Never called for an unverified stop (R46): that
+/// run stays unfinished and keeps blocking. One exception to the ordering: an archived
+/// directory (`<attempt>.recovered-<t>`, recovery's relaunch and requeue paths) is closed
+/// right after the rename, before the commit, because planning never reads it.
+pub(crate) fn close_receipt(dir: &Path) {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    if !dir.is_dir() || dir.join("exit").exists() {
+        return;
+    }
+    let tmp = dir.join(format!(".exit.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut file| {
+            file.write_all(b"137")?;
+            file.sync_all()
+        });
+    if written.is_ok() {
+        let _ = std::fs::hard_link(&tmp, dir.join("exit"));
+    }
+    let _ = std::fs::remove_file(&tmp);
 }
 
 /// The attempt could not be confirmed stopped; the task keeps its slot. The activity line is
@@ -699,6 +733,7 @@ pub(crate) fn handle(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     #[test]
@@ -711,5 +746,34 @@ mod tests {
         assert!(!is_this_attempt(&done, 2));
         let queued = json!({"state": "queued"});
         assert!(!is_this_attempt(&queued, 1));
+    }
+
+    #[test]
+    fn a_confirmed_stop_closes_the_receipt_without_replacing_a_real_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let killed = tmp.path().join("killed");
+        std::fs::create_dir(&killed).unwrap();
+        close_receipt(&killed);
+        assert_eq!(std::fs::read_to_string(killed.join("exit")).unwrap(), "137");
+        let mode = std::fs::metadata(killed.join("exit"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // Atomic: the temporary file the receipt was linked from is gone.
+        let names: Vec<String> = std::fs::read_dir(&killed)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["exit".to_owned()]);
+        let finished = tmp.path().join("finished");
+        std::fs::create_dir(&finished).unwrap();
+        std::fs::write(finished.join("exit"), "0").unwrap();
+        close_receipt(&finished);
+        assert_eq!(std::fs::read_to_string(finished.join("exit")).unwrap(), "0");
+        // A run directory that is gone stays gone.
+        close_receipt(&tmp.path().join("archived"));
+        assert!(!tmp.path().join("archived").exists());
     }
 }

@@ -14,7 +14,7 @@ const CACHE_S: f64 = 86_400.0;
 const DEV_VERSION: &str = "0.0.0-dev";
 
 /// `currentVersion()`: the build define, else the workspace package version.
-fn current_version() -> &'static str {
+pub(crate) fn current_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
     VERSION.get_or_init(|| {
         if let Some(version) = option_env!("PACER_BUILD_VERSION") {
@@ -121,12 +121,12 @@ pub(crate) fn check_for_update(ctx: &Ctx, force: bool, base: Option<&str>) -> Op
 }
 
 /// The typed `update_check` opt-out: the environment, then the active strategy's parsed value.
-fn checks_enabled(ctx: &Ctx) -> bool {
+pub fn checks_enabled(ctx: &Ctx) -> bool {
     ctx.env.get("PACER_NO_UPDATE_CHECK").map(String::as_str) != Some("1")
         && pacer_config::settings::update_settings(&ctx.pacer_home).check
 }
 
-pub(crate) fn update_channel_is_nightly(ctx: &Ctx) -> bool {
+pub fn update_channel_is_nightly(ctx: &Ctx) -> bool {
     update_channel(ctx) == Channel::Nightly
 }
 
@@ -245,12 +245,12 @@ pub(crate) fn is_nightly_version(v: &str) -> bool {
 }
 
 /// `isVersion`: the SEMVER pattern of `src/update/version.ts`.
-pub(crate) fn is_version(v: &str) -> bool {
+pub fn is_version(v: &str) -> bool {
     semver(v).is_some()
 }
 
 /// `compareVersions` by semver precedence; build metadata does not affect ordering.
-pub(crate) fn compare_versions(a: &str, b: &str) -> i32 {
+pub fn compare_versions(a: &str, b: &str) -> i32 {
     let (Some(pa), Some(pb)) = (semver(a), semver(b)) else {
         return 0;
     };

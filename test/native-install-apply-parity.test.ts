@@ -39,13 +39,22 @@ function expectedEffect(step: Step): unknown {
   switch (step.op) {
     case "service.install": return {kind: "install"};
     case "update.apply": return {kind: "apply"};
-    case "service.work": return {kind: "work"};
     case "onboarding.try": return {kind: "onboarding-try"};
-    case "service.handover": {
-      const raw = (step.params as Record<string, unknown> | null | undefined)?.wait_s;
-      const wait = typeof raw === "number" && Number.isInteger(raw) ? raw : 60;
-      return {kind: "handover", wait_s: wait};
-    }
+    // Native since S4.10: answered without a Core effect (see `nativeReply`).
+    case "service.work": case "service.handover": return undefined;
+  }
+}
+
+/** What a native-only op answers in an empty home: nothing runs, nothing hands over. */
+function nativeReply(step: Step, reply: Record<string, unknown>): void {
+  const result = reply.result as Record<string, unknown>;
+  expect(typeof result.pacer).toBe("string");
+  if (step.op === "service.work") {
+    expect(result).toEqual({pacer: result.pacer, tasks: [], sessions: [],
+      counts: {tasks: 0, sessions: 0, older_runners: 0, older_sessions: 0, reopen_to_update: 0}});
+  } else {
+    expect(result).toEqual({pacer: result.pacer, tasks: 0, sessions: 0, handed_over: 0, kept_on_previous_runner: 0,
+      summary: `Updated to v${result.pacer}. 0 tasks and 0 sessions kept running; 0 stayed on the previous runner.`});
   }
 }
 
@@ -71,6 +80,9 @@ function compare(steps: Step[]) {
     try { parseOpParams(ctx, step.op, step.params); } catch (error) { refusal = toApiError(error); }
     if (refusal) {
       expect(reply, label).toEqual({error: refusal});
+      expect(effects, label).toEqual([]);
+    } else if (expectedEffect(step) === undefined) {
+      nativeReply(step, reply);
       expect(effects, label).toEqual([]);
     } else {
       expect(reply, label).toEqual({result: EFFECT});
@@ -102,7 +114,7 @@ test("native update.apply refuses and validates like TypeScript and hands the jo
   ]);
 }, 600_000);
 
-test("native service.handover refuses and validates like TypeScript and hands the wait to Core", () => {
+test("native service.handover refuses and validates like TypeScript and answers natively with nothing handed over", () => {
   const handover = (params: unknown, env?: Record<string, string>): Step => ({op: "service.handover", params, env});
   compare([
     handover({}), handover({wait_s: 0}), handover({wait_s: 60}), handover({wait_s: 5, extra: 1}),
@@ -115,7 +127,7 @@ test("native service.handover refuses and validates like TypeScript and hands th
   ]);
 }, 600_000);
 
-test("native service.work refuses and validates like TypeScript and hands the inventory to Core", () => {
+test("native service.work refuses and validates like TypeScript and answers natively", () => {
   const work = (params: unknown, env?: Record<string, string>): Step => ({op: "service.work", params, env});
   compare([
     work({}), work(null),
