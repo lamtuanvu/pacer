@@ -757,25 +757,30 @@ fn current_unit_text(text: &str) -> String {
     if !text.contains(MARKER) {
         return text.to_owned();
     }
-    let cleaned: Vec<_> = text
-        .split_inclusive('\n')
+    // JavaScript's dot and multiline anchors recognize all four line terminators.
+    // Split the original text before removal so deletion cannot create new matches.
+    let is_lt = |c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}');
+    let cleaned: String = text
+        .split_inclusive(is_lt)
         .filter(|line| !(line.starts_with("KillMode=") && line.ends_with('\n')))
         .collect();
-    // The oracle tests for RestartSec before replacing its newline-terminated line.
-    // An unterminated match therefore leaves the cleaned text without a fallback.
-    let insert_after = if cleaned
-        .iter()
-        .any(|line| matches!(*line, "RestartSec=10\n" | "RestartSec=10"))
-    {
-        cleaned.iter().position(|line| *line == "RestartSec=10\n")
+    // The oracle's test accepts any LT or EOF, but its replacement requires LF.
+    // A successful test without an LF match must not fall back to [Service].
+    let anchor = if cleaned.split_inclusive(is_lt).any(|line| {
+        line.strip_prefix("RestartSec=10")
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with(is_lt))
+    }) {
+        "RestartSec=10\n"
     } else {
-        cleaned.iter().position(|line| *line == "[Service]\n")
+        "[Service]\n"
     };
     let mut migrated = String::new();
-    for (index, line) in cleaned.iter().enumerate() {
+    let mut inserted = false;
+    for line in cleaned.split_inclusive(is_lt) {
         migrated.push_str(line);
-        if Some(index) == insert_after {
+        if !inserted && line == anchor {
             migrated.push_str("KillMode=process\n");
+            inserted = true;
         }
     }
     migrated

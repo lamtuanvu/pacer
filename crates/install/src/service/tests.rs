@@ -912,6 +912,93 @@ fn unit_migration_unterminated_restart_line_prevents_service_fallback() {
 }
 
 #[test]
+fn unit_migration_matches_javascript_line_terminators() {
+    let cases = [
+        (
+            "CRLF KillMode is retained",
+            "[Service]\nKillMode=control-group\r\n",
+            "[Service]\nKillMode=process\nKillMode=control-group\r\n",
+        ),
+        (
+            "CRLF RestartSec suppresses fallback",
+            "[Service]\nRestartSec=10\r\nKillMode=old\n",
+            "[Service]\nRestartSec=10\r\n",
+        ),
+        (
+            "line starts after lone CR",
+            "prefix\rKillMode=old\nRestartSec=10\n",
+            "prefix\rRestartSec=10\nKillMode=process\n",
+        ),
+        (
+            "line starts after line separator",
+            "prefix\u{2028}KillMode=old\nRestartSec=10\n",
+            "prefix\u{2028}RestartSec=10\nKillMode=process\n",
+        ),
+        (
+            "line starts after paragraph separator",
+            "prefix\u{2029}[Service]\nKillMode=old\n",
+            "prefix\u{2029}[Service]\nKillMode=process\n",
+        ),
+        (
+            "EOF KillMode is retained",
+            "[Service]\nKillMode=control-group",
+            "[Service]\nKillMode=process\nKillMode=control-group",
+        ),
+        (
+            "commented RestartSec is ignored",
+            "# RestartSec=10\n[Service]\nRestartSec=10\nKillMode=old\n",
+            "# RestartSec=10\n[Service]\nRestartSec=10\nKillMode=process\n",
+        ),
+        (
+            "commented Service is ignored",
+            "# [Service]\n[Service]\nRestartSec=5\nKillMode=old\n",
+            "# [Service]\n[Service]\nKillMode=process\nRestartSec=5\n",
+        ),
+        (
+            "repeated Service cleanup is global",
+            "[Service]\nRestartSec=10\n[Service]\nKillMode=control-group\n",
+            "[Service]\nRestartSec=10\nKillMode=process\n[Service]\n",
+        ),
+        (
+            "removal uses original line starts",
+            "prefix\rKillMode=one\nKillMode=two\n[Service]\n",
+            "prefix\r[Service]\nKillMode=process\n",
+        ),
+        (
+            "RestartSec suffix must be exact",
+            "[Service]\nRestartSec=100\n",
+            "[Service]\nKillMode=process\nRestartSec=100\n",
+        ),
+        (
+            "only first LF RestartSec is replaced",
+            "RestartSec=10\r\nRestartSec=10\nRestartSec=10\n",
+            "RestartSec=10\r\nRestartSec=10\nKillMode=process\nRestartSec=10\n",
+        ),
+    ];
+    for (name, input, expected) in cases {
+        let marked = format!("# {MARKER}\n{input}");
+        assert_eq!(
+            current_unit_text(&marked),
+            format!("# {MARKER}\n{expected}"),
+            "{name}"
+        );
+        assert_eq!(current_unit_text(input), input, "unmarked: {name}");
+    }
+    for terminator in ['\r', '\u{2028}', '\u{2029}'] {
+        let text = format!("# {MARKER}\n[Service]\nRestartSec=10{terminator}KillMode=old\n");
+        assert_eq!(
+            current_unit_text(&text),
+            format!("# {MARKER}\n[Service]\nRestartSec=10{terminator}")
+        );
+        let text = format!("# {MARKER}\nKillMode=kept{terminator}KillMode=removed\n");
+        assert_eq!(
+            current_unit_text(&text),
+            format!("# {MARKER}\nKillMode=kept{terminator}")
+        );
+    }
+}
+
+#[test]
 fn unit_migration_leaves_unmarked_units_unchanged() {
     let text = "[Unit]\n# RestartSec=10\n[Service]\nRestartSec=10\nKillMode=control-group\n";
     assert_eq!(current_unit_text(text), text);
