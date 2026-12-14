@@ -624,8 +624,13 @@ pub fn adopt_generated<S: Store>(
     ctx: &Ctx,
     db: &mut Connection,
     run: &RunRow,
-) -> Result<(), CoreError> {
+) -> Result<bool, CoreError> {
     crate::publish_adopt::adopt::<S>(ctx, db, run)
+}
+
+/// Transaction-safe check: Git adoption must finish before generated-child settlement.
+pub fn adoption_pending<S: Store>(db: &Connection, run: &RunRow) -> Result<bool, CoreError> {
+    Ok(!crate::publish_adopt::pending::<S>(db, run)?.is_empty())
 }
 
 #[cfg(test)]

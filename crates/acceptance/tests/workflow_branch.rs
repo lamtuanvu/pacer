@@ -1090,3 +1090,163 @@ fn merge_signoff_is_repo_opt_in_for_accept_and_sync_base() {
     let message = git(&sb, &sb.repo(), &["log", "-1", "--format=%B", &branch]);
     assert!(!message.contains("Signed-off-by:"), "{message}");
 }
+
+/// Seed the shared-state shape left by TS: the generate child is already complete,
+/// with accepted commits on its own branch, while the parent is still waiting.
+fn legacy_generated(conflict: bool) -> (Sandbox, String, String) {
+    let (sb, service, id) = setup();
+    let def = "id: legacy\nversion: 1\nsteps:\n  gate:\n    type: human\n    decision: must\n    question: {text: Wait?, kind: yes_no}\n  plan:\n    type: generate\n    prompt: Plan\n    limits: {step_types: [agent, human], max_steps: 8}\n  next:\n    type: agent\n    kind: feature\n    prompt: Use generated commits\n  end:\n    type: end\nedges:\n  - [gate, plan]\n  - [plan, next]\n  - [next, end]\n";
+    ok(&sb, &service, "workflow.add", json!({"source":def}));
+    drop(service);
+    fs::write(sb.pacer_home().join("strategy.yaml"), "planner: codex\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n").unwrap();
+    let c = ctx(&sb);
+    let mut conn = db::open(&c).unwrap();
+    let parent = db::require_run(&conn, &id).unwrap();
+    let owner = parent.branch.as_deref().unwrap();
+    let base = git(&sb, &sb.repo(), &["rev-parse", "main"]);
+    git(&sb, &sb.repo(), &["checkout", "-b", "legacy-child", &base]);
+    fs::write(sb.repo().join("README.md"), "accepted generated work\n").unwrap();
+    git(&sb, &sb.repo(), &["add", "README.md"]);
+    git(&sb, &sb.repo(), &["commit", "-m", "accepted child work"]);
+    let tip = git(&sb, &sb.repo(), &["rev-parse", "HEAD"]);
+    if conflict {
+        git(&sb, &sb.repo(), &["checkout", owner]);
+        fs::write(sb.repo().join("README.md"), "owner work\n").unwrap();
+        git(&sb, &sb.repo(), &["add", "README.md"]);
+        git(&sb, &sb.repo(), &["commit", "-m", "owner work"]);
+    }
+    git(&sb, &sb.repo(), &["checkout", "main"]);
+    let tx = conn.transaction().unwrap();
+    tx.execute(
+        "UPDATE workflow_runs SET workflow='legacy',status='waiting' WHERE id=?",
+        [&id],
+    )
+    .unwrap();
+    tx.execute(
+        "UPDATE workflow_steps SET status='done',advanced_at=1 WHERE run_id=?",
+        [&id],
+    )
+    .unwrap();
+    tx.execute("INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,parent_run_id,parent_step,branch,base_ref,base_sha) SELECT 'run_legacy','legacy',1,repo,brief,title,'done','{}',1,created_at,updated_at,id,'plan','legacy-child','main',? FROM workflow_runs WHERE id=?", rusqlite::params![base,id]).unwrap();
+    tx.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,result) VALUES (?,'plan',1,'','waiting',1,?)",rusqlite::params![id,json!({"childRunId":"run_legacy"}).to_string()]).unwrap();
+    // Capture the durable adoption marker at successor admission, rather than merely
+    // checking it later (which would miss the original ordering bug).
+    tx.execute_batch("CREATE TABLE legacy_admission (task_id TEXT, child_branch TEXT);
+        CREATE TRIGGER legacy_admission AFTER INSERT ON tasks
+        WHEN json_extract(NEW.record, '$.workflowStep') = 1
+        BEGIN
+          INSERT INTO legacy_admission SELECT NEW.id, branch FROM workflow_runs WHERE id='run_legacy';
+        END;").unwrap();
+    tx.commit().unwrap();
+    (sb, id, tip)
+}
+fn legacy_step(sb: &Sandbox, id: &str, step: &str) -> Option<pacer_workflow_run::model::StepRow> {
+    db::steps_of_run(&db::open(&ctx(sb)).unwrap(), id)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key.step_id == step)
+}
+fn successor_base(sb: &Sandbox, task: &str) -> String {
+    let conn = db::open(&ctx(sb)).unwrap();
+    let pending: Option<String> = conn
+        .query_row(
+            "SELECT child_branch FROM legacy_admission WHERE task_id=?",
+            [task],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        pending.is_none(),
+        "successor admitted before child adoption"
+    );
+    stored(sb, task)["brief"]["base"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+fn wait_successor(sb: &Sandbox, id: &str) -> String {
+    for _ in 0..200 {
+        if let Some(task) = legacy_step(sb, id, "next").and_then(|r| r.task_id) {
+            return task;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!(
+        "generated parent did not delegate its successor: {:?} {:?}",
+        db::require_run(&db::open(&ctx(sb)).unwrap(), id).unwrap(),
+        db::steps_of_run(&db::open(&ctx(sb)).unwrap(), id).unwrap()
+    );
+}
+#[test]
+fn legacy_generated_commits_are_adopted_before_successor_delegation() {
+    let (sb, id, tip) = legacy_generated(false);
+    let service = sb.serve();
+    let task = wait_successor(&sb, &id);
+    let base = successor_base(&sb, &task);
+    // The successor was admitted only after adoption and uses the owner containing it.
+    git(
+        &sb,
+        &sb.repo(),
+        &["merge-base", "--is-ancestor", &tip, &base],
+    );
+    assert_eq!(
+        git(&sb, &sb.repo(), &["show", &format!("{base}:README.md")]),
+        "accepted generated work"
+    );
+    assert_eq!(legacy_step(&sb, &id, "plan").unwrap().status, "done");
+    assert!(
+        db::require_run(&db::open(&ctx(&sb)).unwrap(), "run_legacy")
+            .unwrap()
+            .branch
+            .is_none()
+    );
+    drop(service);
+}
+#[test]
+fn conflicting_legacy_generated_branch_waits_and_retries_without_restart() {
+    let (sb, id, tip) = legacy_generated(true);
+    let service = sb.serve();
+    for _ in 0..200 {
+        if legacy_step(&sb, &id, "plan").unwrap().result.unwrap()["adoptError"].is_string() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // At least two ticks must leave the step and successor untouched.
+    std::thread::sleep(Duration::from_secs(3));
+    let step = legacy_step(&sb, &id, "plan").unwrap();
+    assert_eq!(step.status, "waiting");
+    assert!(
+        step.result.unwrap()["adoptError"]
+            .as_str()
+            .unwrap()
+            .contains("conflict")
+    );
+    assert!(legacy_step(&sb, &id, "next").is_none());
+    assert_eq!(
+        db::require_run(&db::open(&ctx(&sb)).unwrap(), &id)
+            .unwrap()
+            .status,
+        "waiting"
+    );
+    // Resolve the source against the owner's current tip; the same service retries.
+    let owner = run_branch(&sb, &id);
+    git(&sb, &sb.repo(), &["checkout", "legacy-child"]);
+    git(
+        &sb,
+        &sb.repo(),
+        &["merge", "-s", "ours", "--no-edit", &owner],
+    );
+    git(&sb, &sb.repo(), &["checkout", "main"]);
+    let task = wait_successor(&sb, &id);
+    let base = successor_base(&sb, &task);
+    git(
+        &sb,
+        &sb.repo(),
+        &["merge-base", "--is-ancestor", &tip, &base],
+    );
+    let step = legacy_step(&sb, &id, "plan").unwrap();
+    assert_eq!(step.status, "done");
+    assert!(step.result.unwrap().get("adoptError").is_none());
+    drop(service);
+}
