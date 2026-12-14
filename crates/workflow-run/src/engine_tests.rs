@@ -8,15 +8,15 @@ use pacer_store::{TaskStore, Transition as T};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-struct Fake {
-    delegated: Mutex<Vec<Value>>,
-    stopped: Mutex<Vec<String>>,
+pub(crate) struct Fake {
+    pub(crate) delegated: Mutex<Vec<Value>>,
+    pub(crate) stopped: Mutex<Vec<String>>,
     refuse: Mutex<Option<String>>,
     next: AtomicU32,
 }
 
 impl Fake {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             delegated: Mutex::new(vec![]),
             stopped: Mutex::new(vec![]),
@@ -24,10 +24,10 @@ impl Fake {
             next: AtomicU32::new(1),
         }
     }
-    fn calls(&self) -> usize {
+    pub(crate) fn calls(&self) -> usize {
         self.delegated.lock().unwrap().len()
     }
-    fn call(&self, i: usize) -> Value {
+    pub(crate) fn call(&self, i: usize) -> Value {
         self.delegated.lock().unwrap()[i].clone()
     }
 }
@@ -148,14 +148,14 @@ edges:
   - [b, done, \"result.again == false\"]
 ";
 
-struct Fx {
+pub(crate) struct Fx {
     _tmp: tempfile::TempDir,
-    ctx: Ctx,
-    tasks: Fake,
+    pub(crate) ctx: Ctx,
+    pub(crate) tasks: Fake,
 }
 
 impl Fx {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().canonicalize().unwrap();
         let pacer_home = home.join("pacer-home");
@@ -167,10 +167,10 @@ impl Fx {
             tasks: Fake::new(),
         }
     }
-    fn at(&mut self, now: f64) {
+    pub(crate) fn at(&mut self, now: f64) {
         self.ctx.now = now;
     }
-    fn add(&self, source: &str) {
+    pub(crate) fn add(&self, source: &str) {
         let checked = pacer_workflow::validate::check_source(source);
         assert!(checked.errors.is_empty(), "{:?}", checked.errors);
         pacer_workflow::defs::with_store(&self.ctx, |db| {
@@ -178,12 +178,12 @@ impl Fx {
         })
         .unwrap();
     }
-    fn host(&self) -> std::sync::Arc<pacer_plugin_registry::Host> {
+    pub(crate) fn host(&self) -> std::sync::Arc<pacer_plugin_registry::Host> {
         pacer_plugin_registry::Host::disk_only(pacer_plugin_registry::HostConfig::from_ctx(
             &self.ctx, None, false,
         ))
     }
-    fn start(&self, workflow: &str) -> Result<Value, CoreError> {
+    pub(crate) fn start(&self, workflow: &str) -> Result<Value, CoreError> {
         let input = service::StartInput {
             workflow: workflow.into(),
             repo: "/nonexistent/repo".into(),
@@ -193,30 +193,30 @@ impl Fx {
         };
         service::start_run(&self.ctx, &self.tasks, &self.host(), &input)
     }
-    fn conn(&self) -> Connection {
+    pub(crate) fn conn(&self) -> Connection {
         db::open(&self.ctx).unwrap()
     }
-    fn run(&self, id: &str) -> RunRow {
+    pub(crate) fn run(&self, id: &str) -> RunRow {
         db::require_run(&self.conn(), id).unwrap()
     }
-    fn steps(&self, id: &str) -> Vec<StepRow> {
+    pub(crate) fn steps(&self, id: &str) -> Vec<StepRow> {
         db::steps_of_run(&self.conn(), id).unwrap()
     }
-    fn step(&self, id: &str, step: &str) -> StepRow {
+    pub(crate) fn step(&self, id: &str, step: &str) -> StepRow {
         self.steps(id)
             .into_iter()
             .filter(|s| s.key.step_id == step)
             .max_by_key(|s| s.key.attempt)
             .unwrap()
     }
-    fn task(&self, id: &str) -> Value {
+    pub(crate) fn task(&self, id: &str) -> Value {
         db::read_task(&self.conn(), id).unwrap().unwrap()
     }
-    fn count(&self, sql: &str, arg: &str) -> i64 {
+    pub(crate) fn count(&self, sql: &str, arg: &str) -> i64 {
         self.conn().query_row(sql, [arg], |r| r.get(0)).unwrap()
     }
     /// The task runs and settles `state`.
-    fn finish(&self, task_id: &str, state: &str) {
+    pub(crate) fn finish(&self, task_id: &str, state: &str) {
         let mut store = TaskStore::open(&self.ctx.pacer_home).unwrap();
         let task = store.read(task_id).unwrap().unwrap();
         let mut rev = task["rev"].as_i64().unwrap();
@@ -235,25 +235,31 @@ impl Fx {
             })
             .unwrap();
     }
-    fn result(&self, task_id: &str, value: Value) -> Result<Value, CoreError> {
+    pub(crate) fn result(&self, task_id: &str, value: Value) -> Result<Value, CoreError> {
         service::step_result(&self.ctx, task_id, &value)
     }
-    fn tick(&self) -> tick::TickReport {
+    pub(crate) fn tick(&self) -> tick::TickReport {
         tick::tick(&self.ctx, &self.tasks).unwrap()
     }
     /// The step's task reports `result` and settles done; the tick advances the run.
-    fn complete(&self, run: &str, step: &str, result: Value) {
+    pub(crate) fn complete(&self, run: &str, step: &str, result: Value) {
         let task = self.step(run, step).task_id.unwrap();
         self.result(&task, result).unwrap();
         self.finish(&task, "done");
         self.tick();
     }
-    fn retry(&self, id: &str, step: &str, rev: i64, retry: bool) -> Result<Value, CoreError> {
+    pub(crate) fn retry(
+        &self,
+        id: &str,
+        step: &str,
+        rev: i64,
+        retry: bool,
+    ) -> Result<Value, CoreError> {
         service::skip_or_retry(&self.ctx, &self.tasks, id, step, None, rev, retry)
     }
 }
 
-fn run_id(v: &Value) -> String {
+pub(crate) fn run_id(v: &Value) -> String {
     v["id"].as_str().unwrap().to_owned()
 }
 
@@ -673,24 +679,20 @@ fn an_end_entry_finishes_at_once_and_a_refused_delegation_fails_the_start() {
 fn later_step_types_are_refused_at_start() {
     let fx = Fx::new();
     fx.add(
-        "id: fan
+        "id: orch
 version: 1
 steps:
-  f:
-    type: fanout
-    branches: [x, y]
-    each:
-      type: agent
-      kind: research
-      prompt: p
-    join: all
+  o:
+    type: agent
+    role: orchestrator
+    prompt: p
   done:
     type: end
 edges:
-  - [f, done]
+  - [o, done]
 ",
     );
-    let e = fx.start("fan").unwrap_err();
+    let e = fx.start("orch").unwrap_err();
     assert_eq!(e.code, Code::Unavailable);
     assert!(e.message.contains("does not run yet"), "{}", e.message);
     assert!(

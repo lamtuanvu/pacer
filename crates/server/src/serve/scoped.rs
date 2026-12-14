@@ -1,5 +1,6 @@
 //! A scoped bearer's native ops with the core off (S1.14): the managed-dispatch lifecycle for a
-//! `pwg_` work grant and `dispatch.enforcement.denied` for a `pet_` enforcement identity.
+//! `pwg_` work grant, `dispatch.enforcement.denied` for a `pet_` enforcement identity and
+//! `run.choose` for a `prg_` run grant (S6.W3).
 //!
 //! Every other scoped request still reaches the core (S1.15 owns the rest of the scoped door).
 //! The grant gate runs here with the request's real params, so the caller-role table (not only

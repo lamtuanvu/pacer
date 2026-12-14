@@ -284,7 +284,8 @@ fn bad_parameters_and_later_step_types_are_refused() {
     );
     let unknown = sb.http(&service, "run.get", json!({"id": "run_aaaaaaaaaa"}));
     assert_eq!(unknown.status, 404, "{}", unknown.body);
-    // The bundled feature workflow fans out (S6.W3): refused before a run exists.
+    // The bundled feature workflow has orchestrator and generate steps (S6.W4, W5): refused
+    // before a run exists.
     let later = sb.http(
         &service,
         "run.start",

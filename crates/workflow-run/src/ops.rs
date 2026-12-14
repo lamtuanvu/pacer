@@ -9,7 +9,7 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-pub const RUN_OPS: [&str; 17] = [
+pub const RUN_OPS: [&str; 19] = [
     "run.set_priority",
     "run.set_planner",
     "run.set_auto",
@@ -27,6 +27,8 @@ pub const RUN_OPS: [&str; 17] = [
     "step.result",
     "step.skip",
     "step.retry",
+    "run.choose",
+    "run.submit_graph",
 ];
 
 /// The refusal an executor or orchestrator session gets for workflow management.
@@ -353,6 +355,104 @@ fn skip_or_retry(ctx: &Ctx, params: Value, retry: bool) -> OpFuture<'_> {
     })
 }
 
+/// `run.choose`: only a live run grant whose root run is this run's root.
+fn choose(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::CHOOSE, &params)?;
+        let (id, step) = (owned(&p, "id"), owned(&p, "step"));
+        let (workflow, reason) = (owned(&p, "workflow"), owned(&p, "reason"));
+        blocking(ctx, move |ctx| {
+            let refused = || refuse("run.choose requires a live run grant for this run");
+            let bearer = ctx.env.get("PACER_RUN_GRANT").cloned().unwrap_or_default();
+            let db = crate::db::open(&ctx)?;
+            let Some(granted) = crate::choose::verify_run_grant(&db, &bearer, ctx.now) else {
+                return Err(refused());
+            };
+            if crate::db::root_run_id(&db, &id)? != granted {
+                return Err(refused());
+            }
+            drop(db);
+            let tasks = deps::step_tasks()?;
+            let host = deps::plugin_host(&ctx);
+            service::choose(&ctx, tasks.as_ref(), &host, &id, &step, &workflow, &reason)
+        })
+        .await
+    })
+}
+
+fn submit_graph(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(
+            &[
+                ("id", params::Field::RunId, true),
+                ("step", params::Field::Str(1, 128), true),
+                ("source", params::Field::Source, true),
+            ],
+            &params,
+        )?;
+        crate::grant::authorize(ctx, "run.submit_graph", &params)?;
+        let source = p.get("source").cloned().unwrap_or(Value::Null);
+        let (id, step) = (owned(&p, "id"), owned(&p, "step"));
+        blocking(ctx, move |ctx| {
+            crate::generate::submit_and_start(
+                &ctx,
+                deps::step_tasks()?.as_ref(),
+                &id,
+                &step,
+                &source,
+            )
+        })
+        .await
+    })
+}
+fn decide(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let summary = params["kind"] == "summary";
+        let shape: Shape = if summary {
+            params::SUMMARY
+        } else {
+            &[
+                ("id", params::Field::RunId, true),
+                ("step", params::Field::Str(1, 128), true),
+                ("choice", params::Field::Str(1, 4000), true),
+                ("reason", params::Field::Str(1, 4000), true),
+                ("kind", params::Field::Enum(&["decide"]), false),
+            ]
+        };
+        let p = checked(shape, &params)?;
+        if summary && owned(&p, "summary").len() > crate::summary::MAX_BYTES {
+            return Err(CoreError::new(
+                Code::InvalidInput,
+                "summary: Summary exceeds 4096 bytes UTF-8",
+            ));
+        }
+        crate::grant::authorize(ctx, "run.decide", &params)?;
+        blocking(ctx, move |ctx| {
+            let tasks = deps::step_tasks()?;
+            let id = owned(&p, "id");
+            if summary {
+                crate::decide::summary(
+                    &ctx,
+                    tasks.as_ref(),
+                    &id,
+                    &owned(&p, "summary"),
+                    params::text(&p, "reason"),
+                )
+            } else {
+                crate::decide::step(
+                    &ctx,
+                    tasks.as_ref(),
+                    &id,
+                    &owned(&p, "step"),
+                    &owned(&p, "choice"),
+                    &owned(&p, "reason"),
+                )
+            }
+        })
+        .await
+    })
+}
+
 fn skip(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     skip_or_retry(ctx, params, false)
 }
@@ -547,41 +647,7 @@ fn seen(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         .await
     })
 }
-fn decide(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    Box::pin(async move {
-        if params["kind"] != "summary" {
-            return Err(CoreError::new(
-                Code::Unavailable,
-                "run.decide step decisions are not available in this build yet",
-            ));
-        }
-        let p = checked(params::SUMMARY, &params)?;
-        let text = owned(&p, "summary");
-        if text.len() > crate::summary::MAX_BYTES {
-            return Err(CoreError::new(
-                Code::InvalidInput,
-                "summary: Summary exceeds 4096 bytes UTF-8",
-            ));
-        }
-        let id = owned(&p, "id");
-        let reason = params::text(&p, "reason")
-            .unwrap_or("since you last looked")
-            .to_owned();
-        blocking(ctx, move |ctx| {
-            crate::grant::authorize(
-                &ctx,
-                "run.decide",
-                &serde_json::json!({"id":id,"kind":"summary"}),
-            )?;
-            let mut conn = crate::db::open(&ctx)?;
-            let run = crate::summary::store(&mut conn, &id, &text, &reason, ctx.now)?;
-            Ok(published_entity(&ctx, &run))
-        })
-        .await
-    })
-}
-
-pub const OPS: [NativeOp; 17] = [
+pub const OPS: [NativeOp; 19] = [
     NativeOp {
         name: "run.set_priority",
         call: set_priority,
@@ -619,6 +685,10 @@ pub const OPS: [NativeOp; 17] = [
         call: retry_orchestrator,
     },
     NativeOp {
+        name: "run.submit_graph",
+        call: submit_graph,
+    },
+    NativeOp {
         name: "run.start",
         call: start,
     },
@@ -650,12 +720,56 @@ pub const OPS: [NativeOp; 17] = [
         name: "step.retry",
         call: retry,
     },
+    NativeOp {
+        name: "run.choose",
+        call: choose,
+    },
 ];
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::absolute_repo;
+
+    #[tokio::test]
+    async fn choose_refuses_other_tree_revoked_and_work_grants_at_op() {
+        use crate::engine::tests::{Fx, run_id};
+        use pacer_foundation::api::Code;
+        use serde_json::json;
+        let fx = Fx::new();
+        fx.add("id: pick\nversion: 1\nsteps:\n  choose:\n    type: choose_workflow\n    from: [pick]\n  done:\n    type: end\nedges:\n  - [choose, done]\n");
+        let target = run_id(&fx.start("pick").unwrap());
+        let other = run_id(&fx.start("pick").unwrap());
+        pacer_lifecycle::AdmissionState::open(&fx.ctx.pacer_home).unwrap();
+        let token = format!("prg_{}", "aa".repeat(32));
+        let hash = pacer_lifecycle::work_grants::token_hash(&token);
+        let conn = fx.conn();
+        conn.execute("INSERT INTO work_grants(hash, task_id, attempt, expires, revoked, kind, conversation_id) VALUES (?, 'turn', 0, 2000, 0, 'run', ?)", rusqlite::params![hash, other]).unwrap();
+        let params = json!({"id": target, "step": "choose", "workflow": "pick", "reason": "r"});
+        let mut ctx = fx.ctx.clone();
+        ctx.env.insert("PACER_RUN_GRANT".into(), token.clone());
+        assert_eq!(
+            super::choose(&ctx, params.clone()).await.unwrap_err().code,
+            Code::NotAllowed
+        );
+        conn.execute(
+            "UPDATE work_grants SET conversation_id = ?, revoked = 1 WHERE hash = ?",
+            rusqlite::params![target, hash],
+        )
+        .unwrap();
+        assert_eq!(
+            super::choose(&ctx, params.clone()).await.unwrap_err().code,
+            Code::NotAllowed
+        );
+        let work = format!("pwg_{}", "bb".repeat(32));
+        let work_hash = pacer_lifecycle::work_grants::token_hash(&work);
+        conn.execute("INSERT INTO work_grants(hash, task_id, attempt, expires, revoked, kind, conversation_id) VALUES (?, 'turn', 0, 2000, 0, 'work', '')", [&work_hash]).unwrap();
+        ctx.env.insert("PACER_RUN_GRANT".into(), work);
+        assert_eq!(
+            super::choose(&ctx, params).await.unwrap_err().code,
+            Code::NotAllowed
+        );
+    }
 
     #[test]
     fn a_relative_repo_is_resolved_against_the_caller_s_directory() {

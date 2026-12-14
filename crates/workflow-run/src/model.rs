@@ -342,6 +342,32 @@ impl StepRow {
     }
 }
 
+/// `fanoutAttempt`: the fan-out attempt a row belongs to: its own, or for a retried branch
+/// (trigger `retry:<n>:...`) the attempt whose branch it replaces.
+pub fn fanout_attempt(row: &StepRow) -> i64 {
+    row.trigger
+        .as_deref()
+        .and_then(|t| t.strip_prefix("retry:"))
+        .and_then(|rest| rest.split_once(':'))
+        .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|(n, _)| n.parse().ok())
+        .unwrap_or(row.key.attempt)
+}
+
+/// `speaksFor`: whether `row`, rather than `prior`, carries its step's result: a later fan-out
+/// attempt wins, then the join row over any branch, then the later attempt.
+pub fn speaks_for(row: &StepRow, prior: &StepRow) -> bool {
+    let (a, b) = (fanout_attempt(row), fanout_attempt(prior));
+    if a != b {
+        return a > b;
+    }
+    let (joined, prior_joined) = (row.key.branch.is_empty(), prior.key.branch.is_empty());
+    if joined != prior_joined {
+        return joined;
+    }
+    row.key.attempt >= prior.key.attempt
+}
+
 /// `stepRequestId`: the delegation request id of a step instance, stable per attempt.
 pub fn step_request_id(key: &StepKey) -> String {
     format!(
@@ -401,6 +427,29 @@ mod tests {
             ..key
         };
         assert_eq!(step_wake_ref(&branched), "run_a/s#2/x");
+        let row = |attempt: i64, branch: &str, trigger: Option<&str>| StepRow {
+            key: StepKey {
+                run_id: "run_a".into(),
+                step_id: "f".into(),
+                attempt,
+                branch: branch.into(),
+            },
+            task_id: None,
+            status: "done".into(),
+            result: None,
+            error: None,
+            started_at: 0.0,
+            ended_at: None,
+            advanced_at: None,
+            trigger: trigger.map(str::to_owned),
+        };
+        let retried = row(4, "x", Some("retry:2:run_a/f/x#4"));
+        assert_eq!(fanout_attempt(&retried), 2);
+        assert_eq!(fanout_attempt(&row(3, "x", Some("run_a/s#1/@0"))), 3);
+        assert_eq!(fanout_attempt(&row(3, "x", Some("retry::x"))), 3);
+        assert!(speaks_for(&row(2, "", None), &retried));
+        assert!(speaks_for(&row(3, "y", None), &row(2, "", None)));
+        assert!(!speaks_for(&row(2, "x", None), &row(2, "", None)));
         assert_eq!(num(3.0), json!(3));
         assert_eq!(num(3.5), json!(3.5));
     }

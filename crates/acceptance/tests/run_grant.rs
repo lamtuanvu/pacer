@@ -437,7 +437,8 @@ fn legacy_plain_workflow_steps_launch_and_report_with_ambient_identity() {
                     [id],
                     |r| r.get::<_, bool>(0)
                 )
-                .unwrap()),
+                .unwrap()
+                && launch_rows(&log).len() == 1),
             "{}; {:?}",
             launch_logs(&sb),
             store.read(id).unwrap()
