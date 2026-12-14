@@ -51,6 +51,8 @@ pub trait Backend: Send + Sync + 'static {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Planner,
+    Assistant,
+    AssistantUnavailable,
     Grant,
     RunGrantRequired,
     RunGrant,
@@ -78,7 +80,11 @@ impl<B: Backend> McpServer<B> {
         } else {
             "grant"
         };
-        let tools = if mode == Mode::RunGrantRequired {
+        let tools = if mode == Mode::AssistantUnavailable {
+            Vec::new()
+        } else if mode == Mode::Assistant {
+            serde_json::from_str(include_str!("assistant_catalog.json"))?
+        } else if mode == Mode::RunGrantRequired {
             vec![
                 json!({"name":"run_grant_required","description":"PACER_ROLE=orchestrator requires a live PACER_RUN_GRANT; no other tools are available.","inputSchema":{"type":"object","properties":{},"$schema":"http://json-schema.org/draft-07/schema#"}}),
             ]
@@ -163,7 +169,7 @@ impl<B: Backend> McpServer<B> {
                 } else {
                     supported[0]
                 };
-                json!({"protocolVersion":protocol,"capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"pacer","version":self.version}})
+                json!({"protocolVersion":protocol,"capabilities":{"tools":{"listChanged":!matches!(self.mode,Mode::Assistant|Mode::AssistantUnavailable)}},"serverInfo":{"name":"pacer","version":self.version}})
             }
             "ping" => json!({}),
             "tools/list" => json!({"tools":self.tools}),
@@ -188,6 +194,27 @@ impl<B: Backend> McpServer<B> {
     }
 
     async fn call_tool(&self, name: &str, arguments: Value, cancelled: Arc<AtomicBool>) -> Value {
+        // The TS assistant server passes arguments unchanged to the turn-scoped
+        // service, which owns validation, scoping, redaction and effects.
+        if matches!(self.mode, Mode::Assistant | Mode::AssistantUnavailable) {
+            if self.mode == Mode::AssistantUnavailable {
+                return structured(
+                    json!({"error":"This assistant MCP server has no live grant."}),
+                    true,
+                );
+            }
+            if !self.tools.iter().any(|tool| tool["name"] == name) {
+                return structured(json!({"error":format!("Unknown tool {name}.")}), true);
+            }
+            return match self
+                .backend
+                .call_cancellable(name, arguments, cancelled)
+                .await
+            {
+                Ok(value) => structured(value, false),
+                Err(error) => structured(json!({"error":error}), true),
+            };
+        }
         if self.unavailable.iter().any(|tool| tool == name) {
             return structured(
                 json!({"error":format!("unavailable: {name} is unavailable in this build")}),

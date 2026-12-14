@@ -42,6 +42,18 @@ impl Rpc {
         self.child.id()
     }
 
+    /// Writes a fragment of stdin, for protocols with split JSON input lines.
+    pub fn write_bytes(&mut self, bytes: &[u8]) {
+        let input = self
+            .stdin
+            .as_mut()
+            .unwrap_or_else(|| panic!("stdin is closed"));
+        input
+            .write_all(bytes)
+            .and_then(|()| input.flush())
+            .unwrap_or_else(|e| panic!("cannot write stdin: {e}"));
+    }
+
     /// Writes one raw line (a newline is added).
     pub fn send_line(&mut self, line: &str) {
         let stdin = self

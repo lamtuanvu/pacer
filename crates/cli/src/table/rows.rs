@@ -47,7 +47,8 @@ pub static VERBS: &[Verb] = &[
         .text("[--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>] [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force] [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>] [--interactive] [--group <name>]")
         .json_fields(&[DELEGATE_JSON]),
     Verb::new(&["wait"], CoreLoop, "wait for a task to settle (default 600, max 3000); exit 2 on timeout", P)
-        .text("<task-id> [--timeout <seconds>] [--json]"),
+        .text("<task-id> [--timeout <seconds>] [--json]")
+        .args(verbs::watch::ARGS).flags(verbs::watch::FLAGS).native(verbs::watch::watch),
     Verb::new(&["review"], CoreLoop, "record a review", P.or(W).or(RUN))
         .text("<task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json]"),
     Verb::new(&["task", "request-review"], CoreLoop, "request a human decision", P)
@@ -81,7 +82,8 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["dispatch"], CoreLoop, "select models and manage scoped work", P.or(W))
         .text("preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]"),
     Verb::new(&["attachment"], CoreLoop, "draft attachments", P)
-        .text("list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]"),
+        .text("list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]")
+        .args(verbs::attachment::ARGS).flags(verbs::attachment::FLAGS).native(verbs::attachment::attachment),
     Verb::new(&["ask"], CoreLoop, "ask the assistant (executors: record one question and stop the task)", P.or(RUN).or(S))
         .text("\"<question>\" [--scope dispatch|task:<id>|repo:<path>] [--json] | --type <kind> [--option ...] [--recommend] [--blocks] [--artifact] [--step] [--attempt] \"<text>\"")
         .form(is_structured_ask)
@@ -117,6 +119,7 @@ pub static VERBS: &[Verb] = &[
         .exit(&[exit("failure during the run", 1)]),
     Verb::new(&["doctor"], Install, "check strategy, CLIs, usage and installed integrations", P)
         .text("[--json]")
+        .args(verbs::hosts::ARGS).flags(verbs::hosts::FLAGS).native(verbs::hosts::host)
         .exit(&[exit("check failed", 1)]),
     Verb::new(&["integrations"], Install, "refresh previously connected agent integrations", P)
         .text("refresh [--json]")
@@ -136,6 +139,7 @@ pub static VERBS: &[Verb] = &[
     // Sessions and messaging.
     Verb::new(&["session"], Sessions, "work interactively or stream JSON session I/O", P)
         .text("start|end|resume|io")
+        .args(verbs::session::ARGS).flags(verbs::session::FLAGS).native(verbs::session::session)
         .needs_service(),
     Verb::new(&["attach"], Sessions, "attach a terminal to a running task", P)
         .text("<task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux]]")
@@ -151,20 +155,27 @@ pub static VERBS: &[Verb] = &[
         .needs_service()
         .exit(&[exit("ended", 1)]),
     Verb::new(&["watch"], Sessions, "stream output until settled (default 600, max 3000)", P)
-        .text("<task-id> [--timeout <seconds>] [--json]"),
+        .text("<task-id> [--timeout <seconds>] [--json]")
+        .args(verbs::watch::ARGS).flags(verbs::watch::FLAGS).native(verbs::watch::watch),
     Verb::new(&["msg", "hook"], Sessions, "planner message hook", P)
         .text("session|stop|prompt --planner <planner>")
         .hook(HookKind::UserPlanner),
-    Verb::new(&["msg"], Sessions, "message other agents", P).text("send|inbox|log|read|confirm|close|policy"),
-    Verb::new(&["tree"], Sessions, "turn state of a task tree", P).text("<task>"),
+    Verb::new(&["msg"], Sessions, "message other agents", P).text("send|inbox|log|read|confirm|close|policy")
+        .args(verbs::messages::ARGS).flags(verbs::messages::FLAGS).native(verbs::messages::msg),
+    Verb::new(&["tree"], Sessions, "turn state of a task tree", P).text("<task>")
+        .args(verbs::messages::TREE_ARGS).flags(verbs::messages::TREE_FLAGS).native(verbs::messages::tree),
     Verb::new(&["question"], Sessions, "workflow questions", P.or(RUN))
-        .text("escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]"),
+        .text("escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]")
+        .args(verbs::question::ARGS).flags(verbs::question::FLAGS).native(verbs::question::question),
     Verb::new(&["host"], Sessions, "remote hosts", P)
         .text("list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]")
+        .args(verbs::hosts::ARGS).flags(verbs::hosts::FLAGS).native(verbs::hosts::host)
         .exit(&[exit("check failed", 1)]),
-    Verb::new(&["machine"], Sessions, "show, rename or rotate this machine's identity", P).text("show|rename|rotate"),
+    Verb::new(&["machine"], Sessions, "show, rename or rotate this machine's identity", P).text("show|rename|rotate")
+        .args(verbs::machines::ARGS).flags(verbs::machines::MACHINE_FLAGS).native(verbs::machines::machine),
     Verb::new(&["discovery"], Sessions, "pacer machines on this LAN and whether this one is advertised", P)
-        .text("ls|on|off|pair|later|ignore|mute-network|network"),
+        .text("ls|on|off|pair|later|ignore|mute-network|network")
+        .args(verbs::machines::ARGS).flags(verbs::machines::DISCOVERY_FLAGS).native(verbs::machines::discovery),
     Verb::new(&["mcp"], Sessions, "run the MCP server on stdio", P.or(W).or(RUN).or(A))
         .text("[--assistant]"),
     // Workflow and canvas.

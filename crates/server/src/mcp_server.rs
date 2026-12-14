@@ -12,6 +12,7 @@ use std::{collections::HashMap, sync::Arc};
 pub struct NativeBackend {
     ctx: Ctx,
     instance: String,
+    assistant: bool,
     status: Arc<pacer_status::compute::StatusRuntime>,
 }
 
@@ -34,6 +35,7 @@ impl NativeBackend {
         Self {
             ctx,
             instance: uuid::Uuid::new_v4().to_string(),
+            assistant: false,
             status: native::status_runtime::build(pacer_status::readers::BuiltinDoor::new()),
         }
     }
@@ -44,7 +46,27 @@ impl NativeBackend {
         mut params: Value,
         cancelled: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Value, CoreError> {
-        let ctx = self.ctx.at_now();
+        let mut ctx = self.ctx.at_now();
+        if self.assistant {
+            let Some((port, grant, turn)) = assistant_link(&ctx.env) else {
+                return Err(CoreError::new(
+                    Code::NotAllowed,
+                    "This assistant MCP server has no live grant.",
+                ));
+            };
+            ctx.env.insert("PACER_PORT".into(), port.to_string());
+            return tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                scoped_call(
+                    &ctx,
+                    &grant,
+                    "assistant.tool",
+                    json!({"turnId":turn,"name":name,"params":params}),
+                ),
+            )
+            .await
+            .map_err(|_| unavailable("assistant service"))?;
+        }
         // Credential priority matches the service caller policy. Never fall
         // through to owner operations when several identity variables are set.
         if ctx
@@ -208,6 +230,7 @@ impl Backend for NativeBackend {
                 .await
                 .map(from_value)
                 .map_err(|error| {
+                    if self.assistant { return error.message; }
                     // Keep the operation code visible in MCP's text error envelope.
                     let error = if error.code == Code::NotAllowed
                         && error.message.to_ascii_lowercase().contains("expired or revoked")
@@ -453,6 +476,11 @@ async fn scoped_call(ctx: &Ctx, token: &str, op: &str, params: Value) -> Result<
 }
 
 pub fn run_blocking(env: HashMap<String, String>, version: &str) -> i32 {
+    run_mode_blocking(env, version, false)
+}
+
+/// The same native MCP transport with the assistant's one-turn catalog.
+pub fn run_mode_blocking(env: HashMap<String, String>, version: &str, assistant: bool) -> i32 {
     // This door has no TypeScript child, independent of the CLI coexistence mode.
     pacer_foundation::core_off::set_off(true);
     let log_env = env.clone();
@@ -461,7 +489,13 @@ pub fn run_blocking(env: HashMap<String, String>, version: &str) -> i32 {
         ctx.env = env;
         let nonempty = |key: &str| ctx.env.get(key).is_some_and(|v| !v.is_empty());
         let deferred = nonempty("PACER_ASSISTANT_GRANT");
-        let mode = if ctx
+        let mode = if assistant {
+            if assistant_link(&ctx.env).is_some() {
+                Mode::Assistant
+            } else {
+                Mode::AssistantUnavailable
+            }
+        } else if ctx
             .env
             .get("PACER_ROLE")
             .is_some_and(|v| v == "orchestrator")
@@ -475,10 +509,12 @@ pub fn run_blocking(env: HashMap<String, String>, version: &str) -> i32 {
         } else {
             Mode::Planner
         };
-        let backend = NativeBackend::new(ctx);
+        let mut backend = NativeBackend::new(ctx);
+        backend.assistant = assistant;
         let mut server = McpServer::new(mode, version, backend)?;
         server.retain_tools(|name| {
-            name == "run_grant_required"
+            assistant
+                || name == "run_grant_required"
                 || (!deferred
                     && (mode == Mode::RunGrant || operation(name, mode == Mode::Grant).is_some()))
         });
@@ -499,4 +535,34 @@ pub fn run_blocking(env: HashMap<String, String>, version: &str) -> i32 {
             1
         }
     }
+}
+
+/// A syntactically valid turn link grants only the service door. It never reads
+/// a token file and never uses PACER_PORT as a fallback address.
+fn assistant_link(env: &HashMap<String, String>) -> Option<(String, String, String)> {
+    let grant = env.get("PACER_ASSISTANT_GRANT")?;
+    let hash = grant.strip_prefix("pag_")?;
+    if hash.len() != 64
+        || !hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    let turn = env.get("PACER_ASSISTANT_TURN")?;
+    if !(1..=128).contains(&turn.len())
+        || !turn
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    {
+        return None;
+    }
+    let base = env
+        .get("PACER_ASSISTANT_URL")?
+        .strip_prefix("http://127.0.0.1:")?;
+    let port = base.strip_suffix('/').unwrap_or(base);
+    if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((port.to_owned(), grant.clone(), turn.clone()))
 }

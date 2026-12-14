@@ -1613,8 +1613,11 @@ dependencies = [
 name = "pacer-cli"
 version = "0.2.3"
 dependencies = [
+ "base64 0.22.1",
  "flate2",
+ "futures-util",
  "jiff",
+ "mime_guess",
  "nix 0.31.4",
  "pacer-agents",
  "pacer-config",
@@ -1622,6 +1625,9 @@ dependencies = [
  "pacer-foundation",
  "pacer-install",
  "pacer-lifecycle",
+ "pacer-message-turns",
+ "pacer-messaging-ops",
+ "pacer-remote",
  "pacer-server",
  "pacer-session-host",
  "pacer-sessions",
@@ -1630,8 +1636,10 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite",
  "ureq",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -2527,6 +2535,7 @@ dependencies = [
  "pacer-sessions",
  "pacer-store",
  "portable-pty",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

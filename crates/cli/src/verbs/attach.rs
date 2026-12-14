@@ -127,9 +127,11 @@ pub fn attach(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
             ))
             .map_err(|error| failed(CoreError::new(Code::Unavailable, error.to_string()).into()));
     }
-    runtime
-        .block_on(attach_session(&dir, options, &format!("pacer {id}")))
-        .map_err(|error| failed(CoreError::new(Code::Unavailable, error.to_string()).into()))
+    let result = runtime.block_on(attach_session(&dir, options, &format!("pacer {id}")));
+    // The stdin helper can remain blocked after a remote exit or a signal. The
+    // session future has already dropped its terminal guard before this call.
+    runtime.shutdown_background();
+    result.map_err(|error| failed(CoreError::new(Code::Unavailable, error.to_string()).into()))
 }
 
 /// `src/cli.ts` `attach`: every failure (unknown task, no recording, a refused or broken

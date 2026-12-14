@@ -551,3 +551,45 @@ fn cleanup_branch(task: &Value) -> bool {
     };
     branch == base || branch == retry
 }
+
+/// CLI setup confirmation, ported from `confirmSetup`. Capture the host mapping
+/// and local identity before asking, then reuse the normal drift-checked setup.
+pub fn confirm_setup(
+    ctx: &Ctx,
+    alias: &str,
+    repo: &str,
+    mut confirm: impl FnMut(&str) -> bool,
+) -> Result<Value, CoreError> {
+    let host = configured(ctx, alias)?;
+    let local = local(repo);
+    let key = hosts::repo_key(local["origin"].as_str().unwrap_or(""))
+        .filter(|key| host["repos"][key].is_string())
+        .ok_or_else(|| invalid(format!("repo not mapped on {alias}")))?;
+    let path = host["repos"][&key].as_str().unwrap_or("");
+    let runner = ManagementHost::new(ctx);
+    let target_host = target(alias, &host)?;
+    let checkout = probe(&runner, &target_host, &Op::CheckRepo { path: path.into() });
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    if !matches!(checkout["facts"]["exists"].as_str(), Some("0" | "1")) {
+        return Err(invalid(format!("host {alias} unreachable")));
+    }
+    let target_path = path
+        .strip_prefix("~/")
+        .map(|p| format!("\"$HOME\"/{}", quote(p)))
+        .unwrap_or_else(|| quote(path));
+    let clone = checkout["facts"]["exists"] != "1"
+        && confirm(&format!(
+            "Run on {alias}: git clone -- {} {target_path}?",
+            quote(local["origin"].as_str().unwrap_or(""))
+        ));
+    let name = local["name"].as_str().unwrap_or("");
+    let email = local["email"].as_str().unwrap_or("");
+    if name.is_empty() || email.is_empty() {
+        return Err(invalid("local repo needs user.name and user.email"));
+    }
+    let identity = confirm(&format!(
+        "Set repo-local identity on {alias} to {name} <{email}>?"
+    ));
+    let plan = json!({"alias":alias,"key":key,"repo":repo,"local":local,"host":host,"options":{"clone":clone,"identity":identity,"consent":true}});
+    setup_progress(ctx, &plan, None)
+}

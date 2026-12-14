@@ -77,3 +77,12 @@ Tool contracts/results and the captured lifecycle cases are covered. Full SDK
 extension behavior (tasks, progress, resources, prompts and all nested capability
 metadata validation) is outside this library slice. It is not an SDK replacement
 or a completed grant-surface cutover (S5.14).
+
+`pacer mcp --assistant` uses this same transport with the captured
+`assistant_catalog.json` (checked against `toolDefinitions()` by the Rust catalog
+parity test). Without a valid `PACER_ASSISTANT_GRANT`, `PACER_ASSISTANT_TURN` and
+numeric loopback `PACER_ASSISTANT_URL`, it lists no tools and refuses calls.
+With that link, arguments pass unchanged to `assistant.tool` with the turn grant;
+there is no owner-token or in-process fallback. The service owns turn validation,
+scoping, tool execution and redaction. Core-off execution of that operation awaits
+the assistant runtime slice; the native MCP transport is independently usable.

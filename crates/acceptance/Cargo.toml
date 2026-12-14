@@ -16,7 +16,7 @@ test-seams = ["dep:pacer-exec", "dep:pacer-agents"]
 serde_json.workspace = true
 pacer-foundation = { path = "../foundation" }
 tempfile = "3"
-nix = { version = "0.31", features = ["signal", "fs"] }
+nix = { version = "0.31", features = ["signal", "fs", "term"] }
 pacer-exec = { path = "../exec", optional = true }
 pacer-agents = { path = "../agents", optional = true }
 

@@ -8,7 +8,7 @@ fn invalid(message: impl Into<String>) -> CoreError {
 }
 
 mod effects;
-pub use effects::{check, check_with, clean, configured};
+pub use effects::{check, check_with, clean, configured, confirm_setup};
 
 mod jobs;
 pub use jobs::call;

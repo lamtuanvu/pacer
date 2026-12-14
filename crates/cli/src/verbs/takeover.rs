@@ -19,7 +19,11 @@ pub fn takeover(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     let result = inv
         .call("task.takeover", json!({"id":id}))
         .map_err(|mut error| {
-            error.exit = Some(2);
+            error.exit = Some(if error.message == "Take over requires a running task." {
+                1
+            } else {
+                2
+            });
             error
         })?;
     let state = result["state"].as_str().unwrap_or("");
@@ -33,6 +37,7 @@ pub fn takeover(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     inv.io.flush();
     inv.args = Parsed {
         positionals: vec![id],
+        separator: None,
         flags: vec![("control", String::new())],
     };
     super::attach::attach(inv)

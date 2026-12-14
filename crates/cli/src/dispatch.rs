@@ -63,8 +63,16 @@ pub fn main(argv: Vec<String>) -> i32 {
     {
         return pacer_exec::wrapper::main(cmd, &args[1..], &pacer_agents::registry());
     }
-    if args == ["mcp"] {
-        return pacer_server::mcp_server::run_blocking(child_env(&env, &exe), version);
+    if args.first().is_some_and(|word| word == "mcp") {
+        if args.len() > 2 || args.get(1).is_some_and(|flag| flag != "--assistant") {
+            eprintln!("usage: pacer mcp [--assistant]");
+            return 2;
+        }
+        return pacer_server::mcp_server::run_mode_blocking(
+            child_env(&env, &exe),
+            version,
+            args.len() == 2,
+        );
     }
     let mode = match core_mode(&env) {
         Ok(mode) => mode,
@@ -73,6 +81,7 @@ pub fn main(argv: Vec<String>) -> i32 {
             return 2;
         }
     };
+    pacer_foundation::core_off::set_off(mode == CoreMode::Off);
     // The table answers native rows, refuses a caller its role does not allow, and rejects an
     // unknown verb when no core exists. Everything else passes to the paths below.
     {

@@ -6,6 +6,8 @@ use crate::table::{Flag, Kind, Verb};
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Parsed {
     pub positionals: Vec<String>,
+    /// Position at which `--` ended option parsing.
+    pub separator: Option<usize>,
     /// Flags in the order given: name and value (empty for booleans).
     pub flags: Vec<(&'static str, String)>,
 }
@@ -97,6 +99,7 @@ pub fn parse(verb: &Verb, rest: &[String]) -> Parse {
             continue;
         }
         if word == "--" {
+            parsed.separator = Some(parsed.positionals.len());
             options = false;
             continue;
         }

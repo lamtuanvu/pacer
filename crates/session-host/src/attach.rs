@@ -81,7 +81,26 @@ fn viewer_label() -> String {
 }
 
 fn terminal_size() -> (u16, u16) {
-    (120, 40)
+    #[cfg(unix)]
+    {
+        terminal_dimensions(io::stdout())
+    }
+    #[cfg(not(unix))]
+    {
+        (120, 40)
+    }
+}
+#[cfg(unix)]
+fn terminal_dimensions(fd: impl std::os::fd::AsFd) -> (u16, u16) {
+    rustix::termios::tcgetwinsize(fd)
+        .ok()
+        .map(|size| {
+            (
+                if size.ws_col > 0 { size.ws_col } else { 120 },
+                if size.ws_row > 0 { size.ws_row } else { 40 },
+            )
+        })
+        .unwrap_or((120, 40))
 }
 
 #[cfg(unix)]
@@ -96,11 +115,15 @@ fn stdin_is_tty() -> bool {
 
 #[cfg(unix)]
 mod raw_mode {
-    use nix::sys::termios::{LocalFlags, SetArg, tcgetattr, tcsetattr};
-    use std::io::{self, stdin};
+    use nix::sys::termios::{SetArg, cfmakeraw, tcgetattr, tcsetattr};
+    use std::{
+        io::{self, stdin},
+        os::fd::{AsFd, OwnedFd},
+    };
 
     pub struct Guard {
         saved: nix::sys::termios::Termios,
+        fd: OwnedFd,
     }
 
     impl Guard {
@@ -109,20 +132,81 @@ mod raw_mode {
             if !nix::unistd::isatty(&stdin).unwrap_or(false) {
                 return Ok(None);
             }
+            Self::new(stdin.as_fd().try_clone_to_owned()?).map(Some)
+        }
+
+        fn new(fd: OwnedFd) -> io::Result<Self> {
             let saved =
-                tcgetattr(&stdin).map_err(|error| io::Error::from_raw_os_error(error as i32))?;
+                tcgetattr(&fd).map_err(|error| io::Error::from_raw_os_error(error as i32))?;
             let mut term = saved.clone();
-            term.local_flags &= !(LocalFlags::ECHO | LocalFlags::ICANON | LocalFlags::ISIG);
-            tcsetattr(&stdin, SetArg::TCSANOW, &term)
+            cfmakeraw(&mut term);
+            tcsetattr(&fd, SetArg::TCSANOW, &term)
                 .map_err(|error| io::Error::from_raw_os_error(error as i32))?;
-            Ok(Some(Self { saved }))
+            Ok(Self { saved, fd })
         }
     }
 
     impl Drop for Guard {
         fn drop(&mut self) {
-            let stdin = stdin();
-            let _ = tcsetattr(&stdin, SetArg::TCSANOW, &self.saved);
+            while let Err(nix::errno::Errno::EINTR) =
+                tcsetattr(&self.fd, SetArg::TCSANOW, &self.saved)
+            {}
+        }
+    }
+    #[cfg(test)]
+    mod tests {
+        #![allow(clippy::unwrap_used)]
+        use super::*;
+        fn assert_restored(
+            actual: &nix::sys::termios::Termios,
+            original: &nix::sys::termios::Termios,
+        ) {
+            // macOS sets PENDIN when canonical input is re-enabled. This is
+            // kernel input-queue bookkeeping, not an unrestored terminal mode.
+            use nix::sys::termios::LocalFlags;
+            assert_eq!(
+                actual.local_flags & !LocalFlags::PENDIN,
+                original.local_flags & !LocalFlags::PENDIN
+            );
+            assert_eq!(actual.input_flags, original.input_flags);
+            assert_eq!(actual.output_flags, original.output_flags);
+            assert_eq!(actual.control_flags, original.control_flags);
+            assert_eq!(actual.control_chars, original.control_chars);
+        }
+        #[test]
+        fn viewer_uses_real_terminal_dimensions() {
+            let size = nix::pty::Winsize {
+                ws_row: 33,
+                ws_col: 91,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            let pty = nix::pty::openpty(Some(&size), None).unwrap();
+            assert_eq!(super::super::terminal_dimensions(&pty.slave), (91, 33));
+        }
+        #[test]
+        fn raw_terminal_restores_after_error_and_panic() {
+            let pty = nix::pty::openpty(None, None).unwrap();
+            let original = tcgetattr(&pty.slave).unwrap();
+            let result = std::panic::catch_unwind(|| {
+                let _guard = Guard::new(pty.slave.as_fd().try_clone_to_owned().unwrap()).unwrap();
+                let raw = tcgetattr(&pty.slave).unwrap();
+                assert!(
+                    !raw.local_flags
+                        .contains(nix::sys::termios::LocalFlags::ICANON)
+                );
+                assert!(
+                    !raw.output_flags
+                        .contains(nix::sys::termios::OutputFlags::OPOST)
+                );
+                panic!("test unwinding");
+            });
+            assert!(result.is_err());
+            assert_restored(&tcgetattr(&pty.slave).unwrap(), &original);
+            {
+                let _guard = Guard::new(pty.slave.as_fd().try_clone_to_owned().unwrap()).unwrap();
+            }
+            assert_restored(&tcgetattr(&pty.slave).unwrap(), &original);
         }
     }
 }
@@ -170,6 +254,20 @@ pub fn replay_session(
 }
 
 async fn live_attach(dir: &Path, socket_path: &Path, options: &AttachOptions) -> io::Result<i32> {
+    // Keep signal cancellation outside every socket write and hand-back await.
+    // Cancelling the inner future drops its raw-terminal guard immediately.
+    let mut signals = ExitSignals::new()?;
+    tokio::select! {
+        code=signals.recv()=>Ok(code),
+        result=live_attach_inner(dir,socket_path,options)=>result,
+    }
+}
+
+async fn live_attach_inner(
+    dir: &Path,
+    socket_path: &Path,
+    options: &AttachOptions,
+) -> io::Result<i32> {
     let mut stream = UnixStream::connect(socket_path).await?;
     if dir.join("session.bridge.pid").exists() {
         admit_remote(&mut stream).await?;
@@ -199,17 +297,21 @@ async fn live_attach(dir: &Path, socket_path: &Path, options: &AttachOptions) ->
     keys.set_hand_back(options.hand_back.is_some());
     let hand_back = options.hand_back.as_ref();
     let mut negotiated = false;
+    let mut typing = false;
 
+    let mut resize_signal =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?;
     #[cfg(unix)]
-    let _raw = raw_mode::Guard::stdin().ok().flatten();
+    let _raw = raw_mode::Guard::stdin()?;
 
     let mut socket_buf = [0u8; 8192];
     let mut stdin_buf = [0u8; 256];
     let mut stdin = tokio::io::stdin();
-    let stdin_enabled = stdin_is_tty() && !read_only;
+    let stdin_enabled = stdin_is_tty();
 
     loop {
         tokio::select! {
+            _ = resize_signal.recv(), if typing => {send_size(&mut stream).await?;}
             read = stream.read(&mut socket_buf) => {
                 let n = read?;
                 if n == 0 {
@@ -222,6 +324,7 @@ async fn live_attach(dir: &Path, socket_path: &Path, options: &AttachOptions) ->
                         read_only,
                         &mut keys,
                         &mut negotiated,
+                        &mut typing,
                         &mut stream,
                     )
                     .await?
@@ -280,6 +383,7 @@ async fn handle_socket_frame(
     read_only: bool,
     keys: &mut AttachKeys,
     negotiated: &mut bool,
+    typing: &mut bool,
     stream: &mut UnixStream,
 ) -> io::Result<bool> {
     if kind == frame_type::CONTROL && !*negotiated {
@@ -289,9 +393,9 @@ async fn handle_socket_frame(
             parse_versions(state.get("versions").unwrap_or(&Value::Null)),
             SESSION_PROTOCOL,
         );
-        let typing = minor.is_some() && !read_only;
-        keys.shared_host(!typing);
-        if typing {
+        *typing = minor.is_some() && !read_only;
+        keys.shared_host(!*typing);
+        if *typing {
             send_frame(stream, frame_type::FOCUS, b"{}").await?;
             send_size(stream).await?;
         } else if !read_only {
@@ -372,4 +476,39 @@ pub fn write_test_recording(dir: &Path, output: &[u8]) -> io::Result<()> {
     let record = encode_record(LOG_OUTPUT, 0.0, output);
     std::fs::write(dir.join("session.log"), [header, record].concat())?;
     Ok(())
+}
+
+/// Synchronous fatal faults, SIGKILL and SIGSTOP cannot be recovered by this
+/// async viewer. Catch asynchronous default-termination and job-control signals
+/// before raw mode, so those exits always pass through the terminal guard.
+#[cfg(unix)]
+struct ExitSignals(Vec<(i32, tokio::signal::unix::Signal)>);
+#[cfg(unix)]
+impl ExitSignals {
+    fn new() -> io::Result<Self> {
+        use nix::libc::{
+            SIGALRM, SIGHUP, SIGINT, SIGPIPE, SIGPROF, SIGQUIT, SIGTERM, SIGTSTP, SIGTTIN, SIGTTOU,
+            SIGUSR1, SIGUSR2, SIGVTALRM, SIGXCPU, SIGXFSZ,
+        };
+        use tokio::signal::unix::{SignalKind, signal};
+        let streams = [
+            SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU, SIGUSR1, SIGUSR2, SIGALRM,
+            SIGVTALRM, SIGPROF, SIGXCPU, SIGXFSZ, SIGPIPE,
+        ]
+        .into_iter()
+        .map(|number| signal(SignalKind::from_raw(number)).map(|stream| (number, stream)))
+        .collect::<io::Result<Vec<_>>>()?;
+        Ok(Self(streams))
+    }
+    async fn recv(&mut self) -> i32 {
+        std::future::poll_fn(|cx| {
+            for (number, stream) in &mut self.0 {
+                if stream.poll_recv(cx).is_ready() {
+                    return std::task::Poll::Ready(128 + *number);
+                }
+            }
+            std::task::Poll::Pending
+        })
+        .await
+    }
 }

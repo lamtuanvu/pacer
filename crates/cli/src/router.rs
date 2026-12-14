@@ -235,6 +235,10 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
     if verb.run.is_none() {
         return Outcome::Pass;
     }
+    // S5.12 is still TypeScript-owned, including its parser and errors.
+    if verb.path == ["question"] && env.core {
+        return Outcome::Pass;
+    }
     let json = rest.iter().any(|a| a == "--json");
     match args::parse(verb, &rest) {
         Parse::Help => {

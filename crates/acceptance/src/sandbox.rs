@@ -59,6 +59,34 @@ pub struct Output {
     pub stderr: String,
 }
 
+/// A long-running CLI process. Drop always stops and reaps its owned group.
+pub struct CliProcess {
+    child: Child,
+}
+impl CliProcess {
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+    pub fn wait(&mut self, timeout: Duration) -> Option<i32> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                release_group(self.child.id());
+                return Some(status.code().unwrap_or(-1));
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+impl Drop for CliProcess {
+    fn drop(&mut self) {
+        kill_group(&mut self.child);
+    }
+}
+
 /// A running `pacer serve`.
 pub struct Service {
     pub port: u16,
@@ -563,9 +591,31 @@ impl Sandbox {
         Rpc::new(child)
     }
 
+    /// Newline-delimited JSON session I/O with a bounded timeout.
+    pub fn session_io(&self, id: &str) -> Rpc {
+        let child = self
+            .command(&["session", "io", id, "--json", "--timeout", "5"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(self.stderr_log("session-io"))
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot start session I/O: {e}"));
+        self.track(&child);
+        Rpc::new(child)
+    }
+
     /// Native stdio MCP session, owned and stopped like an API session.
     pub fn mcp(&self) -> Rpc {
-        let mut command = self.command(&["mcp"]);
+        self.mcp_args(&["mcp"])
+    }
+
+    /// One-turn assistant tool server, using the same owned stdio process guard.
+    pub fn assistant_mcp(&self) -> Rpc {
+        self.mcp_args(&["mcp", "--assistant"])
+    }
+
+    fn mcp_args(&self, args: &[&str]) -> Rpc {
+        let mut command = self.command(args);
         let child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -628,6 +678,20 @@ impl Sandbox {
             None => "/v3/events".to_owned(),
         };
         SseReader::open(service.port, &service.token, &path)
+    }
+
+    /// Starts a terminal viewer with the supplied private PTY stdin. The returned
+    /// guard owns the process even when an assertion fails.
+    pub fn terminal_cli(&self, args: &[&str], input: Stdio) -> CliProcess {
+        let child = self
+            .command(args)
+            .stdin(input)
+            .stdout(Stdio::null())
+            .stderr(self.stderr_log("terminal-cli"))
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot start terminal CLI: {e}"));
+        self.track(&child);
+        CliProcess { child }
     }
 
     /// Runs one CLI invocation to completion.
