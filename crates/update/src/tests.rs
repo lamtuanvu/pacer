@@ -254,47 +254,22 @@ fn ctx_off(dir: &std::path::Path) -> Ctx {
     ctx(dir, &[("PACER_NO_UPDATE_CHECK", "1")])
 }
 
-#[derive(Default)]
-struct Effects(Vec<Value>);
-
-impl apply::UpdateEffects for Effects {
-    fn call(&mut self, request: Value) -> pacer_foundation::api::OpFuture<'_> {
-        self.0.push(request);
-        Box::pin(async { Ok(json!({"job": {"id": "j-1"}})) })
-    }
-}
-
 fn apply_update(
     env: &[(&str, &str)],
     params: Value,
-) -> (Result<Value, pacer_foundation::api::CoreError>, Vec<Value>) {
+) -> Result<Value, pacer_foundation::api::CoreError> {
     let dir = tempfile::tempdir().unwrap();
-    let mut effects = Effects::default();
-    let result = tokio::runtime::Builder::new_current_thread()
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
         .build()
         .unwrap()
-        .block_on(apply::update_apply(
-            &ctx(dir.path(), env),
-            params,
-            &mut effects,
-        ));
-    (result, effects.0)
-}
-
-#[test]
-fn update_apply_requests_one_core_update_job() {
-    for params in [json!({}), json!(null), json!({"force": true})] {
-        let (result, effects) = apply_update(&[], params);
-        assert_eq!(result.unwrap(), json!({"job": {"id": "j-1"}}));
-        assert_eq!(effects, vec![json!({"kind": "apply"})]);
-    }
+        .block_on(apply::update_apply(&ctx(dir.path(), env), params))
 }
 
 #[test]
 fn update_apply_refusals_and_schema_issues_never_reach_core() {
     let error = |env: &[(&str, &str)], params: Value| {
-        let (result, effects) = apply_update(env, params);
-        assert!(effects.is_empty());
+        let result = apply_update(env, params);
         let error = result.unwrap_err();
         (error.code, error.message)
     };

@@ -19,3 +19,4 @@ mod prompt;
 pub mod runners;
 pub mod s2;
 pub mod x;
+pub mod update;

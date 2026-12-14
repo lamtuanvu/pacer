@@ -26,7 +26,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "update.apply",
-            call: apply::update_apply_stub,
+            call: apply::update_apply,
         },
         NativeOp {
             name: "service.handover",

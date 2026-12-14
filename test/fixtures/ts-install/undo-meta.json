@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "at": "$AT",
+  "revision": "rev-ts-upgrade",
+  "files": {
+    "$HOME/.claude/settings.json": {
+      "name": "f-0",
+      "size": 17,
+      "mode": 384
+    }
+  }
+}

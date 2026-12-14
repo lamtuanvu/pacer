@@ -1,0 +1,16 @@
+# Managed by pacer service
+[Unit]
+Description=Pacer serve
+[Service]
+ExecStart="$BIN/pacer" "serve"
+Environment="HOME=$HOME"
+Environment="PATH=/usr/bin:/bin"
+Environment="PACER_HOME=$PACER_HOME"
+Environment="PACER_PORT=$PORT"
+Restart=always
+RestartSec=10
+KillMode=process
+StandardOutput="append:$PACER_HOME/logs/serve.log"
+StandardError="append:$PACER_HOME/logs/serve.log"
+[Install]
+WantedBy=default.target

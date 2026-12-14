@@ -6,7 +6,14 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+test-seams = ["pacer-install/test-seams"]
+
 [dependencies]
+pacer-decisions = { path = "../decisions" }
+uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+tempfile = "3"
 nix = { version = "0.31", features = ["signal", "user"] }
 pacer-config = { path = "../config" }
 pacer-install = { path = "../install" }
@@ -21,8 +28,6 @@ tokio.workspace = true
 ureq = { version = "3.4.2", default-features = false, features = ["rustls", "gzip", "brotli"] }
 url = "2"
 
-[dev-dependencies]
-tempfile = "3"
 
 [lints]
 workspace = true

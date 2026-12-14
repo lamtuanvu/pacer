@@ -689,7 +689,52 @@ impl<'a> Service<'a> {
         Ok(())
     }
 
+    /// Repair only an owned TS registration. Foreign jobs and unknown formats are never
+    /// taken over. `install(false)` retains its backup, lock and activation rollback.
+    pub fn migrate_registration(&self) -> Result<bool, Failure> {
+        let Some((text, Some(def))) = self.existing()? else {
+            return Ok(false);
+        };
+        let exe = self.executable()?;
+        let core = exe.with_file_name("pacer-core");
+        let ours = def
+            .argv
+            .first()
+            .is_some_and(|p| same_path(Path::new(p), &exe) || same_path(Path::new(p), &core));
+        let stale = def.argv != vec![exe.display().to_string(), "serve".into()]
+            || text.contains("<string>Background</string>")
+            || (!self.plist() && render::parse_unit(&text).is_err());
+        // A process may have died after writing this definition and booting out the
+        // old job. Registration bytes alone cannot prove activation completed.
+        if !ours || (!stale && self.manager.state(self.label())?.loaded) {
+            return Ok(false);
+        }
+        self.check_owner(Some(&(text, Some(def))), false)?;
+        self.install(false)?;
+        Ok(true)
+    }
+
     pub fn restart(&self) -> Result<(), Failure> {
+        self.guard
+            .check_label(self.label(), "restart a service")
+            .map_err(ServiceError::from)?;
+        if self.migrate_registration()? {
+            return Ok(());
+        }
+        if !self.plist() {
+            let file = self.file();
+            match fs::read_to_string(&file) {
+                Ok(text) => {
+                    let next = current_unit_text(&text);
+                    if next != text {
+                        atomic::write_atomic(self.guard, &file, next.as_bytes(), 0o644)?;
+                        self.manager.daemon_reload(self.label())?;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
         Ok(self.manager.restart(self.label())?)
     }
 
@@ -733,4 +778,38 @@ impl<'a> Service<'a> {
             binary_matches,
         })
     }
+}
+
+/// TypeScript's line-anchored currentUnitText migration for managed units.
+fn current_unit_text(text: &str) -> String {
+    if !text.contains(MARKER) {
+        return text.to_owned();
+    }
+    // JavaScript's dot and multiline anchors recognize all four line terminators.
+    // Split the original text before removal so deletion cannot create new matches.
+    let is_lt = |c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}');
+    let cleaned: String = text
+        .split_inclusive(is_lt)
+        .filter(|line| !(line.starts_with("KillMode=") && line.ends_with('\n')))
+        .collect();
+    // The oracle's test accepts any LT or EOF, but its replacement requires LF.
+    // A successful test without an LF match must not fall back to [Service].
+    let anchor = if cleaned.split_inclusive(is_lt).any(|line| {
+        line.strip_prefix("RestartSec=10")
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with(is_lt))
+    }) {
+        "RestartSec=10\n"
+    } else {
+        "[Service]\n"
+    };
+    let mut migrated = String::new();
+    let mut inserted = false;
+    for line in cleaned.split_inclusive(is_lt) {
+        migrated.push_str(line);
+        if !inserted && line == anchor {
+            migrated.push_str("KillMode=process\n");
+            inserted = true;
+        }
+    }
+    migrated
 }

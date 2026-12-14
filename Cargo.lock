@@ -1470,6 +1470,7 @@ dependencies = [
  "pacer-admission",
  "pacer-agents",
  "pacer-desktop-native",
+ "pacer-desktop-update",
  "pacer-exec",
  "pacer-foundation",
  "pacer-install",
@@ -2861,6 +2862,7 @@ dependencies = [
  "nix 0.31.4",
  "pacer-admission",
  "pacer-config",
+ "pacer-decisions",
  "pacer-foundation",
  "pacer-install",
  "pacer-messaging-ops",
@@ -2868,10 +2870,12 @@ dependencies = [
  "pacer-store",
  "ryu-js",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "ureq",
  "url",
+ "uuid",
 ]
 
 [[package]]

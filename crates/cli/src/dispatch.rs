@@ -66,6 +66,16 @@ pub fn main(argv: Vec<String>) -> i32 {
     {
         return pacer_exec::wrapper::main(cmd, &args[1..], &pacer_agents::registry());
     }
+    if args.first().is_some_and(|a| a == "_update-apply") {
+        let ctx = pacer_foundation::Ctx::from_env();
+        return match pacer_update::job::child(&ctx, &args[1..]) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("pacer update: {e}");
+                1
+            }
+        };
+    }
     // The installer's detached helper is private plumbing, outside the public command table.
     // Its install gate still checks roots, identity and executor refusals before any effect.
     if args.first().is_some_and(|arg| arg == "_service-reload") {
@@ -98,10 +108,37 @@ pub fn main(argv: Vec<String>) -> i32 {
     {
         return crate::verbs::setup::run(&args[1..], &env);
     }
+    // Validate update arguments before owner migration or any other installation effect.
+    if args.first().is_some_and(|a| a == "update") {
+        if let Err(e) = pacer_update::options::Options::parse(&args[1..]) {
+            eprintln!("{e}");
+            return 2;
+        }
+        if !args.iter().any(|a| a == "--check") {
+            let cli = CliEnv::from_vars(env.clone());
+            let cwd = std::env::current_dir().unwrap_or_default();
+            if crate::caller_policy::executor_session_by_role(&cli, &cwd) {
+                eprintln!("pacer update: upgrades are not allowed from a delegated task");
+                return 2;
+            }
+        }
+    }
+    if !cfg!(feature = "core")
+        && mode == CoreMode::Off
+        && (args.first().is_some_and(|a| a == "serve")
+            || args.starts_with(&["integrations".into(), "refresh".into()]))
+        && let Err(error) = pacer_install::upgrade::first_start(&env, &exe)
+    {
+        eprintln!("pacer: upgrade migration: {error}");
+        return 1;
+    }
     // S4 verbs share their native implementation with and without the companion core.
     // Installation ownership must be checked before any fallback or self-repair.
     if let Some(code) = run_install(args, &env, &exe) {
         return code;
+    }
+    if args.first().is_some_and(|a| a == "update") {
+        return crate::verbs::update::run(&args[1..], &env, &exe, version);
     }
     if let Some(code) = crate::verbs::agents::run(args, &env) {
         return code;

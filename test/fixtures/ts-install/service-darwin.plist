@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Managed by pacer service -->
+<plist version="1.0"><dict>
+<key>Label</key><string>$LABEL</string>
+<key>ProgramArguments</key><array><string>$BIN/pacer</string><string>serve</string></array>
+<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string><key>PACER_HOME</key><string>$PACER_HOME</string><key>PACER_PORT</key><string>$PORT</string><key>PATH</key><string>/usr/bin:/bin</string></dict>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+<key>ThrottleInterval</key><integer>10</integer><key>ProcessType</key><string>Standard</string>
+<key>StandardOutPath</key><string>$PACER_HOME/logs/serve.log</string><key>StandardErrorPath</key><string>$PACER_HOME/logs/serve.log</string>
+</dict></plist>

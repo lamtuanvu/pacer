@@ -211,12 +211,16 @@ fn forward_override_removes_only_selected_native_ops() {
 }
 
 #[test]
-fn service_install_and_update_apply_are_native_with_a_core_effects_bridge() {
+fn service_install_has_effects_but_update_apply_is_fully_native() {
     for name in ["service.install", "update.apply"] {
         assert!(registry("").get(name).is_some(), "{name}");
         assert!(super::service_registry("").get(name).is_some(), "{name}");
         assert!(registry(name).get(name).is_none(), "{name}");
-        assert!(super::install_apply_sync::uses_effects(name), "{name}");
+        assert_eq!(
+            super::install_apply_sync::uses_effects(name),
+            name == "service.install",
+            "{name}"
+        );
     }
     assert!(!super::install_apply_sync::uses_effects("service.status"));
     let ctx = |env: &[(&str, &str)]| {

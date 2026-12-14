@@ -1,35 +1,11 @@
 //! Native `update.apply` (`applyUpdate` in `src/api/ops.ts`).
-//!
-//! Rust owns the `parseOpParams` refusals and the empty schema. The install-method preflight
-//! (package-manager and source installs are refused) and the shared update job (download,
-//! verify, replace, refresh integrations, restart) run in Core: over HTTP through its private
-//! effects bridge (`/_internal/update-effects`), over stdio as the forwarded request.
+//! The detached native helper owns download, replacement and restart.
 use crate::{Code, CoreError, object, refuse_enforcement};
 use pacer_foundation::{Ctx, api::OpFuture};
 use serde_json::{Value, json};
 
 const UPGRADE_REFUSAL: &str =
     "PACER_ROLE=executor: upgrades are not allowed from a delegated task.";
-
-/// One Core effect per call; requests are `{"kind": ...}` objects.
-pub trait UpdateEffects: Send {
-    fn call(&mut self, request: Value) -> OpFuture<'_>;
-}
-
-/// Ops a front door dispatches through [`update_apply`] with a Core effects bridge.
-pub fn uses_effects(op: &str) -> bool {
-    op == "update.apply"
-}
-
-/// Registry entry for `update.apply`, which runs only with a Core effects bridge.
-pub fn update_apply_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
-    Box::pin(async move {
-        Err(CoreError::new(
-            Code::Unavailable,
-            "update effects bridge unavailable",
-        ))
-    })
-}
 
 /// Work-grant callers, whose scope Core checks.
 pub fn stays_forwarded(ctx: &Ctx) -> bool {
@@ -38,7 +14,7 @@ pub fn stays_forwarded(ctx: &Ctx) -> bool {
         .is_some_and(|grant| !grant.is_empty())
 }
 
-/// The refusals and schema; an admitted request is the reference operation's to run.
+/// Caller refusals and the non-strict empty schema shared with TypeScript.
 pub fn admit(ctx: &Ctx, params: &Value) -> Result<(), CoreError> {
     if ctx.env.get("PACER_ROLE").map(String::as_str) == Some("executor") {
         return Err(CoreError::new(Code::NotAllowed, UPGRADE_REFUSAL));
@@ -47,11 +23,35 @@ pub fn admit(ctx: &Ctx, params: &Value) -> Result<(), CoreError> {
     object(params).map(drop)
 }
 
-pub async fn update_apply(
-    ctx: &Ctx,
-    params: Value,
-    effects: &mut dyn UpdateEffects,
-) -> Result<Value, CoreError> {
-    admit(ctx, &params)?;
-    effects.call(json!({"kind": "apply"})).await
+/// Native job operation; no TypeScript effects bridge is required.
+pub fn update_apply(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        admit(ctx, &params)?;
+        if let Some(manager) = crate::update_manager(ctx) {
+            return Err(CoreError::new(Code::NotAllowed, manager.message)
+                .hint("This installation is updated by its own installer, not by this service."));
+        }
+        crate::runner::preflight(ctx).map_err(|e| CoreError::new(Code::NotAllowed, e))?;
+        let target = ctx
+            .env
+            .get("PACER_BIN")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::current_exe().ok())
+            .ok_or_else(|| CoreError::new(Code::Internal, "cannot locate binary"))?;
+        let ctx = ctx.clone();
+        let job = tokio::task::spawn_blocking(move || {
+            crate::job::start(&ctx, &target, crate::check::current_version())
+        })
+        .await
+        .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?
+        .map_err(|e| {
+            if e == "Desktop update maintenance is reserved" {
+                CoreError::new(Code::Conflict, e)
+                    .hint("Wait for the update to finish or cancel the pending update.")
+            } else {
+                CoreError::new(Code::NotAllowed, e)
+            }
+        })?;
+        Ok(json!({"job":job}))
+    })
 }

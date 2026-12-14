@@ -9,11 +9,18 @@
 
 pub mod apply;
 mod check;
+mod download;
 mod feed;
 pub mod handover;
+pub mod job;
 mod js;
 mod manager;
+mod manifest;
+pub mod native;
 pub mod onboarding;
+pub mod options;
+pub mod replace;
+pub mod runner;
 mod service;
 #[cfg(test)]
 mod tests;
@@ -21,6 +28,7 @@ mod tests;
 pub use check::{
     checks_enabled, compare_versions, is_version, update_channel_is_nightly, update_check,
 };
+pub use feed::normalize_base as normalize_release_base;
 pub use handover::{service_handover, service_work};
 pub use manager::{Manager, install_manager, update_manager};
 pub use service::service_status;
@@ -84,3 +92,10 @@ fn object(params: &Value) -> Result<Map<String, Value>, CoreError> {
         )),
     }
 }
+
+#[cfg(test)]
+mod native_tests;
+#[cfg(test)]
+mod replace_tests;
+
+mod restart_health;

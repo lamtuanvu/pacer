@@ -94,6 +94,17 @@ impl ServiceManager for Scripted {
         inner.job = None;
         Ok(())
     }
+    fn daemon_reload(&self, _: &str) -> Result<(), ServiceError> {
+        let mut inner = self.0.lock().unwrap();
+        let (_, file) = inner.job.as_ref().unwrap();
+        let text = fs::read_to_string(file).unwrap();
+        assert!(text.contains("KillMode=process\n"));
+        assert!(!text.contains("KillMode=control-group"));
+        inner.events.push("rewritten".into());
+        Self::take_failure(&mut inner, "daemon-reload")?;
+        inner.events.push("daemon-reload".into());
+        Ok(())
+    }
     fn restart(&self, _: &str) -> Result<(), ServiceError> {
         let mut inner = self.0.lock().unwrap();
         Self::take_failure(&mut inner, "restart")?;
@@ -825,4 +836,367 @@ fn the_install_lock_is_taken_first_and_the_helper_waits_for_it() {
     });
     assert!(started.elapsed() >= Duration::from_millis(250));
     assert!(r.manager.state(LABEL).unwrap().running);
+}
+
+#[test]
+fn unit_migration_ignores_commented_restart_before_service() {
+    assert_unit_migration_stays_in_service("# RestartSec=10\n", "RestartSec=10\n");
+}
+
+#[test]
+fn unit_migration_ignores_commented_service_before_service() {
+    assert_unit_migration_stays_in_service("# [Service]\n", "RestartSec=5\n");
+}
+
+fn assert_unit_migration_stays_in_service(comment: &str, restart: &str) {
+    let unit = format!("[Unit]\n# {MARKER}\n{comment}Description=pacer service\n");
+    let text = format!(
+        "{unit}[Service]\nExecStart=/fixture/pacer serve\n{restart}KillMode=control-group\n[Install]\nWantedBy=default.target\n"
+    );
+    let migrated = current_unit_text(&text);
+    let (before, service) = migrated.split_once("\n[Service]\n").unwrap();
+    assert_eq!(format!("{before}\n"), unit);
+    let service = service.split_once("[Install]\n").unwrap().0;
+    assert_eq!(service.matches("KillMode=process\n").count(), 1);
+    assert!(!service.contains("KillMode=control-group"));
+    assert_eq!(current_unit_text(&migrated), migrated);
+}
+
+#[test]
+fn unit_migration_removes_kill_mode_globally_and_uses_first_restart_line() {
+    let text = format!(
+        "[Unit]\n# {MARKER}\nKillMode=unit-value\nRestartSec=10\n[Service]\nKillMode=control-group\nRestartSec=10\n[Install]\nKillMode=install-value\n"
+    );
+    assert_eq!(
+        current_unit_text(&text),
+        format!(
+            "[Unit]\n# {MARKER}\nRestartSec=10\nKillMode=process\n[Service]\nRestartSec=10\n[Install]\n"
+        )
+    );
+}
+
+#[test]
+fn unit_migration_removes_overriding_kill_mode_in_repeated_service_sections() {
+    let text = format!("# {MARKER}\n[Service]\nRestartSec=10\n[Service]\nKillMode=control-group\n");
+    let migrated = current_unit_text(&text);
+    assert_eq!(
+        migrated,
+        format!("# {MARKER}\n[Service]\nRestartSec=10\nKillMode=process\n[Service]\n")
+    );
+    assert_eq!(
+        migrated
+            .lines()
+            .filter(|line| line.starts_with("KillMode="))
+            .collect::<Vec<_>>(),
+        ["KillMode=process"]
+    );
+    assert_eq!(current_unit_text(&migrated), migrated);
+}
+
+#[test]
+fn unit_migration_without_insertion_anchor_returns_cleaned_text() {
+    let text = format!("# {MARKER}\nKillMode=control-group\n# [Service]\nKillMode=unterminated");
+    assert_eq!(
+        current_unit_text(&text),
+        format!("# {MARKER}\n# [Service]\nKillMode=unterminated")
+    );
+}
+
+#[test]
+fn unit_migration_unterminated_restart_line_prevents_service_fallback() {
+    let text = format!("# {MARKER}\n[Service]\nKillMode=control-group\nRestartSec=10");
+    assert_eq!(
+        current_unit_text(&text),
+        format!("# {MARKER}\n[Service]\nRestartSec=10")
+    );
+}
+
+#[test]
+fn unit_migration_matches_javascript_line_terminators() {
+    let cases = [
+        (
+            "CRLF KillMode is retained",
+            "[Service]\nKillMode=control-group\r\n",
+            "[Service]\nKillMode=process\nKillMode=control-group\r\n",
+        ),
+        (
+            "CRLF RestartSec suppresses fallback",
+            "[Service]\nRestartSec=10\r\nKillMode=old\n",
+            "[Service]\nRestartSec=10\r\n",
+        ),
+        (
+            "line starts after lone CR",
+            "prefix\rKillMode=old\nRestartSec=10\n",
+            "prefix\rRestartSec=10\nKillMode=process\n",
+        ),
+        (
+            "line starts after line separator",
+            "prefix\u{2028}KillMode=old\nRestartSec=10\n",
+            "prefix\u{2028}RestartSec=10\nKillMode=process\n",
+        ),
+        (
+            "line starts after paragraph separator",
+            "prefix\u{2029}[Service]\nKillMode=old\n",
+            "prefix\u{2029}[Service]\nKillMode=process\n",
+        ),
+        (
+            "EOF KillMode is retained",
+            "[Service]\nKillMode=control-group",
+            "[Service]\nKillMode=process\nKillMode=control-group",
+        ),
+        (
+            "commented RestartSec is ignored",
+            "# RestartSec=10\n[Service]\nRestartSec=10\nKillMode=old\n",
+            "# RestartSec=10\n[Service]\nRestartSec=10\nKillMode=process\n",
+        ),
+        (
+            "commented Service is ignored",
+            "# [Service]\n[Service]\nRestartSec=5\nKillMode=old\n",
+            "# [Service]\n[Service]\nKillMode=process\nRestartSec=5\n",
+        ),
+        (
+            "repeated Service cleanup is global",
+            "[Service]\nRestartSec=10\n[Service]\nKillMode=control-group\n",
+            "[Service]\nRestartSec=10\nKillMode=process\n[Service]\n",
+        ),
+        (
+            "removal uses original line starts",
+            "prefix\rKillMode=one\nKillMode=two\n[Service]\n",
+            "prefix\r[Service]\nKillMode=process\n",
+        ),
+        (
+            "RestartSec suffix must be exact",
+            "[Service]\nRestartSec=100\n",
+            "[Service]\nKillMode=process\nRestartSec=100\n",
+        ),
+        (
+            "only first LF RestartSec is replaced",
+            "RestartSec=10\r\nRestartSec=10\nRestartSec=10\n",
+            "RestartSec=10\r\nRestartSec=10\nKillMode=process\nRestartSec=10\n",
+        ),
+    ];
+    for (name, input, expected) in cases {
+        let marked = format!("# {MARKER}\n{input}");
+        assert_eq!(
+            current_unit_text(&marked),
+            format!("# {MARKER}\n{expected}"),
+            "{name}"
+        );
+        assert_eq!(current_unit_text(input), input, "unmarked: {name}");
+    }
+    for terminator in ['\r', '\u{2028}', '\u{2029}'] {
+        let text = format!("# {MARKER}\n[Service]\nRestartSec=10{terminator}KillMode=old\n");
+        assert_eq!(
+            current_unit_text(&text),
+            format!("# {MARKER}\n[Service]\nRestartSec=10{terminator}")
+        );
+        let text = format!("# {MARKER}\nKillMode=kept{terminator}KillMode=removed\n");
+        assert_eq!(
+            current_unit_text(&text),
+            format!("# {MARKER}\nKillMode=kept{terminator}")
+        );
+    }
+}
+
+#[test]
+fn unit_migration_leaves_unmarked_units_unchanged() {
+    let text = "[Unit]\n# RestartSec=10\n[Service]\nRestartSec=10\nKillMode=control-group\n";
+    assert_eq!(current_unit_text(text), text);
+}
+
+#[test]
+fn restart_migrates_managed_systemd_unit_before_reload_and_restart() {
+    for mode in ["KillMode=control-group\n", ""] {
+        let mut r = rig();
+        r.manager = Scripted::of("systemd", 4242);
+        let probe = healthy(4242);
+        let svc = service(&r, &probe);
+        let file = svc.file();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let text = render::render_unit(&svc.definition(&r.exe)).unwrap();
+        fs::write(&file, text.replace("KillMode=process\n", mode)).unwrap();
+        r.manager.load(&file, 4242);
+        svc.restart().unwrap();
+        assert_eq!(
+            r.manager.events(),
+            ["rewritten", "daemon-reload", "restart"]
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), current_unit_text(&text));
+        svc.restart().unwrap();
+        assert_eq!(r.manager.events().last().unwrap(), "restart");
+        assert_eq!(r.manager.events().len(), 4);
+    }
+}
+
+#[test]
+fn unit_migration_reload_failure_does_not_restart() {
+    let mut r = rig();
+    r.manager = Scripted::of("systemd", 4242);
+    let probe = healthy(4242);
+    let svc = service(&r, &probe);
+    let file = svc.file();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = render::render_unit(&svc.definition(&r.exe)).unwrap();
+    fs::write(
+        &file,
+        text.replace("KillMode=process", "KillMode=control-group"),
+    )
+    .unwrap();
+    r.manager.load(&file, 4242);
+    r.manager.fail_next("daemon-reload");
+    assert!(svc.restart().is_err());
+    assert!(!r.manager.events().contains(&"restart".into()));
+}
+
+#[test]
+fn ts_registration_migration_is_owned_idempotent_and_rolls_back() {
+    let r = rig();
+    let old = render::render_plist(&def_for(&r, r.w.roots.pacer_home.to_str().unwrap(), None))
+        .unwrap()
+        .replace("<string>Standard</string>", "<string>Background</string>");
+    let probe = healthy(4242);
+    let svc = service(&r, &probe);
+    fs::create_dir_all(svc.file().parent().unwrap()).unwrap();
+    fs::write(svc.file(), &old).unwrap();
+    r.manager.load(&svc.file(), 4242);
+    r.manager.fail_next("bootstrap");
+    assert!(svc.migrate_registration().is_err());
+    assert_eq!(
+        fs::read_to_string(svc.file()).unwrap(),
+        svc.reregistered(&old).unwrap()
+    );
+    // Existing rollback normalizes policy while preserving the old argv/environment.
+    fs::write(svc.file(), &old).unwrap();
+    assert!(svc.migrate_registration().unwrap());
+    let events = r.manager.events();
+    assert!(!svc.migrate_registration().unwrap());
+    assert_eq!(r.manager.events(), events);
+}
+
+#[test]
+fn ts_registration_migration_preserves_foreign_home_and_core_argv_is_repaired() {
+    let r = rig();
+    let probe = healthy(4242);
+    let svc = service(&r, &probe);
+    fs::create_dir_all(svc.file().parent().unwrap()).unwrap();
+    let mut def = def_for(&r, "/tmp/foreign-pacer-fixture", None);
+    def.argv[0] = r.exe.with_file_name("pacer-core").display().to_string();
+    let old = render::render_plist(&def).unwrap();
+    fs::write(svc.file(), &old).unwrap();
+    assert!(matches!(
+        svc.migrate_registration(),
+        Err(Failure::Conflict(_))
+    ));
+    assert_eq!(fs::read_to_string(svc.file()).unwrap(), old);
+    def.env.insert(
+        "PACER_HOME".into(),
+        r.w.roots.pacer_home.display().to_string(),
+    );
+    fs::write(svc.file(), render::render_plist(&def).unwrap()).unwrap();
+    assert!(svc.migrate_registration().unwrap());
+    assert_eq!(
+        render::parse_plist(&fs::read_to_string(svc.file()).unwrap())
+            .unwrap()
+            .argv,
+        vec![r.exe.display().to_string(), "serve".into()]
+    );
+}
+
+#[test]
+fn ts_linux_recording_reregisters_through_fake_on_either_platform() {
+    let mut r = rig();
+    r.manager = Scripted::of("systemd", 4242);
+    let probe = healthy(4242);
+    let svc = service(&r, &probe);
+    let text = include_str!("../../../../test/fixtures/ts-install/service-linux.service")
+        .replace("$PACER_HOME", r.w.roots.pacer_home.to_str().unwrap())
+        .replace("$HOME", r.w.roots.home.to_str().unwrap())
+        .replace("$BIN", r.exe.parent().unwrap().to_str().unwrap())
+        .replace("$PORT", "4317");
+    fs::create_dir_all(svc.file().parent().unwrap()).unwrap();
+    fs::write(svc.file(), text).unwrap();
+    r.manager.load(&svc.file(), 4242);
+    assert!(svc.migrate_registration().unwrap());
+    assert!(render::parse_unit(&fs::read_to_string(svc.file()).unwrap()).is_ok());
+    assert!(!svc.migrate_registration().unwrap());
+}
+
+#[cfg(feature = "test-seams")]
+#[test]
+fn interrupted_migration_retries_activation_and_restart_loads_unloaded_label() {
+    use crate::service_manager::fake::Fake;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Interrupted {
+        fake: Fake,
+        interrupt: AtomicBool,
+    }
+    impl ServiceManager for Interrupted {
+        fn kind(&self) -> &'static str {
+            "launchd"
+        }
+        fn state(&self, label: &str) -> Result<JobState, ServiceError> {
+            self.fake.state(label)
+        }
+        fn bootstrap(&self, label: &str, file: &Path) -> Result<(), ServiceError> {
+            assert!(
+                !self.interrupt.swap(false, Ordering::SeqCst),
+                "simulated process interruption before bootstrap"
+            );
+            self.fake.bootstrap(label, file)
+        }
+        fn bootout(&self, label: &str) -> Result<(), ServiceError> {
+            self.fake.bootout(label)
+        }
+        fn restart(&self, label: &str) -> Result<(), ServiceError> {
+            self.fake.restart(label)
+        }
+        fn daemon_reload(&self, label: &str) -> Result<(), ServiceError> {
+            self.fake.daemon_reload(label)
+        }
+    }
+    let r = rig();
+    let root = r.w.dir.path().join("fake-interruption");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("pid"), "4242").unwrap();
+    let manager = Interrupted {
+        fake: Fake::new(r.w.guard.clone(), root).with_kind("launchd"),
+        interrupt: AtomicBool::new(false),
+    };
+    let probe = healthy(4242);
+    let make_service = || {
+        let mut svc = Service::new(&r.w.roots, &r.w.guard, &manager, &r.env, &r.exe);
+        svc.probe = &probe;
+        svc.me = Me { pid: 1, ppid: 2 };
+        svc.wait = Duration::from_millis(100);
+        svc
+    };
+    let svc = make_service();
+    let old = render::render_plist(&def_for(&r, r.w.roots.pacer_home.to_str().unwrap(), None))
+        .unwrap()
+        .replace("<string>Standard</string>", "<string>Background</string>");
+    fs::create_dir_all(svc.file().parent().unwrap()).unwrap();
+    fs::write(svc.file(), svc.render(&svc.definition(&r.exe)).unwrap()).unwrap();
+    manager.fake.bootstrap(LABEL, &svc.file()).unwrap();
+    fs::write(svc.file(), old).unwrap();
+    manager.interrupt.store(true, Ordering::SeqCst);
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| svc.migrate_registration()))
+            .is_err()
+    );
+    assert!(!manager.state(LABEL).unwrap().loaded);
+    assert!(
+        !fs::read_to_string(svc.file())
+            .unwrap()
+            .contains("<string>Background</string>")
+    );
+    // A new invocation sees a current definition but no loaded job, and completes activation.
+    let retry = make_service();
+    assert!(retry.migrate_registration().unwrap());
+    let status = retry.status(Duration::from_millis(100)).unwrap();
+    assert!(status.loaded && status.running && status.healthy);
+    assert!(!retry.migrate_registration().unwrap());
+    manager.bootout(LABEL).unwrap();
+    make_service().restart().unwrap();
+    let status = make_service().status(Duration::from_millis(100)).unwrap();
+    assert!(status.loaded && status.running && status.healthy);
 }

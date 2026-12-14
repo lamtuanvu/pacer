@@ -28,6 +28,10 @@ fn world() -> World {
     let root = sb.home().parent().unwrap().to_path_buf();
     let app = root.join("app/pacer.app");
     sb.set_env("PACER_APP_PATH", &app.display().to_string());
+    sb.set_env(
+        "PACER_RELEASE_BASE",
+        &format!("file://{}", sb.scratch("feed").display()),
+    );
     script(
         &app.join("Contents/Resources/pacer"),
         "#!/bin/sh\necho app\n",
@@ -119,20 +123,28 @@ fn s4_2_a_desktop_owner_makes_update_and_service_install_and_uninstall_defer_and
     assert_deferred(&w.sb.cli(&["service", "uninstall", "--yes"]), "service");
     assert_deferred(&w.sb.cli(&["uninstall", "--all", "--yes"]), "uninstall");
     assert_eq!(w.snapshot(), before, "nothing changed");
-    // A read-only check does not defer; the verb itself is not in this build yet.
+    // A read-only check does not defer; S4.7 now implements the verb natively.
     let check = w.sb.cli(&["update", "--check"]);
-    assert_eq!(check.code, 69, "{check:?}");
+    assert_eq!(check.code, 0, "{check:?}");
     assert!(
-        check.stderr.contains("is not available in this build yet"),
-        "{}",
-        check.stderr
+        check.stdout.contains("Update checking disabled"),
+        "{check:?}"
+    );
+}
+
+fn assert_source_update(out: Output) {
+    assert_eq!(out.code, 1, "{out:?}");
+    assert!(
+        out.stderr
+            .contains("refusing to replace the running updater executable"),
+        "{out:?}"
     );
 }
 
 #[test]
 fn s4_2_a_cli_owner_or_no_record_does_not_defer() {
     let w = world();
-    assert_eq!(w.sb.cli(&["update"]).code, 69);
+    assert_source_update(w.sb.cli(&["update"]));
     fs::create_dir_all(w.sb.pacer_home()).unwrap();
     fs::write(w.owner_file(), FIXTURE_OWNER).unwrap();
     // The CLI owns the installation: `service install` is not deferred. This development binary
@@ -545,7 +557,7 @@ mod with_the_recording_service_manager {
         assert_eq!(record["owner"], "cli");
         assert_eq!(record["executable"], w.link().display().to_string());
         // And the CLI no longer defers.
-        assert_eq!(w.sb.cli(&["update"]).code, 69);
+        assert_source_update(w.sb.cli(&["update"]));
     }
 
     #[test]
