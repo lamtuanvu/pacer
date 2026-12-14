@@ -1,4 +1,5 @@
 import { checkDraftPath } from "./paths";
+import { stringifyStrategyYaml } from "./yaml";
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -49,7 +50,7 @@ export function applyDraft(raw: unknown, draft: Draft): unknown {
 }
 function draftYaml(ctx:Ctx,draft:Draft) {
   const raw=applyDraft(Bun.YAML.parse(readFileSync(pathFor(ctx,draft.from),"utf8")),draft);
-  return {raw,yaml:Bun.YAML.stringify(raw,null,2).replace(/\n?$/, "\n")};
+  return {raw,yaml:stringifyStrategyYaml(raw)};
 }
 function materialize(ctx:Ctx,draft:Draft) {
   const {raw,yaml}=draftYaml(ctx,draft);
