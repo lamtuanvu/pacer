@@ -26,8 +26,9 @@ pacer-plugin-registry = { path = "../plugin-registry" }
 pacer-repos = { path = "../repos" }
 pacer-store = { path = "../store" }
 pacer-workflow = { path = "../workflow" }
-nix = { version = "0.31", features = ["signal"] }
+nix = { version = "0.31", features = ["signal", "fs"] }
 rand = "0.9"
+sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 regex = "1"
 rusqlite = { version = "0.41", features = ["bundled"] }

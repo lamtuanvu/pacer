@@ -857,7 +857,11 @@ pub fn record_step_result(
                 format!("result is {bytes} bytes; the limit is {RESULT_LIMIT}"),
             ));
         }
-        let errors = result_errors(result, schema);
+        let errors = if matches!(schema, Some(StepResultSchema::Evidence(_))) {
+            crate::evidence::validate(tx, &run.id, result)?
+        } else {
+            result_errors(result, schema)
+        };
         if !errors.is_empty() {
             return Err(CoreError::new(Code::InvalidInput, errors.join("; ")));
         }
@@ -1040,6 +1044,12 @@ pub fn delegate_row(
                 crate::branch::owner(db, &run)?
             };
             let mut input = step_input(db, &run, key, &step)?;
+            let evidence = crate::artifacts::evidence_dir(ctx, &run.id, &request_id)?;
+            input["evidenceDir"] = json!(evidence);
+            input["context"] = json!(format!(
+                "Save any file you will attach with `pacer step artifact` in `{}` (this step's own run evidence directory: you may write there although it is in pacer's data home). It accepts files only from the run evidence directory or the task worktree, so one saved elsewhere, such as a temp directory, is refused.",
+                evidence.display()
+            ));
             if let Some(branch) = &owner.branch {
                 input["base"] = json!(branch);
                 input["worktree"] = json!("new");

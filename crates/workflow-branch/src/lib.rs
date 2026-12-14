@@ -2,6 +2,7 @@
 #![allow(clippy::result_large_err)]
 pub mod branch;
 pub mod branch_git;
+pub mod merge_signoff;
 pub mod model;
 pub mod ports;
 pub mod review;

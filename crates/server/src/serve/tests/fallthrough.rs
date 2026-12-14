@@ -177,11 +177,6 @@ async fn deferred_patterns_still_reach_core() {
         ("POST", "/v3/ops/not.a.native.op", BEARER),
         (
             "GET",
-            "/v3/runs/run_aaaaaaaaaa/artifacts/art_aaaaaaaaaa",
-            BEARER,
-        ),
-        (
-            "GET",
             "/v3/canvas/report/00000000-0000-4000-8000-000000000000",
             BEARER,
         ),

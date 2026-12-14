@@ -1024,3 +1024,69 @@ fn base_fetch_preserves_inherited_https_askpass() {
 fn base_fetch_preserves_forced_ssh_askpass() {
     authenticated_base_fetch(false, true);
 }
+
+#[test]
+fn merge_signoff_is_repo_opt_in_for_accept_and_sync_base() {
+    let (sb, service, run) = setup();
+    let first = task(&sb, &run, "a", "5a01", "a.txt", "first\n");
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id":first,"verdict":"accept"}),
+    );
+    let branch = run_branch(&sb, &run);
+    let message = git(&sb, &sb.repo(), &["log", "-1", "--format=%B", &branch]);
+    assert!(!message.contains("Signed-off-by:"), "{message}");
+    fs::create_dir_all(sb.repo().join(".pacer")).unwrap();
+    fs::write(
+        sb.repo().join(".pacer/workflow.json"),
+        r#"{"merge_signoff":true}"#,
+    )
+    .unwrap();
+    let second = task(&sb, &run, "b", "5a02", "b.txt", "second\n");
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id":second,"verdict":"accept"}),
+    );
+    let message = git(&sb, &sb.repo(), &["log", "-1", "--format=%B", &branch]);
+    assert!(
+        message.contains("Signed-off-by: pacer <pacer@localhost>"),
+        "{message}"
+    );
+    fs::write(sb.repo().join("base-signoff.txt"), "base moved\n").unwrap();
+    git(&sb, &sb.repo(), &["add", "base-signoff.txt"]);
+    git(&sb, &sb.repo(), &["commit", "-m", "base moved"]);
+    let get = ok(&sb, &service, "run.get", json!({"id":run}));
+    let synced = ok(
+        &sb,
+        &service,
+        "run.sync_base",
+        json!({"id":run,"expect_rev":get["run"]["rev"]}),
+    );
+    assert_eq!(synced["ok"], true, "{synced}");
+    let message = git(&sb, &sb.repo(), &["log", "-1", "--format=%B", &branch]);
+    assert!(
+        message.contains("Signed-off-by: pacer <pacer@localhost>"),
+        "{message}"
+    );
+    fs::write(
+        sb.repo().join(".pacer/workflow.json"),
+        r#"{"merge_signoff":"true"}"#,
+    )
+    .unwrap();
+    fs::write(sb.repo().join("base-signoff.txt"), "base moved again\n").unwrap();
+    git(&sb, &sb.repo(), &["add", "base-signoff.txt"]);
+    git(&sb, &sb.repo(), &["commit", "-m", "base moved again"]);
+    let get = ok(&sb, &service, "run.get", json!({"id":run}));
+    ok(
+        &sb,
+        &service,
+        "run.sync_base",
+        json!({"id":run,"expect_rev":get["run"]["rev"]}),
+    );
+    let message = git(&sb, &sb.repo(), &["log", "-1", "--format=%B", &branch]);
+    assert!(!message.contains("Signed-off-by:"), "{message}");
+}

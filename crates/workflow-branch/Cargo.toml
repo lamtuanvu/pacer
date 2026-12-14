@@ -11,6 +11,7 @@ test-seams = []
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+pacer-js-json = { path = "../js-json" }
 pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
 pacer-repos = { path = "../repos" }

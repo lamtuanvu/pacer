@@ -9,7 +9,43 @@ use std::sync::Arc;
 pub(crate) struct NativeStepTasks;
 
 impl StepTasks for NativeStepTasks {
-    fn delegate(&self, ctx: &Ctx, request: StepDelegation) -> Result<Value, CoreError> {
+    fn delegate(&self, ctx: &Ctx, mut request: StepDelegation) -> Result<Value, CoreError> {
+        // The public flat delegate schema omits this trusted workflow-only brief field.
+        // Preserve the normal resolved brief while adding the run's evidence directory.
+        if let Some(evidence) = request.input.get("evidenceDir") {
+            let projects = pacer_lifecycle::read_project_strategies(&ctx.pacer_home)
+                .map_err(pacer_dispatch_ops::policy::policy_error)?;
+            let repo = pacer_dispatch_ops::policy::policy_repo(
+                ctx,
+                request.input["repo"].as_str().unwrap_or(""),
+                &projects,
+            )?;
+            let mut path = repo["path"].as_str().unwrap_or("").to_owned();
+            if let Some(parent) = &request.work_parent {
+                let conn = pacer_workflow_run::db::open(ctx)?;
+                if let Some(parent) = pacer_workflow_run::db::read_task(&conn, parent)?
+                    && let Some(prior) = parent.pointer("/brief/repo").and_then(Value::as_str)
+                    && (prior == path
+                        || matches!((std::fs::canonicalize(prior), std::fs::canonicalize(&path)), (Ok(a),Ok(b)) if a == b))
+                {
+                    path = prior.to_owned();
+                }
+            }
+            let mut raw = request.input.clone();
+            raw["repo"] = serde_json::json!(path);
+            let parsed = pacer_lifecycle::parse_delegate_brief(&raw, &path).map_err(|e| {
+                pacer_foundation::api::CoreError::new(
+                    pacer_foundation::api::Code::InvalidInput,
+                    e.0,
+                )
+            })?;
+            let mut brief = parsed["brief"].clone();
+            brief["evidenceDir"] = evidence.clone();
+            if raw["worktree_reason"] == "workflow code step" {
+                brief["commitWork"] = serde_json::json!(true);
+            }
+            request.extra.insert("brief".into(), brief);
+        }
         workflow_step_ops::delegate_workflow_step(
             ctx,
             request.input,

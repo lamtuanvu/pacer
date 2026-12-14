@@ -13,11 +13,13 @@
 #![allow(clippy::result_large_err)]
 #[macro_use]
 mod row_views;
+pub mod artifacts;
 pub mod branch;
 pub mod budget;
 pub mod budget_attention;
 pub mod choose;
 pub mod controls;
+pub mod evidence;
 pub fn git_helper(args: &[String]) -> i32 {
     pacer_workflow_branch::git_helper::<branch_ports::Owner>(args)
 }

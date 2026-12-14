@@ -187,10 +187,12 @@ fn operation_command(
                 "merge",
                 "--no-ff",
                 "--no-edit",
-                "-m",
-                &format!("Integrate {source} into {branch}"),
-                source,
             ]);
+            // Read from the helper-derived repository, never from caller argv/env.
+            if crate::merge_signoff::enabled(std::path::Path::new(top)) {
+                cmd.arg("--signoff");
+            }
+            cmd.args(["-m", &format!("Integrate {source} into {branch}"), source]);
         }
         ["merge-abort"] => {
             cmd.arg("-C").arg(&integration).args(["merge", "--abort"]);

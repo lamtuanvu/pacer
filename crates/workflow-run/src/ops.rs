@@ -9,7 +9,7 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-pub const RUN_OPS: [&str; 22] = [
+pub const RUN_OPS: [&str; 23] = [
     "run.set_priority",
     "run.set_planner",
     "run.set_auto",
@@ -28,6 +28,7 @@ pub const RUN_OPS: [&str; 22] = [
     "run.stop",
     "run.retry_orchestrator",
     "step.result",
+    "step.artifact",
     "step.skip",
     "step.retry",
     "run.choose",
@@ -107,9 +108,9 @@ fn reader(ctx: &Ctx) -> Result<(), CoreError> {
 
 /// `requireStepWorker`: the calling executor's own step task, proven by its credential
 /// when it has one.
-fn step_worker(ctx: &Ctx) -> Result<String, CoreError> {
+fn step_worker(ctx: &Ctx, op: &str) -> Result<String, CoreError> {
     if set(ctx, "PACER_RUN_GRANT") {
-        let grant = crate::grant::authorize(ctx, "step.result", &Value::Null)?;
+        let grant = crate::grant::authorize(ctx, op, &Value::Null)?;
         return crate::grant::task_id(&crate::db::open(ctx)?, &grant)?
             .ok_or_else(|| refuse("Operation is outside this run grant"));
     }
@@ -313,8 +314,25 @@ fn result(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         let p = checked(params::RESULT, &params)?;
         let value = p.get("result").cloned().unwrap_or(Value::Null);
         blocking(ctx, move |ctx| {
-            let task = step_worker(&ctx)?;
+            let task = step_worker(&ctx, "step.result")?;
             service::step_result(&ctx, &task, &value)
+        })
+        .await
+    })
+}
+
+fn artifact(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(
+            &[
+                ("path", params::Field::Str(1, 4096), true),
+                ("label", params::Field::Str(1, 256), true),
+            ],
+            &params,
+        )?;
+        blocking(ctx, move |ctx| {
+            let task = step_worker(&ctx, "step.artifact")?;
+            crate::artifacts::store(&ctx, &task, &owned(&p, "path"), &owned(&p, "label"))
         })
         .await
     })
@@ -715,7 +733,7 @@ fn seen(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         .await
     })
 }
-pub const OPS: [NativeOp; 22] = [
+pub const OPS: [NativeOp; 23] = [
     NativeOp {
         name: "run.cleanup",
         call: cleanup,
@@ -791,6 +809,10 @@ pub const OPS: [NativeOp; 22] = [
     NativeOp {
         name: "step.result",
         call: result,
+    },
+    NativeOp {
+        name: "step.artifact",
+        call: artifact,
     },
     NativeOp {
         name: "step.skip",

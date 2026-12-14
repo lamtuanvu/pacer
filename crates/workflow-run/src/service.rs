@@ -516,7 +516,7 @@ pub fn get(ctx: &Ctx, run_id: &str, with_decisions: bool) -> Result<Value, CoreE
         "run": run.entity_value(),
         "steps": steps,
         "graphs": crate::generate::summaries(&db, run_id)?,
-        "artifacts": [],
+        "artifacts": crate::artifacts::list(&db, run_id)?,
     });
     for step in db::steps_of_run(&db, run_id)? {
         let prior = crate::generate::result(&step);

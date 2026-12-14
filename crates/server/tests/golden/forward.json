@@ -3497,6 +3497,28 @@
       "representative": true
     }
   },
+  "run.cleanup": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
   "run.decide": {
     "base": {
       "empty": true,
@@ -3564,6 +3586,28 @@
     }
   },
   "run.pause": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "run.publish": {
     "base": {
       "empty": true,
       "representative": true
@@ -3784,6 +3828,28 @@
     }
   },
   "run.submit_graph": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "run.sync_base": {
     "base": {
       "empty": true,
       "representative": true
@@ -4573,6 +4639,28 @@
     "late": {
       "empty": false,
       "representative": false
+    }
+  },
+  "step.artifact": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
     }
   },
   "step.result": {
@@ -5519,28 +5607,6 @@
     "late": {
       "empty": false,
       "representative": false
-    }
-  },
-  "run.sync_base": {
-    "base": {
-      "empty": true,
-      "representative": true
-    },
-    "work-grant": {
-      "empty": true,
-      "representative": true
-    },
-    "enforcement": {
-      "empty": true,
-      "representative": true
-    },
-    "executor": {
-      "empty": true,
-      "representative": true
-    },
-    "late": {
-      "empty": true,
-      "representative": true
     }
   }
 }
