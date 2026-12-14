@@ -1,0 +1,12 @@
+usage: pacer strategy save <name> [--from <name>] [--set <key=value>] [--unset <key>] [--reason <text>] [--overwrite]
+
+write a strategy from a draft
+
+  <name>             strategy name ("default" is strategy.yaml)
+  --from <name>      start from this strategy (default: default)
+  --set <key=value>  set a field; the value is YAML
+  --unset <key>      remove a field
+  --reason <text>    why the strategy changes
+  --overwrite        replace a strategy that already exists
+
+Environment: PACER_HOME, PACER_PORT, PACER_API

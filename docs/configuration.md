@@ -185,7 +185,7 @@ classifier:
   bench: {redact: true}
 ```
 
-`log_state` accepts `full`, `trimmed` or `none` (controls stored decision state). Optional model adapters can send briefs/reports to their configured endpoint; external shadow calls require explicit opt-in. `pacer bench --json` evaluates logged decisions. See the [privacy details](../README.md#privacy).
+`log_state` accepts `full`, `trimmed` or `none` (controls stored decision state). Optional model adapters can send briefs/reports to their configured endpoint; external shadow calls require explicit opt-in. The classifier benchmark command (`pacer bench`) was retired. See the [privacy details](../README.md#privacy).
 
 ## Named strategies
 

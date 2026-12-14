@@ -80,7 +80,7 @@ test("setup.init creates a strategy without connecting agents and preserves exis
 
 test("retired plugin install refuses and notifications round-trip", async () => {
   const ctx = await configured();
-  expect(await error(callOp(ctx, "plugin.install", {}))).toMatchObject({ code: "not_allowed", hint: expect.stringContaining("pacer plugin uninstall") });
+  expect(await error(callOp(ctx, "plugin.install", {}))).toMatchObject({ code: "not_allowed", hint: expect.stringContaining("pacer uninstall --all") });
   expect(existsSync(join(ctx.pacerHome, "orca-plugin"))).toBe(false);
   expect(await callOp(ctx, "notifications.get", {})).toEqual({ level: "important", sound: "pacer" });
   expect(await callOp(ctx, "notifications.set", { level: "all" })).toEqual({ level: "all", sound: "pacer" });

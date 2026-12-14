@@ -80,7 +80,9 @@ pub fn find<'t>(table: &'t [Verb], args: &[String]) -> Option<(&'t Verb, Vec<Str
         return None;
     }
     let rest = &args[1..];
-    let subs: Vec<&&Verb> = rows.iter().filter(|v| v.path.len() > 1).collect();
+    let mut subs: Vec<&&Verb> = rows.iter().filter(|v| v.path.len() > 1).collect();
+    // The longest path wins (`project strategy list` before `project strategy`).
+    subs.sort_by_key(|v| std::cmp::Reverse(v.path.len()));
     if !subs.is_empty() {
         // An exact flag-shaped subcommand such as `api --stdio`.
         if let Some(row) = subs
@@ -97,11 +99,16 @@ pub fn find<'t>(table: &'t [Verb], args: &[String]) -> Option<(&'t Verb, Vec<Str
             } else {
                 (!rest.is_empty()).then_some(0)
             };
+            let words = &row.path[1..];
             if let Some(i) = index
-                && rest[i] == row.path[1]
+                && rest.len() >= i + words.len()
+                && rest[i..i + words.len()]
+                    .iter()
+                    .zip(words)
+                    .all(|(a, b)| a == b)
             {
                 let mut after = rest.to_vec();
-                after.remove(i);
+                after.drain(i..i + words.len());
                 return Some((row, after));
             }
         }
@@ -233,6 +240,16 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
         Gate::Allow => {}
     }
     if verb.run.is_none() {
+        // `pacer <verb> --help` is answered from the table even while the verb itself still runs
+        // in the core, so the help text does not depend on which side runs the verb.
+        if matches!(rest.as_slice(), [flag] if flag == "--help" || flag == "-h")
+            && verb.stage == Stage::Core
+            && !verb.hidden
+            && verb.hook.is_none()
+        {
+            io.line(help::verb_help(verb).trim_end_matches('\n'));
+            return Outcome::Done(io.flush());
+        }
         return Outcome::Pass;
     }
     let json = rest.iter().any(|a| a == "--json");

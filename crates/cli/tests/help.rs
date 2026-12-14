@@ -37,6 +37,20 @@ fn one_verb_help_per_native_family_is_golden() {
     golden("help-pause.txt", &verb_help(row(&["pause"])));
     golden("help-api-call.txt", &verb_help(row(&["api", "call"])));
     golden("help-api-list.txt", &verb_help(row(&["api", "list"])));
+    golden("help-use.txt", &verb_help(row(&["use"])));
+    golden(
+        "help-strategy-save.txt",
+        &verb_help(row(&["strategy", "save"])),
+    );
+    golden(
+        "help-strategy-preview.txt",
+        &verb_help(row(&["strategy", "preview"])),
+    );
+    golden(
+        "help-project-strategy-set.txt",
+        &verb_help(row(&["project", "strategy", "set"])),
+    );
+    golden("help-help.txt", &verb_help(row(&["help"])));
 }
 
 #[test]

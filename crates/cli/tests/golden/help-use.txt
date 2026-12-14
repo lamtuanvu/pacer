@@ -1,0 +1,7 @@
+usage: pacer use <strategy>
+
+switch strategy ("default" is strategy.yaml)
+
+  <strategy>  strategy name ("default" is strategy.yaml)
+
+Environment: PACER_HOME, PACER_PORT, PACER_API

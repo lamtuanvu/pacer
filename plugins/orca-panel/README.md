@@ -37,12 +37,8 @@ The macOS desktop app ships these files at `Contents/Resources/orca-panel`. Open
 **Settings › Apps**, choose Orca, and follow Add to Orca. pacer shows what Orca
 will grant and only continues after you press Allow and add.
 
-From a terminal (same folder this README lives in, or the bundled path above):
-
-```sh
-pacer plugin install
-pacer plugin install --approve <fingerprint>
-```
+The terminal commands `pacer plugin install|update|status|uninstall` were retired;
+use the desktop app. To remove an earlier install, run `pacer uninstall --all`.
 
 ## Develop
 

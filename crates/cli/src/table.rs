@@ -116,6 +116,11 @@ impl Flag {
             help,
         }
     }
+    /// The flag may be given more than once; the values keep their order.
+    pub const fn repeated(mut self) -> Self {
+        self.repeatable = true;
+        self
+    }
     pub const fn path(name: &'static str, value: &'static str, help: &'static str) -> Self {
         Self {
             name,

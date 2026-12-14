@@ -259,8 +259,9 @@ skip the question in scripts. To disconnect a single agent, use
 `pacer uninstall <agent>`.
 
 pacer no longer ships an Orca plugin. If an earlier version installed it, run
-`pacer plugin uninstall` (or `pacer uninstall --all`), then remove pacer from
-Orca Settings > Plugins.
+`pacer uninstall --all` (`pacer plugin uninstall` was retired and has no
+replacement for removing only the plugin), then remove pacer from Orca
+Settings > Plugins.
 
 ## Desktop app updates on macOS
 
