@@ -113,6 +113,13 @@ impl StepTasks for NativeStepTasks {
         })
         .map_err(|e| err(&e))?
         .map_err(|e| CoreError::new(Code::Conflict, e.to_string()))?;
+        #[cfg(feature = "test-seams")]
+        if std::fs::remove_file(ctx.pacer_home.join(".test-question-resume-crash")).is_ok() {
+            return Err(CoreError::new(
+                Code::Internal,
+                "test seam: crash after queued answer delivery",
+            ));
+        }
         Ok(())
     }
     fn new_task_id(&self, ctx: &Ctx) -> String {

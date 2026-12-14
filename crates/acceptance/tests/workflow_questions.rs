@@ -472,13 +472,26 @@ fn blocking_executor_delivery_refuses_early_then_resumes_its_session() {
             },
         )
         .unwrap();
-    let answered = ok(
-        &sb,
+    std::fs::write(sb.pacer_home().join(".test-question-resume-crash"), "").unwrap();
+    let failed = sb.http(
         &s,
         "question.answer",
         json!({"id":q["id"],"answer":"b","expect_rev":1}),
     );
+    assert_eq!(failed.status, 500, "{}", failed.body);
+    assert!(failed.body.contains("crash after queued answer delivery"));
+    assert_eq!(ok(&sb, &s, "question.get", json!({"id":q["id"]})), q);
+    let queued = store.read(task).unwrap().unwrap();
+    assert_eq!(queued["state"], "queued");
+    let answered = ok(
+        &sb,
+        &s,
+        "question.answer",
+        json!({"id":q["id"],"answer":"a","expect_rev":1}),
+    );
     assert_eq!(answered["status"], "answered");
+    assert_eq!(answered["answer"], "b");
+    assert_eq!(store.read(task).unwrap().unwrap(), queued);
     let t = store.read(task).unwrap().unwrap();
     assert_eq!(t["question"]["answer"], "b");
     assert_eq!(t["harnessResume"], "fixture-session");

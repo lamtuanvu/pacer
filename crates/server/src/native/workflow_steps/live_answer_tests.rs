@@ -84,3 +84,32 @@ fn first_reservation_uses_the_request_at_question_creation_never_a_newer_one() {
     assert_eq!(request_at(dir.path(), &driver, 4.0), Some(json!("new")));
     assert_eq!(request_at(dir.path(), &driver, 0.5), None);
 }
+
+#[test]
+fn ordinary_publication_after_ownership_scan_cannot_supply_structured_success() {
+    for received in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let r = json!({"dir":dir.path(),"pid":0,"driverRequest":"old","body":"structured","deliveryId":"question.answer:q:2"});
+        let e = deliver_interleaved(&r, 1.0, Duration::ZERO, || {
+            // Ordinary task.answer publishes after the structured ownership scan.
+            // Model both its pending mailbox and the tracker's completed rename.
+            let suffix = if received { "taken" } else { "json" };
+            std::fs::write(
+                dir.path().join(format!("answer._old_.{suffix}")),
+                json!({"request":"old","text":"ordinary","at":1}).to_string(),
+            )
+            .unwrap();
+            if received {
+                std::fs::write(dir.path().join("answer._old_.result"), r#"{"ok":true}"#).unwrap();
+            }
+        })
+        .unwrap_err();
+        assert_eq!(delivery_error(e).code, Code::Conflict);
+        let suffix = if received { "taken" } else { "json" };
+        let winner: Value = serde_json::from_slice(
+            &std::fs::read(dir.path().join(format!("answer._old_.{suffix}"))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(winner["text"], "ordinary");
+    }
+}

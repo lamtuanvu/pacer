@@ -510,28 +510,43 @@ fn answer<S: Questions>(
             "answer and note together must be at most 2000 characters (task.answer delivery limit)",
         ));
     }
+    let mut delivered = None;
     if q["askerKind"] == "executor"
         && let Some(task) = q["askerTaskId"].as_str()
     {
         // Always revisit the same durable delivery, even after the tracker clears the
         // task marker. The marker is transient and may already describe a later request.
-        tasks.answer_question(
-            ctx,
-            task,
-            &body,
-            q["blocks"] == "nothing",
-            &format!(
-                "question.answer:{id}:{}",
-                q["rev"].as_i64().unwrap_or(1) + 1
-            ),
-        )?;
+        // A queued resume durably records its answer before this row's CAS.
+        // Adopt only the marker belonging to this exact structured question.
+        if q["blocks"] != "nothing"
+            && let Some(t) = S::read_task(db, task)?
+            && t["question"]["text"] == q["text"]
+            && t["question"]["at"] == q["createdAt"]
+            && let Some(answer) = t["question"]["answer"].as_str()
+        {
+            delivered = Some(answer.to_owned());
+        }
+        if delivered.is_none() {
+            tasks.answer_question(
+                ctx,
+                task,
+                &body,
+                q["blocks"] == "nothing",
+                &format!(
+                    "question.answer:{id}:{}",
+                    q["rev"].as_i64().unwrap_or(1) + 1
+                ),
+            )?;
+        }
     }
     S::immediate(db, |tx| {
         let fresh = get(tx, id)?;
         open(&fresh, rev)?;
         let (_, by) = authorize_answer::<S>(ctx, tx, p, &fresh)?;
         live::<S>(tx, text(&fresh, "runId"))?;
-        let stored = {
+        let stored = if let Some(delivered) = &delivered {
+            delivered.clone()
+        } else {
             note.as_ref()
                 .map(|n| json!({"answer":given,"note":n}).to_string())
                 .unwrap_or(given.into())

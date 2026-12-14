@@ -140,6 +140,15 @@ fn request_at(dir: &Path, driver: &dyn pacer_exec::driver::AgentDriver, at: f64)
 }
 
 fn deliver(r: &Value, now: f64, within: Duration) -> Result<(), AnswerError> {
+    deliver_interleaved(r, now, within, || {})
+}
+
+fn deliver_interleaved(
+    r: &Value,
+    now: f64,
+    within: Duration,
+    after_check: impl FnOnce(),
+) -> Result<(), AnswerError> {
     let io = |e: std::io::Error| AnswerError::Io(e.to_string());
     let dir = Path::new(r["dir"].as_str().unwrap_or_default());
     // Match the existing runner mailbox encoding. Never reselect from the journal on retry.
@@ -150,9 +159,36 @@ fn deliver(r: &Value, now: f64, within: Duration) -> Result<(), AnswerError> {
         .take(64)
         .collect();
     let file = |suffix| dir.join(format!("answer.{key}.{suffix}"));
+    let owned = || -> Result<bool, AnswerError> {
+        let mut taken = false;
+        for suffix in ["taken", "json"] {
+            match std::fs::read(file(suffix)) {
+                Ok(bytes) => {
+                    let v: Value = serde_json::from_slice(&bytes)
+                        .map_err(|e| AnswerError::Io(e.to_string()))?;
+                    if v["request"] != r["driverRequest"]
+                        || v["text"] != r["body"]
+                        || v["deliveryId"] != r["deliveryId"]
+                    {
+                        return Err(AnswerError::Duplicate);
+                    }
+                    taken |= suffix == "taken";
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io(e)),
+            }
+        }
+        Ok(taken)
+    };
     let result = || -> Result<Option<()>, AnswerError> {
+        // The tracker retains the taken payload. Revalidate that exact request,
+        // body and delivery identity when reading its receipt, including after races.
+        let taken = owned()?;
         match std::fs::read(file("result")) {
             Ok(bytes) => {
+                if !taken {
+                    return Err(AnswerError::Duplicate);
+                }
                 let v: Value =
                     serde_json::from_slice(&bytes).map_err(|e| AnswerError::Io(e.to_string()))?;
                 if v["ok"] == true {
@@ -167,25 +203,10 @@ fn deliver(r: &Value, now: f64, within: Duration) -> Result<(), AnswerError> {
             Err(e) => Err(io(e)),
         }
     };
-    for suffix in ["taken", "json"] {
-        match std::fs::read(file(suffix)) {
-            Ok(bytes) => {
-                let v: Value =
-                    serde_json::from_slice(&bytes).map_err(|e| AnswerError::Io(e.to_string()))?;
-                if v["request"] != r["driverRequest"]
-                    || v["text"] != r["body"]
-                    || v["deliveryId"] != r["deliveryId"]
-                {
-                    return Err(AnswerError::Duplicate);
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(io(e)),
-        }
-    }
     if result()?.is_some() {
         return Ok(());
     }
+    after_check();
     if !file("taken").exists() && !file("json").exists() {
         let pid = r["pid"]
             .as_i64()
