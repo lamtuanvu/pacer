@@ -94,6 +94,17 @@ impl ServiceManager for Scripted {
         inner.job = None;
         Ok(())
     }
+    fn daemon_reload(&self, _: &str) -> Result<(), ServiceError> {
+        let mut inner = self.0.lock().unwrap();
+        let (_, file) = inner.job.as_ref().unwrap();
+        let text = fs::read_to_string(file).unwrap();
+        assert!(text.contains("KillMode=process\n"));
+        assert!(!text.contains("KillMode=control-group"));
+        inner.events.push("rewritten".into());
+        Self::take_failure(&mut inner, "daemon-reload")?;
+        inner.events.push("daemon-reload".into());
+        Ok(())
+    }
     fn restart(&self, _: &str) -> Result<(), ServiceError> {
         let mut inner = self.0.lock().unwrap();
         Self::take_failure(&mut inner, "restart")?;
@@ -825,4 +836,48 @@ fn the_install_lock_is_taken_first_and_the_helper_waits_for_it() {
     });
     assert!(started.elapsed() >= Duration::from_millis(250));
     assert!(r.manager.state(LABEL).unwrap().running);
+}
+
+#[test]
+fn restart_migrates_managed_systemd_unit_before_reload_and_restart() {
+    for mode in ["KillMode=control-group\n", ""] {
+        let mut r = rig();
+        r.manager = Scripted::of("systemd", 4242);
+        let probe = healthy(4242);
+        let svc = service(&r, &probe);
+        let file = svc.file();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let text = render::render_unit(&svc.definition(&r.exe)).unwrap();
+        fs::write(&file, text.replace("KillMode=process\n", mode)).unwrap();
+        r.manager.load(&file, 4242);
+        svc.restart().unwrap();
+        assert_eq!(
+            r.manager.events(),
+            ["rewritten", "daemon-reload", "restart"]
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), current_unit_text(&text));
+        svc.restart().unwrap();
+        assert_eq!(r.manager.events().last().unwrap(), "restart");
+        assert_eq!(r.manager.events().len(), 4);
+    }
+}
+
+#[test]
+fn unit_migration_reload_failure_does_not_restart() {
+    let mut r = rig();
+    r.manager = Scripted::of("systemd", 4242);
+    let probe = healthy(4242);
+    let svc = service(&r, &probe);
+    let file = svc.file();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = render::render_unit(&svc.definition(&r.exe)).unwrap();
+    fs::write(
+        &file,
+        text.replace("KillMode=process", "KillMode=control-group"),
+    )
+    .unwrap();
+    r.manager.load(&file, 4242);
+    r.manager.fail_next("daemon-reload");
+    assert!(svc.restart().is_err());
+    assert!(!r.manager.events().contains(&"restart".into()));
 }

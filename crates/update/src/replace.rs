@@ -20,16 +20,34 @@ pub fn guard_target(target: &Path) -> Result<Guard, String> {
     guard
         .check_path(target, "replace binary")
         .map_err(|e| e.to_string())?;
-    if let Ok(exe) = std::env::current_exe()
-        && exe.components().any(|c| c.as_os_str() == "target")
-        && fs::canonicalize(target).ok() == fs::canonicalize(exe).ok()
-    {
+    if let Ok(exe) = std::env::current_exe() {
+        let home = pacer_install::guard::account_home().map_err(|e| e.to_string())?;
+        refuse_source_self_replacement(target, &exe, &home)?;
+        if let Some(home) = std::env::var_os("HOME") {
+            refuse_source_self_replacement(target, &exe, Path::new(&home))?;
+        }
+    }
+    Ok(guard)
+}
+
+/// Development identity belongs to the running executable; a separate install copy is allowed.
+pub(crate) fn refuse_source_self_replacement(
+    target: &Path,
+    exe: &Path,
+    home: &Path,
+) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let same_file = match (fs::metadata(target), fs::metadata(exe)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    };
+    if same_file && pacer_install::devbin::is_dev_binary(exe, home) {
         return Err(
             "refusing to replace the running updater executable; use a separate install copy"
                 .into(),
         );
     }
-    Ok(guard)
+    Ok(())
 }
 
 /// Bounded process output goes into private files, avoiding pipe deadlocks and unbounded RAM.

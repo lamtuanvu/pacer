@@ -49,7 +49,23 @@ pub(crate) fn latest_for(
     base: Option<&str>,
     channel: Channel,
 ) -> Result<(String, Option<String>), String> {
-    let deadline = Instant::now() + TIMEOUT;
+    latest_for_timeout(base, channel, TIMEOUT)
+}
+
+/// Applying an update uses releaseFetch's five-minute deadline, not the check deadline.
+pub(crate) fn latest_for_apply(
+    base: Option<&str>,
+    channel: Channel,
+) -> Result<(String, Option<String>), String> {
+    latest_for_timeout(base, channel, Duration::from_secs(300))
+}
+
+fn latest_for_timeout(
+    base: Option<&str>,
+    channel: Channel,
+    timeout: Duration,
+) -> Result<(String, Option<String>), String> {
+    let deadline = Instant::now() + timeout;
     let base = base.map(normalize_base).transpose()?;
     let stable_url = base
         .as_ref()

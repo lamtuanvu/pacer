@@ -69,3 +69,34 @@ fn existing_stage_is_not_truncated_and_backup_symlink_is_refused() {
     assert!(replace(&ctx, &target, b"new", "1.0.0").is_err());
     assert_eq!(fs::read_to_string(stage).unwrap(), "do not truncate");
 }
+
+#[test]
+fn source_identity_refuses_custom_cargo_worktrees_and_aliases_but_allows_copies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let cargo = tmp.path().join("cargo-out/debug/pacer");
+    fs::create_dir_all(cargo.parent().unwrap().join(".fingerprint")).unwrap();
+    let tree = tmp.path().join("worktree");
+    fs::create_dir_all(tree.join("dist")).unwrap();
+    fs::write(tree.join(".git"), "gitdir: unused").unwrap();
+    let checkout = home.join("src/pacer");
+    fs::create_dir_all(checkout.join(".git")).unwrap();
+    fs::create_dir_all(checkout.join("dist")).unwrap();
+    for (i, exe) in [cargo, tree.join("dist/pacer"), checkout.join("dist/pacer")]
+        .iter()
+        .enumerate()
+    {
+        fs::write(exe, "development executable").unwrap();
+        assert!(refuse_source_self_replacement(exe, exe, &home).is_err());
+        let sym = tmp.path().join(format!("symlink-{i}"));
+        symlink(exe, &sym).unwrap();
+        let hard = tmp.path().join(format!("hardlink-{i}"));
+        fs::hard_link(exe, &hard).unwrap();
+        for alias in [&sym, &hard] {
+            assert!(refuse_source_self_replacement(alias, exe, &home).is_err());
+        }
+        let copy = tmp.path().join(format!("installed-{i}"));
+        fs::copy(exe, &copy).unwrap();
+        assert!(refuse_source_self_replacement(&copy, exe, &home).is_ok());
+    }
+}

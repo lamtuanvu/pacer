@@ -170,6 +170,12 @@ impl ServiceManager for Fake {
         }
     }
 
+    fn daemon_reload(&self, label: &str) -> Result<(), ServiceError> {
+        self.guard.check_label(label, "reload a fake job")?;
+        self.injected_failure("daemon-reload", label)?;
+        self.event("daemon-reload", label)
+    }
+
     fn restart(&self, label: &str) -> Result<(), ServiceError> {
         self.guard.check_label(label, "restart a fake job")?;
         self.injected_failure("restart", label)?;

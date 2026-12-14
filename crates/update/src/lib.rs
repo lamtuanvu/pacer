@@ -97,3 +97,5 @@ fn object(params: &Value) -> Result<Map<String, Value>, CoreError> {
 mod native_tests;
 #[cfg(test)]
 mod replace_tests;
+
+mod restart_health;

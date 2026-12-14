@@ -24,6 +24,9 @@ pub trait Effects {
     fn replace(&mut self, version: &str) -> Result<(PathBuf, PathBuf), String>;
     fn refresh(&mut self, path: &Path) -> Result<String, String>;
     fn restart(&mut self, path: &Path, version: &str) -> Result<bool, String>;
+    fn restart_warning(&self) -> Option<&str> {
+        None
+    }
     fn restart_summary(&self) -> Option<&str> {
         None
     }
@@ -133,7 +136,11 @@ pub fn run(
     }
     let (target, warning) = match &o.to {
         Some(v) => (v.clone(), None),
-        None => feed::latest_for(
+        None => (if o.check {
+            feed::latest_for
+        } else {
+            feed::latest_for_apply
+        })(
             base.as_deref(),
             if crate::update_channel_is_nightly(ctx) {
                 Channel::Nightly
@@ -244,6 +251,11 @@ pub fn run(
     } else {
         progress("Restart", "running", Some(&target))?;
         match effects.restart(&path, &target) {
+            Ok(true) if effects.restart_warning().is_some() => {
+                let warning = effects.restart_warning().unwrap_or("");
+                progress("Restart", "skipped", Some(warning))?;
+                format!("\nWARNING: {warning}")
+            }
             Ok(true) => {
                 progress("Restart", "passed", Some(&target))?;
                 format!(
@@ -276,71 +288,5 @@ pub fn run(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-    #[derive(Default)]
-    struct Fake {
-        calls: Vec<&'static str>,
-    }
-    impl Effects for Fake {
-        fn manifest(&mut self, _: Option<&str>, _: &str) -> Result<(), String> {
-            self.calls.push("manifest");
-            Ok(())
-        }
-        fn download(&mut self, _: Option<&str>, _: &str) -> Result<(), String> {
-            self.calls.push("download");
-            Ok(())
-        }
-        fn replace(&mut self, _: &str) -> Result<(PathBuf, PathBuf), String> {
-            self.calls.push("replace");
-            Ok(("/tmp/pacer".into(), "/tmp/pacer.bak".into()))
-        }
-        fn refresh(&mut self, _: &Path) -> Result<String, String> {
-            self.calls.push("refresh");
-            Ok(String::new())
-        }
-        fn restart(&mut self, _: &Path, _: &str) -> Result<bool, String> {
-            self.calls.push("restart");
-            Ok(true)
-        }
-    }
-    #[test]
-    fn steps_flags_and_preflight() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut ctx = Ctx::with(
-            tmp.path().into(),
-            tmp.path().join("pacer"),
-            Default::default(),
-            123.0,
-        );
-        let mut o = Options {
-            to: Some("2.0.0".into()),
-            ..Options::default()
-        };
-        let mut fx = Fake::default();
-        let mut steps = Vec::new();
-        let result = run(&ctx, &o, "1.0.0", &mut fx, &mut |n, s, _| {
-            steps.push((n.to_owned(), s.to_owned()));
-            Ok(())
-        })
-        .unwrap();
-        assert!(result.starts_with("updated pacer 1.0.0 -> 2.0.0"));
-        assert_eq!(
-            fx.calls,
-            ["manifest", "download", "replace", "refresh", "restart"]
-        );
-        for name in STEPS {
-            assert!(steps.contains(&(name.into(), "passed".into())));
-        }
-        o.no_restart = true;
-        o.no_reinstall = true;
-        fx.calls.clear();
-        run(&ctx, &o, "1.0.0", &mut fx, &mut |_, _, _| Ok(())).unwrap();
-        assert_eq!(fx.calls, ["manifest", "download", "replace"]);
-        ctx.env.insert("PACER_ROLE".into(), "executor".into());
-        fx.calls.clear();
-        assert!(run(&ctx, &o, "1.0.0", &mut fx, &mut |_, _, _| Ok(())).is_err());
-        assert!(fx.calls.is_empty());
-    }
-}
+#[path = "runner_tests.rs"]
+mod tests;

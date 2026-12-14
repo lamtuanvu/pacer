@@ -54,6 +54,7 @@ fn world() -> (Sandbox, PathBuf, PathBuf) {
     sb.set_env("PACER_TEST_SERVICE_LABEL", LABEL);
     sb.set_env("PACER_TEST_DESKTOP_IDENTIFIER", "dev.pacer.desktop.fixture");
     sb.set_env("PACER_NO_UPDATE_CHECK", "0");
+    sb.set_env("PACER_TEST_SERVICE_WAIT_MS", "50");
     for tool in [
         "claude",
         "codex",
@@ -107,7 +108,12 @@ fn feed(sb: &Sandbox, bytes: &[u8], fault: &str) {
         ),
     )
     .unwrap();
-    fs::write(dir.join(file), if fault == "hash" { b"bad" } else { bytes }).unwrap();
+    let mut downloaded = bytes.to_vec();
+    if fault == "hash" {
+        let at = downloaded.windows(5).position(|w| w == b"pacer").unwrap();
+        downloaded[at] = b'P';
+    }
+    fs::write(dir.join(file), downloaded).unwrap();
 }
 fn job(sb: &Sandbox, service: &Service, id: &str) -> Value {
     let r = sb.http(service, "job.get", json!({"id":id}));
@@ -432,6 +438,20 @@ fn running_attempt_survives_update_and_service_restart_without_relaunch() {
     let final_job = await_job(&sb, &replacement, id);
     assert_eq!(final_job["state"], "passed", "{final_job}");
     assert!(final_job["endedAt"].as_f64().unwrap() >= j["startedAt"].as_f64().unwrap() + 10.0);
+    let restart = final_job["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "Restart")
+        .unwrap();
+    assert_eq!(restart["state"], "skipped", "{final_job}");
+    assert!(
+        final_job
+            .to_string()
+            .contains("the restarted service did not pass its health check"),
+        "{final_job}"
+    );
+
     assert!(sb.wait_until(Duration::from_secs(60), || {
         sb.http(&replacement, "task.get", json!({"id":task})).json()["result"]["state"] == "done"
     }));
@@ -542,3 +562,6 @@ fn desktop_reservation_refuses_job_and_job_lease_survives_service_restart() {
     assert!(after.reserved, "{after:?}");
     pacer_admission::release(&sb.pacer_home(), "tx-after-job").unwrap();
 }
+
+#[path = "update_binary/slow_feed.rs"]
+mod slow_feed;

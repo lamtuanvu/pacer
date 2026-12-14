@@ -690,6 +690,23 @@ impl<'a> Service<'a> {
     }
 
     pub fn restart(&self) -> Result<(), Failure> {
+        self.guard
+            .check_label(self.label(), "restart a service")
+            .map_err(ServiceError::from)?;
+        if !self.plist() {
+            let file = self.file();
+            match fs::read_to_string(&file) {
+                Ok(text) => {
+                    let next = current_unit_text(&text);
+                    if next != text {
+                        atomic::write_atomic(self.guard, &file, next.as_bytes(), 0o644)?;
+                        self.manager.daemon_reload(self.label())?;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
         Ok(self.manager.restart(self.label())?)
     }
 
@@ -732,5 +749,21 @@ impl<'a> Service<'a> {
             binary_path,
             binary_matches,
         })
+    }
+}
+
+/// TypeScript's currentUnitText: migrate only marked units and retain their command/env.
+fn current_unit_text(text: &str) -> String {
+    if !text.contains(MARKER) {
+        return text.to_owned();
+    }
+    let cleaned: String = text
+        .split_inclusive('\n')
+        .filter(|line| !(line.starts_with("KillMode=") && line.ends_with('\n')))
+        .collect();
+    if cleaned.lines().any(|line| line == "RestartSec=10") {
+        cleaned.replacen("RestartSec=10\n", "RestartSec=10\nKillMode=process\n", 1)
+    } else {
+        cleaned.replacen("[Service]\n", "[Service]\nKillMode=process\n", 1)
     }
 }

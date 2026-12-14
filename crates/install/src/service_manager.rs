@@ -172,6 +172,11 @@ pub trait ServiceManager: Send + Sync {
     fn bootstrap(&self, label: &str, definition: &Path) -> Result<(), ServiceError>;
     /// Stop the job and remove its registration from the manager (the file stays).
     fn bootout(&self, label: &str) -> Result<(), ServiceError>;
+    /// Reload changed registration files before restarting a systemd job.
+    fn daemon_reload(&self, label: &str) -> Result<(), ServiceError> {
+        let _ = label;
+        Ok(())
+    }
     /// Restart a loaded job.
     fn restart(&self, label: &str) -> Result<(), ServiceError>;
     fn state(&self, label: &str) -> Result<JobState, ServiceError>;
@@ -392,6 +397,12 @@ impl ServiceManager for SystemdUser {
         self.guard.check_label(label, "disable a systemd unit")?;
         self.guard.check_label(&unit, "disable a systemd unit")?;
         self.systemctl(&["disable", "--now", &unit]).map(|_| ())
+    }
+
+    fn daemon_reload(&self, label: &str) -> Result<(), ServiceError> {
+        self.guard.check_label(label, "reload a systemd unit")?;
+        self.verify_loaded(&Self::unit(label), None)?;
+        self.systemctl(&["daemon-reload"]).map(|_| ())
     }
 
     fn restart(&self, label: &str) -> Result<(), ServiceError> {

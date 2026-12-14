@@ -11,6 +11,7 @@ pub struct Native<'a> {
     asset: Option<manifest::Asset>,
     body: Vec<u8>,
     restart_summary: Option<String>,
+    restart_warning: Option<String>,
 }
 impl<'a> Native<'a> {
     pub fn new(ctx: &'a Ctx, target: PathBuf) -> Self {
@@ -20,6 +21,7 @@ impl<'a> Native<'a> {
             asset: None,
             body: Vec::new(),
             restart_summary: None,
+            restart_warning: None,
         }
     }
 }
@@ -119,6 +121,37 @@ impl Effects for Native<'_> {
     }
     fn restart(&mut self, path: &Path, version: &str) -> Result<bool, String> {
         let setup = Setup::from_env(&self.ctx.env, path)?;
+        let ctx = self.ctx;
+        let wait = std::time::Duration::from_secs(30);
+        #[cfg(feature = "test-seams")]
+        let wait = ctx
+            .env
+            .get("PACER_TEST_SERVICE_WAIT_MS")
+            .and_then(|v| v.parse().ok())
+            .map_or(wait, std::time::Duration::from_millis);
+        self.restart_with(&setup, version, &mut |svc, version| {
+            crate::restart_health::wait_for_service(svc, version, wait, &mut || {
+                crate::restart_health::version(ctx, svc.port)
+            })
+        })
+    }
+    fn restart_warning(&self) -> Option<&str> {
+        self.restart_warning.as_deref()
+    }
+    fn restart_summary(&self) -> Option<&str> {
+        self.restart_summary.as_deref()
+    }
+}
+
+impl Native<'_> {
+    pub(crate) fn restart_with(
+        &mut self,
+        setup: &Setup,
+        version: &str,
+        ready: &mut dyn FnMut(&pacer_install::service::Service<'_>, &str) -> bool,
+    ) -> Result<bool, String> {
+        self.restart_summary = None;
+        self.restart_warning = None;
         let svc = setup.service();
         let file = svc.file();
         let text = match std::fs::read_to_string(&file) {
@@ -132,11 +165,9 @@ impl Effects for Native<'_> {
             pacer_install::render::parse_unit(&text)
         }
         .map_err(|e| e.to_string())?;
-        if !def
-            .argv
-            .first()
-            .is_some_and(|exe| std::fs::canonicalize(exe).ok() == std::fs::canonicalize(path).ok())
-        {
+        if !def.argv.first().is_some_and(|exe| {
+            std::fs::canonicalize(exe).ok() == std::fs::canonicalize(&self.target).ok()
+        }) {
             return Ok(false);
         }
         let label = setup.roots.service_label.as_str();
@@ -145,6 +176,16 @@ impl Effects for Native<'_> {
             return Ok(false);
         }
         let work = crate::handover::running_work(self.ctx, version);
+        if cfg!(target_os = "macos") && text.contains("<string>Background</string>") {
+            svc.install(false).map_err(|e| e.to_string())?;
+        } else {
+            // Service owns the managed systemd migration before manager restart.
+            svc.restart().map_err(|e| e.to_string())?;
+        }
+        if (!work.tasks.is_empty() || !work.sessions.is_empty()) && !ready(&svc, version) {
+            self.restart_warning = Some(crate::restart_health::WARNING.into());
+            return Ok(true);
+        }
         let kept = work.tasks.iter().filter(|t| t.finish_on_old_code).count();
         self.restart_summary = Some(crate::handover::upgrade_summary(
             &format!("Updated to v{version}."),
@@ -152,15 +193,6 @@ impl Effects for Native<'_> {
             work.sessions.len(),
             kept,
         ));
-        if cfg!(target_os = "macos") && text.contains("<string>Background</string>") {
-            svc.install(false).map_err(|e| e.to_string())?;
-            return Ok(true);
-        }
-        // Restart only the service job; surviving attempt wrappers are untouched.
-        setup.manager.restart(label).map_err(|e| e.to_string())?;
         Ok(true)
-    }
-    fn restart_summary(&self) -> Option<&str> {
-        self.restart_summary.as_deref()
     }
 }
