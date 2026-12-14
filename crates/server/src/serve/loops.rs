@@ -56,9 +56,7 @@ fn register(
     }
     // Credential-bearing undo snapshots expire after seven days even when the service stays up
     // with no connect or restart. Only where Rust owns the agent ops.
-    if crate::native::agent_apply_sync::native_allowed(core_off, cfg!(feature = "test-seams"))
-        && let Some(ctx) = prune_ctx
-    {
+    if let Some(ctx) = prune_ctx {
         loops.push(Arc::new(UndoPruneLoop(ctx)));
     }
     for looop in loops {

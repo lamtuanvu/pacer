@@ -563,3 +563,23 @@ fn a_cache_entry_written_by_the_typescript_host_answers_with_its_rows() {
     assert_eq!(got, rows);
     assert!(w.log().is_empty(), "no probe ran");
 }
+
+#[test]
+fn missing_codex_returns_its_hint_and_writes_only_the_detection_cache() {
+    let w = world();
+    let ctx = w.ctx(&w.path(), "/opt/pacer/bin/pacer", 1.0);
+    let rows = detect_agents(&ctx, None);
+    assert_eq!(row(&rows, "codex")["found"], false);
+    assert_eq!(
+        row(&rows, "codex")["install_hint"],
+        "npm install -g @openai/codex"
+    );
+    assert_eq!(fs::read_dir(&w.home).unwrap().count(), 0);
+    let entries: Vec<_> = fs::read_dir(&w.pacer_home)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, ["cache"]);
+    assert_eq!(fs::read_dir(w.pacer_home.join("cache")).unwrap().count(), 1);
+    assert!(w.log().is_empty());
+}

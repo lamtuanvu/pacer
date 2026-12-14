@@ -600,8 +600,26 @@ async fn forward_input<
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     match crate::native::agent_apply_sync::admit(&request_ctx, op.name, &params) {
                         Ok(()) => {
-                            core.write_all(&line).await?;
-                            core.flush().await?;
+                            if let Some(mut effects) =
+                                crate::native::agent_apply_sync::native_effects(
+                                    &request_ctx,
+                                    &params,
+                                )
+                            {
+                                let result = crate::native::agent_apply_sync::call(
+                                    &request_ctx,
+                                    op.name,
+                                    params,
+                                    &mut effects,
+                                )
+                                .await;
+                                if let Some(id) = request.get("id") {
+                                    write_line(out, &rpc_line(id, result)?).await?;
+                                }
+                            } else {
+                                core.write_all(&line).await?;
+                                core.flush().await?;
+                            }
                         }
                         Err(error) => {
                             if let Some(id) = request.get("id") {

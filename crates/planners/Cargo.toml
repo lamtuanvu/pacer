@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+test-seams = ["pacer-agent-connect/test-seams"]
+
 [dependencies]
 pacer-account-ops = { path = "../account-ops" }
 pacer-agent-connect = { path = "../agent-connect" }

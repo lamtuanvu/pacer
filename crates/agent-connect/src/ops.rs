@@ -2,8 +2,8 @@
 //! an admitted request (`src/core/setup.ts`), over the compiled-in planners.
 //!
 //! The parameters were already admitted by `pacer_install::agent_ops` (caller refusals and the
-//! schema). The planner registry is empty in a release build until S4.4 adds the four real
-//! adapters; a request for an agent without a planner stays with the core.
+//! schema). The planners crate supplies the four compiled-in adapters; requests that need an
+//! external provider or plugin-owned skill discovery retain the core path during coexistence.
 use crate::engine::{Engine, Planner, Preview, which};
 use crate::fsio::Fs;
 use crate::plan::{Mode, PlanEnv, PlanSkill};

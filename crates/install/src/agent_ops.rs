@@ -5,8 +5,7 @@
 //! Rust owns the `parseOpParams` refusals (executor for undo/connect/disconnect, then the
 //! assistant-grant and enforcement identities) and the Zod params with byte-identical text. An
 //! admitted request is then answered by the native engine in `pacer-agent-connect` (with the
-//! compiled-in planners) when native effects are allowed (core off, or the test seams); otherwise
-//! it runs Core: over HTTP through its private effects bridge (`/_internal/agent-effects`), over
+//! compiled-in planners) in either core mode; a planner without native effects runs Core: over HTTP through its private effects bridge (`/_internal/agent-effects`), over
 //! stdio as the forwarded request.
 use pacer_foundation::{
     Ctx,
@@ -29,17 +28,17 @@ pub const EXECUTOR_REFUSAL: &str = "PACER_ROLE=executor: connecting, disconnecti
 
 const AGENTS: [&str; 4] = ["claude-code", "codex", "cursor", "opencode"];
 
-/// One Core effect per call; requests are `{"kind": ...}` objects carrying the admitted params.
+/// One admitted effect per call; requests are `{"kind": ...}` objects carrying the admitted params.
 pub trait AgentEffects: Send {
     fn call(&mut self, request: Value) -> OpFuture<'_>;
 }
 
-/// Ops a front door dispatches through [`agent_call`] with a Core effects bridge.
+/// Ops a front door dispatches through [`agent_call`] with native or bridged effects.
 pub fn uses_effects(op: &str) -> bool {
     AGENT_OPS.contains(&op)
 }
 
-/// Registry entry for the agent ops, which run only with a Core effects bridge.
+/// Registry entry for the agent ops; the transport supplies native or bridged effects.
 pub fn agent_effects_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
     Box::pin(async move {
         Err(CoreError::new(
