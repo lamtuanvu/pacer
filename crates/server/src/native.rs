@@ -170,9 +170,7 @@ pub fn service_registry(forward: &str) -> Registry<'static> {
         ALL.get_or_init(|| {
             // The run operations of either door delegate step tasks through this process.
             workflow_steps::install();
-            snapshot_get_ops::install_workflow_attention(
-                pacer_workflow_run::budget_attention::derive,
-            );
+            snapshot_get_ops::install_workflow_attention(pacer_workflow_run::attention::derive);
             register::native_ops()
                 .iter()
                 .map(|op| NativeOp {

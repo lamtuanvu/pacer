@@ -255,12 +255,12 @@ pub fn submit(ctx: &Ctx, run: &str, step: &str, source: &Value) -> Result<Value,
             let root_id = db::root_run_id(tx, &run.id)?;
             let root = db::require_run(tx, &root_id)?;
             let auto = may_approve(&root, step, &def, &prior);
-            db::insert_human_question(
+            pacer_workflow_orchestration::questions::raise_approval::<
+                crate::orchestration_ports::Owner,
+            >(
                 tx,
-                &row.key,
-                "Approve this generated workflow?",
-                "approve_revise",
-                None,
+                &row.key.clone().into(),
+                &Value::Object(prior.clone()),
                 if auto { "orchestrator" } else { "person" },
                 ctx.now,
             )?;
@@ -324,6 +324,12 @@ pub fn submit_and_start(
         engine::apply(ctx, &mut db, tasks, fx);
     }
     let mut fx = engine::Effects::default();
+    fx.questions.extend(
+        pacer_workflow_orchestration::questions::list(&db, Some(run), Some("open"))?
+            .into_iter()
+            .filter(|q| q["askerKind"] == "human_step" && q["stepId"] == step)
+            .filter_map(|q| q["id"].as_str().map(str::to_owned)),
+    );
     fx.publish(run);
     engine::apply(ctx, &mut db, tasks, fx);
     Ok(reply)
@@ -466,138 +472,153 @@ pub fn answer(
 ) -> Result<Value, CoreError> {
     let mut db = db::open(ctx)?;
     let fx = db::immediate(&mut db, |tx| {
-        let run = db::require_run(tx, run_id)?;
-        if run.is_terminal() || run.rev != rev {
-            return Err(db::conflict_rev(run_id, rev));
-        }
-        let def = step_def(tx, &run, step)?;
-        let row = waiting(tx, run_id, step)?;
-        let mut prior = result(&row);
-        if prior.get("pendingApproval") != Some(&json!(true)) {
-            return Err(engine::conflict("step is not waiting for approval"));
-        }
-        if orchestrator {
-            let blocked: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workflow_questions WHERE run_id = ? AND step_id = ? AND attempt = ? AND COALESCE(branch,'') = ? AND asker_kind = 'orchestrator' AND status = 'open' AND blocks IN ('step', 'branch'))", params![run_id,step,row.key.attempt,row.key.branch], |r|r.get(0)).map_err(internal)?;
-            if blocked {
-                return Err(engine::conflict("step has an open blocking question"));
-            }
-        }
-        let version = prior
-            .get("graphVersion")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| engine::conflict("missing graph version"))?;
-        let root = db::require_run(tx, &db::root_run_id(tx, run_id)?)?;
-        let escalated: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workflow_questions q, json_each(q.chain) c WHERE q.run_id = ? AND q.step_id = ? AND q.attempt = ? AND q.asker_kind = 'human_step' AND q.status = 'open' AND q.answerer = 'person' AND c.value = 'orchestrator')", params![run_id,step,row.key.attempt], |r| r.get(0)).map_err(internal)?;
-        if orchestrator && escalated {
-            return Err(CoreError::new(
-                Code::NotAllowed,
-                "Only the person can answer this question",
-            ));
-        }
-        if orchestrator && !may_approve(&root, step, &def, &prior) {
-            return Err(CoreError::new(
-                Code::NotAllowed,
-                "Orchestrator cannot answer this step (must, strict, or auto off)",
-            ));
-        }
-        let answer = answer.trim().to_lowercase();
-        if answer != "approve"
-            && answer != "revise"
-            && !answer.starts_with("revise:")
-            && !answer.starts_with("revise ")
-        {
-            return Err(CoreError::new(
-                Code::InvalidInput,
-                "answer must be approve or revise",
-            ));
-        }
-        let actor = if orchestrator {
-            "orchestrator"
-        } else {
-            "person"
-        };
-        let inline = answer
-            .strip_prefix("revise")
-            .unwrap_or("")
-            .trim_start_matches([':', ' '])
-            .trim();
-        let note = note
-            .or((!inline.is_empty()).then_some(inline))
-            .filter(|n| !n.trim().is_empty());
-        db::answer_human_question(
-            tx,
-            &row.key,
-            if answer == "approve" {
-                "approve"
-            } else {
-                "revise"
-            },
-            note,
-            actor,
-            ctx.now,
-        )?;
-        let mut fx = if answer == "approve" {
-            start_child_tx(tx, run_id, step, version, ctx.now)?
-        } else {
-            tx.execute("UPDATE workflow_graphs SET status = 'rejected', reason = ? WHERE run_id = ? AND step_id = ? AND attempt = ? AND version = ?", params![note,run_id,step,row.key.attempt,version]).map_err(internal)?;
-            let count = prior
-                .get("reviseCount")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                + 1;
-            prior.insert("reviseCount".into(), json!(count));
-            prior.remove("pendingApproval");
-            if count <= def.retries.unwrap_or(2) {
-                prior.remove("graphVersion");
-            }
-            if let Some(note) = note {
-                prior.insert("reviseNote".into(), json!(note));
-            }
-            write_result(tx, &row.key, &prior)?;
-            let cause = if count > def.retries.unwrap_or(2) {
-                db::set_step_from(
-                    tx,
-                    &row.key,
-                    "waiting",
-                    &db::StepPatch {
-                        status: "failed".into(),
-                        error: Some(format!(
-                            "generate revise failed after {} retries",
-                            def.retries.unwrap_or(2)
-                        )),
-                        ended_at: Some(ctx.now),
-                        ..Default::default()
-                    },
-                    ctx.now,
-                )?;
-                "step_failed"
-            } else {
-                "orchestrator_step"
-            };
-            db::enqueue_wakeup(
-                tx,
-                &db::root_run_id(tx, run_id)?,
-                cause,
-                &step_wake_ref(&row.key),
-                ctx.now,
-            )?;
-            bump(tx, run_id, ctx.now)?;
-            engine::Effects::default()
-        };
-        db::record_decision(
-            tx,
-            &row.key,
-            actor,
-            if orchestrator { "decide" } else { "answer" },
-            &answer,
-            note.unwrap_or(""),
-            ctx.now,
-        )?;
-        fx.publish(run_id);
-        Ok(fx)
+        answer_tx(ctx, tx, run_id, step, answer, note, rev, orchestrator)
     })?;
     engine::apply(ctx, &mut db, tasks, fx);
     Ok(db::require_run(&db, run_id)?.to_value())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn answer_tx(
+    ctx: &Ctx,
+    tx: &rusqlite::Transaction<'_>,
+    run_id: &str,
+    step: &str,
+    answer: &str,
+    note: Option<&str>,
+    rev: i64,
+    orchestrator: bool,
+) -> Result<engine::Effects, CoreError> {
+    let run = db::require_run(tx, run_id)?;
+    if run.is_terminal() || run.rev != rev {
+        return Err(db::conflict_rev(run_id, rev));
+    }
+    let def = step_def(tx, &run, step)?;
+    let row = waiting(tx, run_id, step)?;
+    let mut prior = result(&row);
+    if prior.get("pendingApproval") != Some(&json!(true)) {
+        return Err(engine::conflict("step is not waiting for approval"));
+    }
+    if orchestrator {
+        let blocked: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workflow_questions WHERE run_id = ? AND step_id = ? AND attempt = ? AND COALESCE(branch,'') = ? AND asker_kind = 'orchestrator' AND status = 'open' AND blocks IN ('step', 'branch'))", params![run_id,step,row.key.attempt,row.key.branch], |r|r.get(0)).map_err(internal)?;
+        if blocked {
+            return Err(engine::conflict("step has an open blocking question"));
+        }
+    }
+    let version = prior
+        .get("graphVersion")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| engine::conflict("missing graph version"))?;
+    let root = db::require_run(tx, &db::root_run_id(tx, run_id)?)?;
+    let escalated: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workflow_questions q, json_each(q.chain) c WHERE q.run_id = ? AND q.step_id = ? AND q.attempt = ? AND q.asker_kind = 'human_step' AND q.status = 'open' AND q.answerer = 'person' AND c.value = 'orchestrator')", params![run_id,step,row.key.attempt], |r| r.get(0)).map_err(internal)?;
+    if orchestrator && escalated {
+        return Err(CoreError::new(
+            Code::NotAllowed,
+            "Only the person can answer this question",
+        ));
+    }
+    if orchestrator && !may_approve(&root, step, &def, &prior) {
+        return Err(CoreError::new(
+            Code::NotAllowed,
+            "Orchestrator cannot answer this step (must, strict, or auto off)",
+        ));
+    }
+    let answer = answer.trim().to_lowercase();
+    if answer != "approve"
+        && answer != "revise"
+        && !answer.starts_with("revise:")
+        && !answer.starts_with("revise ")
+    {
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            "answer must be approve or revise",
+        ));
+    }
+    let actor = if orchestrator {
+        "orchestrator"
+    } else {
+        "person"
+    };
+    let inline = answer
+        .strip_prefix("revise")
+        .unwrap_or("")
+        .trim_start_matches([':', ' '])
+        .trim();
+    let note = note
+        .or((!inline.is_empty()).then_some(inline))
+        .filter(|n| !n.trim().is_empty());
+    let answered_question = db::answer_human_question(
+        tx,
+        &row.key,
+        if answer == "approve" {
+            "approve"
+        } else {
+            "revise"
+        },
+        note,
+        actor,
+        ctx.now,
+    )?;
+    let mut fx = if answer == "approve" {
+        start_child_tx(tx, run_id, step, version, ctx.now)?
+    } else {
+        tx.execute("UPDATE workflow_graphs SET status = 'rejected', reason = ? WHERE run_id = ? AND step_id = ? AND attempt = ? AND version = ?", params![note,run_id,step,row.key.attempt,version]).map_err(internal)?;
+        let count = prior
+            .get("reviseCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            + 1;
+        prior.insert("reviseCount".into(), json!(count));
+        prior.remove("pendingApproval");
+        if count <= def.retries.unwrap_or(2) {
+            prior.remove("graphVersion");
+        }
+        if let Some(note) = note {
+            prior.insert("reviseNote".into(), json!(note));
+        }
+        write_result(tx, &row.key, &prior)?;
+        let cause = if count > def.retries.unwrap_or(2) {
+            db::set_step_from(
+                tx,
+                &row.key,
+                "waiting",
+                &db::StepPatch {
+                    status: "failed".into(),
+                    error: Some(format!(
+                        "generate revise failed after {} retries",
+                        def.retries.unwrap_or(2)
+                    )),
+                    ended_at: Some(ctx.now),
+                    ..Default::default()
+                },
+                ctx.now,
+            )?;
+            "step_failed"
+        } else {
+            "orchestrator_step"
+        };
+        db::enqueue_wakeup(
+            tx,
+            &db::root_run_id(tx, run_id)?,
+            cause,
+            &step_wake_ref(&row.key),
+            ctx.now,
+        )?;
+        bump(tx, run_id, ctx.now)?;
+        engine::Effects::default()
+    };
+    fx.questions.extend(answered_question);
+    db::record_decision(
+        tx,
+        &row.key,
+        actor,
+        if orchestrator { "decide" } else { "answer" },
+        &answer,
+        note.unwrap_or(""),
+        ctx.now,
+    )?;
+    fx.publish(run_id);
+    Ok(fx)
 }
 
 /// Resume a graph committed immediately before the submitting door stopped. Approval-backed
@@ -613,6 +634,26 @@ pub fn reconcile(
                 continue;
             }
             let prior = result(&row);
+            if prior.get("pendingApproval") == Some(&json!(true)) {
+                let root = db::require_run(db, &db::root_run_id(db, &run.id)?)?;
+                let def = step_def(db, &run, &row.key.step_id)?;
+                let auto = may_approve(&root, &row.key.step_id, &def, &prior);
+                let raised = db::immediate(db, |tx| {
+                    pacer_workflow_orchestration::questions::raise_approval::<
+                        crate::orchestration_ports::Owner,
+                    >(
+                        tx,
+                        &row.key.clone().into(),
+                        &Value::Object(prior.clone()),
+                        if auto { "orchestrator" } else { "person" },
+                        ctx.now,
+                    )
+                })?;
+                if let Some(q) = raised {
+                    pacer_workflow_orchestration::questions::publish(ctx, &q);
+                }
+                continue;
+            }
             if prior.contains_key("childRunId")
                 || prior.get("pendingApproval") == Some(&json!(true))
                 || prior.get("choosing") == Some(&json!(true))

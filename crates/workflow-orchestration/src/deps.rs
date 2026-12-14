@@ -12,5 +12,18 @@ pub struct StepDelegation {
 pub trait StepTasks: Send + Sync {
     fn delegate(&self, ctx: &Ctx, request: StepDelegation) -> Result<Value, CoreError>;
     fn stop(&self, ctx: &Ctx, task_id: &str) -> Result<(), CoreError>;
+    fn answer_question(
+        &self,
+        _ctx: &Ctx,
+        _task: &str,
+        _body: &str,
+        _message: bool,
+        _request: &str,
+    ) -> Result<(), CoreError> {
+        Err(CoreError::new(
+            pacer_foundation::api::Code::Unavailable,
+            "question delivery unavailable",
+        ))
+    }
     fn new_task_id(&self, ctx: &Ctx) -> String;
 }

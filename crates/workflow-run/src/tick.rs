@@ -363,6 +363,9 @@ pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
     }
     process_changes(ctx, &mut db, tasks, &mut report)?;
     resume_unpaused(ctx, &mut db, tasks, &mut report)?;
+    pacer_workflow_orchestration::questions::resume_held::<crate::orchestration_ports::Owner>(
+        ctx, &mut db,
+    )?;
     crate::needs_orchestrator::scan(&mut db)?;
     let mut started = false;
     for run in db::live_runs(&db)? {

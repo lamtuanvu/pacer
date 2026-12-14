@@ -32,6 +32,8 @@ pub struct Effects {
     pub roots: Vec<(String, String)>,
     /// Runs whose entity changed.
     pub runs: Vec<String>,
+    /// Changed questions, published as redacted entities after commit.
+    pub questions: Vec<String>,
     /// `choose_workflow` rows started: their choices are checked after commit.
     pub choices: Vec<StepKey>,
     /// Runs whose failure (`failingRuns`) or stop (`stoppingRuns`) is cascading through their
@@ -52,6 +54,7 @@ impl Effects {
         self.stop.extend(other.stop);
         self.roots.extend(other.roots);
         self.choices.extend(other.choices);
+        self.questions.extend(other.questions);
         for run in other.runs {
             self.publish(&run);
         }
@@ -94,11 +97,9 @@ pub fn missing_definition(run_id: &str) -> CoreError {
 }
 
 /// The orchestrator-role agent step is owned by the later turn-loop piece (S6.W5).
-pub fn unsupported_step(step: &StepDef) -> Option<&'static str> {
-    match step {
-        StepDef::Agent(a) if a.role == Some(AgentRole::Orchestrator) => Some("orchestrator"),
-        _ => None,
-    }
+pub fn unsupported_step(_step: &StepDef) -> Option<&'static str> {
+    // All S6 runtime variants now have an owner, including question-held planner steps.
+    None
 }
 
 fn is_terminal_status(status: &str) -> bool {
@@ -219,7 +220,8 @@ pub fn set_status(
     };
     let updated = db::patch_run(tx, run_id, None, &patch, now)?;
     if is_terminal_status(status) {
-        db::withdraw_questions(tx, run_id, None)?;
+        fx.questions
+            .extend(db::withdraw_questions(tx, run_id, None)?);
         if let Some(root) = &updated.root_task_id {
             fx.roots.push((root.clone(), status.to_owned()));
         }
@@ -418,7 +420,7 @@ pub fn start_step_tx(
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_else(|| "text".into());
-            db::insert_human_question(
+            let question = db::insert_human_question(
                 tx,
                 &key,
                 &human.question.text,
@@ -427,6 +429,7 @@ pub fn start_step_tx(
                 if auto { "orchestrator" } else { "person" },
                 now,
             )?;
+            fx.questions.push(question);
             if auto {
                 db::enqueue_wakeup(tx, &root_id, "question", &step_wake_ref(&key), now)?;
             }
@@ -448,6 +451,14 @@ pub fn start_step_tx(
             Ok(())
         }
         StepDef::ChooseWorkflow(_) => crate::choose::start_tx(tx, run, &key, trigger, now, fx),
+        StepDef::Agent(a) if a.role == Some(AgentRole::Orchestrator) => {
+            db::insert_step(tx, &key, "running", now, trigger)?;
+            let root = db::root_run_id(tx, &run.id)?;
+            db::enqueue_wakeup(tx, &root, "orchestrator_step", &step_wake_ref(&key), now)?;
+            db::touch_meaningful(tx, &run.id, now)?;
+            fx.publish(&run.id);
+            Ok(())
+        }
         StepDef::Agent(_) if unsupported_step(step).is_none() => {
             db::insert_step(tx, &key, "running", now, trigger)?;
             db::touch_meaningful(tx, &run.id, now)?;
@@ -698,6 +709,24 @@ pub fn settle_task_tx(
         return Ok(false);
     }
     let done = state == "done" && step.result.is_some();
+    if !done
+        && state == "done"
+        && matches!(def.steps.get(&step.key.step_id), Some(StepDef::Agent(a)) if a.role == Some(AgentRole::Orchestrator))
+        && pacer_workflow_orchestration::questions::held::<crate::orchestration_ports::Owner>(
+            tx,
+            &step.key.clone().into(),
+        )?
+    {
+        let patch = StepPatch {
+            status: "waiting".into(),
+            ..Default::default()
+        };
+        if db::set_step_from(tx, &step.key, "running", &patch, now)? {
+            mark_waiting(tx, &run.id, now, fx)?;
+            return Ok(true);
+        }
+        return Ok(false);
+    }
     let tool_miss = task
         .pointer("/toolRoute/missing")
         .and_then(Value::as_array)
@@ -830,6 +859,9 @@ pub fn record_step_result(
                 step.status = "running".into();
                 step.result = None;
             }
+        }
+        if pacer_workflow_orchestration::questions::blocking(tx, &step.key.clone().into())? {
+            return Err(conflict("step has an open blocking question"));
         }
         if step.status != "running" {
             return Err(conflict(format!(
@@ -1185,13 +1217,21 @@ pub fn apply(ctx: &Ctx, db: &mut Connection, tasks: &dyn StepTasks, mut fx: Effe
     }
     published.append(&mut fx.runs);
     let mut seen = HashSet::new();
-    let events: Vec<Value> = published
+    let mut events: Vec<Value> = published
         .into_iter()
         .filter(|id| seen.insert(id.clone()))
         .filter_map(|id| db::get_run(db, &id).ok().flatten())
         .inspect(|run| pacer_workflow_branch::cleanup::schedule::<crate::branch_ports::Owner>(ctx, run.into()))
         .map(|run| json!({"type": "entity", "data": {"kind": "run", "id": run.id, "value": run.entity_value()}}))
         .collect();
+    let mut seen_questions = HashSet::new();
+    events.extend(
+        fx.questions
+            .into_iter()
+            .filter(|id| seen_questions.insert(id.clone()))
+            .filter_map(|id| pacer_workflow_orchestration::questions::get(db, &id).ok())
+            .map(|q| pacer_workflow_orchestration::questions::entity(&q)),
+    );
     if !events.is_empty() {
         let _ = pacer_store::publish(ctx, &events);
     }
@@ -1200,7 +1240,7 @@ pub fn apply(ctx: &Ctx, db: &mut Connection, tasks: &dyn StepTasks, mut fx: Effe
 // ---- person and planner actions ----------------------------------------------------------
 
 fn yes_no(answer: &str) -> String {
-    let word = answer.trim().to_lowercase();
+    let word = pacer_foundation::js_semantics::js_trim(answer).to_lowercase();
     if word == "yes" || word == "no" {
         word
     } else {
@@ -1293,7 +1333,14 @@ pub fn answer_tx(
             "conflict: step {step_id} of {run_id} is not waiting for an answer"
         )));
     }
-    db::answer_human_question(tx, &row.key, &answer, note.as_deref(), "person", now)?;
+    fx.questions.extend(db::answer_human_question(
+        tx,
+        &row.key,
+        &answer,
+        note.as_deref(),
+        "person",
+        now,
+    )?);
     mark_running(tx, run_id, now, fx)?;
     let claimed = db::get_step(tx, &row.key)?.ok_or_else(|| internal("step row vanished"))?;
     advance_tx(tx, def, &claimed, Some(&result), now, fx)?;
@@ -1469,7 +1516,8 @@ fn claim_failed(
     let reference = step_wake_ref(&row.key);
     db::complete_wakeup(tx, &root, "step_failed", &reference, now)?;
     db::complete_wakeup(tx, &root, "step_invalid", &reference, now)?;
-    db::withdraw_questions(tx, &run.id, Some(&row.key))?;
+    fx.questions
+        .extend(db::withdraw_questions(tx, &run.id, Some(&row.key))?);
     mark_running(tx, &run.id, now, fx)?;
     fx.publish(&run.id);
     Ok(())

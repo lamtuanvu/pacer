@@ -382,7 +382,7 @@ fn replan_duplicate_targets_use_only_the_first_matching_edge() {
 }
 
 #[test]
-fn replan_deferred_frontier_remains_retryable() {
+fn replan_frontier_starts_orchestrator_and_worker_once() {
     use crate::{db, engine, replan, service};
     use serde_json::json;
     let fx = Fx::new();
@@ -423,17 +423,16 @@ fn replan_deferred_frontier_remains_retryable() {
         Ok(id)
     })
     .unwrap();
-    // W5 owns starting the orchestrator. Until then the completed row must be
-    // discoverable by recovery rather than silently consuming both successors.
+    // W8 starts orchestrator entries. Recovery must not seed either successor twice.
     for _ in 0..2 {
         assert!(!fx.run(&child).is_terminal());
-        assert!(fx.step(&child, "a").advanced_at.is_none());
+        assert!(fx.step(&child, "a").advanced_at.is_some());
         assert_eq!(
             fx.count(
                 "SELECT COUNT(*) FROM workflow_steps WHERE run_id=? AND step_id IN ('o','b')",
                 &child
             ),
-            0
+            2
         );
         fx.tick();
     }

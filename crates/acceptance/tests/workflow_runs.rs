@@ -271,7 +271,7 @@ fn stop_ends_the_run_and_a_second_stop_conflicts() {
 }
 
 #[test]
-fn bad_parameters_and_later_step_types_are_refused() {
+fn bad_parameters_are_refused_and_orchestrator_entries_start_natively() {
     let sb = setup(false);
     let service = sb.serve();
     let bad = sb.http(&service, "run.get", json!({"id": "nope"}));
@@ -284,17 +284,27 @@ fn bad_parameters_and_later_step_types_are_refused() {
     );
     let unknown = sb.http(&service, "run.get", json!({"id": "run_aaaaaaaaaa"}));
     assert_eq!(unknown.status, 404, "{}", unknown.body);
-    // The bundled feature workflow has orchestrator and generate steps (S6.W4, W5): refused
-    // before a run exists.
-    let later = sb.http(
+    // W8 closes the staged orchestrator-entry boundary used by the bundled workflow.
+    let started = ok(
+        &sb,
         &service,
         "run.start",
-        json!({"workflow": "pacer-dev/feature", "repo": sb.repo().display().to_string(), "brief": "b"}),
+        json!({"workflow":"pacer-dev/feature","repo":sb.repo(),"brief":"b"}),
     );
-    assert_ne!(later.status, 200, "{}", later.body);
-    assert!(later.body.contains("does not run yet"), "{}", later.body);
+    let id = started["id"].as_str().unwrap();
+    let current = get(&sb, &service, id);
+    assert!(
+        !current["steps"].as_array().unwrap().is_empty(),
+        "{current}"
+    );
     let runs = ok(&sb, &service, "run.list", json!({}));
-    assert!(runs.as_array().unwrap().is_empty(), "{runs}");
+    assert_eq!(runs.as_array().unwrap().len(), 1, "{runs}");
+    ok(
+        &sb,
+        &service,
+        "run.stop",
+        json!({"id":id,"expect_rev":current["run"]["rev"]}),
+    );
     drop(service);
     quiet(&sb);
 }

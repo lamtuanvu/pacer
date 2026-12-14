@@ -171,3 +171,169 @@ impl Store for Owner {
         crate::model::step_wake_ref(&key.into())
     }
 }
+
+impl pacer_workflow_orchestration::questions::Questions for Owner {
+    type Effects = crate::engine::Effects;
+    fn actor(
+        ctx: &Ctx,
+        db: &Connection,
+        op: &str,
+        p: &Value,
+    ) -> Result<pacer_workflow_orchestration::questions::Actor, CoreError> {
+        use pacer_workflow_orchestration::questions::Actor;
+        if ctx
+            .env
+            .get("PACER_RUN_GRANT")
+            .is_some_and(|s| !s.is_empty())
+        {
+            let grant = crate::grant::verify(db, &ctx.env["PACER_RUN_GRANT"], ctx.now)?
+                .ok_or_else(|| crate::grant::denied("Expired or revoked run grant"))?;
+            let task = crate::grant::task_id(db, &grant)?;
+            if let (Some(env), Some(task)) = (ctx.env.get("PACER_TASK_ID"), &task)
+                && !env.is_empty()
+                && env != task
+            {
+                return Err(crate::grant::denied(
+                    "Credential does not match the task identity",
+                ));
+            }
+            return Ok(Actor::Orchestrator {
+                root: grant.run_id,
+                task,
+            });
+        }
+        if ctx
+            .env
+            .get("PACER_ROLE")
+            .is_some_and(|s| s == "orchestrator")
+        {
+            return Err(crate::grant::denied("A run grant is required"));
+        }
+        if op == "question.ask" {
+            return question_worker(ctx, db).map(Actor::Executor);
+        }
+        if crate::ops::executor_session(ctx)
+            || [
+                "PACER_WORK_GRANT",
+                "PACER_ENFORCEMENT_TOKEN",
+                "PACER_ASSISTANT_GRANT",
+            ]
+            .iter()
+            .any(|k| ctx.env.get(*k).is_some_and(|s| !s.is_empty()))
+        {
+            if matches!(op, "question.get" | "question.list") {
+                // Verify any supplied worker credential before allowing scoped reads.
+                let id = question_worker(ctx, db)?;
+                return Ok(Actor::Executor(id));
+            }
+            return Ok(Actor::Executor(
+                ctx.env.get("PACER_TASK_ID").cloned().unwrap_or_default(),
+            ));
+        }
+        let _ = p;
+        crate::ops::person(ctx)?;
+        Ok(Actor::Person)
+    }
+    fn update_task(db: &Connection, task: &Value, now: f64) -> Result<(), CoreError> {
+        use pacer_workflow::defs::internal;
+        use rusqlite::params;
+        let id = task["id"].as_str().unwrap_or_default();
+        let rev = task["rev"].as_i64().unwrap_or(1);
+        let mut task = task.clone();
+        task["rev"] = serde_json::json!(rev + 1);
+        task["updatedAt"] = serde_json::json!(now);
+        if db.execute("UPDATE tasks SET record=?,rev=rev+1,state=?,updated_at=?,settled_at=? WHERE id=? AND rev=?",params![task.to_string(),task["state"].as_str(),now,task["settledAt"].as_f64(),id,rev]).map_err(internal)?!=1 {return Err(crate::engine::conflict("task state changed"));}
+        Ok(())
+    }
+    fn human_answer(
+        ctx: &Ctx,
+        tx: &Transaction<'_>,
+        q: &Value,
+        answer: &str,
+        note: Option<&str>,
+        orchestrator: bool,
+    ) -> Result<Self::Effects, CoreError> {
+        let run_id = q["runId"].as_str().unwrap_or_default();
+        let step = q["stepId"].as_str().unwrap_or_default();
+        let run = crate::db::require_run(tx, run_id)?;
+        if crate::engine::load_def(tx, &run)?.is_some_and(|d| {
+            matches!(
+                d.steps.get(step),
+                Some(pacer_workflow::schema::StepDef::Generate(_))
+            )
+        }) {
+            crate::generate::answer_tx(ctx, tx, run_id, step, answer, note, run.rev, orchestrator)
+        } else {
+            let mut fx = Self::Effects::default();
+            crate::engine::answer_tx(
+                ctx, tx, run_id, step, answer, note, run.rev, ctx.now, &mut fx,
+            )?;
+            Ok(fx)
+        }
+    }
+    fn apply(ctx: &Ctx, db: &mut Connection, tasks: &dyn crate::StepTasks, fx: Self::Effects) {
+        crate::engine::apply(ctx, db, tasks, fx);
+    }
+}
+
+// Uses the existing transaction's connection: opening TaskStore here would contend
+// with the question writer when a strict worker presents an attempt credential.
+fn question_worker(ctx: &Ctx, db: &Connection) -> Result<String, CoreError> {
+    use rusqlite::OptionalExtension;
+    let wrong =
+        || crate::grant::denied("This credential does not belong to the calling workflow step");
+    let id = ctx
+        .env
+        .get("PACER_TASK_ID")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| crate::grant::denied("pacer ask works only inside a delegated task"))?;
+    if !crate::ops::executor_session(ctx)
+        || ctx
+            .env
+            .get("PACER_ASSISTANT_GRANT")
+            .is_some_and(|s| !s.is_empty())
+    {
+        return Err(wrong());
+    }
+    let mut credential = false;
+    if let Some(token) = ctx.env.get("PACER_WORK_GRANT").filter(|s| !s.is_empty()) {
+        credential = true;
+        let node = pacer_lifecycle::work_grants::authorize_work_grant(db, token, ctx.now)
+            .map_err(|_| wrong())?;
+        if node["taskId"].as_str() != Some(id) {
+            return Err(wrong());
+        }
+    }
+    if let Some(token) = ctx
+        .env
+        .get("PACER_ENFORCEMENT_TOKEN")
+        .filter(|s| !s.is_empty())
+    {
+        credential = true;
+        let (task, _) =
+            pacer_lifecycle::work_grants::authorize_enforcement_token(db, token, ctx.now)
+                .map_err(|_| wrong())?;
+        if task != *id {
+            return Err(wrong());
+        }
+    }
+    if !credential {
+        let options: Option<String> = db
+            .query_row(
+                "SELECT options FROM work_nodes WHERE task_id=?",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(pacer_workflow::defs::internal)?;
+        if options
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .is_some_and(|v| v["delegationEnforcement"] == "strict" || v["allowDelegation"] == true)
+        {
+            return Err(crate::grant::denied(
+                "This workflow step reports with its attempt credential",
+            ));
+        }
+    }
+    Ok(id.clone())
+}

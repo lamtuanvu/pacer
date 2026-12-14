@@ -9,7 +9,12 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-pub const RUN_OPS: [&str; 23] = [
+pub const RUN_OPS: [&str; 28] = [
+    "question.ask",
+    "question.answer",
+    "question.escalate",
+    "question.get",
+    "question.list",
     "run.set_priority",
     "run.set_planner",
     "run.set_auto",
@@ -57,7 +62,7 @@ fn role(ctx: &Ctx, name: &str) -> bool {
 }
 
 /// `isExecutorSession`: the executor role, or a working directory inside a task worktree.
-fn executor_session(ctx: &Ctx) -> bool {
+pub(crate) fn executor_session(ctx: &Ctx) -> bool {
     if role(ctx, "executor") {
         return true;
     }
@@ -75,7 +80,7 @@ fn executor_session(ctx: &Ctx) -> bool {
 }
 
 /// `assertPersonCaller`.
-fn person(ctx: &Ctx) -> Result<(), CoreError> {
+pub(crate) fn person(ctx: &Ctx) -> Result<(), CoreError> {
     if set(ctx, "PACER_RUN_GRANT") {
         return Err(refuse(
             "A run grant cannot call person-only workflow operations",
@@ -108,7 +113,7 @@ fn reader(ctx: &Ctx) -> Result<(), CoreError> {
 
 /// `requireStepWorker`: the calling executor's own step task, proven by its credential
 /// when it has one.
-fn step_worker(ctx: &Ctx, op: &str) -> Result<String, CoreError> {
+pub(crate) fn step_worker(ctx: &Ctx, op: &str) -> Result<String, CoreError> {
     if set(ctx, "PACER_RUN_GRANT") {
         let grant = crate::grant::authorize(ctx, op, &Value::Null)?;
         return crate::grant::task_id(&crate::db::open(ctx)?, &grant)?
@@ -733,7 +738,27 @@ fn seen(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         .await
     })
 }
-pub const OPS: [NativeOp; 23] = [
+pub const OPS: [NativeOp; 28] = [
+    NativeOp {
+        name: "question.ask",
+        call: question_ask,
+    },
+    NativeOp {
+        name: "question.answer",
+        call: question_answer,
+    },
+    NativeOp {
+        name: "question.escalate",
+        call: question_escalate,
+    },
+    NativeOp {
+        name: "question.get",
+        call: question_get,
+    },
+    NativeOp {
+        name: "question.list",
+        call: question_list,
+    },
     NativeOp {
         name: "run.cleanup",
         call: cleanup,
@@ -832,3 +857,32 @@ pub const OPS: [NativeOp; 23] = [
 #[allow(clippy::unwrap_used)]
 #[path = "tests/ops.rs"]
 mod tests;
+
+fn question<'a>(ctx: &'a Ctx, p: Value, op: &'static str) -> OpFuture<'a> {
+    Box::pin(async move {
+        blocking(ctx, move |ctx| {
+            pacer_workflow_orchestration::questions::handle::<crate::orchestration_ports::Owner>(
+                &ctx,
+                deps::step_tasks()?.as_ref(),
+                op,
+                &p,
+            )
+        })
+        .await
+    })
+}
+fn question_ask(ctx: &Ctx, p: Value) -> OpFuture<'_> {
+    question(ctx, p, "question.ask")
+}
+fn question_answer(ctx: &Ctx, p: Value) -> OpFuture<'_> {
+    question(ctx, p, "question.answer")
+}
+fn question_escalate(ctx: &Ctx, p: Value) -> OpFuture<'_> {
+    question(ctx, p, "question.escalate")
+}
+fn question_get(ctx: &Ctx, p: Value) -> OpFuture<'_> {
+    question(ctx, p, "question.get")
+}
+fn question_list(ctx: &Ctx, p: Value) -> OpFuture<'_> {
+    question(ctx, p, "question.list")
+}

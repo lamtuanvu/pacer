@@ -56,6 +56,79 @@ impl StepTasks for NativeStepTasks {
     fn stop(&self, ctx: &Ctx, task_id: &str) -> Result<(), CoreError> {
         workflow_step_ops::stop_workflow_step(ctx, task_id)
     }
+    fn answer_question(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        body: &str,
+        message: bool,
+        request: &str,
+    ) -> Result<(), CoreError> {
+        use pacer_foundation::api::Code;
+        use pacer_store::{TaskStore, messages};
+        let err = |e: &dyn std::fmt::Display| CoreError::new(Code::Internal, e.to_string());
+        let mut store = TaskStore::open(&ctx.pacer_home).map_err(|e| err(&e))?;
+        let task = store
+            .read(id)
+            .map_err(|e| err(&e))?
+            .ok_or_else(|| CoreError::new(Code::NotFound, format!("unknown task {id}")))?;
+        if message {
+            let to = format!("task:{id}");
+            let root = messages::root_of(&mut store, &to).map_err(|e| err(&e))?;
+            messages::insert(
+                &mut store,
+                &messages::NewMessage {
+                    task_id: Some(id),
+                    root_id: &root,
+                    from: "human",
+                    to: &to,
+                    kind: "message",
+                    body,
+                    reply_to: None,
+                    request_id: Some(request),
+                    held: false,
+                },
+                ctx.now,
+            )
+            .map_err(|e| err(&e))?;
+            return Ok(());
+        }
+        if task["state"] == "running"
+            && task["run"]["dir"].is_string()
+            && let Some(pid) = task["run"]["pid"]
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+        {
+            let dir = std::path::PathBuf::from(task["run"]["dir"].as_str().unwrap_or_default());
+            pacer_runner::answer::answer_live(
+                &dir,
+                pid,
+                body,
+                ctx.now,
+                std::time::Duration::from_secs(20),
+            )
+            .map_err(|e| CoreError::new(Code::Conflict, format!("{e:?}")))?;
+            return Ok(());
+        }
+        if task["state"] != "needs_input" {
+            return Err(CoreError::new(
+                Code::Conflict,
+                "asker is not waiting for an answer yet; retry when the task needs input",
+            ));
+        }
+        pacer_cleanup::with_clean_locks(ctx, &[id.to_owned()], || {
+            pacer_lifecycle::resume_turn(
+                &mut store,
+                id,
+                task["rev"].as_i64().unwrap_or(1),
+                &pacer_lifecycle::Turn::Answer(body.into()),
+                ctx.now,
+            )
+        })
+        .map_err(|e| err(&e))?
+        .map_err(|e| CoreError::new(Code::Conflict, e.to_string()))?;
+        Ok(())
+    }
     fn new_task_id(&self, ctx: &Ctx) -> String {
         workflow_step_ops::new_workflow_task_id(ctx)
     }
@@ -93,4 +166,36 @@ impl workflow_step_ops::RunReview for NativeRunReview {
     ) -> Result<Value, CoreError> {
         pacer_workflow_run::branch::with_task_review(ctx, id, accept, body)
     }
+}
+
+/// Preserve the ordinary admission path unless a structured person question owns delivery.
+#[allow(clippy::result_large_err)]
+pub(crate) fn admit(
+    ctx: &Ctx,
+    op: &str,
+    p: &Value,
+) -> Result<pacer_task_ops::task_delegation_ops::Admission, CoreError> {
+    if op == "task.answer"
+        && pacer_foundation::core_off::is_off()
+        && p["text"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty() && s.encode_utf16().count() <= 2000)
+        && p.get("expect_rev").is_none_or(|v| {
+            v.as_f64()
+                .is_some_and(|n| n > 0.0 && n.fract() == 0.0 && n <= 9_007_199_254_740_991.0)
+        })
+        && pacer_workflow_run::answer_linked_question(ctx, p)?
+    {
+        let mut store = pacer_store::TaskStore::open(&ctx.pacer_home)
+            .map_err(|e| CoreError::new(pacer_foundation::api::Code::Internal, e.to_string()))?;
+        let task = store
+            .read(p["id"].as_str().unwrap_or_default())
+            .map_err(|e| CoreError::new(pacer_foundation::api::Code::Internal, e.to_string()))?
+            .unwrap_or_default();
+        let task = pacer_task_ops::task_reads::summarize_api_task(&task);
+        return Ok(pacer_task_ops::task_delegation_ops::Admission::Native(
+            serde_json::json!({"task":task,"retry":task}),
+        ));
+    }
+    pacer_task_ops::task_delegation_ops::admit(ctx, op, p)
 }

@@ -71,3 +71,24 @@ mod orchestration_ports;
 #[cfg(test)]
 #[path = "tests/publish_hold.rs"]
 mod publish_hold_tests;
+
+/// The server's ordinary task.answer bridge for a linked structured question.
+pub fn answer_linked_question(
+    ctx: &pacer_foundation::Ctx,
+    p: &serde_json::Value,
+) -> Result<bool, pacer_foundation::api::CoreError> {
+    pacer_workflow_orchestration::questions::answer_linked::<orchestration_ports::Owner>(
+        ctx,
+        deps::step_tasks()?.as_ref(),
+        p,
+    )
+}
+
+/// Native workflow read-model providers, composed above the run store.
+pub mod attention {
+    pub fn derive(
+        ctx: &pacer_foundation::Ctx,
+    ) -> Result<Vec<serde_json::Value>, pacer_foundation::api::CoreError> {
+        pacer_workflow_orchestration::attention::derive::<crate::orchestration_ports::Owner>(ctx)
+    }
+}

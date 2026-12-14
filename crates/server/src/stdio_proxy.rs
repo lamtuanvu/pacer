@@ -1484,11 +1484,9 @@ async fn admit_blocking(
     params: &Value,
 ) -> Result<crate::native::task_delegation_ops::Admission, CoreError> {
     let (ctx, params) = (ctx.clone(), params.clone());
-    tokio::task::spawn_blocking(move || {
-        crate::native::task_delegation_ops::admit(&ctx, op, &params)
-    })
-    .await
-    .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
+    tokio::task::spawn_blocking(move || crate::native::workflow_steps::admit(&ctx, op, &params))
+        .await
+        .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
 }
 
 #[cfg(test)]

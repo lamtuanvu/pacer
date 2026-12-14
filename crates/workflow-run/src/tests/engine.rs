@@ -676,7 +676,7 @@ fn an_end_entry_finishes_at_once_and_a_refused_delegation_fails_the_start() {
 }
 
 #[test]
-fn later_step_types_are_refused_at_start() {
+fn orchestrator_steps_wait_for_a_turn_without_executor_delegation() {
     let fx = Fx::new();
     fx.add(
         "id: orch
@@ -692,15 +692,16 @@ edges:
   - [o, done]
 ",
     );
-    let e = fx.start("orch").unwrap_err();
-    assert_eq!(e.code, Code::Unavailable);
-    assert!(e.message.contains("does not run yet"), "{}", e.message);
-    assert!(
-        service::list(&fx.ctx, None)
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .is_empty()
+    let run = fx.start("orch").unwrap();
+    assert_eq!(run["status"], "running");
+    assert_eq!(fx.tasks.calls(), 0);
+    let db = db::open(&fx.ctx).unwrap();
+    let rows = db::steps_of_run(&db, run["id"].as_str().unwrap()).unwrap();
+    assert_eq!(rows[0].status, "running");
+    assert!(rows[0].task_id.is_none());
+    assert_eq!(
+        crate::wakeups::open(&db, run["id"].as_str().unwrap()).unwrap()[0].cause,
+        "orchestrator_step"
     );
 }
 

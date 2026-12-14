@@ -7,7 +7,7 @@ use crate::{
 };
 
 use pacer_foundation::api::{Code, CoreError};
-use pacer_workflow::{defs::internal, schema::StepDef};
+use pacer_workflow::defs::internal;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 pub fn priority<S: Store>(
@@ -127,69 +127,7 @@ pub fn auto<S: Store>(
             }
         }
         tx.execute("UPDATE workflow_runs SET auto=COALESCE(?,auto),strict_steps=COALESCE(?,strict_steps),rev=rev+1,meaningful_at=?,updated_at=? WHERE id=?",params![auto.map(i64::from),change_strict.then(||json!(steps).to_string()),now,now,id]).map_err(internal)?;
-        let root_id = S::root_run_id(tx, id)?;
-        let root = S::require_run(tx, &root_id)?;
-        for owner in S::list_runs(tx, None)?
-            .into_iter()
-            .filter(|r| r.id == root_id || r.parent_run_id.as_deref() == Some(&root_id))
-        {
-            let Some(def) = S::load_def(tx, &owner)? else {
-                continue;
-            };
-            let questions = {
-                let mut stmt=tx.prepare("SELECT id,step_id,attempt,branch,chain,answerer FROM workflow_questions WHERE run_id=? AND status='open' AND asker_kind='human_step'").map_err(internal)?;
-                stmt.query_map([&owner.id], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, Option<String>>(3)?,
-                        r.get::<_, Option<String>>(4)?,
-                        r.get::<_, String>(5)?,
-                    ))
-                })
-                .map_err(internal)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(internal)?
-            };
-            for (qid, step, attempt, branch, chain, answerer) in questions {
-                if answerer == "person"
-                    && chain
-                        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                        .and_then(|v| v.as_array().map(|a| a.contains(&json!("orchestrator"))))
-                        .unwrap_or(false)
-                {
-                    continue;
-                }
-                let Some(StepDef::Human(human)) = def.steps.get(&step) else {
-                    continue;
-                };
-                let next = if S::can_auto_decide(&root, &step, human) {
-                    "orchestrator"
-                } else {
-                    "person"
-                };
-                if next == answerer {
-                    continue;
-                }
-                tx.execute(
-                    "UPDATE workflow_questions SET answerer=?,rev=rev+1 WHERE id=?",
-                    params![next, qid],
-                )
-                .map_err(internal)?;
-                if next == "person" {
-                    let reference = S::step_wake_ref(&StepKey {
-                        run_id: owner.id.clone(),
-                        step_id: step,
-                        attempt,
-                        branch: branch.unwrap_or_default(),
-                    });
-                    for reference in [&qid, &reference] {
-                        S::complete_wakeup(tx, &root_id, "question", reference, now)?;
-                    }
-                }
-            }
-        }
+        crate::questions::sync_answerers::<S>(tx, id, now)?;
         S::require_run(tx, id)
     })
 }
