@@ -24,14 +24,13 @@ fn execute(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         )
     };
     let (op, mut params) = match sub {
-        "get" | "convert" if p.len() == 2 => (
-            if sub == "get" {
-                "question.get"
-            } else {
-                "question.convert_prompt"
-            },
-            json!({"id":p[1]}),
-        ),
+        "convert" if p.len() == 2 => {
+            return Err(CliError::new(
+                pacer_foundation::api::Code::Unavailable,
+                "question.convert_prompt is unavailable: prompt conversion was dropped; use pacer ask to record a question",
+            ));
+        }
+        "get" if p.len() == 2 => ("question.get", json!({"id":p[1]})),
         "list" if p.len() == 1 => {
             let mut p = json!({});
             for k in ["run", "status"] {

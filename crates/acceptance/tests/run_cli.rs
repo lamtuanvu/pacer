@@ -374,3 +374,129 @@ fn read_and_validation_output_matches_the_typescript_commands() {
         );
     }
 }
+
+#[test]
+fn publication_hold_and_choose_skip_match_the_typescript_oracle() {
+    let mut sb = setup();
+    let service = sb.serve();
+    sb.set_env("PACER_PORT", &service.port.to_string());
+    for source in [
+        "id: held-child\nversion: 1\nsteps:\n  q:\n    type: human\n    decision: must\n    question: {text: Continue?, kind: yes_no}\n  done: {type: end}\nedges:\n  - [q, done]\n",
+        "id: held-root\nversion: 1\nsteps:\n  pick:\n    type: choose_workflow\n    from: [held-child]\n  done: {type: end}\nedges:\n  - [pick, done]\n",
+    ] {
+        ok(&sb, &service, "workflow.add", json!({"source":source}));
+    }
+    let root = ok(
+        &sb,
+        &service,
+        "run.start",
+        json!({"workflow":"held-root","repo":sb.repo(),"brief":"fixture"}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let db = db(&sb);
+    db.execute(
+        "UPDATE workflow_runs SET orchestrator_state='blocked',title='Router title' WHERE id=?",
+        [&root],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE workflow_steps SET status='failed',error='fixture failure' WHERE run_id=?",
+        [&root],
+    )
+    .unwrap();
+    db.execute("INSERT INTO workflow_decisions(id,run_id,step_id,attempt,actor,kind,choice,reason,at) VALUES ('hold-root',?,'pick',1,'person','publish_approved','yes','fixture',1)", [&root]).unwrap();
+    assert!(
+        compare_show(&sb, &root)
+            .contains("publishing was approved but did not happen: stop with pacer run stop")
+    ); // Held root.
+    db.execute("DELETE FROM workflow_decisions WHERE id='hold-root'", [])
+        .unwrap();
+    db.execute("INSERT INTO workflow_runs(id,workflow,version,repo,brief,title,status,loops,rev,created_at,updated_at,parent_run_id,parent_step) SELECT 'run_aaaaaaaaaa','held-child',1,repo,brief,'Chosen title','waiting','{}',1,created_at,updated_at,id,'pick' FROM workflow_runs WHERE id=?", [&root]).unwrap();
+    db.execute(
+        "UPDATE workflow_steps SET status='waiting',result=? WHERE run_id=?",
+        params![json!({"childRunId":"run_aaaaaaaaaa"}).to_string(), root],
+    )
+    .unwrap();
+    db.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,status,started_at,error) VALUES ('run_aaaaaaaaaa','q',1,'','failed',1,'fixture failure')", []).unwrap();
+    db.execute("INSERT INTO workflow_decisions(id,run_id,step_id,attempt,actor,kind,choice,reason,at) VALUES ('hold-child','run_aaaaaaaaaa','q',1,'person','publish_approved','yes','fixture',1)", []).unwrap();
+    assert!(
+        compare_show(&sb, "run_aaaaaaaaaa")
+            .contains("(stops \"Router title\" and this chosen workflow)")
+    );
+    assert!(
+        compare_show(&sb, &root)
+            .contains("(stops \"Router title\" and chosen workflow \"Chosen title\")")
+    );
+    // A failed choose must not advertise skip until its child's debt is paid.
+    db.execute(
+        "UPDATE workflow_runs SET status='failed' WHERE id='run_aaaaaaaaaa'",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE workflow_steps SET status='failed' WHERE run_id=?",
+        [&root],
+    )
+    .unwrap();
+    let owed = ok(&sb, &service, "run.get", json!({"id":root}));
+    assert_eq!(owed["steps"][0]["skipBlockedByPublish"], true);
+    assert!(
+        !cli(&sb, &["run", "show", &root])
+            .stdout
+            .contains("pacer step skip")
+    );
+    compare_show(&sb, &root);
+    db.execute("INSERT INTO workflow_decisions(id,run_id,step_id,attempt,actor,kind,choice,reason,at) VALUES ('paid-child','run_aaaaaaaaaa','q',1,'person','published','yes','fixture',2)", []).unwrap();
+    let paid = ok(&sb, &service, "run.get", json!({"id":root}));
+    assert_eq!(paid["steps"][0]["skipBlockedByPublish"], false);
+    assert!(
+        cli(&sb, &["run", "show", &root])
+            .stdout
+            .contains("pacer step skip")
+    );
+    compare_show(&sb, &root);
+}
+fn compare_show(sb: &Sandbox, id: &str) -> String {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/w9_cli_oracle.ts");
+    let reference = sb.run_on_path(
+        oracle::bun().to_str().unwrap(),
+        &[path.to_str().unwrap(), "run", "show", id],
+    );
+    assert_eq!(reference.code, 0, "{}", reference.stderr);
+    let expected: Value = serde_json::from_str(reference.stdout.trim()).unwrap();
+    let actual = cli(sb, &["run", "show", id]);
+    assert_eq!(
+        actual.stdout.trim_end_matches('\n'),
+        expected["out"].as_str().unwrap()
+    );
+    actual.stdout
+}
+#[test]
+fn dropped_conversion_refuses_without_writes_on_service_and_local_paths() {
+    let mut sb = setup();
+    let service = sb.serve();
+    for local in [false, true] {
+        sb.set_env("PACER_PORT", &service.port.to_string());
+        if local {
+            sb.set_env("PACER_API", "inprocess");
+        }
+        let before = std::fs::read(sb.pacer_home().join("state/tasks.db")).unwrap();
+        let result = sb.cli(&["question", "convert", "missing-task", "--json"]);
+        assert_eq!(result.code, 2);
+        assert!(
+            result
+                .stderr
+                .contains("question.convert_prompt is unavailable"),
+            "{}",
+            result.stderr
+        );
+        assert!(!result.stderr.contains("start pacer serve"));
+        assert_eq!(
+            std::fs::read(sb.pacer_home().join("state/tasks.db")).unwrap(),
+            before
+        );
+    }
+}

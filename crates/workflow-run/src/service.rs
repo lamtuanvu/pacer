@@ -497,6 +497,10 @@ pub fn get(ctx: &Ctx, run_id: &str, with_decisions: bool) -> Result<Value, CoreE
         .iter()
         .map(|step: &StepRow| {
             let mut value = step.to_value();
+            value["skipBlockedByPublish"] =
+                json!(!pacer_workflow_branch::publish_hold::skip_allowed::<
+                    crate::branch_ports::Owner,
+                >(&db, step.result.as_ref(),)?);
             let route = step
                 .task_id
                 .as_deref()
@@ -509,15 +513,18 @@ pub fn get(ctx: &Ctx, run_id: &str, with_decisions: bool) -> Result<Value, CoreE
                     "missing": route["missing"], "qualified": route["qualified"],
                 });
             }
-            value
+            Ok(value)
         })
-        .collect();
+        .collect::<Result<_, CoreError>>()?;
     let mut out = json!({
         "run": run.entity_value(),
         "steps": steps,
         "graphs": crate::generate::summaries(&db, run_id)?,
         "artifacts": crate::artifacts::list(&db, run_id)?,
     });
+    if person && let Some(hold) = publication_hold(&db, run_id)? {
+        out["publicationHold"] = hold;
+    }
     for step in db::steps_of_run(&db, run_id)? {
         let prior = crate::generate::result(&step);
         if step.status == "waiting"
@@ -582,4 +589,34 @@ pub fn start_missing_entry(
         engine::start_step_tx(tx, &fresh, &def, &def.entry, 1, None, ctx.now, &mut fx)?;
         Ok(fx)
     })
+}
+
+/// Service-owned hold and stop action, shared with the publication backstop.
+fn publication_hold(db: &Connection, id: &str) -> Result<Option<Value>, CoreError> {
+    let live = db::live_runs(db)?
+        .iter()
+        .map(Into::into)
+        .collect::<Vec<_>>();
+    for hold in pacer_workflow_branch::publish_hold::holds::<crate::branch_ports::Owner>(db, &live)?
+    {
+        let root = db::root_run_id(db, &hold.run.id)?;
+        if hold.run.id != id && root != id {
+            continue;
+        }
+        let stop = db::require_run(db, &root)?;
+        let name = |title: &str, workflow: &str| {
+            let title = pacer_foundation::js_semantics::js_trim(title);
+            if title.is_empty() {
+                workflow.to_owned()
+            } else {
+                title.to_owned()
+            }
+        };
+        return Ok(Some(json!({
+            "run": {"id":hold.run.id,"name":name(&hold.run.title, &hold.run.workflow)},
+            "action": {"op":"run.stop","params":{"id":stop.id,"expect_rev":stop.rev}},
+            "stopName":name(&stop.title, &stop.workflow),
+        })));
+    }
+    Ok(None)
 }

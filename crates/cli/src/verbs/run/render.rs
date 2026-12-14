@@ -125,7 +125,7 @@ fn actions(rows: &[Value], row: &Value) -> (bool, bool) {
                 })
         })
         .count();
-    (spent < 3, row["skipBlockedByPublish"] != true)
+    (spent < 3, row["skipBlockedByPublish"] == false)
 }
 fn escaped(value: &str) -> String {
     value.chars().map(|c| match c {'\\'=>"\\\\".into(),'\r'=>"\\r".into(),'\n'=>"\\n".into(),'\t'=>"\\t".into(), c if matches!(c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{2064}'|'\u{2066}'..='\u{2069}'|'\u{feff}'|'\u{061c}')=>format!("\\u{:04X}",c as u32),c=>c.to_string()}).collect()
@@ -280,5 +280,37 @@ pub fn show(got: &Value, questions: &Value) -> String {
         }
         out.push(format!("failed step {label}: {}", cmds.join("  or  ")));
     }
+    let hold = &got["publicationHold"];
+    if hold.is_object() {
+        let stop_id = s(&hold["action"]["params"], "id");
+        let held_id = s(&hold["run"], "id");
+        let stop_name = s(hold, "stopName");
+        let held_name = s(&hold["run"], "name");
+        let detail = if stop_id != s(run, "id") && !held_name.is_empty() {
+            format!(" (stops \"{stop_name}\" and this chosen workflow)")
+        } else if stop_id == s(run, "id") && held_id != s(run, "id") && !held_name.is_empty() {
+            format!(" (stops \"{stop_name}\" and chosen workflow \"{held_name}\")")
+        } else {
+            String::new()
+        };
+        out.push(format!(
+            "publishing was approved but did not happen: stop with pacer run stop {}{detail}",
+            quote(stop_id)
+        ));
+    }
     text(&out.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn missing_publication_eligibility_never_offers_skip() {
+        let mut row = serde_json::json!({"stepId":"pick","attempt":1,"status":"failed"});
+        assert_eq!(actions(&[row.clone()], &row), (true, false));
+        row["skipBlockedByPublish"] = serde_json::json!(true);
+        assert_eq!(actions(&[row.clone()], &row), (true, false));
+        row["skipBlockedByPublish"] = serde_json::json!(false);
+        assert_eq!(actions(&[row.clone()], &row), (true, true));
+    }
 }
