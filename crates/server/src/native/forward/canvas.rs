@@ -4,7 +4,8 @@ use serde_json::Value;
 pub fn stays_forwarded(_ctx: &Ctx, op: &str, _params: &Value) -> bool {
     matches!(
         op,
-        "canvas.attach"
+        "canvas.board.screenshot"
+            | "canvas.attach"
             | "canvas.detach"
             | "canvas.comment.add"
             | "canvas.comment.reply"

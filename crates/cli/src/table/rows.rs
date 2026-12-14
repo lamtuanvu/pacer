@@ -197,7 +197,10 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["workflow", "list"], Workflow, "list workflow files", P.or(RUN).or(PA)).text("[--json]"),
     Verb::new(&["workflow", "add"], Workflow, "install a workflow file", P).text("<file>"),
     Verb::new(&["workflow"], Workflow, "check, install and list workflow files", P).text("validate|add <file> | list"),
-    Verb::new(&["canvas"], Workflow, "design canvas projects, boards and comments", P)
+    Verb::new(&["canvas"], Workflow, "design canvas projects, boards and comments", P.or(W))
+        .args(verbs::canvas::ARGS)
+        .flags(verbs::canvas::FLAGS)
+        .native(verbs::canvas::canvas)
         .text("list|open|create|show|boards|board get|board set|board remove|findings|check|revisions|restore|export|close|screenshot|set|attach|detach|comments|reply|addressed|resolve|reopen|comment|send|wait"),
     // Meta.
     Verb::new(&["api", "list"], Meta, "discover protocol v3 operations", P.or(W).or(RUN))

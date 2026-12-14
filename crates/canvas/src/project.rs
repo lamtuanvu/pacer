@@ -28,10 +28,20 @@ pub fn scope(ctx: &Ctx) -> Result<Option<(String, PathBuf)>, CoreError> {
     if !executor(ctx) {
         return Ok(None);
     }
-    let tid = ctx
+    // An HTTP caller's environment is the service's, so derive the task from
+    // the verified bearer rather than inheriting a client-supplied task id.
+    let grant_task = if ctx
         .env
-        .get("PACER_TASK_ID")
-        .ok_or_else(|| err(Code::NotAllowed, "PACER_ROLE=executor: canvas projects are limited to your own worktree, and it is unknown."))?;
+        .get("PACER_WORK_GRANT")
+        .is_some_and(|s| !s.is_empty())
+    {
+        pacer_messaging_ops::msg_ops::participant(ctx)?
+            .strip_prefix("task:")
+            .map(str::to_owned)
+    } else {
+        ctx.env.get("PACER_TASK_ID").cloned()
+    };
+    let tid = grant_task.as_ref().ok_or_else(|| err(Code::NotAllowed, "PACER_ROLE=executor: canvas projects are limited to your own worktree, and it is unknown."))?;
     let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     let task = store
         .read(tid)

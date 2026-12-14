@@ -3,6 +3,7 @@
 pub mod api;
 pub mod attach;
 pub mod attachment;
+pub mod canvas;
 pub mod delegation;
 pub mod help;
 pub mod hosts;

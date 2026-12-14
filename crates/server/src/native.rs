@@ -175,7 +175,8 @@ pub fn service_registry(forward: &str) -> Registry<'static> {
 /// The ops a scoped caller (work grant or enforcement identity) answers natively with the core
 /// off: the managed-dispatch lifecycle and the strict attempt's denial report (S1.14).
 pub(crate) fn scoped_native(name: &str) -> bool {
-    pacer_dispatch_ops::lifecycle_ops::LIFECYCLE_OPS.contains(&name)
+    (name.starts_with("canvas.") && register::canvas::ops().iter().any(|op| op.name == name))
+        || pacer_dispatch_ops::lifecycle_ops::LIFECYCLE_OPS.contains(&name)
         || name == "dispatch.enforcement.denied"
         // S5.6: a work grant's messages; its identity is the task the grant is bound to.
         || msg_ops::is_msg_caller_op(name)

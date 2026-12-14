@@ -1831,6 +1831,7 @@ dependencies = [
  "mime_guess",
  "nix 0.31.4",
  "pacer-agents",
+ "pacer-canvas",
  "pacer-config",
  "pacer-exec",
  "pacer-foundation",

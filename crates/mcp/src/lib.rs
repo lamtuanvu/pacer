@@ -6,6 +6,7 @@
 //! use the authenticated scoped service connection, never owner/in-process operations.
 //! A backend receives tool names (not API operation names), after unknown-key stripping.
 //! It must retain the per-connection driving lease and caller identity for its lifetime.
+pub mod canvas;
 mod json;
 mod requests;
 mod validation;
@@ -244,6 +245,18 @@ impl<B: Backend> McpServer<B> {
             .call_cancellable(name, arguments, cancelled)
             .await
         {
+            Ok(value) if name.starts_with("canvas_") => {
+                let value = canvas::shape(name, value);
+                let notice = canvas::finding_notice(&value);
+                let mut result = structured(value.clone(), false);
+                if let Some(notice) = notice {
+                    let mut content = vec![json!({"type":"text","text":notice})];
+                    content.extend(result["content"].as_array().into_iter().flatten().cloned());
+                    result["content"] = json!(content);
+                    result["structuredContent"]["notice"] = json!(notice);
+                }
+                result
+            }
             Ok(value) => structured(value, false),
             Err(message)
                 if matches!(self.mode, Mode::Grant | Mode::RunGrant)

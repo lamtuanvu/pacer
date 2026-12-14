@@ -212,6 +212,7 @@ async fn attention_is_derived_once_per_view_and_waits_longer_for_confirmation() 
     ctx.now += 300.0;
     let attention = |ctx: &Ctx| {
         pacer_read_model::attention::raised(ctx, &[], &[], &[], &json!({}), &json!({}), false)
+            .unwrap()
             .into_iter()
             .filter(|a| a["kind"] == "canvas_delivery")
             .collect::<Vec<_>>()

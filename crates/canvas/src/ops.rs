@@ -400,7 +400,7 @@ fn clean_params(op: &str, mut value: Value) -> Result<Value, CoreError> {
         "board.list" => &["id"],
         "finding.list" => &["id", "board", "view", "severity"],
         "check.run" => &["id", "board", "view"],
-        "board.report" => &["id", "board", "view", "viewport", "theme"],
+        "board.report" | "board.screenshot" => &["id", "board", "view", "viewport", "theme"],
         "board.set" => &[
             "id",
             "board",
@@ -570,5 +570,28 @@ pub fn board_report(ctx: &Ctx, value: Value) -> OpFuture<'_> {
         Ok(
             json!({"path":path,"truncated":report["truncated"],"elements":report["elements"].as_array().map_or(0,Vec::len)}),
         )
+    })
+}
+
+/// C6 exposes the screenshot operation even when the optional C5 renderer is
+/// absent. Validate and scope the board before reporting that capability gap;
+/// never forward a core-off request to a nonexistent TypeScript process.
+pub fn board_screenshot_unavailable(ctx: &Ctx, value: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = clean_params("canvas.board.screenshot", value)?;
+        let _: pacer_canvas_protocol::CanvasBoardScreenshotParams = params(p.clone())?;
+        let mut get = json!({"id":p["id"],"board":p["board"]});
+        if let Some(view) = p.get("view") {
+            get["view"] = view.clone();
+        }
+        board_get(ctx, get).await?;
+        Err(err(
+            Code::Unavailable,
+            "no_renderer: canvas screenshot renderer is unavailable in this build",
+        )
+        .data(serde_json::Map::from_iter([(
+            "reason".into(),
+            json!("no_renderer"),
+        )])))
     })
 }

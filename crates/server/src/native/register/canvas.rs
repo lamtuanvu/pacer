@@ -3,6 +3,10 @@ pub(crate) fn ops() -> &'static [NativeOp] {
     pacer_canvas::watch::register_holds();
     &[
         NativeOp {
+            name: "canvas.board.screenshot",
+            call: pacer_canvas::ops::board_screenshot_unavailable,
+        },
+        NativeOp {
             name: "canvas.comment.send",
             call: pacer_canvas::delivery_host::send,
         },

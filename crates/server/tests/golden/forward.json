@@ -989,6 +989,28 @@
       "representative": true
     }
   },
+  "canvas.board.screenshot": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
   "canvas.board.set": {
     "base": {
       "empty": true,
@@ -2887,8 +2909,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -2909,8 +2931,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -3019,8 +3041,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,
@@ -3085,8 +3107,8 @@
       "representative": false
     },
     "work-grant": {
-      "empty": true,
-      "representative": true
+      "empty": false,
+      "representative": false
     },
     "enforcement": {
       "empty": false,

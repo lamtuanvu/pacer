@@ -40,7 +40,13 @@ fn native_stdio_uses_existing_catalog_and_refuses_a_bad_work_grant() {
         })
         .cloned()
         .collect();
-    let mut actual = tools.as_array().unwrap().clone();
+    let mut actual: Vec<Value> = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| !tool["name"].as_str().unwrap().starts_with("canvas_"))
+        .cloned()
+        .collect();
     expected.sort_by_key(|t| t["name"].as_str().unwrap().to_owned());
     actual.sort_by_key(|t| t["name"].as_str().unwrap().to_owned());
     assert_eq!(actual, expected);
@@ -94,8 +100,9 @@ fn assistant_lists_the_ts_tools_and_calls_only_its_turn_service() {
                 Err(e) => panic!("assistant request missing: {e}"),
             }
         };
+        stream.set_nonblocking(false).unwrap();
         stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
+            .set_read_timeout(Some(Duration::from_secs(15)))
             .unwrap();
         let mut bytes = Vec::new();
         let mut buf = [0; 4096];

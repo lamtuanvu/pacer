@@ -36,6 +36,7 @@ pub fn timeout_for(op: &str) -> Duration {
     match op {
         "assistant.selftest" | "assistant.ask" | "assistant.summarise" => LONG_TIMEOUT,
         "canvas.check.run" => CHECK_TIMEOUT,
+        "canvas.comment.wait" => Duration::from_secs(3005),
         "canvas.board.report" | "canvas.board.screenshot" | "canvas.board.set" => RENDER_TIMEOUT,
         "plugin.tool.call" | "plugin.command.run" => PLUGIN_RUN_TIMEOUT,
         _ => DEFAULT_TIMEOUT,
@@ -235,6 +236,13 @@ impl Client {
                     .await
                     .map_err(|_| CliError::new(Code::Internal, "Observation failed"))?
             }
+        }
+    }
+
+    pub fn call_as_human(&self, op: &str, params: Value) -> Result<Value, CliError> {
+        match &self.via {
+            Via::Http(http) => http.call_as_human(op, &params, self.timeout(op)),
+            Via::Local { .. } => self.call(op, params),
         }
     }
 

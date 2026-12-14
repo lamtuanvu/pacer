@@ -40,6 +40,79 @@ impl NativeBackend {
         }
     }
 
+    async fn canvas(
+        &self,
+        ctx: &Ctx,
+        name: &str,
+        arguments: Value,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Value, CoreError> {
+        let (op, params) = pacer_mcp::canvas::request(name, arguments)
+            .map_err(|e| CoreError::new(Code::InvalidInput, e))?;
+        let timeout = if op == "canvas.comment.wait" {
+            params["timeout_s"].as_u64().unwrap_or(600) + 30
+        } else if op == "canvas.check.run" {
+            180
+        } else {
+            30
+        };
+        let run = async {
+            if let Some(token) = ctx.env.get("PACER_WORK_GRANT").filter(|v| !v.is_empty()) {
+                return scoped_call(ctx, token, op, params).await;
+            }
+            let ports = caller_role::StoreCaller {
+                ctx,
+                cwd: std::env::current_dir().unwrap_or_default(),
+            };
+            caller_role::Caller {
+                env: &ctx.env,
+                ports: &ports,
+                grants: &pacer_hooks::NoopGrant,
+            }
+            .check(op, &params)?;
+            let service_only = matches!(op, "canvas.check.run" | "canvas.board.screenshot");
+            let inprocess = ctx.env.get("PACER_API").is_some_and(|v| v == "inprocess");
+            if service_only && inprocess {
+                return Err(CoreError::new(
+                    Code::NotAllowed,
+                    "This operation requires a running service",
+                ));
+            }
+            // connectClient's no-service fallback still permits an ordinary
+            // ready write (with no check plugins) against the local registry.
+            let local_board_write = inprocess
+                || !ctx.env.contains_key("PACER_PORT")
+                    && std::fs::symlink_metadata(ctx.pacer_home.join("token"))
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+            if service_only
+                || op == "canvas.board.set"
+                    && !local_board_write
+                    && matches!(params["status"].as_str(), Some("ready" | "approved"))
+            {
+                let token = canvas_service_token(ctx)?;
+                return scoped_call(ctx, &token, op, params).await.map_err(|e| {
+                    if op == "canvas.board.screenshot" && e.code == Code::UnknownOp {
+                        unavailable("canvas screenshot renderer")
+                    } else {
+                        e
+                    }
+                });
+            }
+            let registry = native::registry("");
+            let entry = registry.get(op).ok_or_else(|| unavailable(op))?;
+            (entry.call)(ctx, params).await
+        };
+        tokio::select! {
+            value = tokio::time::timeout(std::time::Duration::from_secs(timeout), run) =>
+                value.map_err(|_| CoreError::new(Code::Unavailable, "Canvas request timed out"))?,
+            _ = async {
+                while !cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            } => Err(CoreError::new(Code::Unavailable, "Canvas request cancelled")),
+        }
+    }
+
     async fn invoke(
         &self,
         name: &str,
@@ -75,6 +148,9 @@ impl NativeBackend {
             .is_some_and(|v| !v.is_empty())
         {
             return Err(unavailable("assistant grant surface"));
+        }
+        if name.starts_with("canvas_") {
+            return self.canvas(&ctx, name, params, cancelled).await;
         }
         let run_grant = ctx.env.get("PACER_RUN_GRANT").filter(|v| !v.is_empty());
         let work_grant = ctx.env.get("PACER_WORK_GRANT").filter(|v| !v.is_empty());
@@ -127,7 +203,10 @@ impl NativeBackend {
                 Some(&self.instance),
             );
             // S1's send bridge retains the live-worker check and shared lease.
-            let mut bridge = native::task_send_sync::HttpBridge { target: None };
+            let mut bridge = native::task_send_sync::HttpBridge {
+                target: None,
+                ctx: ctx.clone(),
+            };
             return native::task_send_ops::task_send(&ctx, params, by, &mut bridge).await;
         }
         if name == "task_stop" {
@@ -230,7 +309,7 @@ impl Backend for NativeBackend {
                 .await
                 .map(from_value)
                 .map_err(|error| {
-                    if self.assistant { return error.message; }
+                    if self.assistant || name.starts_with("canvas_") { return error.message; }
                     // Keep the operation code visible in MCP's text error envelope.
                     let error = if error.code == Code::NotAllowed
                         && error.message.to_ascii_lowercase().contains("expired or revoked")
@@ -279,6 +358,31 @@ fn redact_grants(value: &mut Value, env: &HashMap<String, String>) {
         }
         _ => {}
     }
+}
+
+// A service-only canvas call may read an existing private owner token; it never
+// creates one, repairs it, or retries a scoped refusal under that identity.
+fn canvas_service_token(ctx: &Ctx) -> Result<String, CoreError> {
+    use std::{
+        io::Read,
+        os::unix::fs::{MetadataExt, OpenOptionsExt},
+    };
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(ctx.pacer_home.join("token"))
+        .map_err(|_| unavailable("canvas service"))?;
+    let meta = file.metadata().map_err(internal)?;
+    if !meta.is_file()
+        || meta.mode() & 0o077 != 0
+        || meta.uid() != nix::unistd::geteuid().as_raw()
+        || meta.len() > 4096
+    {
+        return Err(unavailable("canvas service"));
+    }
+    let mut token = String::new();
+    file.read_to_string(&mut token).map_err(internal)?;
+    Ok(token.trim().to_owned())
 }
 
 fn read_summary(ctx: &Ctx, id: &str) -> Result<Value, CoreError> {
@@ -516,7 +620,9 @@ pub fn run_mode_blocking(env: HashMap<String, String>, version: &str, assistant:
             assistant
                 || name == "run_grant_required"
                 || (!deferred
-                    && (mode == Mode::RunGrant || operation(name, mode == Mode::Grant).is_some()))
+                    && (mode == Mode::RunGrant
+                        || (operation(name, mode == Mode::Grant).is_some()
+                            || pacer_mcp::canvas::operation(name, &json!({})).is_some())))
         });
         let runtime = tokio::runtime::Runtime::new()?;
         runtime.block_on(pacer_mcp::run_stdio_cancel_on_eof(

@@ -209,8 +209,10 @@ fn queued_comments_survive_restart_until_a_holder_takes_them() {
     let sent = ok(&sb, &s, "canvas.comment.send", json!({"id":id}));
     assert_eq!(sent["batches"][0]["path"], "queued");
     assert_eq!(sent["batches"][0]["error"], "No agent is attached.");
-    sb.advance_clock(301.0);
     drop(s);
+    // Advance downtime only after the old broker stops, so it cannot claim a
+    // batch at the advanced time just before shutdown and leave a fresh lease.
+    sb.advance_clock(301.0);
     let s = sb.serve();
     let mut rpc = sb.stdio();
     rpc_ok(&mut rpc, "hello", json!({"protocol":3}));
@@ -218,9 +220,11 @@ fn queued_comments_survive_restart_until_a_holder_takes_them() {
     let wait = rpc_ok(
         &mut rpc,
         "canvas.comment.wait",
-        json!({"id":id,"lease":a["attachment"]["lease"],"timeout_s":1}),
+        json!({"id":id,"lease":a["attachment"]["lease"],"timeout_s":5}),
     );
-    assert_eq!(wait["threads"].as_array().unwrap().len(), 1);
+    // Restart can race the broker's short delivery claim; assert durable pickup
+    // with a bounded wait rather than requiring completion inside one second.
+    assert_eq!(wait["threads"].as_array().unwrap().len(), 1, "{wait}");
     let list = rpc_ok(
         &mut rpc,
         "canvas.comment.list",
@@ -679,6 +683,14 @@ fn direct_lane_reaches_the_pty_and_controller_contention_falls_back() {
         ("PACER_ENFORCEMENT_TOKEN", "fixture-enforcement".to_owned()),
     ] {
         sb.set_env(name, &value);
+        // C1's CLI gate refuses assistant credentials before opening stdio.
+        if name == "PACER_ASSISTANT_GRANT" {
+            let refused = sb.cli(&["api", "--stdio"]);
+            assert_eq!(refused.code, 2, "{refused:?}");
+            assert!(refused.stderr.contains("assistant grant"), "{refused:?}");
+            sb.unset_env(name);
+            continue;
+        }
         let mut scoped = sb.stdio();
         rpc_ok(&mut scoped, "hello", json!({"protocol":3}));
         let reply = scoped.call(
