@@ -118,6 +118,12 @@ pub(super) async fn handle(
             Err(error) => native_error(error),
         };
     }
+    // These read handlers predate work-grant caller binding and reject the
+    // executor role. The gate above has already verified this exact target;
+    // retain its bearer and scoped tree projection while invoking the reader.
+    if matches!(name, "dispatch.tree" | "dispatch.events") {
+        scoped.env.remove("PACER_ROLE");
+    }
     let params_id = params.get("id").and_then(Value::as_str).map(str::to_owned);
     let result = if crate::native::core_off_lifecycle(name) {
         crate::native::core_off_lifecycle_call(&scoped, name, params).await

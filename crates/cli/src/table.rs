@@ -51,6 +51,12 @@ pub enum Kind {
     Enum(&'static [&'static str]),
     /// A file path; `-` means standard input where the flag says so.
     Path,
+    /// A legacy optional value: consume a following word only when it matches
+    /// `choices` (empty means any word). Otherwise keep the declared default.
+    OptionalValue {
+        default: &'static str,
+        choices: &'static [&'static str],
+    },
 }
 
 #[derive(Debug, Clone, Copy)]

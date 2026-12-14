@@ -1,13 +1,12 @@
-//! S5.12 has not landed. Keep the TypeScript command with the core on.
+//! Structured run question command adapters.
+use super::run::{call, terminal_json};
 use crate::{
     error::CliError,
     router::Invocation,
     table::{Arg, Flag},
 };
-pub const ARGS: &[Arg] = &[Arg {
-    variadic: true,
-    ..Arg::optional("args", "question command and arguments")
-}];
+use serde_json::{Value, json};
+pub const ARGS: &[Arg] = super::run::WORDS;
 pub const FLAGS: &[Flag] = &[
     Flag::boolean("json", "print JSON"),
     Flag::valued("run", "<id>", "run"),
@@ -16,13 +15,72 @@ pub const FLAGS: &[Flag] = &[
     Flag::valued("reason", "<text>", "escalation reason"),
     Flag::valued("expect-rev", "<n>", "revision"),
 ];
-pub fn question(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
-    if inv.env.core {
-        return Err(CliError::pass_to_core());
+fn execute(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
+    let p = inv.args.positionals.clone();
+    let sub = p.first().map(String::as_str).unwrap_or_default();
+    let usage = || {
+        CliError::invalid(
+            "usage: pacer question escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]",
+        )
+    };
+    let (op, mut params) = match sub {
+        "get" | "convert" if p.len() == 2 => (
+            if sub == "get" {
+                "question.get"
+            } else {
+                "question.convert_prompt"
+            },
+            json!({"id":p[1]}),
+        ),
+        "list" if p.len() == 1 => {
+            let mut p = json!({});
+            for k in ["run", "status"] {
+                if let Some(v) = inv.args.flag(k).filter(|v| !v.is_empty()) {
+                    p[k] = json!(v);
+                }
+            }
+            ("question.list", p)
+        }
+        "escalate" if p.len() == 2 => {
+            let suggested = inv
+                .args
+                .flag("suggested")
+                .filter(|s| !s.is_empty())
+                .ok_or_else(usage)?;
+            let reason = inv
+                .args
+                .flag("reason")
+                .filter(|s| !s.is_empty())
+                .ok_or_else(usage)?;
+            (
+                "question.escalate",
+                json!({"id":p[1],"suggested":suggested,"reason":reason}),
+            )
+        }
+        _ => return Err(usage()),
+    };
+    if sub == "escalate" {
+        params["expect_rev"] = match inv
+            .args
+            .flag("expect-rev")
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+        {
+            Some(n) => json!(n),
+            None => call(inv, "question.get", json!({"id":p[1]}))?["rev"].clone(),
+        };
     }
-    // questionCmd catches ApiError and prints only its message, with exit 2,
-    // including for --json. Do not turn this into a generic exit-69 command gap.
-    inv.io
-        .error_line("question operations are unavailable in this build (S5.12 is not built yet)");
-    Ok(2)
+    let r: Value = call(inv, op, params)?;
+    inv.io.line(&terminal_json(&r, inv.args.has("json")));
+    Ok(0)
+}
+pub fn question(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
+    match execute(inv) {
+        Ok(code) => Ok(code),
+        Err(e) if e.pass_to_core => Err(e),
+        Err(e) => {
+            inv.io.error_line(&super::run::text(&e.message));
+            Ok(2)
+        }
+    }
 }

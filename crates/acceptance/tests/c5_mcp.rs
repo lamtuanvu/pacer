@@ -27,7 +27,7 @@ fn native_stdio_uses_existing_catalog_and_refuses_a_bad_work_grant() {
     );
     assert_eq!(oracle.code, 0, "{oracle:?}");
     let registry: Value = serde_json::from_str(&oracle.stdout).unwrap();
-    // Canvas, questions and feedback/report-limit belong to other cutover slices.
+    // Canvas and feedback/report-limit belong to other cutover slices. W9 supplies questions.
     // Compare the entire in-scope app registry, including descriptions and schemas.
     let mut expected: Vec<Value> = registry
         .as_array()
@@ -35,8 +35,7 @@ fn native_stdio_uses_existing_catalog_and_refuses_a_bad_work_grant() {
         .iter()
         .filter(|tool| {
             let name = tool["name"].as_str().unwrap();
-            !name.starts_with("canvas_")
-                && !["pacer_question", "guard_feedback", "report_limit"].contains(&name)
+            !name.starts_with("canvas_") && !["guard_feedback", "report_limit"].contains(&name)
         })
         .cloned()
         .collect();
@@ -94,6 +93,7 @@ fn assistant_lists_the_ts_tools_and_calls_only_its_turn_service() {
                 Err(e) => panic!("assistant request missing: {e}"),
             }
         };
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();

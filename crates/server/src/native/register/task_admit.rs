@@ -23,11 +23,26 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "task.ask",
-            call: task_delegation_ops::task_delegation_stub,
+            call: ask,
         },
         NativeOp {
             name: "doctor.fix.delegate",
             call: task_delegation_ops::task_delegation_stub,
         },
     ]
+}
+
+fn ask(
+    ctx: &pacer_foundation::Ctx,
+    params: serde_json::Value,
+) -> pacer_foundation::api::OpFuture<'_> {
+    Box::pin(async move {
+        match task_delegation_ops::admit(ctx, "task.ask", &params)? {
+            task_delegation_ops::Admission::Native(value) => Ok(value),
+            task_delegation_ops::Admission::Core => Err(pacer_foundation::api::CoreError::new(
+                pacer_foundation::api::Code::Unavailable,
+                "task.ask is owned by the TypeScript core",
+            )),
+        }
+    })
 }

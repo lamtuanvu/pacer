@@ -257,7 +257,11 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
     }
     // S5.12 is still TypeScript-owned. Message coexistence also keeps the core
     // caller resolver and live delivery effects (grants, worktrees and receipts).
-    if matches!(verb.path, ["question"] | ["msg"] | ["tree"]) && env.core {
+    if matches!(
+        verb.path.first(),
+        Some(&"run" | &"step" | &"workflow" | &"ask" | &"question" | &"msg" | &"tree")
+    ) && env.core
+    {
         return Outcome::Pass;
     }
     let json = rest.iter().any(|a| a == "--json");

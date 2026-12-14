@@ -12,3 +12,6 @@ pub mod question;
 pub mod session;
 pub mod takeover;
 pub mod watch;
+
+pub mod ask;
+pub mod run;

@@ -34,8 +34,16 @@ pub fn with_workflow_attention(ctx: &Ctx, mut wire: Value) -> Result<Value, Core
     if !pacer_foundation::core_off::is_off() || WORKFLOW_ATTENTION.get().is_none() {
         return Ok(wire);
     }
-    let visible = apply_workflow_store(ctx, workflow_attention(ctx)?)?;
+    let extra = workflow_attention(ctx)?;
+    let owned: HashSet<String> = extra
+        .iter()
+        .filter_map(|item| item["id"].as_str().map(str::to_owned))
+        .collect();
+    let visible = apply_workflow_store(ctx, extra)?;
     if let Some(items) = wire["snapshot"]["attention"].as_array_mut() {
+        // The read model also derives workflow items. The installed engine adapter
+        // supplies the current run semantics; replace matching identities once.
+        items.retain(|item| !item["id"].as_str().is_some_and(|id| owned.contains(id)));
         items.extend(visible);
         pacer_read_model::attention::sort(items);
         let total = items.len();

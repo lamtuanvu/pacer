@@ -1624,6 +1624,7 @@ dependencies = [
  "pacer-config",
  "pacer-exec",
  "pacer-foundation",
+ "pacer-hooks",
  "pacer-install",
  "pacer-lifecycle",
  "pacer-message-turns",

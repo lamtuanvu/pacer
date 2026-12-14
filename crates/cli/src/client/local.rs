@@ -6,7 +6,7 @@ use pacer_foundation::{Ctx, api::Code};
 use serde_json::Value;
 
 pub fn hello() -> Hello {
-    let registry = pacer_server::native::registry("");
+    let registry = pacer_server::native::service_registry("");
     Hello {
         protocol: "3.0.0".into(),
         ops: registry.names().into_iter().map(str::to_owned).collect(),
@@ -14,7 +14,7 @@ pub fn hello() -> Hello {
 }
 
 pub fn call(env: &CliEnv, op: &str, params: Value) -> Result<Value, CliError> {
-    let registry = pacer_server::native::registry("");
+    let registry = pacer_server::native::service_registry("");
     let Some(native) = registry.get(op) else {
         return Err(CliError::from(registry.unknown_op(op, &[]))
             .hint("This operation is answered by a running service; start pacer serve"));

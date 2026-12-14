@@ -92,24 +92,45 @@ Sessions and messaging
   mcp [--assistant]                                         run the MCP server on stdio
 
 Workflow and canvas
+  run start <workflow> [--json] [--brief <value>] [--repo <value>] [--title <value>] [--priority <value>] [--publish <value>]
+                                                            start a workflow run
+  run list [--json] [--status <value>]                      list runs
   run show <id> [--json]                                    show a run
-  run list [--status <s>] [--json]                          list runs
-  run decide <id> ...                                       record a run decision
-  run choose <id> ...                                       choose among a run's options
-  run submit-graph --file <path> --id <run> ...             submit a run graph
-  run sync <id> ...                                         sync a run's base
-  run publish <id> ...                                      publish a run
-  run start|graph|answer|stop|retry-orchestrator|cleanup|auto|planner|budget|priority|pause|resume|seen ...
-                                                            start and follow runs
-  step result --json '<JSON object>' | --file <path>        report a step's result
-  step artifact <path> --label <text>                       attach an artifact to a step
-  step skip <id> <step> [--branch <name>]                   skip a step
-  step retry <id> <step> [--branch <name>]                  retry a step
-  step result|artifact|skip|retry ...                       report or resolve a workflow step
-  workflow validate <file>                                  check a workflow file
+  run graph <id> [--json] [--version <value>]               show generated graph versions
+  run submit-graph [--json] [--file <value>] [--id <value>] [--step <value>]
+                                                            submit a generated graph
+  run answer <id> <step> <answer...> [--json]               answer a run step
+  run stop <id> [--json]                                    stop a run
+  run retry-orchestrator <id> [--json]                      retry the workflow planner
+  run sync <id> [--json]                                    sync a run’s base
+  run pause <id> [--json]                                   pause a run
+  run resume <id> [--json]                                  resume a run
+  run seen <id> [--json]                                    mark a run seen
+  run publish <id> [--json] [--title <value>] [--body-file <value>] [--draft]
+                                                            publish a run
+  run cleanup <id> [--json] [--delete-branch] [--yes]       clean up a run
+  run auto <id> <value> [--json]                            set automatic planning
+  run planner <id> <value> [--json]                         select the workflow planner
+  run priority <id> <value> [--json]                        set run priority
+  run budget <id> [--json] [--turns <value>] [--messages <value>]
+                                                            set run budgets
+  run decide [args...] [--json [<object>]] [--reason <text>]
+                                                            record a run decision
+  run choose <id> <step> <workflow> [--json] [--reason <value>]
+                                                            choose a workflow
+  run [--json]                                              start and follow runs
+  step result [--json <object>] [--file <path>]             report a step’s result
+  step artifact <path> [--json] [--label <value>]           attach a step artifact
+  step skip <id> <step> [--json] [--branch <value>]         skip a step
+  step retry <id> <step> [--json] [--branch <value>]        retry a step
+  run artifact <path> [--json] [--label <value>]            run artifact
+  run skip <id> <step> [--json] [--branch <value>]          run skip
+  run retry <id> <step> [--json] [--branch <value>]         run retry
+  step [--json]                                             report or resolve a workflow step
   workflow list [--json]                                    list workflow files
-  workflow add <file>                                       install a workflow file
-  workflow validate|add <file> | list                       check, install and list workflow files
+  workflow validate <file> [--json]                         check a workflow file
+  workflow add <file> [--json]                              install a workflow file
+  workflow [--json]                                         check, install and list workflow files
   canvas list|open|create|show|boards|board get|board set|board remove|findings|check|revisions|restore|export|close|screenshot|set|attach|detach|comments|reply|addressed|resolve|reopen|comment|send|wait
                                                             design canvas projects, boards and comments
 

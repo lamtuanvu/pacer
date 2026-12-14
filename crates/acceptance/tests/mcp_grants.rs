@@ -301,90 +301,65 @@ fn token_is_redacted_from_detail_errors_validation_and_logs() {
 }
 
 #[test]
-fn run_grant_catalog_is_scoped_and_deferred_tools_never_use_owner_calls() {
+fn run_grant_catalog_is_scoped_and_live_tools_never_use_owner_calls() {
     let mut sb = Sandbox::new(Opts::core_off());
     let service = sb.serve();
+    let source = json!({"id":"mcp-run","version":1,"steps":{"q":{"type":"human","decision":"must","question":{"text":"Continue?","kind":"yes_no"}},"done":{"type":"end"}},"edges":[["q","done"]]}).to_string();
+    assert_eq!(
+        sb.http(&service, "workflow.add", json!({"source":source}))
+            .status,
+        200
+    );
+    let started = sb.http(
+        &service,
+        "run.start",
+        json!({"workflow":"mcp-run","repo":sb.repo(),"brief":"fixture"}),
+    );
+    assert_eq!(started.status, 200, "{}", started.body);
+    let id = started.json()["result"]["id"].as_str().unwrap().to_owned();
     let token = format!("prg_{}", "a".repeat(64));
     sb.set_env("PACER_RUN_GRANT", &token);
     sb.set_env("PACER_PORT", &service.port.to_string());
     sb.set_env("PACER_ROLE", "orchestrator");
     let mut rpc = sb.mcp();
-    let listed = rpc.call("tools/list", json!({}));
     let reference: Value =
         serde_json::from_str(include_str!("../../mcp/src/run_catalog.json")).unwrap();
-    assert_eq!(listed["result"]["tools"], reference);
-    let reply = call(
-        &mut rpc,
-        "run_publish",
-        json!({"id":"r-fixture","draft":true,"title":"fixture","body":"fixture","expect_rev":1}),
-    );
-    assert_eq!(reply["isError"], true, "{reply}");
-    assert!(reply.to_string().contains("not_allowed"), "{reply}");
-    assert!(reply.to_string().contains("Refresh the grant"));
-    assert!(!reply.to_string().contains(&token));
-    // A live run grant still cannot turn absent S6 handlers into owner calls.
-    let mut state = pacer_lifecycle::AdmissionState::open(sb.pacer_home()).unwrap();
-    let db = state.tasks.connection().unwrap();
-    db.execute_batch("CREATE TABLE IF NOT EXISTS workflow_runs(id TEXT PRIMARY KEY,status TEXT); CREATE TABLE IF NOT EXISTS workflow_turns(id TEXT PRIMARY KEY,run_id TEXT,task_id TEXT); INSERT INTO workflow_runs(id,status) VALUES('r-fixture','running'); INSERT INTO workflow_turns(id,run_id,task_id) VALUES('turn-fixture','r-fixture','task-fixture');").unwrap();
-    db.execute("INSERT INTO work_grants(hash,task_id,attempt,expires,kind,conversation_id) VALUES(?,'turn-fixture',0,?,'run','r-fixture')", rusqlite::params![pacer_lifecycle::work_grants::token_hash(&token), pacer_foundation::ctx::unix_now()+3600.0]).unwrap();
-    let deferred = call(
-        &mut rpc,
-        "run_publish",
-        json!({"id":"r-fixture","draft":true,"title":"fixture","body":"fixture","expect_rev":1}),
-    );
-    assert_eq!(deferred["isError"], true);
-    assert!(deferred.to_string().contains("unavailable"), "{deferred}");
-    // No owner catalog even when work and run credentials coexist.
-    let (work_token, _) = fixture(&sb);
-    sb.set_env("PACER_WORK_GRANT", &work_token);
-    let mut second = sb.mcp();
     assert_eq!(
-        second.call("tools/list", json!({}))["result"]["tools"],
+        rpc.call("tools/list", json!({}))["result"]["tools"],
         reference
     );
-    let args =
-        json!({"id":"r-fixture","draft":true,"title":"fixture","body":"fixture","expect_rev":1});
-    let mixed = call(&mut second, "run_publish", args.clone());
-    assert_structured(&mixed, true);
-    let mixed_error: Value =
-        serde_json::from_str(mixed["structuredContent"]["error"].as_str().unwrap()).unwrap();
-    assert_eq!(mixed_error["error"]["code"], "unavailable");
+    let refused = call(&mut rpc, "run_get", json!({"id":id}));
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(refused.to_string().contains("not_allowed"), "{refused}");
+    assert!(!refused.to_string().contains(&token));
+    let mut state = pacer_lifecycle::AdmissionState::open(sb.pacer_home()).unwrap();
+    let db = state.tasks.connection().unwrap();
+    db.execute("INSERT INTO workflow_turns(id,run_id,planner,status,started_at,deadline) VALUES ('turn-fixture',?,'codex','running',1,9e15)",[&id]).unwrap();
+    db.execute("INSERT INTO work_grants(hash,task_id,attempt,expires,kind,conversation_id) VALUES(?,'turn-fixture',0,9e15,'run',?)",rusqlite::params![pacer_lifecycle::work_grants::token_hash(&token),id]).unwrap();
+    let live = call(&mut rpc, "run_get", json!({"id":id}));
+    assert_structured(&live, false);
+    assert_eq!(live["structuredContent"]["run"]["id"], id);
+    let (work, _) = fixture(&sb);
+    sb.set_env("PACER_WORK_GRANT", &work);
+    let mut mixed = sb.mcp();
     assert_eq!(
-        mixed_error["error"]["message"], "Run grant operations are unavailable until S6.W9",
-        "run bearer must win on invocation: {mixed}"
+        mixed.call("tools/list", json!({}))["result"]["tools"],
+        reference
     );
+    let value = call(&mut mixed, "run_get", json!({"id":id}));
+    assert_structured(&value, false);
     for update in [
         "UPDATE work_grants SET revoked=1 WHERE kind='run'",
         "UPDATE work_grants SET revoked=0,expires=0 WHERE kind='run'",
     ] {
         db.execute(update, []).unwrap();
-        for connection in [&mut rpc, &mut second] {
-            let refused = call(connection, "run_publish", args.clone());
-            assert!(refused.to_string().contains("not_allowed"), "{refused}");
-            assert!(
-                refused.to_string().contains("Refresh the grant"),
-                "{refused}"
-            );
-            assert_eq!(refused["isError"], true);
+        for conn in [&mut rpc, &mut mixed] {
+            let reply = call(conn, "run_get", json!({"id":id}));
+            assert_structured(&reply, true);
+            assert!(reply.to_string().contains("not_allowed"), "{reply}");
         }
-        db.execute(
-            "UPDATE work_grants SET revoked=0,expires=? WHERE kind='run'",
-            [pacer_foundation::ctx::unix_now() + 3600.0],
-        )
-        .unwrap();
-        let live = call(&mut rpc, "run_publish", args.clone());
-        assert!(live.to_string().contains("unavailable"), "{live}");
     }
-    assert_eq!(
-        db.query_row(
-            "SELECT status FROM workflow_runs WHERE id='r-fixture'",
-            [],
-            |r| r.get::<_, String>(0)
-        )
-        .unwrap(),
-        "running"
-    );
-    assert_eq!(second.finish(), Some(0));
+    assert_eq!(mixed.finish(), Some(0));
     assert_eq!(rpc.finish(), Some(0));
 }
 

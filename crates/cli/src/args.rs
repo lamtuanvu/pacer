@@ -65,7 +65,7 @@ fn named(problem: impl Into<String>) -> Parse {
 
 fn check_value(flag: &Flag, value: &str) -> Result<(), String> {
     match flag.kind {
-        Kind::Bool | Kind::Str | Kind::Path => Ok(()),
+        Kind::Bool | Kind::Str | Kind::Path | Kind::OptionalValue { .. } => Ok(()),
         Kind::Int { min, max } => match value.parse::<i64>() {
             Ok(n) if (min..=max).contains(&n) && value.bytes().all(|b| b.is_ascii_digit()) => {
                 Ok(())
@@ -124,6 +124,22 @@ pub fn parse(verb: &Verb, rest: &[String]) -> Parse {
                 return named(format!("--{} takes no value", flag.name));
             }
             parsed.flags.push((flag.name, String::new()));
+            continue;
+        }
+        if let Kind::OptionalValue { default, choices } = flag.kind {
+            let value = match inline {
+                Some(value) => value,
+                None => match rest.get(i).filter(|v| {
+                    !v.starts_with("--") && (choices.is_empty() || choices.contains(&v.as_str()))
+                }) {
+                    Some(value) => {
+                        i += 1;
+                        value.clone()
+                    }
+                    None => default.to_owned(),
+                },
+            };
+            parsed.flags.push((flag.name, value));
             continue;
         }
         let value = match inline {

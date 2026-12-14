@@ -17,6 +17,7 @@ use std::time::Duration;
 
 mod http;
 mod local;
+pub(crate) use local::call as local_call;
 pub mod token;
 
 pub use http::Http;
