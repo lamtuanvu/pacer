@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "version": "0.26.1",
-  "notes": "### Changed\n\n- Release 0.26.0 (#1544).\n\n### Fixed\n\n- Launch codex with only the hook events it knows (#1546) (codex).",
-  "pub_date": "2026-12-14T03:49:32.000Z",
+  "version": "0.26.2",
+  "notes": "### Changed\n\n- Release 0.26.1 (#1547).\n\n### Fixed\n\n- Keep task builds from filling the disk (#1538) (tasks).",
+  "pub_date": "2026-12-14T07:24:13.000Z",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.26.1/desktop-pacer-0.26.1-darwin-aarch64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z1RZUUlWaEdyNlZUeGU3NE9lc2RHZFhsdkg5R1dkc2JWUmlRYXUrMGp6MklyTC80djdYc1pGcEZVcTJkRG5xSHVVc0l5Q1RFUXkybXNOOXFwcmxkendrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjIwNjU5CWZpbGU6ZGVza3RvcC1wYWNlci0wLjI2LjEtZGFyd2luLWFhcmNoNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMjYuMQpvTld0bit4TWowRUhWTVU4Z3JJM2oyS1hPb0szNUFXMVM4QTUzSThRaHhEUEFqbzR0aFEzd1pUSHJWSTJVOW5CZFBPZmU5MkNwa3NxRkwzTndKNnZBZz09Cg==",
-      "sha256": "7d2d6356e1f93f922ce0a15c610315afa5c5b3fc102a159302746f46c907bee6",
+      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.26.2/desktop-pacer-0.26.2-darwin-aarch64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z2FIazVodDZYSzhyMmpWQXRyOFpidkYzYUFPT0JWVWFZK0kwRkNSTHV4UnUydWhTWk4vRXM5czA4RGZhWFZHUUJtYzlJTkZRYitqM3lKMmdUdjdHM3dZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjMzODUzCWZpbGU6ZGVza3RvcC1wYWNlci0wLjI2LjItZGFyd2luLWFhcmNoNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMjYuMgppTDNET1ZuVUIxQnF4VEoxSDFLWkgwOFkxVFZZbUJHVGlRMHpOWTlzKzl0a1lyWU1nMm5vaG1DRlJkOTdKYVdDOWc3SWFFSFhTMlY1Uy9lRnB2ZW5DZz09Cg==",
+      "sha256": "ca36034d14e758c160f925090d12e378c17a998a5f60e0f1ce5fcde1f0d5083a",
       "bundleId": "dev.pacer.desktop",
       "protocolMajors": [
         3
@@ -16,9 +16,9 @@
       "rollbackCompatible": true
     },
     "darwin-x86_64": {
-      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.26.1/desktop-pacer-0.26.1-darwin-x86_64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z1JkSkoxQi9KNVVBWHlTRVlvRTVaS1Vodmgxa29wenJjajA3NFZ1WTdMc1JLNkZmTFlvUjYwVGVuUUl1dFgycG9scXFpRGtPaEZxUkowaVRHbll6WWdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjIwNzc2CWZpbGU6ZGVza3RvcC1wYWNlci0wLjI2LjEtZGFyd2luLXg4Nl82NC5hcHAudGFyLmd6CXZlcnNpb246MC4yNi4xCk5oOE1hSElFdjRKMkYrQ3REOE5KbW0vajJRQ0ZoYlI1L1d5dEFwTnlHRUs5bEVWakZ3bFJyUEZFNlZ0VVpubXhOOWRWU2tITkFSTXMzZnRYS2IwN0RBPT0K",
-      "sha256": "bcd52344d8c3580950ec87eea23de48e47cb375eda7c5c5542d44a9056a1b613",
+      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.26.2/desktop-pacer-0.26.2-darwin-x86_64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z1pVd0RveWExaDJIc1RLaW5oTGRFcXV2TlJlb0Z6cC9ya0JKQzdVWDdkV2t3WjVvaFIzUk1mMStoUzR0Yk9wRlpmaURmbVozcUt2cVUvNE5tdlZwa3d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjMzODUzCWZpbGU6ZGVza3RvcC1wYWNlci0wLjI2LjItZGFyd2luLXg4Nl82NC5hcHAudGFyLmd6CXZlcnNpb246MC4yNi4yCnNxQ0hhY3NmdFdlT0FBWWNlYWJjbjhRdlNmZ3hDSEQwOTQwWUkxZHllakorc0w2V2JLVFEvR2xYR0IwcU9lTTVYQmRkYUtMMWpxOElXM2REL1dpMUN3PT0K",
+      "sha256": "643926b21ecdec84a0284394675e1b749673f43c0daddc32c0663434d14cf10d",
       "bundleId": "dev.pacer.desktop",
       "protocolMajors": [
         3
