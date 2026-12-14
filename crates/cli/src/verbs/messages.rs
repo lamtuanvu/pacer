@@ -134,6 +134,39 @@ fn output(inv: &mut Invocation<'_>, value: Value, text: String) -> Result<i32, C
     });
     Ok(0)
 }
+/// Mirror commands/accounts.ts commandArgs, including single-dash positionals,
+/// exact long options (no equals syntax or `--` delimiter), and duplicate rejection.
+/// Invalid forms stay on the unmodified TS forwarding path.
+pub(crate) fn waited_send(args: &[String]) -> Option<bool> {
+    if args.first()?.as_str() != "send" {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut pos = 0;
+    let mut to = false;
+    let mut rest = args[1..].iter();
+    while let Some(arg) = rest.next() {
+        let Some(key) = arg.strip_prefix("--") else {
+            pos += 1;
+            continue;
+        };
+        FLAGS.iter().find(|flag| flag.name == key)?;
+        if !seen.insert(key) {
+            return None;
+        }
+        if !["question", "wait", "json", "all", "check", "remove"].contains(&key) {
+            let value = rest.next()?;
+            if value.is_empty() || value.starts_with("--") {
+                return None;
+            }
+            to |= key == "to";
+        }
+    }
+    (seen.contains("wait") && (pos == 2 || (to && pos == 1))).then(|| seen.contains("json"))
+}
+
+mod message_child;
+pub(crate) use message_child::internal_wait;
 /// The core still owns caller resolution and delivery in coexistence mode. Request
 /// its structured command result so the front door can apply the wait exit contract
 /// for both text and JSON callers. Inherited stdin preserves localHuman detection.
@@ -143,10 +176,7 @@ pub(crate) fn forward_wait(
     env: &crate::env::CliEnv,
     io: &mut crate::output::Io,
 ) -> Result<i32, CliError> {
-    use std::{
-        os::unix::process::ExitStatusExt,
-        process::{Command, Stdio},
-    };
+    use std::process::{Command, Stdio};
     let exe = std::env::current_exe().map_err(|e| CliError::invalid(e.to_string()))?;
     let core = crate::core_exec::resolve_core(&env.vars, &exe)
         .map_err(|e| CliError::invalid(e.to_string()))?;
@@ -154,7 +184,8 @@ pub(crate) fn forward_wait(
         return Err(CliError::invalid("empty core argv"));
     };
     // Keep existing JSON flags intact: the core rejects duplicate options.
-    let result = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(prefix)
         .args(["msg", "send"])
         .args((!json).then_some("--json"))
@@ -162,13 +193,10 @@ pub(crate) fn forward_wait(
         .env_clear()
         .envs(crate::core_exec::child_env(&env.vars, &exe))
         .stdin(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|e| CliError::invalid(format!("could not start pacer-core: {e}")))?;
-    let code = result
-        .status
-        .code()
-        .unwrap_or_else(|| 128 + result.status.signal().unwrap_or(1));
+        .stderr(Stdio::inherit());
+    let result = message_child::output(command)
+        .map_err(|e| CliError::invalid(format!("could not run pacer-core: {e}")))?;
+    let code = result.status.code().unwrap_or(1);
     if code != 0 {
         io.out.extend(result.stdout);
         return Ok(code);

@@ -195,6 +195,9 @@ fn run_native(verb: &'static Verb, parsed: Parsed, env: &CliEnv) -> Outcome {
 
 /// Handles one command line. `args` excludes the program name.
 pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unknown) -> Outcome {
+    if let Some(code) = crate::verbs::messages::internal_wait(args) {
+        return Outcome::Done(code);
+    }
     let mut io = Io::default();
     let words: Vec<String> = match args.first().map(String::as_str) {
         None => vec!["status".into()],
@@ -238,18 +241,15 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
     // Inspect waited-send results while retaining the core's caller identity and delivery.
     if verb.path == ["msg"]
         && env.core
-        && let Parse::Ok(parsed) = args::parse(verb, &rest)
-        && rest.first().is_some_and(|s| s == "send")
-        && parsed.has("wait")
+        && let Some(json) = crate::verbs::messages::waited_send(&rest)
     {
-        let code =
-            match crate::verbs::messages::forward_wait(&rest, parsed.has("json"), env, &mut io) {
-                Ok(code) => code,
-                Err(error) => {
-                    print_error(&mut io, verb, &error, &[], parsed.has("json"));
-                    error.exit.unwrap_or(exit::FAILURE)
-                }
-            };
+        let code = match crate::verbs::messages::forward_wait(&rest, json, env, &mut io) {
+            Ok(code) => code,
+            Err(error) => {
+                print_error(&mut io, verb, &error, &[], json);
+                error.exit.unwrap_or(exit::FAILURE)
+            }
+        };
         return Outcome::Done(match io.flush() {
             0 => code,
             failed => failed,

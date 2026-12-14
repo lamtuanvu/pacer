@@ -71,6 +71,148 @@ fn messages_keep_the_senders_local_identity_and_timeout_exits_two() {
 }
 
 #[test]
+fn core_on_waited_send_accepts_typescript_single_dash_text() {
+    let mut sb = Sandbox::new(Opts::core_on());
+    oracle::ts_core(&mut sb);
+    sb.set_env("PACER_PLANNER_SESSION", "c5-sender");
+    for body in ["-x", "-h", "single-dash -words and -h"] {
+        for json_output in [false, true] {
+            let mut args = vec![
+                "msg",
+                "send",
+                "external:c5-reader",
+                body,
+                "--wait",
+                "--timeout",
+                "1",
+            ];
+            if json_output {
+                args.push("--json");
+            }
+            let out = sb.cli(&args);
+            assert_eq!(out.code, 2, "{body}, json={json_output}: {out:?}");
+            if json_output {
+                let value: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(value["reply"]["timedOut"], true);
+                assert_eq!(value["sent"]["message"]["body"], body);
+            } else {
+                assert_eq!(out.stdout.trim(), "(no messages)", "{out:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn core_on_send_retains_typescript_option_and_usage_errors() {
+    let mut sb = Sandbox::new(Opts::core_on());
+    let source = oracle::ts_core(&mut sb);
+    sb.set_env("PACER_PLANNER_SESSION", "c5-sender");
+    for tail in [
+        vec!["--wait", "--wait"],
+        vec!["--wait=true"],
+        vec!["--wait", "--"],
+        vec!["--wait", "--json", "--json"],
+        vec!["--wait", "--timeout", ""],
+        vec!["--wait", "--timeout"],
+        vec!["--wait", "extra positional"],
+    ] {
+        let mut args = vec!["msg", "send", "external:c5-reader", "-h"];
+        args.extend(tail);
+        let mut direct = vec![source.as_str()];
+        direct.extend(args.iter().copied());
+        let expected = sb.run_on_path(oracle::bun().to_str().unwrap(), &direct);
+        let actual = sb.cli(&args);
+        assert_eq!(actual.code, expected.code, "{args:?}: {actual:?}");
+        assert_eq!(actual.stdout, expected.stdout, "{args:?}");
+        assert_eq!(actual.stderr, expected.stderr, "{args:?}");
+    }
+}
+
+#[test]
+fn core_on_waited_send_cancellation_reaps_core_and_preserves_signal_status() {
+    use nix::{
+        sys::signal::{Signal, kill},
+        unistd::Pid,
+    };
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    // Abrupt death additionally checks the pipe lifeline, not just handlers.
+    for signal in [
+        Signal::SIGTERM,
+        Signal::SIGINT,
+        Signal::SIGHUP,
+        Signal::SIGKILL,
+    ] {
+        let mut sb = Sandbox::new(Opts::core_on());
+        oracle::ts_core(&mut sb);
+        sb.set_env("PACER_PLANNER_SESSION", "c5-sender");
+        assert_eq!(sb.cli(&["msg", "inbox", "--json"]).code, 0);
+        let sender = sb.terminal_cli(
+            &[
+                "msg",
+                "send",
+                "external:c5-reader",
+                "cancel me",
+                "--wait",
+                "--timeout",
+                "600",
+            ],
+            Stdio::null(),
+        );
+        let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+        assert!(sb.wait_until(Duration::from_secs(8), || {
+            !pacer_store::messages::inbox(&mut store, "external:c5-reader", false, None)
+                .unwrap()
+                .is_empty()
+        }));
+        // Capture the actual TS PID via the process tree before cancellation.
+        let processes = std::process::Command::new("/bin/ps")
+            .args(["-axo", "pid=,ppid="])
+            .output()
+            .unwrap();
+        let pids: Vec<i32> = String::from_utf8_lossy(&processes.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let pid = fields.next()?.parse::<i32>().ok()?;
+                let parent = fields.next()?.parse::<u32>().ok()?;
+                (parent == sender.pid()).then_some(pid)
+            })
+            .collect();
+        assert!(pids.len() >= 2, "missing core/watchdog: {pids:?}");
+        kill(Pid::from_raw(sender.pid() as i32), signal).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            match nix::sys::wait::waitpid(
+                Pid::from_raw(sender.pid() as i32),
+                Some(nix::sys::wait::WaitPidFlag::WNOHANG),
+            )
+            .unwrap()
+            {
+                nix::sys::wait::WaitStatus::StillAlive => {}
+                status => break status,
+            }
+            assert!(Instant::now() < deadline, "front door did not terminate");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(
+            status,
+            nix::sys::wait::WaitStatus::Signaled(Pid::from_raw(sender.pid() as i32), signal, false)
+        );
+        assert!(
+            sb.wait_until(Duration::from_secs(5), || pids.iter().all(|pid| kill(
+                Pid::from_raw(*pid),
+                None
+            )
+            .is_err())),
+            "surviving core/watchdog: {pids:?}"
+        );
+    }
+}
+
+#[test]
 fn replied_message_waits_exit_zero_in_both_core_modes() {
     use std::time::{Duration, Instant};
     for core in [false, true] {
