@@ -371,6 +371,8 @@ pub fn tick(ctx: &Ctx, tasks: &dyn StepTasks) -> Result<TickReport, CoreError> {
         crate::planner::reconcile(ctx, tasks)?;
     }
     crate::generate::reconcile(ctx, &mut db, tasks)?;
+    let reviews = crate::review::settle_reviewed(ctx, &mut db)?;
+    apply(ctx, &mut db, tasks, reviews);
     Ok(report)
 }
 

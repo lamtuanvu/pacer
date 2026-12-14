@@ -155,76 +155,64 @@ fn c3_an_invalid_execution_section_is_refused_at_load() {
     );
 }
 
-/// C4: the file changes between the read and the write. The strategy path is a FIFO that serves
-/// the original text and an externally edited text in turn, so two consecutive reads (the one
-/// that starts the edit and the one that checks before writing) see different files. `config.set` answers `conflict` and never replaces the file.
+/// C4: replace the strategy after the edit opens its original snapshot, before its
+/// conflict check. Stdio keeps background service readers out of the FIFO fixture.
 #[test]
 fn c4_a_file_changed_during_set_conflicts_and_keeps_the_external_content() {
-    let mut sb = off();
+    let sb = off();
     write_strategy(&sb, STRATEGY);
-    let service = serve(&mut sb);
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
     let path = strategy_path(&sb);
     fs::remove_file(&path).unwrap_or_else(|e| panic!("{e}"));
     nix::unistd::mkfifo(&path, nix::sys::stat::Mode::from_bits_truncate(0o600))
         .unwrap_or_else(|e| panic!("mkfifo: {e}"));
     let external = format!("# edited elsewhere\n{STRATEGY}");
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let replacement = path.with_extension("external");
+    fs::write(&replacement, &external).unwrap_or_else(|e| panic!("{e}"));
     let feeder = {
-        let (path, original, external) = (path.clone(), STRATEGY.to_owned(), external.clone());
-        let stop = std::sync::Arc::clone(&stop);
+        let path = path.clone();
         std::thread::spawn(move || {
-            use std::io::Write;
-            let mut reads = 0;
-            // Serves each reader in turn; a reader that never comes ends the loop at the sandbox drop.
-            while let Ok(mut file) = fs::OpenOptions::new().write(true).open(&path) {
-                if stop.load(std::sync::atomic::Ordering::SeqCst) {
-                    break;
+            use std::{io::Write, os::unix::fs::OpenOptionsExt, time::Instant};
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut file = loop {
+                match fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(nix::fcntl::OFlag::O_NONBLOCK.bits())
+                    .open(&path)
+                {
+                    Ok(file) => break file,
+                    Err(error) if error.raw_os_error() == Some(nix::libc::ENXIO) => {
+                        assert!(Instant::now() < deadline, "no strategy reader arrived");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("open strategy FIFO: {error}"),
                 }
-                let text = if reads % 2 == 0 { &original } else { &external };
-                if file.write_all(text.as_bytes()).is_err() && reads > 8 {
-                    break;
-                }
-                drop(file);
-                // Let the reader see end of file before the next writer opens, or it would read both.
-                std::thread::sleep(Duration::from_millis(300));
-                reads += 1;
-                if reads > 64 {
-                    break;
-                }
-            }
+            };
+            file.write_all(STRATEGY.as_bytes())
+                .unwrap_or_else(|e| panic!("{e}"));
+            // Keep the original descriptor open until the external edit is installed:
+            // EOF releases the first read only after later reads see the replacement.
+            fs::rename(replacement, path).unwrap_or_else(|e| panic!("{e}"));
         })
     };
-    let error = refused(
-        &sb,
-        &service,
+    let reply = rpc.call(
         "config.set",
         json!({"key": "execution.local_load_limit", "value": "2"}),
     );
-    assert_eq!(error["code"], "conflict", "{error}");
-    assert_eq!(error["message"], "Strategy changed during edit", "{error}");
-    let kind = fs::symlink_metadata(&path).map(|m| m.file_type());
-    assert!(
-        kind.is_ok_and(|k| !k.is_file()),
-        "the strategy path was replaced by a regular file"
+    feeder
+        .join()
+        .unwrap_or_else(|e| std::panic::resume_unwind(e));
+    let error = &reply["error"]["data"];
+    assert_eq!(error["code"], "conflict", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "Strategy changed during edit",
+        "{reply}"
     );
-    // Stop the feeder; a non-blocking open never waits for a writer, and lets a feeder that is
-    // waiting for a reader get past its open.
-    stop.store(true, std::sync::atomic::Ordering::SeqCst);
-    for _ in 0..100 {
-        if feeder.is_finished() {
-            break;
-        }
-        use std::os::unix::fs::OpenOptionsExt;
-        let reader = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(nix::fcntl::OFlag::O_NONBLOCK.bits())
-            .open(&path);
-        std::thread::sleep(Duration::from_millis(50));
-        drop(reader);
-    }
-    let _ = feeder.join();
-    // With no feeder left, a later reader of the FIFO (the service at shutdown) would block.
-    let _ = fs::remove_file(&path);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}")),
+        external
+    );
 }
 
 /// C5: `strategy.save foo`, `strategy.use foo`, `strategy.use default`: `active` is written,

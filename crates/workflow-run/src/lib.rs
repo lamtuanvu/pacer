@@ -11,10 +11,15 @@
 //! [`engine::advance_tx`] and [`engine::settle_task_tx`], which defer what they do not run
 //! yet instead of failing it.
 #![allow(clippy::result_large_err)]
+pub mod branch;
+mod branch_git;
 pub mod budget;
 pub mod budget_attention;
 pub mod choose;
 pub mod controls;
+pub use branch_git::helper as git_helper;
+#[cfg(feature = "test-seams")]
+pub use branch_git::set_helper_executable as set_git_helper_executable;
 pub mod db;
 mod decide;
 pub mod deps;
@@ -36,6 +41,7 @@ mod planner_prompt;
 mod planner_prompt_data;
 pub mod priority;
 pub mod replan;
+pub mod review;
 pub mod root;
 pub mod service;
 pub mod summary;

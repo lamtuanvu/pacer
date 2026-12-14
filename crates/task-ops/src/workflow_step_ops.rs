@@ -38,6 +38,14 @@ pub fn delegate_workflow_step(
     }
     let mut raw = input;
     raw["repo"] = json!(path);
+    // The public flat delegate shape has no commitWork flag. This trusted engine path
+    // builds the full brief so the attempt prompt tells code workers to commit.
+    if raw["worktree_reason"] == "workflow code step" {
+        let parsed = pacer_lifecycle::parse_delegate_brief(&raw, &path)
+            .map_err(|e| CoreError::new(Code::InvalidInput, e.0))?;
+        raw["brief"] = parsed["brief"].clone();
+        raw["brief"]["commitWork"] = json!(true);
+    }
     // The engine's own children are not the caller's: no grant or role of the door applies.
     let mut env = ctx.clone();
     env.env.remove("PACER_WORK_GRANT");
@@ -91,4 +99,60 @@ fn same_dir(a: &str, b: &str) -> bool {
             (std::fs::canonicalize(a), std::fs::canonicalize(b)),
             (Ok(x), Ok(y)) if x == y
         )
+}
+
+/// Workflow review integration supplied by the server to keep dependencies directed down.
+pub trait RunReview: Send + Sync {
+    fn retry_base(&self, _ctx: &Ctx, _id: &str) -> Result<Option<String>, CoreError> {
+        Ok(None)
+    }
+    fn adopt_retry(
+        &self,
+        _ctx: &Ctx,
+        _db: &rusqlite::Connection,
+        _id: &str,
+        _next: &str,
+    ) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn review(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        accept: bool,
+        body: &mut dyn FnMut() -> Result<Value, CoreError>,
+    ) -> Result<Value, CoreError>;
+}
+static RUN_REVIEW: std::sync::OnceLock<std::sync::Arc<dyn RunReview>> = std::sync::OnceLock::new();
+pub fn install_run_review(review: std::sync::Arc<dyn RunReview>) {
+    let _ = RUN_REVIEW.set(review);
+}
+pub(crate) fn with_run_review(
+    ctx: &Ctx,
+    id: &str,
+    accept: bool,
+    body: &mut dyn FnMut() -> Result<Value, CoreError>,
+) -> Result<Value, CoreError> {
+    match RUN_REVIEW.get() {
+        Some(hook) => hook.review(ctx, id, accept, body),
+        None => body(),
+    }
+}
+
+pub(crate) fn retry_base(ctx: &Ctx, id: &str) -> Result<Option<String>, CoreError> {
+    match RUN_REVIEW.get() {
+        Some(hook) => hook.retry_base(ctx, id),
+        None => Ok(None),
+    }
+}
+pub(crate) fn adopt_retry(
+    ctx: &Ctx,
+    db: &rusqlite::Connection,
+    id: &str,
+    next: &str,
+) -> Result<(), CoreError> {
+    match RUN_REVIEW.get() {
+        Some(hook) => hook.adopt_retry(ctx, db, id, next),
+        None => Ok(()),
+    }
 }

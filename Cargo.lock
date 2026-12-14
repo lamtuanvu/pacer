@@ -1468,6 +1468,7 @@ dependencies = [
  "pacer-mdns",
  "pacer-repos",
  "pacer-store",
+ "pacer-workflow-run",
  "rusqlite",
  "serde_json",
  "sha2",
@@ -1608,6 +1609,7 @@ dependencies = [
  "pacer-install",
  "pacer-server",
  "pacer-session-host",
+ "pacer-workflow-run",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
@@ -2700,6 +2702,7 @@ name = "pacer-workflow-run"
 version = "0.0.0"
 dependencies = [
  "chrono",
+ "nix 0.31.3",
  "pacer-config",
  "pacer-engine",
  "pacer-foundation",

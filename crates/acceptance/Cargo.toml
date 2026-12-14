@@ -10,7 +10,7 @@ rust-version.workspace = true
 [features]
 # Fault-injection seams (`Sandbox::seam`) and the attempt wrapper stand-in that
 # carries the protocol drivers. Never part of a release build.
-test-seams = ["dep:pacer-exec", "dep:pacer-agents"]
+test-seams = ["pacer-workflow-run/test-seams", "dep:pacer-exec", "dep:pacer-agents"]
 
 [dependencies]
 serde_json.workspace = true
@@ -21,6 +21,7 @@ pacer-exec = { path = "../exec", optional = true }
 pacer-agents = { path = "../agents", optional = true }
 
 [dev-dependencies]
+pacer-workflow-run = { path = "../workflow-run" }
 # Builds a tasks.db as a TypeScript release leaves it (F1).
 pacer-store = { path = "../store" }
 # S1.7: worktree and verification scenarios run on the sandbox repository and its bare origin.

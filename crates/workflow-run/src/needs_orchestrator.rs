@@ -44,7 +44,7 @@ pub fn scan(conn: &mut Connection) -> Result<usize, CoreError> {
                 // W2 stamps advanced_at when it queues a failure. The later-attempt
                 // check is the action rule; advanced_at alone cannot close this cause.
                 if step.status == "failed"
-                    && (step.key.branch.is_empty() || step.advanced_at.is_none())
+                    && step.key.branch.is_empty()
                     && !rows.iter().any(|later| {
                         later.key.step_id == step.key.step_id
                             && later.key.branch == step.key.branch

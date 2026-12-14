@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+test-seams = []
+
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 pacer-js-json = { path = "../js-json" }
@@ -21,6 +24,7 @@ pacer-plugin-registry = { path = "../plugin-registry" }
 pacer-repos = { path = "../repos" }
 pacer-store = { path = "../store" }
 pacer-workflow = { path = "../workflow" }
+nix = { version = "0.31", features = ["signal"] }
 rand = "0.9"
 uuid = { version = "1", features = ["v4"] }
 regex = "1"

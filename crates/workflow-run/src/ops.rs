@@ -9,7 +9,7 @@ use pacer_foundation::{
 };
 use serde_json::{Map, Value};
 
-pub const RUN_OPS: [&str; 19] = [
+pub const RUN_OPS: [&str; 20] = [
     "run.set_priority",
     "run.set_planner",
     "run.set_auto",
@@ -18,6 +18,7 @@ pub const RUN_OPS: [&str; 19] = [
     "run.pause",
     "run.resume",
     "run.set_budget",
+    "run.sync_base",
     "run.start",
     "run.get",
     "run.list",
@@ -461,6 +462,19 @@ fn retry(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     skip_or_retry(ctx, params, true)
 }
 
+fn sync_base(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        let p = checked(params::STOP, &params)?;
+        if set(ctx, "PACER_RUN_GRANT") {
+            crate::grant::authorize(ctx, "run.sync_base", &params)?;
+        } else {
+            person(ctx)?;
+        }
+        let id = owned(&p, "id");
+        let rev = params::int(&p, "expect_rev").unwrap_or(0);
+        blocking(ctx, move |ctx| crate::branch::sync_base(&ctx, &id, rev)).await
+    })
+}
 fn retry_orchestrator(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = checked(params::STOP, &params)?;
@@ -647,7 +661,7 @@ fn seen(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         .await
     })
 }
-pub const OPS: [NativeOp; 19] = [
+pub const OPS: [NativeOp; 20] = [
     NativeOp {
         name: "run.set_priority",
         call: set_priority,
@@ -687,6 +701,10 @@ pub const OPS: [NativeOp; 19] = [
     NativeOp {
         name: "run.submit_graph",
         call: submit_graph,
+    },
+    NativeOp {
+        name: "run.sync_base",
+        call: sync_base,
     },
     NativeOp {
         name: "run.start",

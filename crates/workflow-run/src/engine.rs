@@ -714,6 +714,20 @@ pub fn settle_task_tx(
     } else {
         Some(state.to_owned())
     };
+    if done && crate::review::needs_review(tx, &def, &step)? {
+        let patch = StepPatch {
+            status: "waiting".into(),
+            ..Default::default()
+        };
+        if db::set_step_from(tx, &step.key, "running", &patch, now)? {
+            let root = db::root_run_id(tx, &run.id)?;
+            db::enqueue_wakeup(tx, &root, "review_due", &step_wake_ref(&step.key), now)?;
+            mark_waiting(tx, &run.id, now, fx)?;
+            fx.publish(&run.id);
+            return Ok(true);
+        }
+        return Ok(false);
+    }
     let patch = StepPatch {
         status: if done { "done" } else { "failed" }.into(),
         error: error.clone(),
@@ -785,12 +799,35 @@ pub fn record_step_result(
     result: &Value,
 ) -> Result<StepRow, CoreError> {
     db::immediate(db, |tx| {
-        let step = db::step_by_task(tx, task_id)?.ok_or_else(|| {
+        let mut step = db::step_by_task(tx, task_id)?.ok_or_else(|| {
             CoreError::new(
                 Code::NotFound,
                 format!("task {task_id} is not a workflow step"),
             )
         })?;
+        if step.status == "waiting" {
+            let run = db::require_run(tx, &step.key.run_id)?;
+            let def = load_def(tx, &run)?;
+            let task = db::read_task(tx, task_id)?;
+            let resumed = task
+                .as_ref()
+                .and_then(|t| t["state"].as_str())
+                .is_some_and(|s| {
+                    !matches!(
+                        s,
+                        "done" | "partial" | "failed" | "stopped" | "limit" | "needs_input"
+                    )
+                });
+            if def
+                .as_ref()
+                .is_some_and(|d| crate::review::awaits_review(d, &step))
+                && resumed
+            {
+                tx.execute("UPDATE workflow_steps SET status = 'running', result = NULL, ended_at = NULL WHERE run_id = ? AND step_id = ? AND attempt = ? AND branch = ?", params![step.key.run_id, step.key.step_id, step.key.attempt, step.key.branch]).map_err(internal)?;
+                step.status = "running".into();
+                step.result = None;
+            }
+        }
         if step.status != "running" {
             return Err(conflict(format!(
                 "conflict: step {} is not running",
@@ -989,7 +1026,24 @@ pub fn delegate_row(
                 }
                 _ => return Ok(fx),
             };
-            let input = step_input(db, &run, key, &step)?;
+            if step.role == Some(AgentRole::Orchestrator) {
+                return Ok(fx);
+            }
+            let code =
+                pacer_workflow::schema::is_code_step(step.kind.as_deref(), step.role, step.code);
+            let owner = if code {
+                crate::branch::ensure_run_branch(ctx, db, &run)?
+            } else {
+                crate::branch::owner(db, &run)?
+            };
+            let mut input = step_input(db, &run, key, &step)?;
+            if let Some(branch) = &owner.branch {
+                input["base"] = json!(branch);
+                input["worktree"] = json!("new");
+                if !code {
+                    input["worktree_reason"] = json!("workflow step starts from the run branch");
+                }
+            }
             let work_parent = if run.step_mode.as_deref() == Some("work_node") {
                 Some(crate::root::ensure_root(ctx, db, tasks, &run)?)
             } else {
@@ -997,6 +1051,7 @@ pub fn delegate_row(
             };
             let mut extra = Map::new();
             extra.insert("workflowStep".into(), json!(true));
+
             let delegated = tasks.delegate(
                 ctx,
                 StepDelegation {

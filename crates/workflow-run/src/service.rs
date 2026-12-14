@@ -398,6 +398,7 @@ pub fn skip_or_retry(
 /// `step.result`: the step row after the result is recorded.
 pub fn step_result(ctx: &Ctx, task_id: &str, result: &Value) -> Result<Value, CoreError> {
     let mut db = db::open(ctx)?;
+    crate::branch::assert_step_committed(ctx, &db, task_id)?;
     let row = engine::record_step_result(&mut db, task_id, result)?;
     Ok(row.to_value())
 }

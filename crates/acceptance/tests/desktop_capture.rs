@@ -720,7 +720,6 @@ fn c9_scoped_sessions_are_refused_never_forwarded() {
     ];
     let image = "/v3/desktop/capture/11111111-1111-4111-8111-111111111111/image";
     let mut sb = off();
-    sb.allow_core_reach("hello");
     sb.set_env("PACER_WORK_GRANT", &format!("pwg_{}", "a".repeat(64)));
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));
@@ -741,7 +740,8 @@ fn c9_scoped_sessions_are_refused_never_forwarded() {
             service.port
         );
         let text = raw(service.port, &head, &[b"{}"]);
-        assert!(text.starts_with("HTTP/1.1 403"), "{op}: {text}");
+        // The unknown bearer is judged before the operation's scoped-session refusal.
+        assert!(text.starts_with("HTTP/1.1 401"), "{op}: {text}");
         assert!(text.contains("not_allowed"), "{op}: {text}");
         let reply = sb.http(&service, op, json!({}));
         assert_eq!(reply.status, 403, "{op}: {}", reply.body);
