@@ -18,7 +18,8 @@ use pacer_lifecycle::read_project_strategies;
 use pacer_read_model::retry;
 use pacer_routing::{
     capacity::SlotUse,
-    classify::{Adapters, Config as ClassifierConfig, classify_task_kind},
+    classifier::default_adapters,
+    classify::{Config as ClassifierConfig, classify_task_kind},
     project::project_selection,
     route::{RouteRequest, route},
     support::{LocalHost, mark_unsupported},
@@ -280,14 +281,21 @@ pub async fn routing_route(
     let strategy = parts_strategy(ctx, &parts)?;
     if let (None, Some(goal)) = (&kind, &goal) {
         let state = json!({"goal": goal, "planner_kind": null});
-        kind = classify_task_kind(
-            ctx,
-            &ClassifierConfig::from_strategy(&strategy),
-            &Adapters::new(),
-            &state,
-            None,
-            false,
-        )
+        // The configured adapter may make a blocking HTTP call (S2.3), so it runs off the
+        // async workers. A failure of any kind falls back to the rules inside `decide`.
+        let (task_ctx, task_strategy) = (ctx.clone(), strategy.clone());
+        kind = tokio::task::spawn_blocking(move || {
+            classify_task_kind(
+                &task_ctx,
+                &ClassifierConfig::from_strategy(&task_strategy),
+                &default_adapters(&task_ctx, &task_strategy),
+                &state,
+                None,
+                false,
+            )
+        })
+        .await
+        .map_err(internal)?
         .map(|(kind, _)| kind);
     }
     let selection = policy
