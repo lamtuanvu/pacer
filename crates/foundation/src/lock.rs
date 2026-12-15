@@ -82,33 +82,73 @@ fn probe(pid: u32) -> Probe {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let Ok(out) = std::process::Command::new("/bin/ps")
-            .args(["-o", "stat=,lstart=", "-p", &pid.to_string()])
-            .env("LC_ALL", "C")
-            .env("TZ", "UTC0")
-            .output()
-        else {
-            eprintln!("pacer: lock owner probe: cannot run ps for pid {pid}; treating it as alive");
-            return Probe::Alive(None);
-        };
-        let text = String::from_utf8_lossy(&out.stdout);
-        let Some(line) = text.lines().next().map(str::trim).filter(|l| !l.is_empty()) else {
-            // `ps -p` prints nothing and exits 1 when there is no such process.
-            return if out.status.code() == Some(1) && out.stderr.is_empty() {
-                Probe::Gone
-            } else {
-                Probe::Alive(None)
-            };
-        };
-        let (stat, start) = match line.split_once(char::is_whitespace) {
-            Some((s, r)) => (s, Some(r.split_whitespace().collect::<Vec<_>>().join(" "))),
-            None => (line, None),
-        };
-        if stat.starts_with('Z') {
-            return Probe::Gone;
-        }
-        Probe::Alive(start.filter(|s| !s.is_empty()))
+        // One `ps` answer of "no such process" is not proof: under extreme load `ps` has been
+        // seen to exit 1 with nothing to say. Gone needs a second, independent answer.
+        confirm_gone(probe_ps(pid), || {
+            std::thread::sleep(CONFIRM_DELAY);
+            probe_ps(pid)
+        })
     }
+}
+
+/// Pause before the confirming probe of a "gone" answer.
+#[cfg(not(target_os = "linux"))]
+const CONFIRM_DELAY: Duration = Duration::from_millis(5);
+
+/// Combines a first probe with a lazily taken second one. Only a first `Gone` is re-checked, and
+/// the result is `Gone` only when the second probe agrees; any other second answer wins, so an
+/// ambiguous or disagreeing pair reads as alive and a takeover never rests on one probe.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn confirm_gone(first: Probe, second: impl FnOnce() -> Probe) -> Probe {
+    match first {
+        Probe::Gone => second(),
+        alive => alive,
+    }
+}
+
+/// Classifies one `ps -o stat=,lstart= -p <pid>` run. Only a clean "no such process" (exit 1, no
+/// output, no stderr) or a zombie is `Gone`; every other exit, stderr text or shape is `Alive`.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn classify_ps(code: Option<i32>, stdout: &str, stderr_empty: bool) -> Probe {
+    let Some(line) = stdout
+        .lines()
+        .next()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    else {
+        // `ps -p` prints nothing and exits 1 when there is no such process.
+        return if code == Some(1) && stderr_empty {
+            Probe::Gone
+        } else {
+            Probe::Alive(None)
+        };
+    };
+    let (stat, start) = match line.split_once(char::is_whitespace) {
+        Some((s, r)) => (s, Some(r.split_whitespace().collect::<Vec<_>>().join(" "))),
+        None => (line, None),
+    };
+    if stat.starts_with('Z') {
+        return Probe::Gone;
+    }
+    Probe::Alive(start.filter(|s| !s.is_empty()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn probe_ps(pid: u32) -> Probe {
+    let Ok(out) = std::process::Command::new("/bin/ps")
+        .args(["-o", "stat=,lstart=", "-p", &pid.to_string()])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC0")
+        .output()
+    else {
+        eprintln!("pacer: lock owner probe: cannot run ps for pid {pid}; treating it as alive");
+        return Probe::Alive(None);
+    };
+    classify_ps(
+        out.status.code(),
+        &String::from_utf8_lossy(&out.stdout),
+        out.stderr.is_empty(),
+    )
 }
 
 /// This process's owner record: `<pid>\t<start time>\n`, or `<pid>\n` when the start time could
