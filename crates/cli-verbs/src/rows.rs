@@ -113,8 +113,7 @@ pub static VERBS: &[Verb] = &[
         .json_errors()
         .native(verbs::strategy::usage),
     pacer_cli_loop::rows::CONFIG,
-    Verb::new(&["dispatch"], CoreLoop, "select models and manage scoped work", P.or(W))
-        .text("preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]"),
+    pacer_cli_loop::rows::DISPATCH,
     Verb::new(&["attachment"], CoreLoop, "draft attachments", P)
         .text("list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]")
         .args(verbs::attachment::ARGS).flags(verbs::attachment::FLAGS).native(verbs::attachment::attachment),

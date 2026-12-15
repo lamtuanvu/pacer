@@ -1,0 +1,1115 @@
+{
+  "strategy": "planner: codex\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n",
+  "cases": [
+    {
+      "name": "submit",
+      "args": [
+        "dispatch",
+        "submit",
+        "--repo",
+        "$REPO",
+        "--goal",
+        "do x"
+      ],
+      "env": {},
+      "mode": "shape",
+      "code": 0,
+      "stdout": "{\n  \"difficulty\": \"standard\",\n  \"difficultySource\": \"brief\",\n  \"task_id\": \"$I1\",\n  \"title\": \"do x\",\n  \"goal\": \"do x\",\n  \"state\": \"queued\",\n  \"kind\": null,\n  \"requested_executor\": null,\n  \"placement\": {\n    \"requested\": \"auto\"\n  },\n  \"queue\": null,\n  \"attempts\": [],\n  \"result\": null,\n  \"review\": null,\n  \"resolved\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "submit all options",
+      "args": [
+        "dispatch",
+        "submit",
+        "--repo",
+        "$REPO",
+        "--goal",
+        "second",
+        "--title",
+        "tt",
+        "--kind",
+        "feature",
+        "--priority",
+        "3",
+        "--tools",
+        "--min-tier",
+        "medium",
+        "--allow-delegation",
+        "--acceptance",
+        "true",
+        "--acceptance-timeout-min",
+        "5",
+        "--context",
+        "ctx",
+        "--constraints",
+        "con",
+        "--request-id",
+        "rr1"
+      ],
+      "env": {},
+      "mode": "shape",
+      "code": 0,
+      "stdout": "{\n  \"difficulty\": \"standard\",\n  \"difficultySource\": \"brief\",\n  \"task_id\": \"$I2\",\n  \"title\": \"tt\",\n  \"goal\": \"second\",\n  \"state\": \"queued\",\n  \"kind\": \"feature\",\n  \"requested_executor\": null,\n  \"placement\": {\n    \"requested\": \"auto\"\n  },\n  \"queue\": null,\n  \"attempts\": [],\n  \"result\": null,\n  \"review\": null,\n  \"resolved\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "submit bad tier",
+      "args": [
+        "dispatch",
+        "submit",
+        "--repo",
+        "$REPO",
+        "--goal",
+        "g",
+        "--min-tier",
+        "high"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: options.requirements.minTier: Invalid option: expected one of \"small\"|\"medium\"|\"frontier\"\n"
+    },
+    {
+      "name": "submit bad priority",
+      "args": [
+        "dispatch",
+        "submit",
+        "--repo",
+        "$REPO",
+        "--goal",
+        "g",
+        "--priority",
+        "abc"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: options.priority: Invalid input: expected number, received NaN\n"
+    },
+    {
+      "name": "submit no repo",
+      "args": [
+        "dispatch",
+        "submit",
+        "--goal",
+        "g"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "submit no goal",
+      "args": [
+        "dispatch",
+        "submit",
+        "--repo",
+        "$REPO"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "list",
+      "args": [
+        "dispatch",
+        "list"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I2\",\n      \"parentId\": null,\n      \"rootId\": \"$I2\",\n      \"depth\": 0,\n      \"title\": \"tt\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365938.371794,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    },\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365937.770744,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "list json",
+      "args": [
+        "dispatch",
+        "list",
+        "--json"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I2\",\n      \"parentId\": null,\n      \"rootId\": \"$I2\",\n      \"depth\": 0,\n      \"title\": \"tt\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365938.371794,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    },\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365937.770744,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "list roots queued",
+      "args": [
+        "dispatch",
+        "list",
+        "--relation",
+        "roots",
+        "--state",
+        "queued"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I2\",\n      \"parentId\": null,\n      \"rootId\": \"$I2\",\n      \"depth\": 0,\n      \"title\": \"tt\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365938.371794,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    },\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365937.770744,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "list done",
+      "args": [
+        "dispatch",
+        "list",
+        "--state",
+        "done"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"tasks\": [],\n  \"next\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "list bad state",
+      "args": [
+        "dispatch",
+        "list",
+        "--state",
+        "bogus"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: state: Invalid option: expected one of \"queued\"|\"running\"|\"done\"|\"partial\"|\"failed\"|\"limit\"|\"stopped\"|\"needs_input\"\n"
+    },
+    {
+      "name": "list positional",
+      "args": [
+        "dispatch",
+        "list",
+        "extra"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "list unknown option",
+      "args": [
+        "dispatch",
+        "list",
+        "--bogus"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown option or missing value: --bogus\n"
+    },
+    {
+      "name": "list missing value",
+      "args": [
+        "dispatch",
+        "list",
+        "--state"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown option or missing value: --state\n"
+    },
+    {
+      "name": "list option as value",
+      "args": [
+        "dispatch",
+        "list",
+        "--state",
+        "--json"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown option or missing value: --state\n"
+    },
+    {
+      "name": "list duplicate",
+      "args": [
+        "dispatch",
+        "list",
+        "--json",
+        "--json"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: duplicate option: --json\n"
+    },
+    {
+      "name": "list inline value",
+      "args": [
+        "dispatch",
+        "list",
+        "--state=queued"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown option or missing value: --state=queued\n"
+    },
+    {
+      "name": "tree",
+      "args": [
+        "dispatch",
+        "tree",
+        "--id",
+        "$I1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "$I1 queued do x\nTotal 1, running 0, queued 1\n",
+      "stderr": ""
+    },
+    {
+      "name": "tree json",
+      "args": [
+        "dispatch",
+        "tree",
+        "--id",
+        "$I1",
+        "--json"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"rootId\": \"$I1\",\n  \"nodes\": [\n    {\n      \"taskId\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"options\": {\n        \"requirements\": {},\n        \"preferences\": {\n          \"models\": [],\n          \"strengths\": []\n        },\n        \"difficulty\": \"standard\",\n        \"delegationEnforcement\": \"strict\",\n        \"allowDelegation\": false,\n        \"maxDepth\": 3,\n        \"maxDescendants\": 20,\n        \"maxConcurrent\": 4,\n        \"maxAttempts\": 3,\n        \"priority\": 0,\n        \"estimatePct\": 0\n      },\n      \"dependencies\": [],\n      \"waivedChildren\": [],\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"review\": null,\n      \"question\": null,\n      \"retryEligibility\": {\n        \"allowed\": false,\n        \"reason\": \"Work is not eligible for another attempt\"\n      },\n      \"executor\": null,\n      \"model\": null,\n      \"actualModel\": null,\n      \"decisions\": [],\n      \"attempts\": [],\n      \"createdAt\": 1797365937.770744,\n      \"settledAt\": null\n    }\n  ],\n  \"totals\": {\n    \"tasks\": 1,\n    \"running\": 0,\n    \"queued\": 1,\n    \"executionSeconds\": 0,\n    \"queueWaitSeconds\": 6.6622560024261475,\n    \"dependencyWaitSeconds\": 0,\n    \"childWaitSeconds\": 0,\n    \"capacityWaitSeconds\": null,\n    \"provisionalWaits\": 1,\n    \"waitAsOf\": 1797365944.433,\n    \"tokens\": {\n      \"total\": 0,\n      \"input\": 0,\n      \"cacheRead\": 0,\n      \"cacheWrite\": 0,\n      \"output\": 0,\n      \"reported\": {\n        \"input\": false,\n        \"output\": false,\n        \"cacheRead\": false,\n        \"cacheWrite\": false\n      },\n      \"complete\": {\n        \"input\": false,\n        \"output\": false,\n        \"cacheRead\": false,\n        \"cacheWrite\": false\n      },\n      \"measuredAttempts\": 0,\n      \"partialAttempts\": 0,\n      \"unknownAttempts\": 0,\n      \"lowerBound\": false,\n      \"byExecutor\": [],\n      \"planner\": {\n        \"coverage\": \"unknown\"\n      },\n      \"decision\": {\n        \"coverage\": \"unknown\"\n      }\n    },\n    \"usagePools\": [],\n    \"usageMeasuredAttempts\": 0,\n    \"usageUnknownAttempts\": 0\n  }\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "tree unknown",
+      "args": [
+        "dispatch",
+        "tree",
+        "--id",
+        "nope"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Unknown work\n"
+    },
+    {
+      "name": "tree no id",
+      "args": [
+        "dispatch",
+        "tree"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "events",
+      "args": [
+        "dispatch",
+        "events",
+        "--id",
+        "$I1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"events\": [\n    {\n      \"seq\": 1,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"work.created\",\n      \"data\": {\n        \"parentId\": null,\n        \"depth\": 0\n      }\n    },\n    {\n      \"seq\": 2,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 1\n      }\n    },\n    {\n      \"seq\": 3,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 2\n      }\n    },\n    {\n      \"seq\": 4,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 3\n      }\n    },\n    {\n      \"seq\": 5,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365938.316,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 4\n      }\n    },\n    {\n      \"seq\": 11,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365938.316,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 5\n      }\n    }\n  ],\n  \"next\": 11,\n  \"hasMore\": false\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "events after",
+      "args": [
+        "dispatch",
+        "events",
+        "--id",
+        "$I1",
+        "--after",
+        "2"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"events\": [\n    {\n      \"seq\": 3,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 2\n      }\n    },\n    {\n      \"seq\": 4,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 3\n      }\n    },\n    {\n      \"seq\": 5,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365938.316,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 4\n      }\n    },\n    {\n      \"seq\": 11,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365938.316,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 5\n      }\n    }\n  ],\n  \"next\": 11,\n  \"hasMore\": false\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "events bad after",
+      "args": [
+        "dispatch",
+        "events",
+        "--id",
+        "$I1",
+        "--after",
+        "abc"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: after: Invalid input: expected number, received NaN\n"
+    },
+    {
+      "name": "models",
+      "args": [
+        "dispatch",
+        "models"
+      ],
+      "env": {},
+      "mode": "shape",
+      "code": 0,
+      "stdout": "{\n  \"models\": [\n    {\n      \"runner\": \"codex\",\n      \"account\": \"codex\",\n      \"executor\": \"codex\",\n      \"actualModel\": null,\n      \"provenance\": \"declared\",\n      \"binding\": {\n        \"kind\": \"executor-default\"\n      },\n      \"tier\": \"unknown\",\n      \"strengths\": []\n    },\n    {\n      \"runner\": \"claude-code\",\n      \"account\": \"claude\",\n      \"executor\": \"claude-code\",\n      \"actualModel\": null,\n      \"provenance\": \"declared\",\n      \"binding\": {\n        \"kind\": \"executor-default\"\n      },\n      \"tier\": \"unknown\",\n      \"strengths\": []\n    }\n  ],\n  \"advertised\": [],\n  \"observedAt\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "analytics",
+      "args": [
+        "dispatch",
+        "analytics",
+        "--repo",
+        "$REPO"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"groups\": [],\n  \"totalReviews\": 0,\n  \"minimumSamples\": 20,\n  \"learningRevision\": 0\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "analytics all",
+      "args": [
+        "dispatch",
+        "analytics"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"groups\": [],\n  \"totalReviews\": 0,\n  \"minimumSamples\": 20,\n  \"learningRevision\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "analytics kind",
+      "args": [
+        "dispatch",
+        "analytics",
+        "--kind",
+        "feature"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"groups\": [],\n  \"totalReviews\": 0,\n  \"minimumSamples\": 20,\n  \"learningRevision\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "enforcement",
+      "args": [
+        "dispatch",
+        "enforcement",
+        "--repo",
+        "$REPO"
+      ],
+      "env": {},
+      "mode": "shape",
+      "code": 0,
+      "stdout": "{\n  \"repo\": \"$REPO\",\n  \"scope\": \"native subagent entry points at admission\",\n  \"runners\": [\n    {\n      \"runner\": \"codex\",\n      \"account\": \"codex\",\n      \"agent\": \"codex\",\n      \"version\": null,\n      \"probeSupported\": false,\n      \"unsupportedReason\": null,\n      \"probeMode\": \"ask\",\n      \"state\": \"uncertified\",\n      \"reason\": \"Executor codex is not installed\",\n      \"lastProbedAt\": null,\n      \"expiresAt\": null,\n      \"nextEligibleAt\": 0,\n      \"probesToday\": 0,\n      \"lastCostPct\": null,\n      \"consent\": \"unasked\",\n      \"scheduleReason\": \"Executor codex is not installed\",\n      \"schedulePaused\": false,\n      \"scheduleRepo\": null,\n      \"scheduleUnsupportedReason\": null\n    },\n    {\n      \"runner\": \"claude-code\",\n      \"account\": \"claude\",\n      \"agent\": \"claude-code\",\n      \"version\": null,\n      \"probeSupported\": false,\n      \"unsupportedReason\": null,\n      \"probeMode\": \"ask\",\n      \"state\": \"uncertified\",\n      \"reason\": \"Executor claude-code is not installed\",\n      \"lastProbedAt\": null,\n      \"expiresAt\": null,\n      \"nextEligibleAt\": 0,\n      \"probesToday\": 0,\n      \"lastCostPct\": null,\n      \"consent\": \"unasked\",\n      \"scheduleReason\": \"Executor claude-code is not installed\",\n      \"schedulePaused\": false,\n      \"scheduleRepo\": null,\n      \"scheduleUnsupportedReason\": null\n    }\n  ]\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "enforcement no repo",
+      "args": [
+        "dispatch",
+        "enforcement"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "probe no executor",
+      "args": [
+        "dispatch",
+        "probe",
+        "--repo",
+        "$REPO"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "probe no repo",
+      "args": [
+        "dispatch",
+        "probe",
+        "--executor",
+        "claude-code"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "preview",
+      "args": [
+        "dispatch",
+        "preview",
+        "--repo",
+        "$REPO",
+        "--goal",
+        "do x"
+      ],
+      "env": {},
+      "mode": "head",
+      "code": 0,
+      "stdout": "Engine: ladder@1 (valid)\nqueue: No strategy step has qualifying candidates\nExcluded claude-code: not installed\nPreview uses cached observations and makes no reservation; dispatch may differ.\n",
+      "stderr": ""
+    },
+    {
+      "name": "preview json",
+      "args": [
+        "dispatch",
+        "preview",
+        "--repo",
+        "$REPO",
+        "--goal",
+        "do x",
+        "--json"
+      ],
+      "env": {},
+      "mode": "shape",
+      "code": 0,
+      "stdout": "{\n  \"schemaVersion\": 1,\n  \"engine\": {\n    \"id\": \"ladder\",\n    \"version\": \"1\"\n  },\n  \"request\": {\n    \"schemaVersion\": 1,\n    \"requestId\": \"5a403a74704a10a237e331c6df2ec84c0664c4a6898bb12f6fcfbf615a1cea87\",\n    \"now\": 1797365949.855,\n    \"deadline\": 1797365950.855,\n    \"task\": {\n      \"kind\": null,\n      \"difficulty\": \"standard\",\n      \"requirements\": {},\n      \"preferences\": {\n        \"models\": [],\n        \"strengths\": []\n      },\n      \"provenance\": \"request\"\n    },\n    \"candidates\": [],\n    \"observations\": [],\n    \"observationRevision\": \"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\n    \"strategyHash\": \"60c4a1a0cf4df883c2a5837b419e001c4187ec57c92c45fa31660733bc5f20d6\",\n    \"config\": {\n      \"tierTargets\": {\n        \"simple\": \"small\",\n        \"standard\": \"medium\",\n        \"complex\": \"frontier\"\n      },\n      \"engine\": \"ladder\",\n      \"engineFallback\": \"queue\",\n      \"timeoutMs\": 1000,\n      \"learning\": {\n        \"enabled\": false,\n        \"minSamples\": 20,\n        \"maxAgeDays\": 90\n      },\n      \"discovery\": {\n        \"enabled\": false,\n        \"runners\": [],\n        \"models\": []\n      },\n      \"reservePct\": 0,\n      \"comfortablePct\": 20,\n      \"steps\": [\n        {\n          \"id\": \"capable-with-headroom\",\n          \"match\": {},\n          \"require\": {},\n          \"prefer\": {\n            \"models\": [],\n            \"strengths\": []\n          },\n          \"candidates\": {},\n          \"capacity\": \"comfortable\",\n          \"rank\": [\n            \"task-fit\",\n            \"spare-capacity\"\n          ]\n        },\n        {\n          \"id\": \"usable-fallback\",\n          \"match\": {},\n          \"require\": {},\n          \"prefer\": {\n            \"models\": [],\n            \"strengths\": []\n          },\n          \"candidates\": {},\n          \"capacity\": \"usable\",\n          \"rank\": [\n            \"task-fit\",\n            \"spare-capacity\"\n          ]\n        }\n      ],\n      \"onNoMatch\": \"queue\"\n    }\n  },\n  \"inputHash\": \"f8a853e4f26e1342ae07817f0ee932fd7f9299b5258d3eb0dfd4ab1c978df039\",\n  \"proposal\": {\n    \"state\": \"no-match\",\n    \"reason\": \"No strategy step has qualifying candidates\",\n    \"skipped\": []\n  },\n  \"outputHash\": \"086f7a4fa25ae5cf4bf462fa76c610f7b257e3009c31ed3a8760ae6f88e751f4\",\n  \"validation\": \"valid\",\n  \"recommendedAction\": \"queue\",\n  \"excluded\": [\n    {\n      \"id\": \"claude-code\",\n      \"reason\": \"not installed\"\n    }\n  ],\n  \"uncertainty\": [\n    \"Preview uses cached observations and makes no reservation; dispatch may differ.\"\n  ]\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "preview no goal",
+      "args": [
+        "dispatch",
+        "preview",
+        "--repo",
+        "$REPO"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "preview unknown option",
+      "args": [
+        "dispatch",
+        "preview",
+        "--repo",
+        "$REPO",
+        "--goal",
+        "x",
+        "--bogus"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown option or missing value: --bogus\n"
+    },
+    {
+      "name": "preview positional",
+      "args": [
+        "dispatch",
+        "preview",
+        "--repo",
+        "$REPO",
+        "--goal",
+        "x",
+        "extra"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "preview unknown executor option",
+      "args": [
+        "dispatch",
+        "preview",
+        "--repo",
+        "$REPO",
+        "--goal",
+        "x",
+        "--executor",
+        "y"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown option or missing value: --executor\n"
+    },
+    {
+      "name": "refresh",
+      "args": [
+        "dispatch",
+        "refresh"
+      ],
+      "env": {},
+      "mode": "shape",
+      "code": 0,
+      "stdout": "{\n  \"state\": \"ok\",\n  \"observations\": 16,\n  \"known\": 4,\n  \"errors\": 0,\n  \"retryAt\": 1797366011.688\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "wait",
+      "args": [
+        "dispatch",
+        "wait",
+        "--id",
+        "$I1",
+        "--timeout",
+        "1"
+      ],
+      "env": {},
+      "mode": "shape",
+      "code": 0,
+      "stdout": "{\n  \"difficulty\": \"standard\",\n  \"difficultySource\": \"brief\",\n  \"task_id\": \"$I1\",\n  \"title\": \"do x\",\n  \"goal\": \"do x\",\n  \"state\": \"queued\",\n  \"kind\": null,\n  \"requested_executor\": null,\n  \"placement\": {\n    \"requested\": \"auto\"\n  },\n  \"queue\": {\n    \"reason\": \"waiting_retry\",\n    \"detail\": \"claude-code: not installed\",\n    \"since\": 1797365938.765,\n    \"position\": 1,\n    \"nextAt\": 1797365968.765\n  },\n  \"attempts\": [],\n  \"result\": null,\n  \"review\": null,\n  \"resolved\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "wait unknown",
+      "args": [
+        "dispatch",
+        "wait",
+        "--id",
+        "nope",
+        "--timeout",
+        "1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown task nope\n"
+    },
+    {
+      "name": "wait too long",
+      "args": [
+        "dispatch",
+        "wait",
+        "--id",
+        "$I1",
+        "--timeout",
+        "9999"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: timeout_s: Too big: expected number to be <=3000\n"
+    },
+    {
+      "name": "wait no id",
+      "args": [
+        "dispatch",
+        "wait"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "retry",
+      "args": [
+        "dispatch",
+        "retry",
+        "--id",
+        "$I1",
+        "--request-id",
+        "r1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Work is not eligible for another attempt\n"
+    },
+    {
+      "name": "retry no request id",
+      "args": [
+        "dispatch",
+        "retry",
+        "--id",
+        "$I1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "retry unknown",
+      "args": [
+        "dispatch",
+        "retry",
+        "--id",
+        "nope",
+        "--request-id",
+        "r1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Unknown work\n"
+    },
+    {
+      "name": "answer",
+      "args": [
+        "dispatch",
+        "answer",
+        "--id",
+        "$I1",
+        "--request-id",
+        "r1",
+        "--text",
+        "hi"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Work is not eligible for another attempt\n"
+    },
+    {
+      "name": "answer no text",
+      "args": [
+        "dispatch",
+        "answer",
+        "--id",
+        "$I1",
+        "--request-id",
+        "r1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "review",
+      "args": [
+        "dispatch",
+        "review",
+        "--id",
+        "$I1",
+        "--accept"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: task state changed\n"
+    },
+    {
+      "name": "review reject note",
+      "args": [
+        "dispatch",
+        "review",
+        "--id",
+        "$I1",
+        "--reject",
+        "--note",
+        "no",
+        "--expect-rev",
+        "99"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Work revision changed; reload before reviewing\n"
+    },
+    {
+      "name": "review both",
+      "args": [
+        "dispatch",
+        "review",
+        "--id",
+        "$I1",
+        "--accept",
+        "--reject"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Choose --accept or --reject\n"
+    },
+    {
+      "name": "review neither",
+      "args": [
+        "dispatch",
+        "review",
+        "--id",
+        "$I1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Choose --accept or --reject\n"
+    },
+    {
+      "name": "review unknown",
+      "args": [
+        "dispatch",
+        "review",
+        "--id",
+        "nope",
+        "--accept"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Unknown work\n"
+    },
+    {
+      "name": "dependencies",
+      "args": [
+        "dispatch",
+        "dependencies",
+        "--id",
+        "$I1",
+        "--expect-rev",
+        "99",
+        "--depends-on",
+        "nope"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Task changed\n"
+    },
+    {
+      "name": "dependencies none",
+      "args": [
+        "dispatch",
+        "dependencies",
+        "--id",
+        "$I1",
+        "--expect-rev",
+        "99"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Task changed\n"
+    },
+    {
+      "name": "dependencies no rev",
+      "args": [
+        "dispatch",
+        "dependencies",
+        "--id",
+        "$I1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "waive",
+      "args": [
+        "dispatch",
+        "waive",
+        "--id",
+        "$I1",
+        "--dependency",
+        "nope",
+        "--reason",
+        "why",
+        "--expect-rev",
+        "99"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Task changed\n"
+    },
+    {
+      "name": "waive no reason",
+      "args": [
+        "dispatch",
+        "waive",
+        "--id",
+        "$I1",
+        "--dependency",
+        "d",
+        "--expect-rev",
+        "1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "stop stale",
+      "args": [
+        "dispatch",
+        "stop",
+        "--id",
+        "$I1",
+        "--expect-rev",
+        "99"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Task changed\n"
+    },
+    {
+      "name": "stop",
+      "args": [
+        "dispatch",
+        "stop",
+        "--id",
+        "$I1"
+      ],
+      "env": {},
+      "mode": "shape",
+      "code": 0,
+      "stdout": "{\n  \"difficulty\": \"standard\",\n  \"difficultySource\": \"brief\",\n  \"task_id\": \"$I1\",\n  \"title\": \"do x\",\n  \"goal\": \"do x\",\n  \"state\": \"stopped\",\n  \"kind\": null,\n  \"requested_executor\": null,\n  \"placement\": {\n    \"requested\": \"auto\"\n  },\n  \"queue\": {\n    \"reason\": \"waiting_retry\",\n    \"detail\": \"claude-code: not installed\",\n    \"since\": 1797365938.765,\n    \"position\": 1,\n    \"nextAt\": 1797365968.765\n  },\n  \"attempts\": [],\n  \"result\": {\n    \"status\": \"stopped\",\n    \"executor\": null,\n    \"model\": null,\n    \"files\": \"\",\n    \"report\": \"stopped before an executor ran\",\n    \"backend\": \"direct\"\n  },\n  \"review\": null,\n  \"resolved\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "list after stop",
+      "args": [
+        "dispatch",
+        "list",
+        "--state",
+        "stopped"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"stopped\",\n      \"rev\": 6,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365937.770744,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "tree after stop",
+      "args": [
+        "dispatch",
+        "tree",
+        "--id",
+        "$I1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "$I1 stopped do x\nTotal 1, running 0, queued 0\n",
+      "stderr": ""
+    },
+    {
+      "name": "learning reset",
+      "args": [
+        "dispatch",
+        "learning-reset",
+        "--repo",
+        "$REPO"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"reset\": true,\n  \"excluded\": false,\n  \"revision\": 1797365961.235\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "learning reset exclude",
+      "args": [
+        "dispatch",
+        "learning-reset",
+        "--repo",
+        "$REPO",
+        "--exclude"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"reset\": true,\n  \"excluded\": true,\n  \"revision\": 1797365961.634\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "learning reset no repo",
+      "args": [
+        "dispatch",
+        "learning-reset"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "analytics after reset",
+      "args": [
+        "dispatch",
+        "analytics",
+        "--repo",
+        "$REPO"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "{\n  \"groups\": [],\n  \"totalReviews\": 0,\n  \"minimumSamples\": 20,\n  \"learningRevision\": 1797365961.634\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "child no grant",
+      "args": [
+        "dispatch",
+        "child",
+        "--goal",
+        "x",
+        "--request-id",
+        "r1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: A scoped work grant is required\n"
+    },
+    {
+      "name": "child no request id",
+      "args": [
+        "dispatch",
+        "child",
+        "--goal",
+        "x"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "usage",
+      "args": [
+        "dispatch"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "unknown sub",
+      "args": [
+        "dispatch",
+        "bogus"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "unknown sub with option",
+      "args": [
+        "dispatch",
+        "bogus",
+        "--bogus"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown option or missing value: --bogus\n"
+    },
+    {
+      "name": "positional after sub",
+      "args": [
+        "dispatch",
+        "tree",
+        "x",
+        "--id",
+        "$I1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+    },
+    {
+      "name": "executor role",
+      "args": [
+        "dispatch",
+        "list"
+      ],
+      "env": {
+        "PACER_ROLE": "executor"
+      },
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: Executor client requires a scoped work grant\n"
+    },
+    {
+      "name": "orchestrator role",
+      "args": [
+        "dispatch",
+        "list"
+      ],
+      "env": {
+        "PACER_ROLE": "orchestrator"
+      },
+      "mode": "exact",
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: orchestrator role only allows review, stop, step result|skip|retry|artifact, run decide|choose|submit-graph|sync|publish|show|list, workflow list|validate, answer, question, ask --type ...\n"
+    }
+  ]
+}

@@ -40,7 +40,7 @@ pub fn timeout_for(op: &str) -> Duration {
     match op {
         "assistant.selftest" | "assistant.ask" | "assistant.summarise" => LONG_TIMEOUT,
         "canvas.check.run" => CHECK_TIMEOUT,
-        "canvas.comment.wait" | "task.wait" => Duration::from_secs(3005),
+        "canvas.comment.wait" | "task.wait" | "dispatch.wait" => Duration::from_secs(3005),
         "canvas.board.report" | "canvas.board.screenshot" | "canvas.board.set" => RENDER_TIMEOUT,
         "plugin.tool.call" | "plugin.command.run" => PLUGIN_RUN_TIMEOUT,
         _ => DEFAULT_TIMEOUT,
