@@ -102,7 +102,7 @@ impl NativeBackend {
                         && !local_board_write
                         && matches!(params["status"].as_str(), Some("ready" | "approved")))
             {
-                let token = canvas_service_token(ctx)?;
+                let token = native::service_route::service_token(ctx)?;
                 return scoped_call(ctx, &token, op, params).await.map_err(|e| {
                     if op == "canvas.board.screenshot" && e.code == Code::UnknownOp {
                         unavailable("canvas screenshot renderer")
@@ -195,6 +195,17 @@ impl NativeBackend {
         .check(op, &params)?;
         if name == "delegate" {
             params["source"] = json!("planner");
+        }
+        // With a service running, its policy plugins and core-on rules apply (API-5, S1.15.9a).
+        if let Some(reply) =
+            native::service_route::through_service(&ctx, op, &params, &self.instance).await
+        {
+            let value = reply?;
+            return if name == "task_stop" {
+                read_summary(&ctx, params["id"].as_str().unwrap_or_default())
+            } else {
+                Ok(value)
+            };
         }
         if native::task_delegation_ops::is_delegation_op(op) {
             return match native::task_delegation_ops::admit(&ctx, op, &params)? {
@@ -370,29 +381,8 @@ fn redact_grants(value: &mut Value, env: &HashMap<String, String>) {
     }
 }
 
-// A service-only canvas call may read an existing private owner token; it never
-// creates one, repairs it, or retries a scoped refusal under that identity.
-fn canvas_service_token(ctx: &Ctx) -> Result<String, CoreError> {
-    use std::{
-        io::Read,
-        os::unix::fs::{MetadataExt, OpenOptionsExt},
-    };
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
-        .open(ctx.pacer_home.join("token"))
-        .map_err(|_| unavailable("canvas service"))?;
-    let meta = file.metadata().map_err(internal)?;
-    if !meta.is_file()
-        || meta.mode() & 0o077 != 0
-        || meta.uid() != nix::unistd::geteuid().as_raw()
-        || meta.len() > 4096
-    {
-        return Err(unavailable("canvas service"));
-    }
-    let mut token = String::new();
-    file.read_to_string(&mut token).map_err(internal)?;
-    Ok(token.trim().to_owned())
+async fn scoped_call(ctx: &Ctx, token: &str, op: &str, params: Value) -> Result<Value, CoreError> {
+    native::service_route::service_call(ctx, token, op, params, None).await
 }
 
 fn read_summary(ctx: &Ctx, id: &str) -> Result<Value, CoreError> {
@@ -494,63 +484,6 @@ fn save_strategy(ctx: &Ctx, p: &Value) -> Result<Value, CoreError> {
     )?)
 }
 
-async fn scoped_call(ctx: &Ctx, token: &str, op: &str, params: Value) -> Result<Value, CoreError> {
-    use axum::{body::Body, http::Request};
-    use http_body_util::BodyExt;
-    use hyper_util::{
-        client::legacy::{Client, connect::HttpConnector},
-        rt::TokioExecutor,
-    };
-    // A numeric loopback port only; no caller-controlled host or URL.
-    let port = ctx
-        .env
-        .get("PACER_PORT")
-        .map_or(Ok(4317), |p| p.parse::<u16>())
-        .map_err(|_| CoreError::new(Code::InvalidInput, "invalid PACER_PORT"))?;
-    let request = Request::builder()
-        .method("POST")
-        .uri(format!("http://127.0.0.1:{port}/v3/ops/{op}"))
-        .header("authorization", format!("Bearer {token}"))
-        .header("origin", format!("http://127.0.0.1:{port}"))
-        .header("x-pacer-client", "mcp/stdio")
-        .header("content-type", "application/json")
-        .body(Body::from(params.to_string()))
-        .map_err(|_| unavailable("scoped service"))?;
-    let client: Client<HttpConnector, Body> = Client::builder(TokioExecutor::new()).build_http();
-    let response = client
-        .request(request)
-        .await
-        .map_err(|_| unavailable("scoped service"))?;
-    let status = response.status();
-    let bytes = response
-        .into_body()
-        .collect()
-        .await
-        .map_err(|_| unavailable("scoped service"))?
-        .to_bytes();
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
-        if matches!(status.as_u16(), 401 | 403) {
-            CoreError::new(
-                Code::NotAllowed,
-                format!(
-                    "pacer serve: HTTP {} {}",
-                    status.as_u16(),
-                    String::from_utf8_lossy(&bytes).trim()
-                ),
-            )
-        } else {
-            unavailable("scoped service")
-        }
-    })?;
-    if let Some(error) = value.get("error") {
-        return Err(native::config_sync::error(error));
-    }
-    value
-        .get("result")
-        .cloned()
-        .ok_or_else(|| unavailable("scoped service"))
-}
-
 pub fn run_blocking(env: HashMap<String, String>, version: &str) -> i32 {
     run_mode_blocking(env, version, false)
 }
@@ -560,7 +493,7 @@ pub fn run_mode_blocking(env: HashMap<String, String>, version: &str, assistant:
     // This door has no TypeScript child, independent of the CLI coexistence mode.
     pacer_foundation::core_off::set_off(true);
     let log_env = env.clone();
-    let run = || -> Result<(), Box<dyn std::error::Error>> {
+    let run = || -> Result<bool, Box<dyn std::error::Error>> {
         let mut ctx = Ctx::from_env();
         ctx.env = env;
         let nonempty = |key: &str| ctx.env.get(key).is_some_and(|v| !v.is_empty());
@@ -597,15 +530,32 @@ pub fn run_mode_blocking(env: HashMap<String, String>, version: &str, assistant:
                             || pacer_mcp::canvas::operation(name, &json!({})).is_some())))
         });
         let runtime = tokio::runtime::Runtime::new()?;
-        runtime.block_on(pacer_mcp::run_stdio_cancel_on_eof(
-            server,
-            tokio::io::BufReader::new(tokio::io::stdin()),
-            tokio::io::stdout(),
-        ))?;
-        Ok(())
+        // A recheck an accepted review started records its verdict first: up to 30 s after the
+        // input ends, 5 s when told to stop (as the stdio door does).
+        let stopped = runtime.block_on(async {
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+            let serve = pacer_mcp::run_stdio_cancel_on_eof(
+                server,
+                tokio::io::BufReader::new(tokio::io::stdin()),
+                tokio::io::stdout(),
+            );
+            let stopped =
+                tokio::select! { done = serve => { done?; false } _ = term.recv() => true };
+            let limit = std::time::Duration::from_secs(if stopped { 5 } else { 30 });
+            native::diagnostic_recheck::drain_pending(limit).await;
+            Ok::<bool, std::io::Error>(stopped)
+        })?;
+        Ok(stopped)
     };
     match run() {
-        Ok(()) => 0,
+        Ok(stopped) => {
+            if stopped {
+                128 + 15
+            } else {
+                0
+            }
+        }
         Err(error) => {
             let mut message = Value::String(format!("pacer mcp: {error}"));
             redact_grants(&mut message, &log_env);

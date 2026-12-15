@@ -40,7 +40,7 @@ const REVIEWING: &[&str] = &["task.review", "dispatch.review"];
 
 /// Whether the strategy asks for a policy: a closed policy, an enabled grant that may be a
 /// policy plugin, or a strategy that cannot be read (it may hold a closed policy).
-fn policy_plugins(ctx: &Ctx) -> bool {
+pub fn policy_plugins(ctx: &Ctx) -> bool {
     let strategy = match load_strategy(&ctx.pacer_home) {
         Ok(strategy) => strategy,
         Err(StrategyError::Missing(_)) => return false,
@@ -61,6 +61,18 @@ fn policy_plugins(ctx: &Ctx) -> bool {
         .into_iter()
         .flatten()
         .any(|(id, grant)| grant["policy"] != false && !disabled.contains(&id.as_str()))
+}
+
+/// Whether a policy plugin or the closed policy may veto `op`: admission, review and `task.send`
+/// continuation turns (the S1-X4 set).
+pub fn consults_policy(op: &str) -> bool {
+    ADMITTING.contains(&op) || REVIEWING.contains(&op) || op == "task.send"
+}
+
+/// Whether `op` is one the core carries a rule for while it runs (S1-X4, X5, X7, X10, X11): a door
+/// with no core of its own sends these to the service, which applies them.
+pub fn is_gated(op: &str) -> bool {
+    consults_policy(op) || matches!(op, "task.stop" | "dispatch.stop")
 }
 
 /// Whether the request may land on a runner admission excludes: the named executor is one, or
@@ -377,5 +389,19 @@ mod tests {
         assert!(stop("t-20261119-000000-aaaa"));
         assert!(!stop("t-20261119-000000-cccc"));
         assert!(!stop("t-20261119-000000-zzzz"));
+    }
+
+    #[test]
+    fn the_gated_set_is_what_the_core_on_rules_name() {
+        for op in ADMITTING.iter().chain(REVIEWING) {
+            assert!(consults_policy(op) && is_gated(op), "{op}");
+        }
+        assert!(consults_policy("task.send") && is_gated("task.send"));
+        for op in ["task.stop", "dispatch.stop"] {
+            assert!(is_gated(op) && !consults_policy(op), "{op}");
+        }
+        for op in ["task.get", "task.wait", "msg.send", "task.request_review"] {
+            assert!(!is_gated(op), "{op}");
+        }
     }
 }
