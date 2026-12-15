@@ -229,10 +229,8 @@ impl NativeBackend {
         if matches!(name, "task_wait" | "task_review") {
             let id = params["id"].as_str().unwrap_or_default().to_owned();
             let value = if name == "task_review" {
-                pacer_task_ops::task_review_native::task_review_core_off_cancellable(
-                    &ctx, params, cancelled,
-                )
-                .await?
+                native::diagnostic_recheck::task_review_then_recheck(&ctx, params, cancelled)
+                    .await?
             } else {
                 native::native_lifecycle_call(&ctx, op, params).await?
             };

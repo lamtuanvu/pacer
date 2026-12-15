@@ -41,6 +41,7 @@ pub mod planner_effects;
 pub(crate) use pacer_task_ops::session_ops;
 pub mod setup_doctor_sync;
 pub use pacer_core_bridge::snapshot_sync;
+pub mod diagnostic_recheck;
 pub mod doctor_fix;
 pub mod enforcement_jobs;
 pub(crate) mod runner_jobs;
@@ -119,7 +120,7 @@ pub async fn native_lifecycle_call(
         "task.wait" => pacer_task_ops::task_wait_ops::task_wait_native(ctx, params).await,
         "task.stop" => task_stop_native(ctx, params).await,
         "task.review" => {
-            pacer_task_ops::task_review_native::task_review_core_off(ctx, params).await
+            diagnostic_recheck::task_review_then_recheck(ctx, params, Default::default()).await
         }
         _ => pacer_task_ops::attention_ops::attention_core_off(ctx, op, params).await,
     }

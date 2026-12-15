@@ -1,0 +1,575 @@
+{
+  "strategy": "planner: codex\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n",
+  "seed": {
+    "main": [
+      {
+        "id": "t-20261001-100000-0001",
+        "rev": 1,
+        "state": "done",
+        "createdAt": 1789999940,
+        "settledAt": 1790000000,
+        "brief": {
+          "repo": "$REPO",
+          "goal": "goal t-20261001-100000-0001",
+          "difficulty": "simple"
+        },
+        "attempts": [
+          {
+            "startedAt": 1789999940,
+            "endedAt": 1790000000,
+            "executor": "claude-code"
+          }
+        ],
+        "executor": "claude-code",
+        "timeoutS": 1800,
+        "kind": "feature",
+        "requestedExecutor": null
+      },
+      {
+        "id": "t-20261001-100000-0002",
+        "rev": 1,
+        "state": "done",
+        "createdAt": 1789999940,
+        "settledAt": 1790000000,
+        "brief": {
+          "repo": "$REPO",
+          "goal": "goal t-20261001-100000-0002",
+          "difficulty": "simple"
+        },
+        "attempts": [
+          {
+            "startedAt": 1789999940,
+            "endedAt": 1790000000,
+            "executor": "claude-code"
+          }
+        ],
+        "executor": "claude-code",
+        "timeoutS": 1800,
+        "kind": "feature",
+        "requestedExecutor": null
+      },
+      {
+        "id": "t-20261001-100000-0003",
+        "rev": 1,
+        "state": "done",
+        "createdAt": 1789999940,
+        "settledAt": 1790000000,
+        "brief": {
+          "repo": "$REPO",
+          "goal": "goal t-20261001-100000-0003",
+          "difficulty": "simple"
+        },
+        "attempts": [
+          {
+            "startedAt": 1789999940,
+            "endedAt": 1790000000,
+            "executor": "claude-code"
+          }
+        ],
+        "executor": "claude-code",
+        "timeoutS": 1800,
+        "kind": "feature",
+        "requestedExecutor": null
+      },
+      {
+        "id": "t-20261001-100000-0004",
+        "rev": 1,
+        "state": "done",
+        "createdAt": 1789999940,
+        "settledAt": 1790000000,
+        "brief": {
+          "repo": "$REPO",
+          "goal": "goal t-20261001-100000-0004",
+          "difficulty": "simple"
+        },
+        "attempts": [
+          {
+            "startedAt": 1789999940,
+            "endedAt": 1790000000,
+            "executor": "claude-code"
+          }
+        ],
+        "executor": "claude-code",
+        "timeoutS": 1800,
+        "kind": "feature",
+        "requestedExecutor": null
+      },
+      {
+        "id": "t-20261001-100000-0005",
+        "rev": 1,
+        "state": "done",
+        "createdAt": 1789999940,
+        "settledAt": 1790000000,
+        "brief": {
+          "repo": "$REPO",
+          "goal": "goal t-20261001-100000-0005",
+          "difficulty": "simple"
+        },
+        "attempts": [
+          {
+            "startedAt": 1789999940,
+            "endedAt": 1790000000,
+            "executor": "claude-code"
+          }
+        ],
+        "executor": "claude-code",
+        "timeoutS": 1800,
+        "kind": "feature",
+        "requestedExecutor": null
+      },
+      {
+        "id": "t-20261001-100000-00f1",
+        "rev": 1,
+        "state": "done",
+        "createdAt": 1789999940,
+        "settledAt": 1790000000,
+        "brief": {
+          "repo": "$REPO",
+          "goal": "goal t-20261001-100000-00f1",
+          "difficulty": "simple"
+        },
+        "attempts": [
+          {
+            "startedAt": 1789999940,
+            "endedAt": 1790000000,
+            "executor": "claude-code"
+          }
+        ],
+        "executor": "claude-code",
+        "timeoutS": 1800,
+        "kind": "feature",
+        "requestedExecutor": null
+      },
+      {
+        "id": "t-20261001-100000-00f2",
+        "rev": 1,
+        "state": "done",
+        "createdAt": 1789999940,
+        "settledAt": 1790000000,
+        "brief": {
+          "repo": "$REPO",
+          "goal": "goal t-20261001-100000-00f2",
+          "difficulty": "simple"
+        },
+        "attempts": [
+          {
+            "startedAt": 1789999940,
+            "endedAt": 1790000000,
+            "executor": "claude-code"
+          }
+        ],
+        "executor": "claude-code",
+        "timeoutS": 1800,
+        "kind": "feature",
+        "requestedExecutor": null
+      }
+    ],
+    "prune": [
+      {
+        "id": "t-20260701-100000-00a5",
+        "rev": 1,
+        "state": "done",
+        "createdAt": 1779999940,
+        "settledAt": 1780000000,
+        "brief": {
+          "repo": "$REPO",
+          "goal": "goal t-20260701-100000-00a5",
+          "difficulty": "simple"
+        },
+        "attempts": [
+          {
+            "startedAt": 1789999940,
+            "endedAt": 1790000000,
+            "executor": "claude-code"
+          }
+        ],
+        "executor": "claude-code",
+        "timeoutS": 1800,
+        "kind": "feature",
+        "requestedExecutor": null,
+        "review": {
+          "at": 1780000060,
+          "accepted": true
+        }
+      }
+    ],
+    "prune_json": [
+      {
+        "id": "t-20260702-100000-00b6",
+        "rev": 1,
+        "state": "done",
+        "createdAt": 1780099940,
+        "settledAt": 1780100000,
+        "brief": {
+          "repo": "$REPO",
+          "goal": "goal t-20260702-100000-00b6",
+          "difficulty": "simple"
+        },
+        "attempts": [
+          {
+            "startedAt": 1789999940,
+            "endedAt": 1790000000,
+            "executor": "claude-code"
+          }
+        ],
+        "executor": "claude-code",
+        "timeoutS": 1800,
+        "kind": "feature",
+        "requestedExecutor": null,
+        "review": {
+          "at": 1780100060,
+          "accepted": true
+        }
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "request-review",
+      "home": "main",
+      "args": [
+        "task",
+        "request-review",
+        "t-20261001-100000-0001",
+        "--note",
+        "please look"
+      ],
+      "shape": false,
+      "code": 0,
+      "stdout": "t-20261001-100000-0001 review requested\n",
+      "stderr": ""
+    },
+    {
+      "name": "review accept",
+      "home": "main",
+      "args": [
+        "review",
+        "t-20261001-100000-0002",
+        "--accept",
+        "--note",
+        "fine"
+      ],
+      "shape": false,
+      "code": 0,
+      "stdout": "t-20261001-100000-0002 reviewed\n",
+      "stderr": ""
+    },
+    {
+      "name": "review reject",
+      "home": "main",
+      "args": [
+        "review",
+        "t-20261001-100000-0003",
+        "--reject"
+      ],
+      "shape": false,
+      "code": 0,
+      "stdout": "t-20261001-100000-0003 reviewed\n",
+      "stderr": ""
+    },
+    {
+      "name": "dismiss known and unknown",
+      "home": "main",
+      "args": [
+        "dismiss",
+        "t-20261001-100000-0004",
+        "t-none"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "t-20261001-100000-0004 dismissed\n",
+      "stderr": "pacer: unknown task t-none\n"
+    },
+    {
+      "name": "dismiss unknown",
+      "home": "main",
+      "args": [
+        "dismiss",
+        "t-none"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown task t-none\n"
+    },
+    {
+      "name": "review no verdict",
+      "home": "main",
+      "args": [
+        "review",
+        "t-20261001-100000-0005"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: give exactly one of --accept, --reject, --send-back or --retry-on <executor>\n"
+    },
+    {
+      "name": "review two verdicts",
+      "home": "main",
+      "args": [
+        "review",
+        "t-20261001-100000-0005",
+        "--accept",
+        "--reject"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: give exactly one of --accept, --reject, --send-back or --retry-on <executor>\n"
+    },
+    {
+      "name": "review retry-on without executor",
+      "home": "main",
+      "args": [
+        "review",
+        "t-20261001-100000-0005",
+        "--retry-on"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: --retry-on requires an executor\n"
+    },
+    {
+      "name": "review unknown",
+      "home": "main",
+      "args": [
+        "review",
+        "t-none",
+        "--accept"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown task t-none\n"
+    },
+    {
+      "name": "request-review unknown",
+      "home": "main",
+      "args": [
+        "task",
+        "request-review",
+        "t-none",
+        "--note",
+        "x"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown task t-none\n"
+    },
+    {
+      "name": "request-review no note",
+      "home": "main",
+      "args": [
+        "task",
+        "request-review",
+        "t-20261001-100000-0005"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: note: Invalid input: expected string, received undefined\n"
+    },
+    {
+      "name": "send unknown",
+      "home": "main",
+      "args": [
+        "send",
+        "t-none",
+        "hi"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown task t-none\n"
+    },
+    {
+      "name": "send settled",
+      "home": "main",
+      "args": [
+        "send",
+        "t-20261001-100000-0005",
+        "hi"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: task is done, not running\n"
+    },
+    {
+      "name": "answer unknown",
+      "home": "main",
+      "args": [
+        "answer",
+        "t-none",
+        "hi"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown task t-none\n"
+    },
+    {
+      "name": "answer settled",
+      "home": "main",
+      "args": [
+        "answer",
+        "t-20261001-100000-0005",
+        "hi"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: task is not waiting for an answer\n"
+    },
+    {
+      "name": "answer unknown question",
+      "home": "main",
+      "args": [
+        "answer",
+        "q_abcdefghij",
+        "hi"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown question q_abcdefghij\n"
+    },
+    {
+      "name": "restore unknown",
+      "home": "main",
+      "args": [
+        "tasks",
+        "restore",
+        "t-none"
+      ],
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown task t-none\n"
+    },
+    {
+      "name": "prune dry run",
+      "home": "prune",
+      "args": [
+        "tasks",
+        "prune",
+        "--dry-run"
+      ],
+      "shape": false,
+      "code": 0,
+      "stdout": "t-20260701-100000-00a5 -> $PACER_HOME/archive/2026-05/t-20260701-100000-00a5\n  $PACER_HOME/tasks/t-20260701-100000-00a5.json\nwould archive 1 tasks; 0 bytes saved; 596 bytes removed from working set\n",
+      "stderr": ""
+    },
+    {
+      "name": "prune",
+      "home": "prune",
+      "args": [
+        "tasks",
+        "prune"
+      ],
+      "shape": false,
+      "code": 0,
+      "stdout": "t-20260701-100000-00a5 -> $PACER_HOME/archive/2026-05/t-20260701-100000-00a5\n  $PACER_HOME/tasks/t-20260701-100000-00a5.json\narchived 1 tasks; 0 bytes saved; 596 bytes removed from working set\n",
+      "stderr": ""
+    },
+    {
+      "name": "prune again",
+      "home": "prune",
+      "args": [
+        "tasks",
+        "prune"
+      ],
+      "shape": false,
+      "code": 0,
+      "stdout": "archived 0 tasks; 0 bytes saved; 0 bytes removed from working set\n",
+      "stderr": ""
+    },
+    {
+      "name": "restore",
+      "home": "prune",
+      "args": [
+        "tasks",
+        "restore",
+        "t-20260701-100000-00a5"
+      ],
+      "shape": false,
+      "code": 0,
+      "stdout": "restored t-20260701-100000-00a5\n",
+      "stderr": ""
+    },
+    {
+      "name": "request-review json",
+      "home": "main",
+      "args": [
+        "task",
+        "request-review",
+        "t-20261001-100000-00f1",
+        "--note",
+        "n",
+        "--json"
+      ],
+      "shape": true,
+      "code": 0,
+      "stdout": "{\"task\":{\"id\":\"t-20261001-100000-00f1\",\"title\":\"goal t-20261001-100000-00f1\",\"state\":\"done\",\"goal\":\"goal t-20261001-100000-00f1\",\"executor\":\"claude-code\",\"backend\":null,\"worktree\":null,\"updatedAt\":1797359712.829,\"acceptanceState\":\"none\",\"reviewRequest\":{\"note\":\"n\",\"at\":1797359712.829},\"fullTitle\":\"goal t-20261001-100000-00f1\",\"rev\":2,\"queue\":null,\"repo\":{\"key\":\"local:acee32657f2f\",\"path\":\"$REPO\",\"label\":\"repo\"},\"kind\":\"feature\",\"host\":null,\"account\":null,\"model\":null}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "review json",
+      "home": "main",
+      "args": [
+        "review",
+        "t-20261001-100000-00f2",
+        "--accept",
+        "--json"
+      ],
+      "shape": true,
+      "code": 0,
+      "stdout": "{\"task\":{\"id\":\"t-20261001-100000-00f2\",\"title\":\"goal t-20261001-100000-00f2\",\"state\":\"done\",\"goal\":\"goal t-20261001-100000-00f2\",\"executor\":\"claude-code\",\"backend\":null,\"worktree\":null,\"updatedAt\":1790000000,\"acceptanceState\":\"none\",\"review\":{\"accepted\":true,\"kind\":\"feature\",\"note\":null,\"at\":1797359713.263},\"resolved\":\"reviewed\",\"fullTitle\":\"goal t-20261001-100000-00f2\",\"rev\":2,\"queue\":null,\"repo\":{\"key\":\"local:acee32657f2f\",\"path\":\"$REPO\",\"label\":\"repo\"},\"kind\":\"feature\",\"host\":null,\"account\":null,\"model\":null}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "prune dry run json",
+      "home": "prune_json",
+      "args": [
+        "tasks",
+        "prune",
+        "--dry-run",
+        "--json"
+      ],
+      "shape": true,
+      "code": 0,
+      "stdout": "{\n \"dryRun\": true,\n \"tasks\": [\n  {\n   \"id\": \"t-20260702-100000-00b6\",\n   \"archivePath\": \"$PACER_HOME/archive/2026-05/t-20260702-100000-00b6\",\n   \"files\": [\n    \"$PACER_HOME/tasks/t-20260702-100000-00b6.json\"\n   ],\n   \"bytes\": 596,\n   \"bytesSaved\": 0\n  }\n ],\n \"bytesSaved\": 0,\n \"workingSetBytes\": 596\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "prune json",
+      "home": "prune_json",
+      "args": [
+        "tasks",
+        "prune",
+        "--json"
+      ],
+      "shape": true,
+      "code": 0,
+      "stdout": "{\n \"dryRun\": false,\n \"tasks\": [\n  {\n   \"id\": \"t-20260702-100000-00b6\",\n   \"archivePath\": \"$PACER_HOME/archive/2026-05/t-20260702-100000-00b6\",\n   \"files\": [\n    \"$PACER_HOME/tasks/t-20260702-100000-00b6.json\"\n   ],\n   \"bytes\": 596,\n   \"bytesSaved\": 0\n  }\n ],\n \"bytesSaved\": 0,\n \"workingSetBytes\": 596\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "restore json",
+      "home": "prune_json",
+      "args": [
+        "tasks",
+        "restore",
+        "t-20260702-100000-00b6",
+        "--json"
+      ],
+      "shape": true,
+      "code": 0,
+      "stdout": "{\n \"task_id\": \"t-20260702-100000-00b6\",\n \"title\": \"goal t-20260702-100000-00b6\",\n \"goal\": \"goal t-20260702-100000-00b6\",\n \"state\": \"done\",\n \"kind\": \"feature\",\n \"requested_executor\": null,\n \"placement\": null,\n \"queue\": null,\n \"attempts\": [\n  {\n   \"executor\": \"claude-code\",\n   \"model\": null,\n   \"account\": null\n  }\n ],\n \"result\": null,\n \"review\": {\n  \"at\": 1780100060,\n  \"accepted\": true\n },\n \"resolved\": null\n}\n",
+      "stderr": ""
+    }
+  ]
+}

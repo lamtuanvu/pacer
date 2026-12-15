@@ -166,6 +166,36 @@ fn accepted_branches_merge_serially_and_keep_both_changes() {
     );
     drop(service);
 }
+/// `pacer review --accept` on a branch that no longer merges: exit 1, the conflict line with the
+/// resolution task, and under `--json` the operation's answer on one line.
+#[test]
+fn cli_review_reports_a_merge_conflict_with_its_resolution_task() {
+    let (mut sb, service, run) = setup();
+    sb.set_env("PACER_PORT", &service.port.to_string());
+    let a = task(&sb, &run, "a", "aa09", "README.md", "first\n");
+    let b = task(&sb, &run, "b", "bb09", "README.md", "second\n");
+    let first = sb.cli(&["review", &a, "--accept"]);
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    assert_eq!(first.stdout, format!("{a} reviewed\n"));
+    let conflict = sb.cli(&["review", &b, "--accept"]);
+    assert_eq!(conflict.code, 1, "{}", conflict.stderr);
+    assert!(stored(&sb, &b)["review"].is_null());
+    let resolution = {
+        let line = conflict.stdout.trim_end();
+        let prefix = format!("{b} merge conflict  ");
+        assert!(line.starts_with(&prefix), "{line}");
+        line[prefix.len()..].to_owned()
+    };
+    assert!(pacer_store::is_task_id(&resolution), "{resolution}");
+    assert_eq!(stored(&sb, &resolution)["state"], "needs_input");
+    let json = sb.cli(&["review", &b, "--accept", "--json"]);
+    assert_eq!(json.code, 1, "{}", json.stderr);
+    assert_eq!(json.stdout.trim_end().lines().count(), 1, "{}", json.stdout);
+    let answer: Value = serde_json::from_str(&json.stdout).unwrap();
+    assert_eq!(answer["merge"], "conflict", "{answer}");
+    assert_eq!(answer["resolution_task"], resolution.as_str(), "{answer}");
+    drop(service);
+}
 #[test]
 fn conflicting_accept_has_no_verdict_reuses_record_and_aborts_merge() {
     let (sb, service, run) = setup();
