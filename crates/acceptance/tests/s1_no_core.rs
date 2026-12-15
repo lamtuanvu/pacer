@@ -346,12 +346,15 @@ fn the_core_on_exceptions_still_forward() {
             reply.body
         );
     }
-    // The same plugin strategy with the core-off door never forwards (covered by the sweep); an
-    // ordinary attention id answers natively with the core on.
+    // The machine, setup and update items are the core's too; a task item answers natively.
+    for id in ["setup:usage", "machine:m-1", "update:1.0.0"] {
+        let reply = sb.http(&service, "attention.dismiss", json!({"id": id}));
+        assert!(forwarded_to_fake_core(&reply.body), "{id}: {}", reply.body);
+    }
     let reply = sb.http(
         &service,
         "attention.dismiss",
-        json!({"id": "task_failed:t-1"}),
+        json!({"id": "failed:t-20261102-101125-16a9"}),
     );
     assert!(!forwarded_to_fake_core(&reply.body), "{}", reply.body);
 }
