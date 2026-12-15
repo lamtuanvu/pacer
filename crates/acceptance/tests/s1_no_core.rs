@@ -123,6 +123,62 @@ fn the_not_yet_list_names_real_s1_operations() {
     assert!(s1.len() > 80, "the S1 slice looks truncated: {}", s1.len());
 }
 
+/// A schema-valid request built from edge values instead of minimal ones: every free string is an
+/// identifier no store holds, a bounded number takes its maximum and a flag is set. Unlike an
+/// unknown key, which a strict schema refuses before any handler runs, this reaches the handler
+/// of every operation (an unknown id, name or repo, an out-of-the-way number).
+fn edge_sample(schema: &Value) -> Value {
+    if let Some(c) = schema.get("const") {
+        return c.clone();
+    }
+    if let Some(last) = schema["enum"].as_array().and_then(|e| e.last()) {
+        return last.clone();
+    }
+    for key in ["anyOf", "oneOf"] {
+        if let Some(first) = schema[key].as_array().and_then(|b| b.first()) {
+            return edge_sample(first);
+        }
+    }
+    match schema["type"].as_str() {
+        Some("object") => {
+            let mut out = Map::new();
+            for name in schema["required"].as_array().into_iter().flatten() {
+                let name = name.as_str().unwrap();
+                out.insert(name.into(), edge_sample(&schema["properties"][name]));
+            }
+            Value::Object(out)
+        }
+        Some("array") => {
+            let n = schema["minItems"].as_u64().unwrap_or(0).max(1) as usize;
+            Value::Array((0..n).map(|_| edge_sample(&schema["items"])).collect())
+        }
+        Some("string") => {
+            let min = schema["minLength"].as_u64().unwrap_or(1) as usize;
+            let mut text = String::from("edge-missing-0000");
+            while text.len() < min {
+                text.push('x');
+            }
+            if let Some(max) = schema["maxLength"].as_u64() {
+                text.truncate(max as usize);
+            }
+            json!(text)
+        }
+        Some("integer") | Some("number") => json!(
+            schema["maximum"]
+                .as_f64()
+                .or(schema["minimum"].as_f64())
+                .unwrap_or(1.0) as i64
+        ),
+        Some("boolean") => json!(true),
+        _ => json!({}),
+    }
+}
+
+/// A reply that did not reach a handler: the transport's schema refusal of an unknown key.
+fn schema_refused(body: &str) -> bool {
+    body.contains("Unrecognized key") || body.contains("unknown key")
+}
+
 /// The catalog-driven check: a minimal valid request and an edge request for every S1 operation
 /// that is not listed as not yet native.
 #[test]
@@ -139,23 +195,65 @@ fn every_s1_operation_answers_with_the_core_off() {
         .collect();
     let mut covered = 0;
     let mut failures = Vec::new();
+    let mut edges: Vec<(String, Value)> = Vec::new();
     for op in s1_ops() {
         if skipped.contains(op.as_str()) {
             continue;
         }
         let schema = &catalog[&op]["params"];
-        for (params, what) in [
-            (sample(schema), "minimal"),
-            (json!({"__edge__": 1}), "edge"),
-        ] {
+        let edge = edge_sample(schema);
+        for (params, what) in [(sample(schema), "minimal"), (edge.clone(), "edge")] {
             if let Some(failure) = not_native(&sb, &service, &op, params, what) {
                 failures.push(failure);
             }
         }
+        // The edge request is a real one: never the transport's unknown-key refusal.
+        let reply = sb.http(&service, &op, edge.clone());
+        if schema_refused(&reply.body) {
+            failures.push(format!(
+                "{op}: the edge request {edge} did not reach the handler: {}",
+                reply.body
+            ));
+        }
+        edges.push((op.clone(), edge));
         covered += 1;
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(covered >= 70, "only {covered} operations were exercised");
+
+    // The same edge requests over the stdio door.
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    for (op, edge) in &edges {
+        let reply = rpc.call(op, edge.clone());
+        let code = reply["error"]["data"]["code"].as_str().unwrap_or_default();
+        assert_ne!(code, "unavailable", "{op} {edge}: {reply}");
+        assert!(!schema_refused(&reply.to_string()), "{op} {edge}: {reply}");
+    }
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// Every operation still listed as not yet native really still forwards; the list shrinks only
+/// when its owner makes the operation native (and removes the entry).
+#[test]
+fn the_not_yet_operations_still_forward() {
+    let mut sb = setup();
+    for (op, _) in NOT_YET {
+        sb.allow_core_reach(op);
+    }
+    let service = sb.serve_ready();
+    let catalog: Value = serde_json::from_str(CATALOG).unwrap();
+    for (op, owner) in NOT_YET {
+        let reply = sb.http(&service, op, sample(&catalog[*op]["params"]));
+        let body: Value = serde_json::from_str(&reply.body).unwrap_or(Value::Null);
+        let code = body["error"]["code"].as_str().unwrap_or_default();
+        assert!(
+            code == "unavailable" || reply.status == 502 || reply.status == 503,
+            "{op} ({owner}) answers natively now; remove it from NOT_YET: {} {}",
+            reply.status,
+            reply.body
+        );
+    }
 }
 
 fn error_of(sb: &Sandbox, service: &Service, op: &str, params: Value) -> Value {
@@ -203,14 +301,19 @@ fn the_sweep_a_edge_inputs_answer_natively() {
         "{error}"
     );
 
-    // `until` past what JSON.stringify can be matched for is refused as input, not forwarded.
-    let error = error_of(
+    // Any finite future `until` is accepted, as TypeScript does, and the file spells it as
+    // JSON.stringify does (exponent form from 1e21 on).
+    let held = result_of(
         &sb,
         &service,
         "mode.hold",
         json!({"mode": "strict", "until": 1e30}),
     );
-    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert_eq!(held["until"].as_f64(), Some(1e30), "{held}");
+    assert_eq!(
+        fs::read_to_string(sb.pacer_home().join("state/mode-hold.json")).unwrap(),
+        r#"{"mode":"strict","until":1e+30}"#
+    );
     let held = result_of(
         &sb,
         &service,
@@ -283,11 +386,6 @@ fn the_sweep_a_edge_inputs_answer_natively_over_stdio() {
         ("mode.hold", json!({"mode": "strict"}), "strategy"),
         ("limits.refresh", json!({}), "strategy"),
         ("job.get", json!({"id": "foreign"}), "unknown job foreign"),
-        (
-            "mode.hold",
-            json!({"mode": "strict", "until": 1e30}),
-            "until",
-        ),
     ] {
         let reply = rpc.call(op, params);
         let error = &reply["error"];
@@ -342,20 +440,20 @@ fn the_sweep_b_previews_answer_natively() {
         "{message}"
     );
 
-    // No kind: the classifier plugin is not called, the kind stays unknown and says why.
+    // No kind: the rules classifier detects it from the goal.
     for via in ["delegate", "dispatch"] {
         let explanation = result_of(
             &sb,
             &service,
             "dispatch.explain",
-            json!({"repo": repo, "goal": "fix the flaky test", "via": via}),
+            json!({"repo": repo, "goal": "fix the flaky parser", "via": via}),
         );
         assert_eq!(
             explanation["kind"],
-            json!({"value": null, "source": "unknown"})
+            json!({"value": "debug", "source": "detected"})
         );
         assert!(
-            codes(&explanation).contains(&"classifier_unavailable".to_owned()),
+            !codes(&explanation).contains(&"classifier_unavailable".to_owned()),
             "{explanation}"
         );
     }
@@ -387,7 +485,7 @@ fn the_sweep_b_previews_answer_natively() {
     assert_eq!(error["message"], "Unknown kind \"nope\"", "{error}");
 
     // A decision engine that is a plugin cannot run here: the explanation says so and ranks by
-    // the ladder; a preview takes the ladder as its fallback.
+    // the ladder; a preview names the missing engine.
     let plugin =
         STRATEGY.to_owned() + "dispatch:\n  engine: plugin:decider\n  engineFallback: ladder\n";
     fs::write(sb.pacer_home().join("strategy.yaml"), &plugin).unwrap();
@@ -401,13 +499,19 @@ fn the_sweep_b_previews_answer_natively() {
         codes(&explanation).contains(&"engine_not_running".to_owned()),
         "{explanation}"
     );
-    let preview = result_of(
+    let error = error_of(
         &sb,
         &service,
         "dispatch.preview",
         json!({"repo": repo, "goal": "g", "kind": "debug"}),
     );
-    assert_eq!(preview["fallback"]["from"], "plugin:decider", "{preview}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("Plugin decision engines are not available with the core off"),
+        "{error}"
+    );
 
     // A strategy that does not load answers with the loader's text.
     fs::write(sb.pacer_home().join("strategy.yaml"), "planner: [\n").unwrap();
@@ -530,5 +634,214 @@ fn the_sweep_b_inputs_answer_natively_over_stdio() {
             "{op}: {reply}"
         );
     }
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+fn now_s() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+}
+
+/// `doctor.fix.delegate` over stdio with a fresh stored report: the refusals are native replies.
+#[test]
+fn doctor_fix_delegate_answers_natively_over_stdio() {
+    let sb = setup();
+    let diagnostics = sb.pacer_home().join("diagnostics");
+    fs::create_dir_all(&diagnostics).unwrap();
+    let report = json!({"checkedAt": now_s(), "checks": [
+        {"name": "service", "level": "ok", "detail": "fine"},
+    ]});
+    fs::write(diagnostics.join("doctor-latest.json"), report.to_string()).unwrap();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let reply = rpc.call(
+        "doctor.fix.delegate",
+        json!({"check": "no-such-check", "scope": "fix"}),
+    );
+    assert_eq!(reply["error"]["data"]["code"], "not_found", "{reply}");
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("No diagnostics check has that name"),
+        "{reply}"
+    );
+    let reply = rpc.call(
+        "doctor.fix.delegate",
+        json!({"check": "service", "scope": "fix"}),
+    );
+    assert_eq!(reply["error"]["data"]["code"], "conflict", "{reply}");
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// A running interactive task: `task.send` types into its session host, and a task with no
+/// terminal is refused with the TypeScript text and hint.
+#[cfg(unix)]
+#[test]
+fn task_send_reaches_a_running_interactive_task_core_off() {
+    use std::time::Duration;
+    let mut sb = setup();
+    let run = sb.scratch("lane");
+    let capture = run.join("captured-input");
+    sb.stub_script(
+        "send-input",
+        "#!/bin/sh\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$CAPTURE\"; done\n",
+    );
+    sb.set_env("CAPTURE", capture.to_str().unwrap());
+    fs::write(
+        run.join("session.json"),
+        json!({"argv": [sb.stubs_dir().join("send-input")], "cwd": sb.repo(),
+            "interactive": true, "pacerHome": sb.pacer_home()})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(run.join("interactive.json"), "{}").unwrap();
+    let host = sb.session(&run);
+    assert!(sb.wait_until(Duration::from_secs(6), || {
+        run.join("session.sock").exists() || run.join("session.sock.path").exists()
+    }));
+    let (live, bare) = ("t-20261215-100000-abcd", "t-20261215-100001-abcd");
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    for (id, run_part) in [
+        (live, json!({"dir": run, "pid": host.pid()})),
+        (bare, Value::Null),
+    ] {
+        let mut task = json!({"id": id, "rev": 1, "state": "running", "createdAt": 1.0,
+            "brief": {"repo": sb.repo(), "goal": "interactive"}, "attempts": []});
+        if !run_part.is_null() {
+            task["run"] = run_part;
+        }
+        store.insert(&task, 1.0).unwrap();
+    }
+    let service = sb.serve_ready();
+    let sent = result_of(
+        &sb,
+        &service,
+        "task.send",
+        json!({"id": live, "text": "hello from send"}),
+    );
+    assert_eq!(sent["id"], live, "{sent}");
+    assert!(sb.wait_until(Duration::from_secs(3), || {
+        fs::read_to_string(&capture)
+            .unwrap_or_default()
+            .contains("hello from send")
+    }));
+    let error = error_of(
+        &sb,
+        &service,
+        "task.send",
+        json!({"id": bare, "text": "hello"}),
+    );
+    assert_eq!(error["code"], "unavailable", "{error}");
+    assert_eq!(
+        error["message"], "this task has no live terminal to send into",
+        "{error}"
+    );
+    assert!(
+        error["hint"]
+            .as_str()
+            .unwrap()
+            .starts_with("only an interactive lane"),
+        "{error}"
+    );
+}
+
+/// The attention store cases TypeScript distinguishes: an array root succeeds without a write,
+/// a primitive root is an internal error, and neither answers `unavailable`.
+#[test]
+fn attention_store_cases_answer_natively() {
+    let sb = setup();
+    let service = sb.serve_ready();
+    let task = "t-20261215-110000-abcd";
+    pacer_store::TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .insert(
+            &json!({"id": task, "rev": 1, "state": "failed", "createdAt": now_s(),
+                "settledAt": now_s(), "brief": {"repo": sb.repo(), "goal": "broke"},
+                "attempts": [], "result": {"summary": "failed", "exitCode": 1}}),
+            now_s(),
+        )
+        .unwrap();
+    let state = sb.pacer_home().join("state");
+    fs::create_dir_all(&state).unwrap();
+    let id = format!("failed:{task}");
+    for (stored, code) in [("[]", None), ("5", Some("internal")), ("{\"x\":[]}", None)] {
+        fs::write(state.join("attention.json"), stored).unwrap();
+        let reply = sb.http(&service, "attention.snooze", json!({"id": id, "for": "1h"}));
+        let body = reply.json();
+        match code {
+            Some(code) => assert_eq!(body["error"]["code"], code, "{stored}: {}", reply.body),
+            None => assert!(
+                body.get("result").is_some() || body["error"]["code"] == "unknown_task",
+                "{stored}: {}",
+                reply.body
+            ),
+        }
+        assert_ne!(
+            body["error"]["code"], "unavailable",
+            "{stored}: {}",
+            reply.body
+        );
+    }
+}
+
+/// `dispatch.stop` and `dispatch.review` under a work grant answer natively, scoped to the
+/// grant's subtree.
+#[cfg(feature = "test-seams")]
+#[test]
+fn stop_and_review_under_a_work_grant_answer_natively() {
+    let mut sb = setup();
+    let tid = "t-20261215-120000-abcd";
+    let other = "t-20261215-120001-abcd";
+    let now = now_s();
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    for id in [tid, other] {
+        store
+            .insert(
+                &json!({"id": id, "rev": 1, "state": "running", "createdAt": now,
+                    "brief": {"repo": sb.repo(), "goal": "work"}, "attempts": [],
+                    "worktree": sb.repo(), "executor": "codex"}),
+                now,
+            )
+            .unwrap();
+    }
+    let mut state = pacer_lifecycle::AdmissionState::open(sb.pacer_home()).unwrap();
+    for id in [tid, other] {
+        state
+            .tasks
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO work_nodes(task_id,parent_id,root_id,depth,options,dependencies) VALUES(?,NULL,?,0,?, '[]')",
+                rusqlite::params![id, id, json!({"allowDelegation": true}).to_string()],
+            )
+            .unwrap();
+    }
+    let token =
+        pacer_lifecycle::work_grants::issue_work_grant(store.connection().unwrap(), tid, 1, now)
+            .unwrap();
+    sb.set_env("PACER_WORK_GRANT", &token);
+    sb.set_env("PACER_ROLE", "executor");
+    sb.set_env("PACER_TASK_ID", tid);
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    for (op, params) in [
+        ("dispatch.stop", json!({"id": other})),
+        ("dispatch.review", json!({"id": other, "accepted": true})),
+        ("dispatch.stop", json!({"id": "t-20261215-129999-abcd"})),
+        ("dispatch.review", json!({"id": tid, "accepted": true})),
+    ] {
+        let reply = rpc.call(op, params.clone());
+        let error = &reply["error"];
+        assert!(error.is_object(), "{op} {params}: {reply}");
+        assert_ne!(
+            error["data"]["code"], "unavailable",
+            "{op} {params}: {reply}"
+        );
+    }
+    let reply = rpc.call("dispatch.stop", json!({"id": tid}));
+    assert!(reply["result"].is_object(), "{reply}");
     assert_eq!(rpc.finish(), Some(0));
 }
