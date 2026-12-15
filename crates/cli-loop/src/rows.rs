@@ -1,7 +1,9 @@
 //! The table rows of the core-loop read verbs. `pacer-cli-verbs` lists them in help order.
 //! The usage text stays the one the TypeScript CLI printed; the flags and arguments drive the
 //! parser.
-use crate::{clean, config, lifecycle, limits, prune, report, review, route, status, tasks};
+use crate::{
+    clean, config, dispatch, lifecycle, limits, prune, report, review, route, status, tasks,
+};
 use pacer_cli_kit::{
     roles::RoleSet,
     table::{Group, Op, Verb, exit},
@@ -259,3 +261,14 @@ pub const CONFIG: Verb = Verb::new(
 .flags(config::FLAGS)
 .op(Op::Call("config.get"))
 .native(config::config);
+
+pub const DISPATCH: Verb = Verb::new(
+    &["dispatch"],
+    Group::CoreLoop,
+    "select models and manage scoped work",
+    RoleSet::PERSON.or(RoleSet::WORK),
+)
+.text("preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]")
+.args(dispatch::ARGS)
+.raw_args()
+.native(dispatch::dispatch);
