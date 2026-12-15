@@ -135,17 +135,59 @@ pub async fn limits_check(ctx: &Ctx, params: Value, parts: Value) -> Result<Valu
     Ok(usage_broker::limits_check(ctx, &strategy, &parts))
 }
 
-pub async fn routing_status(ctx: &Ctx, params: Value, parts: Value) -> Result<Value, CoreError> {
-    let map = object(&params)?;
-    if !map.is_empty() {
-        return Err(invalid("params: Unrecognized key(s) in object"));
+/// FIX3: the optional `repo` of `routing.status` and `snapshot.get`, as the one key they take.
+pub fn repo_param(params: &Value) -> Result<Option<String>, CoreError> {
+    let map = object(params)?;
+    if let Some(key) = map.keys().find(|key| key.as_str() != "repo") {
+        return Err(invalid(format!(
+            "params: Unrecognized key(s) in object: '{key}'"
+        )));
     }
+    match map.get("repo") {
+        None => Ok(None),
+        Some(Value::String(repo)) if !repo.is_empty() && repo.chars().count() <= 4096 => {
+            Ok(Some(repo.clone()))
+        }
+        Some(Value::String(_)) => Err(invalid(
+            "repo: Invalid input: expected 1 to 4096 characters",
+        )),
+        Some(other) => Err(invalid(format!(
+            "repo: Invalid input: expected string, received {}",
+            type_name(other)
+        ))),
+    }
+}
+
+/// FIX3: a status read for `repo` lists the runners its project policy leaves out as excluded.
+/// Reads the registry and the policy file only; a repository with no executor policy changes
+/// nothing, and a repo that cannot be named is refused as `routing.route` refuses it.
+pub fn scope_status_to_repo(
+    ctx: &Ctx,
+    strategy: &Value,
+    status: &mut Value,
+    repo: &str,
+) -> Result<(), CoreError> {
+    let projects = read_project_strategies(&ctx.pacer_home).map_err(policy_error)?;
+    let repo = pacer_dispatch_ops::policy::policy_repo_read_only(ctx, repo, &projects)?;
+    let key = repo["key"].as_str().unwrap_or_default();
+    if let Some(selection) = project_selection(strategy, key, &projects) {
+        pacer_routing::route::scope_status(strategy, status, &selection);
+    }
+    Ok(())
+}
+
+pub async fn routing_status(ctx: &Ctx, params: Value, parts: Value) -> Result<Value, CoreError> {
+    let repo = repo_param(&params)?;
     let strategy = parts_strategy(ctx, &parts)?;
     let mut parts = parts;
     if let Some(providers) = parts["providers"].as_array_mut() {
         mark_unsupported(&strategy, providers, &LocalHost);
     }
-    Ok(usage_broker::routing_status(ctx, &strategy, &parts))
+    let mut status = usage_broker::routing_status(ctx, &strategy, &parts);
+    if let Some(repo) = repo {
+        scope_status_to_repo(ctx, &strategy, &mut status, &repo)?;
+    }
+    Ok(status)
 }
 
 /// The strategy the TypeScript parts were computed against: the bridge carries

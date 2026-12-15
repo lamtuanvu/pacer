@@ -330,9 +330,7 @@ fn j7_doctor_fix_delegate_refusals_and_the_delegation_boundary() {
 /// never the real one) before it becomes a brief: the rerun report replaces the stale one.
 #[test]
 fn j8_doctor_fix_delegate_reruns_a_stale_report() {
-    let mut sb = setup();
-    // The doctor's report event wakes the snapshot pump, which still reads the core's parts (15.5).
-    sb.allow_core_reach("snapshot (core parts)");
+    let sb = setup();
     let report = json!({"checkedAt": 1, "checks": [
         {"name": "CLI codex", "level": "fail", "detail": "stale"}]});
     fs::create_dir_all(sb.pacer_home().join("diagnostics")).unwrap();

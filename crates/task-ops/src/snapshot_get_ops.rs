@@ -148,19 +148,6 @@ pub fn snapshot_get_stays_forwarded(ctx: &Ctx, op: &str) -> bool {
             .unwrap_or(true)
 }
 
-fn parse_params(params: &Value) -> Result<(), CoreError> {
-    let map = params.as_object().ok_or_else(|| {
-        invalid(format!(
-            "params: Invalid input: expected object, received {}",
-            type_name(params)
-        ))
-    })?;
-    if !map.is_empty() {
-        return Err(invalid("params: Unrecognized key(s) in object"));
-    }
-    Ok(())
-}
-
 fn truth(value: &Value) -> bool {
     value.as_bool().unwrap_or(false)
 }
@@ -278,7 +265,7 @@ pub fn model() -> &'static Mutex<ReadModel> {
     MODEL.get_or_init(|| Mutex::new(ReadModel::new()))
 }
 
-pub(crate) fn local_zone(ctx: &Ctx) -> chrono_tz::Tz {
+pub fn local_zone(ctx: &Ctx) -> chrono_tz::Tz {
     if let Some(name) = ctx.env.get("TZ")
         && let Ok(zone) = name.parse()
     {
@@ -300,15 +287,32 @@ pub fn snapshot_get_stub(_: &Ctx, _: Value) -> pacer_foundation::api::OpFuture<'
 }
 
 pub async fn snapshot_get(ctx: &Ctx, params: Value, parts: Value) -> Result<Value, CoreError> {
-    parse_params(&params)?;
+    let repo = crate::status_ops::repo_param(&params)?;
     let bridge = parse_snapshot_parts(parts)?;
     let alive_pids = bridge.alive_pids;
-    let alive = move |pid: i64| alive_pids.contains(&pid);
-    let input = SnapshotInput::new(&bridge.probes, bridge.status);
+    compose(ctx, repo, &bridge.probes, bridge.status, &move |pid| {
+        alive_pids.contains(&pid)
+    })
+}
+
+/// The snapshot wire over composed probes. FIX3: with a `repo`, the status the snapshot is read
+/// from lists the runners that repo's project policy leaves out as excluded.
+pub fn compose(
+    ctx: &Ctx,
+    repo: Option<String>,
+    probes: &Probes,
+    mut status: StatusInput,
+    alive: &dyn Fn(i64) -> bool,
+) -> Result<Value, CoreError> {
+    if let (Some(repo), StatusInput::Provided(status)) = (repo, &mut status) {
+        let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home)?;
+        crate::status_ops::scope_status_to_repo(ctx, &strategy, status, &repo)?;
+    }
+    let input = SnapshotInput::new(probes, status);
     let result = model()
         .lock()
         .map_err(|_| CoreError::new(Code::Internal, "read model lock poisoned"))?
-        .snapshot(ctx, input, local_zone(ctx), &alive)
+        .snapshot(ctx, input, local_zone(ctx), alive)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
     with_workflow_attention(ctx, result.wire())
 }

@@ -7,7 +7,7 @@ use pacer_foundation::{
 use serde_json::{Map, Value, json};
 use std::sync::OnceLock;
 
-const PROTOCOL_VERSION: &str = "3.0.0";
+pub(super) const PROTOCOL_VERSION: &str = "3.0.0";
 
 fn pacer_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();

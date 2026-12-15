@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 use pacer_events::RecordingNotifier;
+use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct StoreLock(std::process::Child);

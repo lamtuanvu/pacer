@@ -154,3 +154,35 @@ fn the_fallback_tier_guards_only_complex_work_or_a_minimum() {
     );
     assert_eq!(fallback_tier(None, &targets, None), None);
 }
+
+#[test]
+fn a_scoped_status_moves_the_runners_a_project_policy_leaves_out_to_excluded() {
+    let strategy = strategy();
+    let row = |id: &str| json!({"id": id});
+    let mut status = json!({
+        "providers": providers(),
+        "executors": {"ranked": [row("codex"), row("cursor")], "uncertain": [row("claude-code")],
+            "excluded": [json!({"id": "codex@box", "reason": "Host offline"})]},
+    });
+    let selection = Selection {
+        repo_key: "r".into(),
+        rev: json!(1),
+        references: json!(["codex"]),
+        executors: vec!["codex".into()],
+    };
+    scope_status(&strategy, &mut status, &selection);
+    assert_eq!(status["executors"]["ranked"], json!([row("codex")]));
+    assert_eq!(status["executors"]["uncertain"], json!([]));
+    let excluded = status["executors"]["excluded"].as_array().unwrap();
+    let reason = |id: &str| {
+        excluded
+            .iter()
+            .find(|e| e["id"] == id)
+            .map(|e| e["reason"].clone())
+    };
+    // A runner the status already excluded keeps its own reason.
+    assert_eq!(reason("codex@box"), Some(json!("Host offline")));
+    assert_eq!(reason("cursor"), Some(json!("project policy (r)")));
+    assert_eq!(reason("claude-code"), Some(json!("project policy (r)")));
+    assert_eq!(reason("codex"), None);
+}

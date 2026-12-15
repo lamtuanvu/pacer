@@ -1083,7 +1083,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
                 eprintln!("native http.snapshot");
             }
-            return meta_routes::snapshot_route(&state, &ctx).await;
+            return meta_routes::snapshot_route(&state).await;
         }
         // A work-grant scoped serve refuses everything but ops in Core
         // (src/api/http.ts handleV2), so these native routes stand down.
@@ -1313,6 +1313,7 @@ async fn refresh_after_mode(State(state): State<Arc<Listener>>, req: Request<Bod
         let build = meta_routes::snapshot_build(
             Arc::clone(&state.core),
             Some(Arc::clone(&state.status_cache)),
+            state.ctx.clone(),
         );
         let _ = state.snapshot.refresh_after_pending(build).await;
     }
@@ -1546,6 +1547,7 @@ pub async fn run_serve(
     // One service-owned status cache: the `status` loop refreshes it every 60 s,
     // and the snapshot read cache takes status from it rather than from Core.
     let status_cache = crate::native::status_runtime::status_cache(&status, &ctx);
+    crate::native::snapshot_parts::register_status_cache(&status_cache);
     let beats = Arc::new(heartbeat::Heartbeat::new());
     // Pair is handed to the plugins the core's registry holds, until the plugin owner is native.
     if let Some(handler) = crate::native::pairing::installed(core_off, || {

@@ -127,9 +127,7 @@ fn the_not_yet_list_names_real_s1_operations() {
 /// that is not listed as not yet native.
 #[test]
 fn every_s1_operation_answers_with_the_core_off() {
-    let mut sb = setup();
-    // The snapshot pump still reads the core's parts until step 15.5.
-    sb.allow_core_reach("snapshot (core parts)");
+    let sb = setup();
     let service = sb.serve_ready();
     let catalog: Value = serde_json::from_str(CATALOG).unwrap();
     let skipped: BTreeSet<&str> = NOT_YET
@@ -173,8 +171,7 @@ fn result_of(sb: &Sandbox, service: &Service, op: &str, params: Value) -> Value 
 /// Step 15.2 edge inputs, each of which the area predicates used to forward to the core.
 #[test]
 fn the_sweep_a_edge_inputs_answer_natively() {
-    let mut sb = setup();
-    sb.allow_core_reach("snapshot (core parts)");
+    let sb = setup();
     let service = sb.serve_ready();
 
     // A task to ask retry options of while the strategy is still good.

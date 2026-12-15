@@ -33,23 +33,28 @@ pub(super) async fn hello_route(
     response
 }
 
-/// A snapshot builder that reads the live snapshot from the current core
-/// generation over loopback. Returns `None` when no core is reachable, letting
-/// the cache serve stale or the route report `starting`.
+/// A snapshot builder. With the core off the service composes the snapshot itself (S1.15); with
+/// a core it reads the live snapshot from the current core generation over loopback, returning
+/// `None` when no core is reachable so the cache serves stale or the route reports `starting`.
 ///
-/// With a `status` cache (the v3 route of a serving listener), the snapshot's
-/// `status` is the service's own native status rather than the one Core
-/// computed (B12-8, `src/serve/http.ts` `status`). A status the cache cannot
-/// yet give (still warming up, or its last refresh failed) leaves Core's value.
+/// With a `status` cache (the v3 route of a serving listener), the snapshot's `status` is the
+/// service's own native status rather than the one Core computed (B12-8, `src/serve/http.ts`
+/// `status`). A status the cache cannot yet give leaves Core's value.
 pub(crate) fn snapshot_build(
     core: Arc<super::core_child::CoreChild>,
     status: Option<Arc<pacer_status::cache::StatusCache>>,
+    ctx: Ctx,
 ) -> SnapshotBuild {
     Box::new(move || {
-        let core = core.clone();
-        let status = status.clone();
+        let (core, status, ctx) = (core.clone(), status.clone(), ctx.at_now());
         Box::pin(async move {
-            let mut body = fetch_core_snapshot(&core).await?;
+            let mut body = if pacer_foundation::core_off::is_off() {
+                crate::native::snapshot_parts::snapshot_wire(&ctx, json!({}))
+                    .await
+                    .ok()?
+            } else {
+                fetch_core_snapshot(&core).await?
+            };
             if let Some(status) = status.as_deref() {
                 super::read_cache::overlay_status(&mut body, status.get().await);
             }
@@ -65,10 +70,7 @@ async fn fetch_core_snapshot(core: &super::core_child::CoreChild) -> Option<Valu
         client::legacy::{Client, connect::HttpConnector},
         rt::TokioExecutor,
     };
-    let Some((port, token)) = core.target().await else {
-        pacer_foundation::core_off::note_skipped("snapshot (core parts)");
-        return None;
-    };
+    let (port, token) = core.target().await?;
     let path = "/v3/snapshot";
     let run = async {
         let request = axum::http::Request::builder()
@@ -103,10 +105,11 @@ fn starting_snapshot() -> Value {
 
 /// `GET /v3/snapshot`. Serves the negotiated read model from a shared
 /// stale-while-revalidate cache; a cold core answer reports `starting`.
-pub(super) async fn snapshot_route(state: &Listener, _ctx: &Ctx) -> axum::response::Response {
+pub(super) async fn snapshot_route(state: &Listener) -> axum::response::Response {
     let build = snapshot_build(
         Arc::clone(&state.core),
         Some(Arc::clone(&state.status_cache)),
+        state.ctx.clone(),
     );
     let body = state
         .snapshot
@@ -211,7 +214,7 @@ mod snapshot_tests {
             stub_core().await,
             "t",
         ));
-        let build = snapshot_build(core, Some(cache));
+        let build = snapshot_build(core, Some(cache), ctx.clone());
         let mut body = None;
         for _ in 0..40 {
             body = build().await;
@@ -257,7 +260,7 @@ mod snapshot_tests {
             stub_core().await,
             "t",
         ));
-        let build = snapshot_build(core, Some(cache));
+        let build = snapshot_build(core, Some(cache), ctx.clone());
         let mut body = None;
         for _ in 0..40 {
             body = build().await;

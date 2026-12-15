@@ -52,6 +52,7 @@ pub mod doctor_fix;
 pub mod enforcement_jobs;
 pub(crate) mod runner_jobs;
 pub(crate) mod signin_jobs;
+pub mod snapshot_parts;
 pub mod status_runtime;
 pub(crate) mod usage_jobs;
 pub mod workflow_steps;
@@ -134,9 +135,7 @@ pub async fn core_off_lifecycle_call(
     params: Value,
 ) -> Result<Value, pacer_foundation::api::CoreError> {
     match op {
-        "snapshot.get" => {
-            snapshot_get_ops::snapshot_get(ctx, params, attention_ops::core_off_parts(ctx)).await
-        }
+        "snapshot.get" => snapshot_parts::snapshot_wire(ctx, params).await,
         "task.wait" => pacer_task_ops::task_wait_ops::task_wait_native(ctx, params).await,
         "task.stop" => task_stop_native(ctx, params).await,
         "task.review" => {

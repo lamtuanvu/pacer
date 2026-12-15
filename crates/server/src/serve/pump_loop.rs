@@ -5,12 +5,10 @@
 //! service's Tokio `Handle`.
 use pacer_events::{EntityRow, OsNotifier, PassView, Pump, PumpInputs, TickOpts};
 use pacer_foundation::Ctx;
-use pacer_read_model::{
-    Probes, ReadModel, SessionProbe, SnapshotInput, StatusInput, tasks as model_tasks,
-};
+use pacer_read_model::{ReadModel, SnapshotInput, StatusInput, tasks as model_tasks};
 use pacer_runtime::{Loop, LoopError, LoopName, Schedule, StopPhase, TickCx, TickReport};
 use pacer_status::cache::StatusCache;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -26,19 +24,7 @@ pub(super) struct ServeInputs {
 
 impl ServeInputs {
     fn model_snapshot(&self, ctx: &Ctx, status: &Value) -> Result<Value, String> {
-        let probes = Probes {
-            setup: json!({"items": []}),
-            policy: Value::Null,
-            machine: json!({}),
-            service: json!({}),
-            // `desktopUpdateStatuses`: the native runtime's statuses, when one is registered.
-            desktop_updates: pacer_desktop_update::ops::runtime(&ctx.pacer_home)
-                .map(|runtime| runtime.list_statuses())
-                .unwrap_or_default(),
-            service_installed: false,
-            can_pair: false,
-            sessions: SessionProbe::default(),
-        };
+        let (probes, _) = crate::native::snapshot_parts::probes(ctx, status);
         let input = SnapshotInput::new(&probes, StatusInput::Provided(status.clone()));
         let mut model = self.model.lock().unwrap_or_else(|e| e.into_inner());
         let result = model.snapshot(ctx, input, chrono_tz::UTC, &|pid| {

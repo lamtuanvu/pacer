@@ -1,0 +1,29 @@
+{
+  "strategy": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\nexecution:\n  local_load_limit: 1000000\n  local_memory_pressure_limit: off\n",
+  "machine": {
+    "os": "<os>",
+    "arch": "<arch>",
+    "memoryPressure": "<pressure>",
+    "memoryPressureLimit": "off",
+    "loadPerCore": "<load>",
+    "loadLimit": 1000000,
+    "open": true
+  },
+  "service": {
+    "version": "<version>",
+    "protocol": "3.0.0",
+    "pid": 0,
+    "startedAt": 0,
+    "notifiers": {
+      "os": null,
+      "terminal": null,
+      "browser": null
+    },
+    "notifier": null
+  },
+  "policy": {
+    "mode": "open",
+    "plugins": 0
+  },
+  "desktopUpdates": []
+}
