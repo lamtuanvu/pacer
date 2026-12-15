@@ -4,13 +4,15 @@
 //! `docs/testing/s1-divergences.md`:
 //!
 //! - S1-X4: policy plugins. The core asks every enabled policy plugin, and a closed policy
-//!   refuses without one; the native service has no plugin owner with the core on.
-//! - S1-X5: `task.stop` of a task that is not queued. Only the core's supervisor carries out a
-//!   recorded stop of a running, launching or reserved task.
-//! - S1-X7: a runner on a remote host, an executor plugin or an Orca account. Admission here
-//!   excludes them.
-//!
+//!   refuses without one; the native service has no plugin owner with the core on. This covers
+//!   admission, `task.answer`, `dispatch.answer`, review and `task.send` continuation turns.
+//! - S1-X5: `task.stop` of a task, and `dispatch.stop` of a subtree, that is not queued. Only
+//!   the core's supervisor carries out a recorded stop of a running node.
+//! - S1-X7: a runner on a remote host, an executor plugin or an Orca account. Admission, and
+//!   the `retry` and `send_back` review verdicts, exclude them.
 //! - S1-X10: `task.delegate` with a `messaging` override. The native delegation does not store it.
+//! - S1-X11: `task.answer` of a task a workflow step or question owns. The native answer does
+//!   not settle the linked workflow question with the core on.
 //!
 //! Every predicate is false with the core off, where the native answers are the behaviour.
 use pacer_config::strategy::{StrategyError, load_strategy};
@@ -29,6 +31,8 @@ const ADMITTING: &[&str] = &[
     "dispatch.submit",
     "dispatch.child",
     "dispatch.retry",
+    "task.answer",
+    "dispatch.answer",
 ];
 
 /// The operations that consult policy plugins at the review point.
@@ -81,6 +85,79 @@ fn excluded_runner(ctx: &Ctx, params: &Value) -> bool {
     }
 }
 
+/// Whether the task is owned by a workflow step or has a workflow question. A home without the
+/// workflow schema has none.
+fn workflow_owned(ctx: &Ctx, id: &str) -> bool {
+    let Ok(mut store) = TaskStore::open(&ctx.pacer_home) else {
+        return true;
+    };
+    let Ok(db) = store.connection() else {
+        return true;
+    };
+    [
+        ("workflow_steps", "task_id"),
+        ("workflow_questions", "asker_task_id"),
+    ]
+    .iter()
+    .any(|(table, column)| {
+        let present = db
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                [table],
+                |_| Ok(()),
+            )
+            .is_ok();
+        present
+            && db
+                .query_row(
+                    &format!("SELECT 1 FROM {table} WHERE {column}=? LIMIT 1"),
+                    [id],
+                    |_| Ok(()),
+                )
+                .is_ok()
+    })
+}
+
+/// Whether a `dispatch.stop` must reach the core's supervisor: a live node of the subtree is
+/// anything but queued, or the subtree cannot be read.
+fn work_stop_needs_supervisor(ctx: &Ctx, params: &Value) -> bool {
+    let Some(id) = params.get("id").and_then(Value::as_str) else {
+        return false;
+    };
+    let Ok(mut store) = TaskStore::open(&ctx.pacer_home) else {
+        return true;
+    };
+    let ids: Option<Vec<String>> = store.connection().ok().and_then(|db| {
+        let mut statement = db
+            .prepare(
+                "WITH RECURSIVE subtree(id) AS (SELECT task_id FROM work_nodes WHERE task_id=? UNION ALL SELECT child.task_id FROM work_nodes child JOIN subtree ON child.parent_id=subtree.id) SELECT id FROM subtree",
+            )
+            .ok()?;
+        statement
+            .query_map([id], |r| r.get::<_, String>(0))
+            .ok()?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .ok()
+    });
+    let Some(ids) = ids else {
+        // No work tables: the native answer refuses an unknown work.
+        return false;
+    };
+    ids.iter().any(|node| match store.read(node) {
+        Ok(Some(task)) => {
+            task["archived"] != true
+                && !matches!(
+                    task["state"].as_str(),
+                    Some("queued" | "done" | "partial" | "failed" | "limit" | "stopped")
+                )
+                && !(task["state"] == "needs_input"
+                    && !pacer_js_json::js_semantics::truthy(&task["live"]))
+        }
+        Ok(None) => false,
+        Err(_) => true,
+    })
+}
+
 /// Whether a stop must reach the core's supervisor: the task is anything but queued, or its
 /// record cannot be read.
 fn stop_needs_supervisor(ctx: &Ctx, params: &Value) -> bool {
@@ -107,12 +184,32 @@ pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
         if op == "task.delegate" && params.get("messaging").is_some() {
             return true;
         }
+        // S1-X11: a workflow step's answer settles the linked question in the core.
+        if op == "task.answer"
+            && params
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| workflow_owned(ctx, id))
+        {
+            return true;
+        }
         return policy_plugins(ctx) || excluded_runner(ctx, params);
     }
     if REVIEWING.contains(&op) {
-        return policy_plugins(ctx);
+        // A retry or a send back may start the work again on a runner admission excludes.
+        let restarts = op == "task.review"
+            && matches!(
+                params.get("verdict").and_then(Value::as_str),
+                Some("retry" | "send_back")
+            );
+        return policy_plugins(ctx) || (restarts && excluded_runner(ctx, params));
     }
-    op == "task.stop" && stop_needs_supervisor(ctx, params)
+    match op {
+        "task.send" => policy_plugins(ctx),
+        "task.stop" => stop_needs_supervisor(ctx, params),
+        "dispatch.stop" => work_stop_needs_supervisor(ctx, params),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -224,5 +321,61 @@ mod tests {
             "task.stop",
             &json!({"id": "t-20261119-000000-cccc"})
         ));
+    }
+
+    #[test]
+    fn a_policy_plugin_keeps_task_send_and_the_answers_with_the_core() {
+        let (_dir, plain) = ctx(BASE);
+        let (_dir2, policy) = ctx(&format!("{BASE}plugins: {{policy: {{mode: closed}}}}\n"));
+        for op in ["task.send", "task.answer", "dispatch.answer"] {
+            assert!(!stays_forwarded(&plain, op, &json!({"id": "t"})), "{op}");
+            assert!(stays_forwarded(&policy, op, &json!({"id": "t"})), "{op}");
+        }
+    }
+
+    #[test]
+    fn a_review_that_starts_work_again_keeps_an_excluded_runner_with_the_core() {
+        let strategy = "planner: claude-code\naccounts: {claude: {kind: claude}, codex: {kind: codex}}\nrunners: {claude-code: {}, 'codex@box': {}}\nhosts: {box: {ssh: example-host}}\n";
+        let (_dir, ctx) = ctx(strategy);
+        for verdict in ["retry", "send_back"] {
+            let params = json!({"id": "t", "verdict": verdict, "executor": "codex@box"});
+            assert!(stays_forwarded(&ctx, "task.review", &params), "{verdict}");
+        }
+        let accept = json!({"id": "t", "verdict": "accept", "executor": "codex@box"});
+        assert!(!stays_forwarded(&ctx, "task.review", &accept));
+        assert!(!stays_forwarded(&ctx, "dispatch.review", &accept));
+    }
+
+    #[test]
+    fn a_subtree_with_a_running_node_keeps_dispatch_stop_with_the_core() {
+        let (_dir, ctx) = ctx(BASE);
+        let mut state = pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).unwrap();
+        let store = &mut state.tasks;
+        for (id, parent, state) in [
+            ("t-20261119-000000-aaaa", None, "queued"),
+            (
+                "t-20261119-000000-bbbb",
+                Some("t-20261119-000000-aaaa"),
+                "running",
+            ),
+            ("t-20261119-000000-cccc", None, "queued"),
+        ] {
+            let task = json!({"id": id, "rev": 1, "brief": {"goal": "g", "repo": "/r"}, "state": state,
+                "createdAt": 1.0, "attempts": [], "timeoutS": 60, "requestedExecutor": null});
+            store.insert(&task, 1.0).unwrap();
+            store
+                .connection()
+                .unwrap()
+                .execute(
+                    "INSERT INTO work_nodes(task_id,parent_id,root_id,depth,options,dependencies) VALUES(?,?,?,0,'{}','[]')",
+                    rusqlite::params![id, parent, parent.unwrap_or(id)],
+                )
+                .unwrap();
+        }
+        drop(state);
+        let stop = |id: &str| stays_forwarded(&ctx, "dispatch.stop", &json!({"id": id}));
+        assert!(stop("t-20261119-000000-aaaa"));
+        assert!(!stop("t-20261119-000000-cccc"));
+        assert!(!stop("t-20261119-000000-zzzz"));
     }
 }

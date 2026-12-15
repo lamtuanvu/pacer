@@ -58,6 +58,8 @@ enum Field {
     Int(f64, f64),
     /// `z.number().int().positive()`.
     PositiveInt,
+    /// `z.string().min(1).max(4096)` refined to a branch name or a hex SHA.
+    Base,
     /// `z.number().min(min).max(max)`.
     Num(f64, f64),
     /// `z.boolean()`.
@@ -86,8 +88,8 @@ const KINDS: &[&str] = &[
     "research",
 ];
 
-/// `delegateSchema` with `repo` required. `dispatch` is `z.unknown()`; `base` and `messaging` are
-/// absent: the native delegation reads `base` itself and takes no `messaging` field.
+/// `delegateSchema` with `repo` required. `dispatch` is `z.unknown()`; `messaging` is absent: the
+/// native delegation takes no `messaging` field.
 const DELEGATE: Shape = &[
     (
         "difficulty",
@@ -97,6 +99,7 @@ const DELEGATE: Shape = &[
     ("model", Field::Str(Some(1), Some(256)), false),
     ("title", Field::Title, false),
     ("request_id", ID, false),
+    ("base", Field::Base, false),
     ("source", Field::Enum(&["planner", "ui", "cli"]), false),
     ("goal", NAME, true),
     ("repo", NAME, true),
@@ -248,6 +251,19 @@ fn field_issues(name: &str, field: Field, value: &Value, issues: &mut Vec<String
                     .join("|");
                 issues.push(format!(
                     "{name}: Invalid option: expected one of {options}"
+                ));
+            }
+        }
+        Field::Base => {
+            let before = issues.len();
+            string_issues(name, value, Some(1), Some(4096), issues);
+            if issues.len() == before
+                && value
+                    .as_str()
+                    .is_some_and(|base| !pacer_lifecycle::valid_base(base))
+            {
+                issues.push(format!(
+                    "{name}: base must be a branch name or a 7–40 hex SHA"
                 ));
             }
         }

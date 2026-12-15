@@ -108,8 +108,11 @@ test.skipIf(!front)("requests that reached Core, and work options, answer native
   const ordered = new Set([8, 9, 14]);
   const without = (replies: any[]) => replies.filter(reply => !ordered.has(reply.id));
   expect(without(routed).map(reply => JSON.stringify(reply))).toEqual(without(forwarded).map(reply => JSON.stringify(reply)));
+  // Native refuses with the same code and class as TypeScript, though not always with the same text.
+  const codes = (replies: any[]) => replies.filter(reply => ordered.has(reply.id)).map(reply => reply.error?.data?.code);
   expect(routed.every(reply => reply.error != null)).toBe(true);
-  expect(forwarded.filter(reply => ordered.has(reply.id)).map(reply => reply.error.data.code)).toEqual(["invalid_input", "invalid_input", "invalid_input"]);
+  expect(codes(forwarded)).toEqual(["invalid_input", "invalid_input", "invalid_input"]);
+  expect(codes(routed)).toEqual(codes(forwarded));
 }, 60000);
 
 async function serve(home: string, forward: boolean) {

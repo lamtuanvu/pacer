@@ -148,6 +148,17 @@ impl workflow_step_ops::RunReview for NativeRunReview {
         id: &str,
         next: &str,
     ) -> Result<(), CoreError> {
+        // A home that never held a workflow has no step to adopt (and no schema to create here).
+        let present = db
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_steps'",
+                [],
+                |_| Ok(()),
+            )
+            .is_ok();
+        if !present {
+            return Ok(());
+        }
         pacer_workflow_run::review::adopt_retried_step(ctx, db, id, next)
     }
     fn review(

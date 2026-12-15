@@ -182,6 +182,8 @@ test.skipIf(!front)("ids that cannot name a task, well-formed ids and admitted r
     ["task.delegate", { goal: "", repo: "" }], ["task.delegate", { goal: "", repo: "", messaging: 1 }],
     ["task.delegate", { goal: "g", repo: "/r", timeout_min: 1.5, kind: "x" }], ["task.retry", { id: MISSING, expect_rev: 1.5 }],
     ["doctor.fix.delegate", { check: "No such check", scope: "investigate" }],
+    // A bad `base` alone, and an empty id, are refused natively as TypeScript refuses them.
+    ["task.delegate", { goal: "g", repo: ctx.home, base: "not a ref.." }], ["task.retry", { id: "", expect_rev: 1.5 }],
   ];
   // Finding F-4: with no strategy at all TypeScript reports a missing repository first and the native handler
   // reports the missing strategy first; a home with a strategy (every real home) agrees.

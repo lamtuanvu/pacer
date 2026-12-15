@@ -81,11 +81,8 @@ test("taskReviewProbe forwards accepting a diagnostics fix so TypeScript reruns 
   expect(taskReviewProbe(ctx, task.id, { verdict: "reject" })).toEqual({ forward: false });
 });
 
-// SKIPPED until S1.16.3 merges (branch s1/16-3-review-verbs): step 7 made task.review native with the core on, but the
-// native accept does not rerun the diagnostics check, so no `diagnosticRecheck` is recorded. S1.16.3 adds the native
-// recheck (crates/server-ops/src/native/diagnostic_recheck.rs); then this test, which now asserts the native answer and
-// the recorded recheck, must pass: replace `test.skip` with `test.skipIf(!front)`.
-test.skip("native task.review of a diagnostics fix answers natively and records the recheck (expected to pass after S1.16.3)", async () => {
+// S1.16.3 made the recheck native: the stdio door waits for it before it exits, so the one-shot process records it.
+test.skipIf(!front)("native task.review of a diagnostics fix answers natively and records the recheck", async () => {
   const ctx = fakeCtx();
   mkdirSync(join(ctx.pacerHome, "state"), { recursive: true, mode: 0o700 });
   const task = createTask(ctx, { brief: { goal: "Fix check", repo: ctx.home }, kind: "debug", requestedExecutor: null, timeoutS: 60 });

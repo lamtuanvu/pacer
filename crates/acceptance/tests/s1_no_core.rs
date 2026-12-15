@@ -456,6 +456,9 @@ fn delegations(repo: &str) -> Vec<(&'static str, Value)> {
         "dispatch.retry",
         "task.review",
         "dispatch.review",
+        "task.answer",
+        "dispatch.answer",
+        "task.send",
     ] {
         let mut params = sample(&catalog[op]["params"]);
         if params.get("repo").is_some() {
@@ -552,6 +555,27 @@ fn an_excluded_runner_keeps_delegation_with_the_core_on() {
     };
     assert_forwards(&sb, &service, &mut rpc, "task.delegate", named("codex@box"));
     assert_native(&sb, &service, &mut rpc, "task.delegate", named("codex"));
+    // A review that starts the work again may land on the remote runner; accepting cannot.
+    let review = |verdict: &str, executor: &str| {
+        json!({"id": "t-20261215-129999-zzzz", "verdict": verdict, "executor": executor,
+            "note": "again", "expect_rev": 1})
+    };
+    for verdict in ["retry", "send_back"] {
+        assert_forwards(
+            &sb,
+            &service,
+            &mut rpc,
+            "task.review",
+            review(verdict, "codex@box"),
+        );
+    }
+    assert_native(
+        &sb,
+        &service,
+        &mut rpc,
+        "task.review",
+        review("accept", "codex@box"),
+    );
     // Nothing named: routing may pick the remote runner, so the core decides.
     let mut catalog_params = delegations(&repo);
     catalog_params.retain(|(op, _)| ["task.delegate", "dispatch.submit"].contains(op));
@@ -610,6 +634,150 @@ fn stopping_a_task_that_is_not_queued_keeps_with_the_core_on() {
     assert!(!forwarded_to_fake_core(&http.body), "{}", http.body);
     let stdio = rpc.call("task.stop", json!({"id": "t-20261215-120004-eeee"}));
     assert!(!forwarded_to_fake_core(&stdio.to_string()), "{stdio}");
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// S1-X5 for work: `dispatch.stop` of a subtree with a live node that is not queued goes to the
+/// core's supervisor; a subtree of queued or settled nodes stops natively.
+#[test]
+fn stopping_work_with_a_running_node_keeps_with_the_core_on() {
+    let sb = setup_with(Opts::core_on());
+    let now = now_s();
+    let mut state = pacer_lifecycle::AdmissionState::open(sb.pacer_home()).unwrap();
+    let store = &mut state.tasks;
+    let nodes = [
+        ("t-20261215-130000-aaaa", None, "queued"),
+        (
+            "t-20261215-130001-bbbb",
+            Some("t-20261215-130000-aaaa"),
+            "queued",
+        ),
+        ("t-20261215-130002-cccc", None, "queued"),
+        (
+            "t-20261215-130003-dddd",
+            Some("t-20261215-130002-cccc"),
+            "running",
+        ),
+        ("t-20261215-130004-eeee", None, "queued"),
+        (
+            "t-20261215-130005-ffff",
+            Some("t-20261215-130004-eeee"),
+            "done",
+        ),
+    ];
+    for (id, _, state) in nodes {
+        store
+            .insert(
+                &json!({"id": id, "rev": 1, "state": state, "createdAt": now,
+                    "brief": {"repo": sb.repo(), "goal": "work"}, "attempts": []}),
+                now,
+            )
+            .unwrap();
+    }
+    for (id, parent, _) in nodes {
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO work_nodes(task_id,parent_id,root_id,depth,options,dependencies) VALUES(?,?,?,?,?, '[]')",
+                rusqlite::params![
+                    id,
+                    parent,
+                    parent.unwrap_or(id),
+                    i64::from(parent.is_some()),
+                    json!({"allowDelegation": true}).to_string()
+                ],
+            )
+            .unwrap();
+    }
+    drop(state);
+    let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    // The root is queued, a child is running.
+    assert_forwards(
+        &sb,
+        &service,
+        &mut rpc,
+        "dispatch.stop",
+        json!({"id": "t-20261215-130002-cccc"}),
+    );
+    // Only queued nodes, and a queued root with a settled child: native.
+    let http = sb.http(
+        &service,
+        "dispatch.stop",
+        json!({"id": "t-20261215-130000-aaaa"}),
+    );
+    assert!(!forwarded_to_fake_core(&http.body), "{}", http.body);
+    let stdio = rpc.call("dispatch.stop", json!({"id": "t-20261215-130004-eeee"}));
+    assert!(!forwarded_to_fake_core(&stdio.to_string()), "{stdio}");
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// A home that never held a workflow has no `workflow_steps` table; a native `task.answer` that
+/// retries must not trip over it (S1-X11 covers the homes that do).
+#[test]
+fn answering_in_a_home_without_the_workflow_schema_answers_natively() {
+    let sb = setup_with(Opts::core_on());
+    let now = now_s();
+    pacer_store::TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .insert(
+            &json!({"id": FAILED_TASK, "rev": 1, "state": "needs_input", "createdAt": now,
+                "brief": {"repo": sb.repo(), "goal": "asks"}, "title": "asks", "attempts": [], "executor": "codex",
+                "question": {"text": "which flag?", "askedAt": now}}),
+            now,
+        )
+        .unwrap();
+    let service = sb.serve_ready();
+    let reply = sb.http(
+        &service,
+        "task.answer",
+        json!({"id": FAILED_TASK, "text": "use the other flag"}),
+    );
+    assert!(!forwarded_to_fake_core(&reply.body), "{}", reply.body);
+    assert!(
+        !reply.body.contains("no such table"),
+        "workflow schema leaked: {}",
+        reply.body
+    );
+    assert!(reply.json().get("result").is_some(), "{}", reply.body);
+}
+
+/// S1-X11: `task.answer` of a task a workflow step owns settles the linked question in the core.
+#[test]
+fn answering_a_workflow_step_task_keeps_with_the_core_on() {
+    let sb = setup_with(Opts::core_on());
+    seed_failed_task(&sb);
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    let db = store.connection().unwrap();
+    db.execute_batch(
+        "CREATE TABLE workflow_steps(run_id TEXT,step_id TEXT,attempt INTEGER,branch TEXT,task_id TEXT,status TEXT,result TEXT,error TEXT,started_at REAL,ended_at REAL,advanced_at REAL,trigger TEXT);",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO workflow_steps(run_id,step_id,attempt,task_id,status) VALUES('r','s',1,?, 'failed')",
+        [FAILED_TASK],
+    )
+    .unwrap();
+    drop(store);
+    let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    assert_forwards(
+        &sb,
+        &service,
+        &mut rpc,
+        "task.answer",
+        json!({"id": FAILED_TASK, "text": "yes"}),
+    );
+    assert_native(
+        &sb,
+        &service,
+        &mut rpc,
+        "task.answer",
+        json!({"id": SNOOZED_TASK, "text": "yes"}),
+    );
     assert_eq!(rpc.finish(), Some(0));
 }
 

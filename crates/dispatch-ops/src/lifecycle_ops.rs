@@ -203,8 +203,46 @@ pub fn check_params(op: &str, params: &Value) -> Result<Map<String, Value>, Core
         ));
     };
     let p = params_object(params)?;
-    finish(params_issues(shape, &p))?;
+    let mut issues = params_issues(shape, &p);
+    issues.extend(work_option_issues(op, &p));
+    finish(issues)?;
     Ok(p)
+}
+
+/// The `options`, `difficulty` and `model` fields of `submit` and `child` that are not objects,
+/// known difficulties and strings (the deeper `workOptionsSchema` checks are the handlers' own).
+fn work_option_issues(op: &str, p: &Map<String, Value>) -> Vec<String> {
+    let mut issues = Vec::new();
+    if matches!(op, "dispatch.submit" | "dispatch.child")
+        && let Some(options) = p.get("options")
+        && !options.is_object()
+    {
+        issues.push(format!(
+            "options: Invalid input: expected object, received {}",
+            type_name(options)
+        ));
+    }
+    if op == "dispatch.child" {
+        if let Some(difficulty) = p.get("difficulty")
+            && !difficulty
+                .as_str()
+                .is_some_and(|d| ["simple", "standard", "complex"].contains(&d))
+        {
+            issues.push(
+                "difficulty: Invalid option: expected one of \"simple\"|\"standard\"|\"complex\""
+                    .to_owned(),
+            );
+        }
+        if let Some(model) = p.get("model")
+            && !model.is_string()
+        {
+            issues.push(format!(
+                "model: Invalid input: expected string, received {}",
+                type_name(model)
+            ));
+        }
+    }
+    issues
 }
 
 fn refuse<'a>(ctx: &'a Ctx, op: &'static str, params: Value) -> OpFuture<'a> {

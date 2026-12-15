@@ -65,8 +65,19 @@ pub fn policy_repo(ctx: &Ctx, value: &str, projects: &Value) -> Result<Value, Co
 fn require_repo_directory(path: &str) -> Result<(), CoreError> {
     // TypeScript names the canonical path: the deepest existing ancestor resolved, the rest kept.
     let shown = || {
+        // `path.resolve`: `.` and `..` segments are folded lexically before the path is shown.
+        let mut folded = std::path::PathBuf::new();
+        for part in Path::new(path).components() {
+            match part {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    folded.pop();
+                }
+                other => folded.push(other.as_os_str()),
+            }
+        }
         let mut rest = Vec::new();
-        let mut at = Path::new(path);
+        let mut at = folded.as_path();
         loop {
             if let Ok(real) = std::fs::canonicalize(at) {
                 let mut out = real;
@@ -78,7 +89,7 @@ fn require_repo_directory(path: &str) -> Result<(), CoreError> {
                     rest.push(name.to_owned());
                     at = parent;
                 }
-                _ => return path.to_owned(),
+                _ => return folded.display().to_string(),
             }
         }
     };

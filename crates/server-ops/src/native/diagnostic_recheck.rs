@@ -36,9 +36,32 @@ pub async fn task_review_then_recheck(
     .await?;
     if accept && reply["merge"] != "conflict" {
         let ctx = ctx.clone();
-        tokio::spawn(async move { recheck_after_accept(&ctx, &id, &NativeSteps).await });
+        let handle =
+            tokio::spawn(async move { recheck_after_accept(&ctx, &id, &NativeSteps).await });
+        if let Ok(mut pending) = PENDING.lock() {
+            pending.retain(|h| !h.is_finished());
+            pending.push(handle);
+        }
     }
     Ok(reply)
+}
+
+/// The rechecks still running. A one-shot stdio process waits for them before it exits.
+static PENDING: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Waits, up to `limit`, for the rechecks started by this process to record their verdicts.
+pub async fn drain_pending(limit: std::time::Duration) {
+    let handles = PENDING
+        .lock()
+        .map(|mut pending| std::mem::take(&mut *pending))
+        .unwrap_or_default();
+    let _ = tokio::time::timeout(limit, async {
+        for handle in handles {
+            let _ = handle.await;
+        }
+    })
+    .await;
 }
 
 /// `recheckAfterAccept`: a failed recheck is an activity line, never an error.

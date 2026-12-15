@@ -12,7 +12,7 @@
       "status": "native",
       "slice": "M2 dispatch lifecycle",
       "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
-      "exception": "With the core on, an HTTP body serde_json rejects but JSON.parse reads forwards, because the core words its own validation. Tracked as S1-X9 in docs/testing/s1-divergences.md."
+      "exception": "With the core on, an HTTP body serde_json rejects but JSON.parse reads forwards, because the core words its own validation. Tracked as S1-X9 in docs/testing/s1-divergences.md. While the core is on, a closed policy or an enabled policy-plugin grant, or a named or routable remote-host, executor-plugin or Orca-account runner, also forwards it, because only the core asks the policy plugins and runs those runners. Tracked as S1-X4 and S1-X7 in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.child",
@@ -126,7 +126,7 @@
       "status": "native",
       "slice": "M2 dispatch lifecycle",
       "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
-      "exception": "With the core on, an HTTP body serde_json rejects but JSON.parse reads forwards, because the core words its own validation. Tracked as S1-X9 in docs/testing/s1-divergences.md."
+      "exception": "With the core on, an HTTP body serde_json rejects but JSON.parse reads forwards, because the core words its own validation. Tracked as S1-X9 in docs/testing/s1-divergences.md. A subtree with a live node that is not queued (or that cannot be read) also forwards while the core is on, because only the core's supervisor carries out a recorded stop of a running node. Tracked as S1-X5 in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.submit",
