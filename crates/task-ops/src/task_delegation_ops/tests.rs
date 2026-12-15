@@ -91,7 +91,7 @@ fn issues_follow_schema_key_order() {
 }
 
 #[test]
-fn inputs_only_core_can_validate_stay_with_core() {
+fn inputs_core_used_to_validate_are_answered_natively() {
     let (_dir, ctx) = ctx_with(&[]);
     for (op, params) in [
         ("task.delegate", json!({"base": "main"})),
@@ -103,10 +103,9 @@ fn inputs_only_core_can_validate_stay_with_core() {
             json!({"id": "", "expect_rev": 9_007_199_254_740_993_u64}),
         ),
     ] {
-        assert_eq!(
-            admit(&ctx, op, &params).unwrap(),
-            Admission::Core,
-            "{params}"
+        assert!(
+            !matches!(admit(&ctx, op, &params), Ok(Admission::Core)),
+            "{op} {params}"
         );
     }
 }
@@ -129,7 +128,7 @@ fn executors_cannot_delegate_onward() {
 }
 
 #[test]
-fn only_ids_that_cannot_name_a_task_are_answered_natively() {
+fn missing_and_malformed_ids_are_answered_natively() {
     let (_dir, ctx) = ctx_with(&[]);
     assert_eq!(
         message(&ctx, "task.retry", json!({"id": "nope"})),
@@ -139,14 +138,17 @@ fn only_ids_that_cannot_name_a_task_are_answered_natively() {
         message(&ctx, "task.answer", json!({"id": "nope", "text": "a"})),
         "unknown task nope"
     );
-    // A well-formed id takes Core's work lease before it is found missing.
+    // A well-formed but missing id is answered natively too, never handed to Core.
     for (op, params) in [
         ("task.retry", json!({"id": MISSING})),
         ("task.answer", json!({"id": MISSING, "text": "a"})),
-        ("task.retry_all", json!({"ids": ["nope", MISSING]})),
     ] {
-        assert_eq!(admit(&ctx, op, &params).unwrap(), Admission::Core);
+        assert_eq!(message(&ctx, op, params), format!("unknown task {MISSING}"));
     }
+    assert!(!matches!(
+        admit(&ctx, "task.retry_all", &json!({"ids": ["nope", MISSING]})),
+        Ok(Admission::Core)
+    ));
     assert_eq!(
         admit(&ctx, "task.retry_all", &json!({"ids": ["b", "a", "b"]})).unwrap(),
         Admission::Native(json!({"retried": [], "skipped": [
@@ -157,7 +159,7 @@ fn only_ids_that_cannot_name_a_task_are_answered_natively() {
 }
 
 #[test]
-fn managed_work_stays_with_core() {
+fn managed_work_is_answered_natively() {
     let (_dir, ctx) = ctx_with(&[("PACER_ROLE", "executor")]);
     let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
     store
@@ -169,10 +171,10 @@ fn managed_work_stays_with_core() {
              INSERT INTO work_nodes VALUES('t-20261119-000000-abcd',NULL,'t-20261119-000000-abcd',0,'{}','[]');",
         )
         .unwrap();
-    assert_eq!(
-        admit(&ctx, "task.answer", &json!({"id": MISSING, "text": "a"})).unwrap(),
-        Admission::Core
-    );
+    assert!(!matches!(
+        admit(&ctx, "task.answer", &json!({"id": MISSING, "text": "a"})),
+        Ok(Admission::Core)
+    ));
 }
 
 #[test]
@@ -212,10 +214,10 @@ fn ask_admits_a_running_task_and_refuses_a_settled_one() {
     let running = "t-20261119-000000-aaaa";
     let (_dir, ctx) = ctx_with(&[("PACER_ROLE", "executor"), ("PACER_TASK_ID", running)]);
     insert(&ctx, running, json!({}));
-    assert_eq!(
-        admit(&ctx, "task.ask", &json!({"id": running, "text": "q"})).unwrap(),
-        Admission::Core
-    );
+    assert!(matches!(
+        admit(&ctx, "task.ask", &json!({"id": running, "text": "q"})),
+        Ok(Admission::Native(_))
+    ));
     let settled = "t-20261119-000000-bbbb";
     let (_dir, ctx) = ctx_with(&[("PACER_ROLE", "executor"), ("PACER_TASK_ID", settled)]);
     insert(&ctx, settled, json!({"state": "done"}));

@@ -19,8 +19,17 @@ use pacer_read_model::{SnapshotInput, StatusInput, js};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
+/// The kinds of attention item a task derives (`TASK_IDENTITIES`); these are raised, dismissed
+/// and snoozed natively whichever mode the service runs in.
 const TASK_KINDS: &[&str] = &[
-    "question", "review", "failed", "limit", "stuck", "stalled", "message",
+    "question",
+    "review",
+    "failed",
+    "limit",
+    "stuck",
+    "stalled",
+    "message",
+    "prompt_wait",
 ];
 
 /// Items only `src/workflow/attention.ts` derives. Person questions
@@ -54,18 +63,6 @@ fn type_name(value: &Value) -> &'static str {
 
 fn path(ctx: &Ctx) -> PathBuf {
     ctx.pacer_home.join("state").join("attention.json")
-}
-
-/// `readJson(path) ?? {}`; None for a value the TypeScript transaction cannot index.
-fn read_store(ctx: &Ctx) -> Option<Map<String, Value>> {
-    let Ok(bytes) = std::fs::read(path(ctx)) else {
-        return Some(Map::new());
-    };
-    match serde_json::from_str(&String::from_utf8_lossy(&bytes)) {
-        Err(_) | Ok(Value::Null) => Some(Map::new()),
-        Ok(Value::Object(store)) => Some(store),
-        Ok(_) => None,
-    }
 }
 
 /// What `readJson(path) ?? {}` yields for `state/attention.json`, by how the transaction can
@@ -125,20 +122,20 @@ fn dismissal_fires(ctx: &Ctx, id: &str) -> bool {
     }
 }
 
-fn store_native(ctx: &Ctx, id: &str) -> bool {
-    read_store(ctx).is_some_and(|store| store.get(id).is_none_or(Value::is_object))
-}
-
-pub fn attention_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if !matches!(op, "attention.dismiss" | "attention.snooze") {
+/// The one case of `attention.dismiss`/`snooze` that stays with the TypeScript core, and only
+/// with the core on (S1.15 step 7): an item no task derives. Workflow items and the machine,
+/// session, setup, executor, account and desktop-update items come from the core's snapshot
+/// parts, which the native service does not raise; the core owns them and answers for them.
+/// Every task-derived item is answered here with the core on or off, and with the core off the
+/// native workflow engine raises the workflow items, so nothing forwards.
+pub fn attention_stays_forwarded(_ctx: &Ctx, op: &str, params: &Value) -> bool {
+    if pacer_foundation::core_off::is_off()
+        || !matches!(op, "attention.dismiss" | "attention.snooze")
+    {
         return false;
     }
     let id = params.get("id").and_then(Value::as_str).unwrap_or("");
-    let kind = id.split(':').next().unwrap_or("");
-    workflow_kind(kind)
-        || (op == "attention.dismiss" && TASK_KINDS.contains(&kind))
-        || pacer_config::strategy::load_strategy(&ctx.pacer_home).is_err()
-        || !store_native(ctx, id)
+    !TASK_KINDS.contains(&id.split(':').next().unwrap_or(""))
 }
 
 fn authorize(ctx: &Ctx) -> Result<(), CoreError> {

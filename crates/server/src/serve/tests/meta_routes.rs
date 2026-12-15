@@ -54,7 +54,6 @@ async fn listener(dir: &tempfile::TempDir, core: Arc<core_child::CoreChild>) -> 
         registry: service_registry(""),
         scoped_work: false,
         plugins: crate::native::plugins::Service::default(),
-        forward_log_follow: false,
         forward_events: false,
         snapshot: read_cache::ReadCache::new(),
         forward_hello: false,
@@ -277,7 +276,7 @@ console.log(JSON.stringify({internal:{port:server.port}}));"#;
         server.port,
         "POST",
         "/v3/ops/mode.hold",
-        "Authorization: Bearer token\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        "Authorization: Bearer token\r\nContent-Type: application/json\r\nContent-Length: 37\r\n\r\n{\"mode\":\"strict\",\"until\":99999999999}",
     )
     .await;
     assert!(hold.starts_with("HTTP/1.1 200"), "{hold}");

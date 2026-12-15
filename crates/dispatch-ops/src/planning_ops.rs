@@ -277,32 +277,6 @@ fn schedule_path(ctx: &Ctx) -> PathBuf {
         .join("certification-schedule.json")
 }
 
-/// `readScheduleState` as consent and attempts, or `None` when the file must stay
-/// with TypeScript: unreadable, text `serde_json` rejects, or a `consent` that the
-/// object spread would coerce.
-pub(crate) fn read_schedule(ctx: &Ctx) -> Option<(Object, Value)> {
-    let bytes = match std::fs::read(schedule_path(ctx)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Some((Object::new(), json!({})));
-        }
-        Err(_) => return None,
-    };
-    let Value::Object(stored) = serde_json::from_slice::<Value>(&bytes).ok()? else {
-        return Some((Object::new(), json!({})));
-    };
-    let consent = match stored.get("consent") {
-        None | Some(Value::Null) => Object::new(),
-        Some(Value::Object(consent)) => consent.clone(),
-        Some(_) => return None,
-    };
-    let attempts = match stored.get("attempts") {
-        None | Some(Value::Null) => json!({}),
-        Some(attempts) => attempts.clone(),
-    };
-    Some((consent, attempts))
-}
-
 /// `readScheduleState` as TypeScript reads it (`readJson` answers null for any file it cannot
 /// read or parse): such a file, or JSON that is not an object, holds nothing. `consent` is
 /// spread into a new object, so a string spreads its characters, an array its elements and any
@@ -410,19 +384,6 @@ pub fn dispatch_enforcement_consent(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         .map_err(internal)??;
         Ok(json!({"account": account, "consent": answer}))
     })
-}
-
-/// Inputs of these operations that only the TypeScript core handles.
-pub fn planning_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    match op {
-        // Core-off, the service reads status itself and refreshes (S1.J).
-        "dispatch.refresh" => {
-            !pacer_foundation::core_off::is_off()
-                && matches!(refresh_plan(ctx, params), Refresh::Forward)
-        }
-        "dispatch.enforcement.consent" => read_schedule(ctx).is_none(),
-        _ => false,
-    }
 }
 
 #[cfg(test)]

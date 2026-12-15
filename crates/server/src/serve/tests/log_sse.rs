@@ -11,17 +11,11 @@ use std::{path::Path, time::Duration};
 
 const ID: &str = "t-20261102-101125-16a9";
 
-async fn listener(home: &Path, forwarded: bool) -> (u16, tokio::task::JoinHandle<()>) {
-    listener_with_core(
-        home,
-        forwarded,
-        Arc::new(core_child::CoreChild::unavailable()),
-    )
-    .await
+async fn listener(home: &Path) -> (u16, tokio::task::JoinHandle<()>) {
+    listener_with_core(home, Arc::new(core_child::CoreChild::unavailable())).await
 }
 async fn listener_with_core(
     home: &Path,
-    forwarded: bool,
     core: Arc<core_child::CoreChild>,
 ) -> (u16, tokio::task::JoinHandle<()>) {
     let socket = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -42,7 +36,6 @@ async fn listener_with_core(
         registry: service_registry("*"),
         scoped_work: false,
         plugins: crate::native::plugins::Service::default(),
-        forward_log_follow: forwarded,
         forward_events: false,
         snapshot: read_cache::ReadCache::new(),
         forward_hello: false,
@@ -96,7 +89,7 @@ async fn authenticated_listener_dispatch_and_fallback() {
     let run = home.path().join("run");
     task(home.path(), &run, "done");
     std::fs::write(run.join("stdout"), "hello\n").unwrap();
-    let (port, server) = listener(home.path(), false).await;
+    let (port, server) = listener(home.path()).await;
     let client = client();
     let path = format!("/v3/tasks/{ID}/log?follow=1");
     let unauth = client
@@ -140,13 +133,6 @@ async fn authenticated_listener_dispatch_and_fallback() {
         assert_eq!(response.status(), status, "{path}");
     }
     server.abort();
-    let (port, server) = listener(home.path(), true).await;
-    let response = client
-        .request(request(port, &path, Method::GET, true))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-    server.abort();
 }
 
 #[tokio::test]
@@ -154,7 +140,7 @@ async fn listener_appends_and_drains_bounded_chunks_before_done() {
     let home = tempfile::tempdir().unwrap();
     let run = home.path().join("run");
     task(home.path(), &run, "running");
-    let (port, server) = listener(home.path(), false).await;
+    let (port, server) = listener(home.path()).await;
     let client = client();
     let path = format!("/v3/tasks/{ID}/log?follow=1");
     let response = client
@@ -196,7 +182,7 @@ async fn followers_continue_reading_while_the_run_writes() {
     let home = tempfile::tempdir().unwrap();
     let run = home.path().join("run");
     task(home.path(), &run, "running");
-    let (port, server) = listener(home.path(), false).await;
+    let (port, server) = listener(home.path()).await;
     let path = format!("/v3/tasks/{ID}/log?follow=1");
     let client = client();
     let mut bodies = Vec::new();
@@ -239,7 +225,7 @@ async fn a_native_run_follows_as_rendered_text() {
     let line = json!({"seq":1,"dir":"out","at":0,"msg":{"type":"assistant","message":{"content":[{"type":"text","text":"rendered"}]}}});
     std::fs::write(run.join("protocol.jsonl"), format!("{line}\n")).unwrap();
     std::fs::write(run.join("stdout"), "legacy").unwrap();
-    let (port, server) = listener(home.path(), false).await;
+    let (port, server) = listener(home.path()).await;
     let response = client()
         .request(request(
             port,

@@ -232,7 +232,9 @@ fn js_trim(text: &str) -> &str {
 
 /// `reason.trim().slice(0, 2000)` in UTF-16 units, and whether the cut fell inside a surrogate
 /// pair. A Rust string cannot hold the lone surrogate TypeScript keeps there; the text stored
-/// takes U+FFFD in its place, which is what SQLite writes for it.
+/// takes one U+FFFD in its place. `bun:sqlite` writes the surrogate as three raw bytes that read
+/// back as three U+FFFD, so the stored text differs by two replacement characters (an accepted
+/// divergence, see `docs/testing/s1-divergences.md`).
 fn reason_cut(reason: &str) -> (String, bool) {
     let reason = js_trim(reason);
     let mut units = 0;
@@ -246,16 +248,6 @@ fn reason_cut(reason: &str) -> (String, bool) {
         }
     }
     (reason.to_owned(), false)
-}
-
-/// A valid waiver reason whose stored text would end in half a surrogate pair (core-on only: a
-/// core-off service stores [`reason_cut`]'s replacement character).
-pub fn dependencies_waive_stays_forwarded(op: &str, params: &Value) -> bool {
-    op == "dispatch.dependencies.waive"
-        && params
-            .get("reason")
-            .and_then(Value::as_str)
-            .is_some_and(|r| js_trim(r).chars().count() <= REASON_MAX && reason_cut(r).1)
 }
 
 fn text<'a>(p: &'a Map<String, Value>, key: &str) -> &'a str {

@@ -217,11 +217,8 @@ impl NativeBackend {
                 Some("mcp/stdio"),
                 Some(&self.instance),
             );
-            // S1's send bridge retains the live-worker check and shared lease.
-            let mut bridge = crate::http_bridges::TaskSendHttpBridge {
-                target: None,
-                ctx: ctx.clone(),
-            };
+            // The native send keeps the live-worker check and shared lease.
+            let mut bridge = native::task_send_ops::NativeBridge { ctx: ctx.clone() };
             return native::task_send_ops::task_send(&ctx, params, by, &mut bridge).await;
         }
         if name == "task_stop" {
@@ -237,7 +234,7 @@ impl NativeBackend {
                 )
                 .await?
             } else {
-                native::core_off_lifecycle_call(&ctx, op, params).await?
+                native::native_lifecycle_call(&ctx, op, params).await?
             };
             return if name == "task_wait" {
                 read_summary(&ctx, &id)

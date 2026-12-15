@@ -19,9 +19,8 @@
 //! fingerprint hashes `strictClaudeLaunch.toString()` compiled source), and the
 //! enforcement key (`dispatch.enforcement-diagnostics`); for `denied` the
 //! runner's exclusion reason (`dispatch.enforcement-exclusions`, `cached:
-//! false`). `dispatch.enforcement` forwards when the repository or policy
-//! needs Core; `dispatch.enforcement.probe` forwards the canary job to the
-//! TypeScript core by answering `unavailable`.
+//! false`). Both doors answer `dispatch.enforcement` and `dispatch.enforcement.denied`
+//! natively, with the core on or off (S1.15 step 7).
 //!
 //! `dispatch.enforcement` reads with no caller gate (`enforcementDiagnostics`
 //! has none). `denied` authorizes the `pet_` enforcement identity and runs
@@ -39,7 +38,7 @@ use sha2::{Digest, Sha256};
 
 use crate::dispatch_ops::{finish, params_object, string_issues};
 use crate::planning_ops::{now, read_schedule_js};
-use crate::policy::{internal, policy_error, policy_repo, repo_needs_core};
+use crate::policy::{internal, policy_error, policy_repo};
 
 type Object = Map<String, Value>;
 
@@ -537,19 +536,6 @@ fn schedule_for(
     }
 }
 
-/// The `repo` a `dispatch.enforcement` request names; `""` when missing.
-fn repo_input(params: &Value) -> &str {
-    params
-        .get("repo")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-}
-
-/// `dispatch.enforcement` forwards when the repository or policy needs Core.
-fn enforcement_forwarded(ctx: &Ctx, repo: &str) -> bool {
-    !pacer_foundation::core_off::is_off() && repo_needs_core(ctx, repo, true)
-}
-
 /// A per-runner diagnostics row from the bridge: success carries the pieces
 /// TypeScript computed, failure an error message.
 #[allow(clippy::large_enum_variant)]
@@ -766,9 +752,7 @@ fn diag_ok_row(
 }
 
 /// `dispatch.enforcement` (`enforcementDiagnostics` in `src/api/ops.ts`): the
-/// certification and exclusion read for a repository. No caller gate. Forwards
-/// (answers `unavailable`) when the strategy needs Core, so the front door
-/// forwards the request.
+/// certification and exclusion read for a repository. No caller gate.
 pub fn dispatch_enforcement<'a>(
     ctx: &'a Ctx,
     params: Value,
@@ -781,9 +765,6 @@ pub fn dispatch_enforcement<'a>(
         finish(issues)?;
         let repo_input = p["repo"].as_str().unwrap_or_default();
         let strategy = load_strategy(&ctx.pacer_home).map_err(internal)?;
-        if enforcement_forwarded(ctx, repo_input) {
-            return Err(unavailable("pacer core must resolve the repository"));
-        }
         let projects = read_project_strategies(&ctx.pacer_home).map_err(policy_error)?;
         let repo = policy_repo(ctx, repo_input, &projects)?;
         let repo_path = repo["path"].as_str().unwrap_or_default().to_owned();
@@ -859,44 +840,10 @@ pub fn dispatch_enforcement<'a>(
     })
 }
 
-/// Whether `dispatch.enforcement` (or `dispatch.enforcement.denied`) should
-/// stay forwarded: the repository or policy needs Core.
-pub fn dispatch_enforcement_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if pacer_foundation::core_off::is_off() {
-        return false;
-    }
-    match op {
-        "dispatch.enforcement" => enforcement_forwarded(ctx, repo_input(params)),
-        "dispatch.enforcement.denied" => false,
-        _ => false,
-    }
-}
-
-/// The repository `dispatch.enforcement.probe` would certify.
-pub fn dispatch_enforcement_probe_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    probe_stays_forwarded(ctx, params)
-}
-
-fn probe_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    if pacer_foundation::core_off::is_off() {
-        return false;
-    }
-    let Ok(p) = params_object(params) else {
-        return false;
-    };
-    let mut issues = Vec::new();
-    string_issues("repo", p.get("repo"), Some(4096), &mut issues);
-    string_issues("runner", p.get("runner"), Some(128), &mut issues);
-    if !issues.is_empty() {
-        return false;
-    }
-    !enforcement_forwarded(ctx, p["repo"].as_str().unwrap_or_default())
-}
-
 /// `dispatch.enforcement.probe` (`dispatch.enforcement.probe` in `src/api/ops.ts`):
 /// Rust owns the params validation, the caller refusals and the repo
-/// resolution; a valid probe would run the quota-using canary in Core, so it
-/// forwards by answering `unavailable`.
+/// resolution; a valid probe would run the quota-using canary, which this handler does not, so
+/// it answers `unavailable` (the doors run the probe job natively).
 pub fn dispatch_enforcement_probe(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         authorize(ctx)?;

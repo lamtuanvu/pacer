@@ -1,18 +1,14 @@
 //! Project policy for routing and dispatch previews (`src/core/project-policy.ts`): the
-//! repository a `repo` input names, the identity a strict policy requires, and the inputs
-//! only TypeScript reads (an unreadable policy or registry, live agent sessions).
+//! repository a `repo` input names and the identity a strict policy requires.
 #![allow(clippy::result_large_err)]
-use pacer_dispatch::ReadOnlyStore;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
     lock::{LockOptions, with_lock},
 };
-use pacer_lifecycle::{AdmissionError, read_project_strategies};
+use pacer_lifecycle::AdmissionError;
 use serde_json::{Value, json};
 use std::path::Path;
-
-const POLICY_FILE: &str = "project-strategies.json";
 
 fn invalid(message: &str) -> CoreError {
     CoreError::new(Code::InvalidInput, message)
@@ -20,49 +16,6 @@ fn invalid(message: &str) -> CoreError {
 
 pub fn internal(error: impl ToString) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())
-}
-
-/// A `project-strategies.json` only TypeScript reads: present, but not a regular file Rust
-/// reads and validates, or beside a repository registry only TypeScript reads.
-pub fn policy_needs_core(ctx: &Ctx) -> bool {
-    let home = &ctx.pacer_home;
-    match std::fs::metadata(home.join(POLICY_FILE)) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Ok(meta) if meta.is_file() => {
-            read_project_strategies(home).is_err() || pacer_repos::registry_needs_core(home, false)
-        }
-        _ => true,
-    }
-}
-
-/// Live agent sessions hold slots in `slotUse(…, ctx)`, and only Core probes their runs:
-/// any session record that has not ended keeps the answer in TypeScript. Reads through the
-/// read-only view, so asking writes nothing.
-pub fn agent_sessions_may_hold_slots(ctx: &Ctx) -> bool {
-    let Ok(store) = ReadOnlyStore::open(&ctx.pacer_home, true) else {
-        return true;
-    };
-    if !store.has("agent_sessions") {
-        return false;
-    }
-    let sql =
-        "SELECT count(*) FROM agent_sessions WHERE json_extract(record, '$.state') IS NOT 'ended'";
-    store
-        .query(sql, [], |row| row.get::<_, i64>(0))
-        .map_or(true, |open| open.first().is_none_or(|open| *open > 0))
-}
-
-/// A relative `repo` that names no registered repository (Core's working directory), or
-/// a policy or registry only TypeScript reads. `writes`: the absolute path registers.
-pub fn repo_needs_core(ctx: &Ctx, repo: &str, writes: bool) -> bool {
-    let home = &ctx.pacer_home;
-    let absolute = Path::new(repo).is_absolute();
-    policy_needs_core(ctx)
-        || pacer_repos::registry_needs_core(home, absolute && writes)
-        || !absolute
-            && !pacer_repos::list_repos_read_only(home)
-                .iter()
-                .any(|known| known.key == repo)
 }
 
 pub fn policy_error(AdmissionError(message): AdmissionError) -> CoreError {

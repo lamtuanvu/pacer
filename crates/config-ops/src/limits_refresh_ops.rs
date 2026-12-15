@@ -5,11 +5,8 @@
 #![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 use pacer_config::strategy::load_strategy;
 use pacer_config::usage_refresh::refresh_capability;
-use pacer_foundation::{
-    Ctx,
-    api::{Code, CoreError, OpFuture},
-};
-use serde_json::{Map, Value, json};
+use pacer_foundation::{Ctx, api::CoreError};
+use serde_json::{Map, Value};
 
 /// Names `strategy.accounts[name]` resolves through `Object.prototype` in TypeScript.
 pub(crate) const PROTOTYPE_KEYS: [&str; 12] = [
@@ -26,16 +23,6 @@ pub(crate) const PROTOTYPE_KEYS: [&str; 12] = [
     "toString",
     "valueOf",
 ];
-
-enum Plan {
-    Native(Value),
-    Forward,
-}
-
-pub fn limits_refresh_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    // Core-off, the service reads the usage itself (S1.J).
-    !pacer_foundation::core_off::is_off() && matches!(plan(ctx, params), Ok(Plan::Forward))
-}
 
 /// The accounts `limits.refresh` covers, in `Object.keys` order, with their refresh
 /// capability. A strategy that does not load answers with `loadStrategy`'s error; a name that
@@ -68,55 +55,6 @@ pub fn limits_refresh_targets(
         .into_iter()
         .map(|n| (n.clone(), refresh_capability(&accounts[n.as_str()])))
         .collect())
-}
-
-pub fn limits_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    Box::pin(async move {
-        match plan(ctx, &params)? {
-            Plan::Native(result) => Ok(result),
-            Plan::Forward => Err(CoreError::new(
-                Code::Unavailable,
-                "account configuration changed during the request",
-            )
-            .hint("Retry limits.refresh.")),
-        }
-    })
-}
-
-fn plan(ctx: &Ctx, params: &Value) -> Result<Plan, CoreError> {
-    crate::runner_ops::authorize(ctx)?;
-    let account = account_param(&crate::runner_ops::params_object(params)?)?;
-    let Ok(strategy) = load_strategy(&ctx.pacer_home) else {
-        return Ok(Plan::Forward);
-    };
-    let empty = Map::new();
-    let accounts = strategy["accounts"].as_object().unwrap_or(&empty);
-    let names: Vec<&String> = match &account {
-        Some(name) if PROTOTYPE_KEYS.contains(&name.as_str()) => return Ok(Plan::Forward),
-        Some(name) => match accounts.get_key_value(name) {
-            Some((key, _)) => vec![key],
-            None => {
-                return Err(
-                    crate::runner_ops::invalid(format!("Unknown account {name}"))
-                        .hint("Run pacer account list to see configured accounts."),
-                );
-            }
-        },
-        None if accounts.contains_key("__proto__") => return Ok(Plan::Forward),
-        None => object_keys(accounts),
-    };
-    let mut rows = Vec::new();
-    for name in names {
-        let capability = refresh_capability(&accounts[name.as_str()]);
-        if capability != "unavailable" {
-            return Ok(Plan::Forward);
-        }
-        rows.push(
-            json!({"account": name, "capability": capability, "outcome": "unsupported",
-            "capturedAt": null, "source": null, "error": null}),
-        );
-    }
-    Ok(Plan::Native(json!({"accounts": rows})))
 }
 
 /// `account: id.optional()`, where `id` is a string of 1 to 128 UTF-16 units.
@@ -156,6 +94,7 @@ fn object_keys(map: &Map<String, Value>) -> Vec<&String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use serde_json::json;
     use std::collections::HashMap;
 
     fn ctx(strategy: &str) -> (tempfile::TempDir, Ctx) {
@@ -165,33 +104,23 @@ mod tests {
         (dir, ctx)
     }
 
-    fn call(ctx: &Ctx, params: Value) -> Result<Value, CoreError> {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(limits_refresh(ctx, params))
+    fn call(ctx: &Ctx, params: Value) -> Result<Vec<(String, &'static str)>, CoreError> {
+        limits_refresh_targets(ctx, &params)
     }
 
     const CURSOR_ONLY: &str =
         "planner: cursor\naccounts:\n  cursor: {kind: cursor}\nrunners:\n  cursor: {}\n";
 
     #[test]
-    fn accounts_without_a_refresh_source_answer_unsupported() {
+    fn accounts_without_a_refresh_source_are_unavailable() {
         let (_dir, ctx) = ctx(CURSOR_ONLY);
-        assert!(!limits_refresh_stays_forwarded(&ctx, &json!({})));
-        let rows = call(&ctx, json!({})).unwrap()["accounts"].clone();
-        assert_eq!(rows[0]["account"], "cursor");
-        assert_eq!(rows[0]["outcome"], "unsupported");
-        assert_eq!(
-            call(&ctx, json!({"account": "cursor"})).unwrap()["accounts"],
-            rows
-        );
+        let rows = call(&ctx, json!({})).unwrap();
+        assert_eq!(rows, vec![("cursor".to_owned(), "unavailable")]);
+        assert_eq!(call(&ctx, json!({"account": "cursor"})).unwrap(), rows);
         let unknown = call(&ctx, json!({"account": "nope"})).unwrap_err();
         assert_eq!(unknown.message, "Unknown account nope");
-        assert!(limits_refresh_stays_forwarded(
-            &ctx,
-            &json!({"account": "constructor"})
-        ));
+        let prototype = call(&ctx, json!({"account": "constructor"})).unwrap_err();
+        assert_eq!(prototype.message, "Unknown account constructor");
     }
 
     #[test]
@@ -213,10 +142,8 @@ mod tests {
     }
 
     #[test]
-    fn readable_accounts_and_broken_strategies_forward() {
-        for strategy in ["planner:\n  agent: claude-code\n", "planner: [\n"] {
-            let (_dir, ctx) = ctx(strategy);
-            assert!(limits_refresh_stays_forwarded(&ctx, &json!({})));
-        }
+    fn a_broken_strategy_answers_with_the_load_error() {
+        let (_dir, ctx) = ctx("planner: [\n");
+        assert!(call(&ctx, json!({})).is_err());
     }
 }

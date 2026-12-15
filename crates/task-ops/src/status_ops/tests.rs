@@ -118,32 +118,11 @@ fn retry_id_errors_match_the_zod_schema() {
 }
 
 #[tokio::test]
-async fn retry_options_forward_for_policy_or_unloadable_strategy() {
+async fn retry_options_for_an_unknown_task_names_it() {
     let dir = tempdir().unwrap();
     let pacer_home = dir.path().join(".pacer");
     std::fs::create_dir_all(&pacer_home).unwrap();
-    let ctx = Ctx::with(dir.path().into(), pacer_home.clone(), HashMap::new(), 1.0);
-    assert!(task_retry_options_stays_forwarded(&ctx));
-    let local = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex: {}\n";
-    std::fs::write(pacer_home.join("strategy.yaml"), local).unwrap();
-    assert!(!task_retry_options_stays_forwarded(&ctx));
-    let policy = pacer_home.join("project-strategies.json");
-    std::fs::write(&policy, "{}").unwrap();
-    assert!(task_retry_options_stays_forwarded(&ctx));
-    std::fs::write(&policy, r#"{"version":1,"projects":{}}"#).unwrap();
-    assert!(!task_retry_options_stays_forwarded(&ctx));
-    std::fs::remove_file(&policy).unwrap();
-    std::fs::create_dir(&policy).unwrap();
-    assert!(task_retry_options_stays_forwarded(&ctx));
-    std::fs::remove_dir(&policy).unwrap();
-    let accounts = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nhosts:\n  devbox: {ssh: devbox, repos: {}}\nrunners:\n  claude-code: {}\n";
-    std::fs::write(pacer_home.join("strategy.yaml"), accounts).unwrap();
-    assert!(!task_retry_options_stays_forwarded(&ctx));
-    let remote = format!("{accounts}  codex@devbox: {{}}\n");
-    std::fs::write(pacer_home.join("strategy.yaml"), remote).unwrap();
-    assert!(load_strategy(&pacer_home).is_ok());
-    // A host runner is excluded natively ("remote hosts not available").
-    assert!(!task_retry_options_stays_forwarded(&ctx));
+    let ctx = Ctx::with(dir.path().into(), pacer_home, HashMap::new(), 1.0);
     let missing = task_retry_options(&ctx, json!({"id": "t-20990101-000000-abcd"}), {
         Box::pin(async { Ok(json!({})) })
     })
@@ -210,102 +189,4 @@ fn parts_strategy_uses_the_snapshot_text_and_falls_back_to_disk() {
         parts_strategy(&ctx, &json!({})).unwrap()["runners"]["claude-code"]["agent"],
         "claude-code"
     );
-}
-
-const LOCAL: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex: {}\n";
-
-#[test]
-fn routing_route_forwards_relative_repos_only_and_answers_goals_hosts_and_difficulty() {
-    let (_dir, ctx) = route_ctx(LOCAL);
-    assert!(!routing_route_stays_forwarded(
-        &ctx,
-        &json!({"goal": "add tests", "difficulty": "complex"})
-    ));
-    assert!(routing_route_stays_forwarded(
-        &ctx,
-        &json!({"repo": "not/registered"})
-    ));
-    assert!(!routing_route_stays_forwarded(
-        &ctx,
-        &json!({"repo": "/tmp/x"})
-    ));
-    assert!(!routing_route_stays_forwarded(
-        &ctx,
-        &json!({"goal": "", "repo": ""})
-    ));
-    assert!(!routing_route_stays_forwarded(
-        &ctx,
-        &json!({"kind": "tests"})
-    ));
-    let policy = ctx.pacer_home.join("project-strategies.json");
-    std::fs::write(&policy, "not json").unwrap();
-    assert!(routing_route_stays_forwarded(
-        &ctx,
-        &json!({"repo": "/tmp/x"})
-    ));
-    assert!(!routing_route_stays_forwarded(&ctx, &json!({})));
-    std::fs::remove_file(&policy).unwrap();
-    let hosts = "hosts:\n  devbox: {ssh: devbox, repos: {}}\n";
-    std::fs::write(
-        ctx.pacer_home.join("strategy.yaml"),
-        format!("{LOCAL}{hosts}"),
-    )
-    .unwrap();
-    assert!(!routing_route_stays_forwarded(&ctx, &json!({})));
-    let remote = format!("{LOCAL}  codex@devbox: {{}}\n{hosts}");
-    std::fs::write(ctx.pacer_home.join("strategy.yaml"), remote).unwrap();
-    assert!(load_strategy(&ctx.pacer_home).is_ok());
-    assert!(!routing_route_stays_forwarded(&ctx, &json!({})));
-}
-
-#[test]
-fn routes_and_retry_options_forward_unless_rust_loads_the_strategy_bun_loads() {
-    let (dir, ctx) = route_ctx(LOCAL);
-    let home = &ctx.pacer_home;
-    let elsewhere = dir.path().join("elsewhere");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    std::fs::write(elsewhere.join("local.yaml"), LOCAL).unwrap();
-    std::fs::create_dir_all(home.join("strategies")).unwrap();
-    std::fs::write(home.join("strategies/local.yaml"), LOCAL).unwrap();
-    let absolute = elsewhere.join("local").to_str().unwrap().to_owned();
-    // R1: an absolute or `..` name is not a strategy name, so neither loads.
-    for (name, rust_loads) in [(absolute.as_str(), false), ("none/../local", false)] {
-        std::fs::write(home.join("active"), format!("{name}\n")).unwrap();
-        assert_eq!(load_strategy(home).is_ok(), rust_loads, "{name}");
-        assert_eq!(
-            routing_route_stays_forwarded(&ctx, &json!({})),
-            !rust_loads,
-            "{name}"
-        );
-        assert_eq!(
-            task_retry_options_stays_forwarded(&ctx),
-            !rust_loads,
-            "{name}"
-        );
-    }
-    std::fs::write(home.join("active"), "local\n").unwrap();
-    assert!(!routing_route_stays_forwarded(&ctx, &json!({})));
-    assert!(!task_retry_options_stays_forwarded(&ctx));
-    std::fs::remove_file(home.join("strategies/local.yaml")).unwrap();
-    assert!(routing_route_stays_forwarded(&ctx, &json!({})));
-    assert!(task_retry_options_stays_forwarded(&ctx));
-}
-
-#[test]
-fn least_loaded_routes_forward_only_while_agent_sessions_are_open() {
-    let (_dir, ctx) = route_ctx(&format!("{LOCAL}pacing:\n  balance: least-loaded\n"));
-    assert!(!routing_route_stays_forwarded(&ctx, &json!({})));
-    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
-    let db = store.connection().unwrap();
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS agent_sessions (id TEXT PRIMARY KEY, record TEXT NOT NULL)",
-    )
-    .unwrap();
-    assert!(!routing_route_stays_forwarded(&ctx, &json!({})));
-    db.execute_batch(r#"INSERT INTO agent_sessions VALUES ('a', '{"state":"ended"}')"#)
-        .unwrap();
-    assert!(!routing_route_stays_forwarded(&ctx, &json!({})));
-    db.execute_batch(r#"INSERT INTO agent_sessions VALUES ('b', '{"state":"running"}')"#)
-        .unwrap();
-    assert!(routing_route_stays_forwarded(&ctx, &json!({})));
 }

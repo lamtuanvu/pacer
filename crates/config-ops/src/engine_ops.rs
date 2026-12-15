@@ -2,7 +2,6 @@
 //! without `until` reads the planner account's reset from the usage-broker parts.
 //! P5c/P5d broker-backed status ops live in `status_ops`.
 #![allow(clippy::result_large_err)]
-use crate::strategy_load;
 use pacer_config::{config_writes, strategy::load_strategy};
 use pacer_engine::{exhausted, mode_hold, pause, status};
 use pacer_foundation::{
@@ -12,13 +11,6 @@ use pacer_foundation::{
 use serde_json::{Value, json};
 
 const MODES: [&str; 4] = ["strict", "normal", "relaxed", "emergency"];
-
-/// `mode.hold` without `until` loads the strategy; one Rust does not load the way
-/// TypeScript does keeps `loadStrategy`'s error text.
-pub fn mode_hold_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    params.get("until").is_none()
-        && !matches!(strategy_load::native_load(&ctx.pacer_home), Some(Ok(_)))
-}
 
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::InvalidInput, message)
@@ -324,11 +316,6 @@ mod tests {
     #[tokio::test]
     async fn mode_hold_with_until_and_release_clears() {
         let (_dir, ctx) = ctx(100.0);
-        assert!(!mode_hold_stays_forwarded(&ctx, &json!({"mode":"normal"})));
-        for until in [18_446_744_073_709_549_568.0, 2f64.powi(64), 1e30] {
-            let params = json!({"mode":"normal","until":until});
-            assert!(!mode_hold_stays_forwarded(&ctx, &params));
-        }
         mode_hold_op(&ctx, json!({"mode":"normal","until":1e30}))
             .await
             .unwrap();
@@ -379,12 +366,6 @@ mod tests {
             bad.message,
             "mode: Invalid option: expected one of \"strict\"|\"normal\"|\"relaxed\"|\"emergency\"; until: Invalid input: expected number, received string"
         );
-        std::fs::write(ctx.pacer_home.join("strategy.yaml"), "planner: [\n").unwrap();
-        assert!(mode_hold_stays_forwarded(&ctx, &json!({"mode":"normal"})));
-        assert!(!mode_hold_stays_forwarded(
-            &ctx,
-            &json!({"mode":"normal","until":200.0})
-        ));
     }
 
     #[tokio::test]

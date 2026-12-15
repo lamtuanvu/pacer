@@ -157,7 +157,6 @@ async fn main() -> io::Result<()> {
             .ok_or_else(|| io::Error::other("missing native op"))?;
         if pacer_server::native::runner_attention_stays_forwarded(&ctx, name, &input["params"])
             || pacer_server::native::service_agent_stays_forwarded(&ctx, name, &input["params"])
-            || pacer_server::native::status_residue_stays_forwarded(&ctx, name, &input["params"])
         {
             serde_json::to_writer(&mut stdout, &json!({"forwarded":true}))?;
             stdout.write_all(b"\n")?;
@@ -178,8 +177,7 @@ async fn main() -> io::Result<()> {
             continue;
         }
         if pacer_dispatch_ops::preview_ops::needs_dispatch_parts(name) {
-            if pacer_server::native::dispatch_preview_stays_forwarded(&ctx, name, &input["params"])
-            {
+            if pacer_server::native::preview_ops::stays_forwarded(&ctx, name, &input["params"]) {
                 serde_json::to_writer(&mut stdout, &json!({"forwarded":true}))?;
                 stdout.write_all(b"\n")?;
                 continue;
@@ -208,15 +206,6 @@ async fn main() -> io::Result<()> {
         if pacer_dispatch_ops::enforcement_ops::needs_dispatch_parts(name)
             || name == "dispatch.enforcement.probe"
         {
-            if pacer_server::native::dispatch_enforcement_stays_forwarded(
-                &ctx,
-                name,
-                &input["params"],
-            ) {
-                serde_json::to_writer(&mut stdout, &json!({"forwarded":true}))?;
-                stdout.write_all(b"\n")?;
-                continue;
-            }
             if name == "dispatch.enforcement.probe" {
                 let result = pacer_dispatch_ops::enforcement_ops::dispatch_enforcement_probe(
                     &ctx,
@@ -387,10 +376,6 @@ async fn main() -> io::Result<()> {
             snapshot_sync,
             host_read_sync,
             core_bridge_sync,
-            None,
-            None,
-            None,
-            None,
         )
         .await;
         let output = match result {

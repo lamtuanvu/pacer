@@ -1,14 +1,10 @@
 //! P5c/P5d status ops that compose from usage-broker injections. Project policy reads
 //! `project-strategies.json` and the repository registry; ranking, the rules classifier
 //! (`goal`), the planner tier fallback (`difficulty`) and the host and driver exclusions run in
-//! `pacer-routing`. Inputs only TypeScript reads stay forwarded.
+//! `pacer-routing`.
 #![allow(clippy::result_large_err)]
 use pacer_config::strategy::load_strategy;
-use pacer_config_ops::strategy_load::native_load;
-use pacer_dispatch_ops::policy::{
-    agent_sessions_may_hold_slots, policy_error, policy_needs_core, policy_repo, repo_needs_core,
-    require_policy_identity,
-};
+use pacer_dispatch_ops::policy::{policy_error, policy_repo, require_policy_identity};
 use pacer_engine::usage_broker;
 use pacer_foundation::{
     Ctx,
@@ -54,36 +50,6 @@ pub fn needs_usage_broker(op: &str) -> bool {
             | "runner.list"
             | "mode.hold"
     )
-}
-
-/// The active strategy when Rust and Bun load the same file alike. Rust resolves an absolute
-/// or dotted active name to another file than Node's `path.join`, so `load_strategy` alone
-/// may read a strategy without TypeScript's host runners.
-fn native_strategy(ctx: &Ctx) -> Option<Value> {
-    native_load(&ctx.pacer_home).and_then(Result::ok)
-}
-
-/// `task.retry_options` forwards for a strategy Rust does not load as Bun does and a project
-/// policy only TypeScript reads.
-pub fn task_retry_options_stays_forwarded(ctx: &Ctx) -> bool {
-    native_strategy(ctx).is_none() || policy_needs_core(ctx)
-}
-
-/// `routing.route` forwards for a strategy Rust does not load as Bun does, a relative `repo`
-/// that names no registered repository (Core's working directory), a policy or registry only
-/// TypeScript reads, and a least-loaded balance that live agent sessions may affect.
-pub fn routing_route_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    let repo = params
-        .get("repo")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty());
-    let Some(strategy) = native_strategy(ctx) else {
-        return true;
-    };
-    if repo.is_some_and(|repo| repo_needs_core(ctx, repo, true)) {
-        return true;
-    }
-    strategy["pacing"]["balance"] == "least-loaded" && agent_sessions_may_hold_slots(ctx)
 }
 
 fn invalid(message: impl Into<String>) -> CoreError {

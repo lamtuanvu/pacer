@@ -69,10 +69,9 @@ async fn list_prunes_settled_jobs_after_a_day_and_sorts_newest_first() {
         .collect();
     assert_eq!(ids, [json!("c"), json!("b")]);
     assert!(!directory(&ctx).join("a.json").exists());
-    assert!(!job_stays_forwarded(&ctx, "job.list", &json!({})));
     fs::write(directory(&ctx).join("null.json"), "null").unwrap();
-    assert!(job_stays_forwarded(&ctx, "job.list", &json!({})));
-    assert!(job_stays_forwarded(&ctx, "job.get", &json!({"id": "bad"})));
+    let after = job_list(&ctx, json!({})).await.unwrap();
+    assert_eq!(after.as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]

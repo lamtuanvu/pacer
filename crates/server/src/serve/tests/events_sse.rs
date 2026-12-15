@@ -30,7 +30,6 @@ async fn listener(home: &std::path::Path, forwarded: bool) -> (u16, tokio::task:
         registry: service_registry("*"),
         scoped_work: false,
         plugins: crate::native::plugins::Service::default(),
-        forward_log_follow: false,
         forward_events: forwarded,
         snapshot: read_cache::ReadCache::new(),
         forward_hello: false,

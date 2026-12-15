@@ -247,22 +247,6 @@ fn reason_slices_utf16_units_and_marks_split_pairs() {
         reason_cut(&odd),
         (format!("a{}\u{FFFD}", "😀".repeat(999)), true)
     );
-    assert!(dependencies_waive_stays_forwarded(
-        "dispatch.dependencies.waive",
-        &json!({"reason": odd})
-    ));
-    assert!(!dependencies_waive_stays_forwarded(
-        "dispatch.dependencies.waive",
-        &json!({"reason": even})
-    ));
-    assert!(!dependencies_waive_stays_forwarded(
-        "dispatch.dependencies.waive",
-        &json!({"reason": format!("a{}", "😀".repeat(2000))})
-    ));
-    assert!(!dependencies_waive_stays_forwarded(
-        "dispatch.dependencies",
-        &json!({"reason": odd})
-    ));
     assert_eq!(
         js_trim("\u{feff}\u{2028} x \u{85}\u{180e}"),
         "x \u{85}\u{180e}"

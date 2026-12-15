@@ -45,10 +45,9 @@ fn read(ctx: &Ctx, id: &str) -> Stored {
 }
 
 /// `job.list` entries in directory order. A directory that cannot be listed is `None`; a file
-/// that is not a job record (`startedAt` not a number) is skipped when `lenient` (the core-off
-/// answer, as `listJobs` skips what `getJob` cannot parse) and `None` otherwise (the forward
-/// decision with a core).
-fn entries(ctx: &Ctx, lenient: bool) -> Option<Vec<(String, Value)>> {
+/// that is not a job record (`startedAt` not a number) is skipped, as `listJobs` skips what
+/// `getJob` cannot parse.
+fn entries(ctx: &Ctx) -> Option<Vec<(String, Value)>> {
     let names = match fs::read_dir(directory(ctx)) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(vec![]),
         Err(_) => return None,
@@ -67,33 +66,11 @@ fn entries(ctx: &Ctx, lenient: bool) -> Option<Vec<(String, Value)>> {
         };
         let number = |key: &str| job.get(key).is_none_or(|v| v.is_number() || v.is_null());
         if !job.is_object() || !job["startedAt"].is_number() || !number("endedAt") {
-            if lenient {
-                continue;
-            }
-            return None;
+            continue;
         }
         out.push((name, job));
     }
     Some(out)
-}
-
-fn single_id(params: &Value) -> Option<&str> {
-    params.get("id").and_then(Value::as_str)
-}
-
-/// Inputs whose result only the TypeScript job registry reproduces.
-pub fn job_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    match op {
-        "job.list" => entries(ctx, false).is_none(),
-        "job.get" | "job.cancel" => single_id(params)
-            .filter(|id| jobs::valid_id(id))
-            .is_some_and(|id| match read(ctx, id) {
-                Stored::Foreign => true,
-                Stored::Job(job) => op == "job.cancel" && !job.is_object(),
-                Stored::Missing => false,
-            }),
-        _ => false,
-    }
 }
 
 /// `z.object({<name>: z.string().min(1).max(128)})`, absent params as `{}`.
@@ -165,7 +142,7 @@ pub fn job_list(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         authorize(ctx)?;
         let target = id_param(&params, "target", true)?;
-        let found = entries(ctx, true).ok_or_else(|| {
+        let found = entries(ctx).ok_or_else(|| {
             CoreError::new(Code::Internal, "job.list: the job directory cannot be read")
         })?;
         let mut kept = Vec::new();

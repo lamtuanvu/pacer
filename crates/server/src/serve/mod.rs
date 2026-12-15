@@ -129,7 +129,6 @@ struct Listener {
     registry: Registry<'static>,
     scoped_work: bool,
     plugins: crate::native::plugins::Service,
-    forward_log_follow: bool,
     forward_events: bool,
     /// Shared snapshot read cache for `/v3/snapshot` (stale-while-revalidate).
     snapshot: read_cache::ReadCache,
@@ -438,11 +437,10 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             }
             Err(_) => return native_error(CoreError::new(Code::InvalidInput, "body is not JSON")),
         };
-        // The core off: wait, review and the attention actions are native (S1.11).
-        if pacer_foundation::core_off::is_off() && crate::native::core_off_lifecycle(op.name) {
+        // Wait, review, stop and the attention actions are native, core on or off (S1.11, S1.15).
+        if crate::native::native_lifecycle(&ctx, op.name, &params) {
             crate::native::msg_write_sync::trace(op.name, None);
-            return match crate::native::core_off_lifecycle_call(&ctx.at_now(), op.name, params)
-                .await
+            return match crate::native::native_lifecycle_call(&ctx.at_now(), op.name, params).await
             {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error) => native_error(error),
@@ -465,7 +463,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             let reply = match admitted {
                 Ok(Admission::Core) => {
                     if let Some(result) =
-                        crate::native::doctor_fix::core_off_reply(&ctx.at_now(), op.name, &params)
+                        crate::native::doctor_fix::native_reply(&ctx.at_now(), op.name, &params)
                             .await
                     {
                         crate::native::msg_write_sync::trace(op.name, None);
@@ -586,10 +584,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 header_value(&parts.headers, "x-pacer-client").as_deref(),
                 header_value(&parts.headers, "x-pacer-client-instance").as_deref(),
             );
-            let mut bridge = crate::http_bridges::TaskSendHttpBridge {
-                ctx: ctx.clone(),
-                target: state.core.target().await,
-            };
+            let mut bridge = crate::native::task_send_ops::NativeBridge { ctx: ctx.clone() };
             return match crate::native::task_send_ops::task_send(&ctx, params, by, &mut bridge)
                 .await
             {
@@ -612,32 +607,13 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::enforcement_ops::needs_dispatch_parts(op.name) {
             crate::native::msg_write_sync::trace(op.name, None);
-            if pacer_foundation::core_off::is_off() {
-                let result = match op.name {
-                    "dispatch.enforcement" => {
-                        crate::native::enforcement_ops::dispatch_enforcement_native(&ctx, params)
-                    }
-                    _ => crate::native::enforcement_ops::dispatch_enforcement_denied_native(
-                        &ctx, params,
-                    ),
-                };
-                return match result.await {
-                    Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                    Err(error) => native_error(error),
-                };
-            }
-            let mut bridge = crate::native::dispatch_enforcement_sync::HttpBridge {
-                target: state.core.target().await,
-            };
             let result = match op.name {
                 "dispatch.enforcement" => {
-                    crate::native::enforcement_ops::dispatch_enforcement(&ctx, params, &mut bridge)
+                    crate::native::enforcement_ops::dispatch_enforcement_native(&ctx, params)
                 }
-                _ => crate::native::enforcement_ops::dispatch_enforcement_denied(
-                    &ctx,
-                    params,
-                    &mut bridge,
-                ),
+                _ => {
+                    crate::native::enforcement_ops::dispatch_enforcement_denied_native(&ctx, params)
+                }
             };
             return match result.await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
@@ -717,96 +693,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 Err(error) => native_error(error),
             };
         }
-        if op.name == "task.wait" {
-            let Some(id) = params
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .filter(|id| !id.is_empty())
-            else {
-                return native_error(CoreError::new(
-                    Code::InvalidInput,
-                    "id: Invalid input: expected string, received undefined",
-                ));
-            };
-            let core_target = state.core.target().await;
-            match crate::native::task_wait_sync::http_probe(core_target.clone(), id).await {
-                Ok(probe) if crate::native::task_wait_sync::task_wait_stays_forwarded(&probe) => {
-                    let Some(target) = core_target else {
-                        return proxy::unavailable(false);
-                    };
-                    return proxy::forward(
-                        Request::from_parts(parts, Body::from(bytes)),
-                        target,
-                        auth,
-                    )
-                    .await;
-                }
-                Ok(_) => {}
-                Err(error) => return native_error(error),
-            }
-        }
-        let task_review_probe_cache = if op.name == "task.review" {
-            if params
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .is_none_or(|id| id.is_empty())
-            {
-                return native_error(CoreError::new(
-                    Code::InvalidInput,
-                    "id: Invalid input: expected string, received undefined",
-                ));
-            };
-            let core_target = state.core.target().await;
-            match crate::native::task_review_sync::http_probe(core_target.clone(), &params).await {
-                Ok(probe)
-                    if crate::native::task_review_sync::task_review_stays_forwarded(&probe) =>
-                {
-                    let Some(target) = core_target else {
-                        return proxy::unavailable(false);
-                    };
-                    return proxy::forward(
-                        Request::from_parts(parts, Body::from(bytes)),
-                        target,
-                        auth,
-                    )
-                    .await;
-                }
-                Ok(probe) => Some(probe),
-                Err(error) => return native_error(error),
-            }
-        } else {
-            None
-        };
-        let task_stop_probe_cache = if op.name == "task.stop" {
-            let Some(id) = params
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .filter(|id| !id.is_empty())
-            else {
-                return native_error(CoreError::new(
-                    Code::InvalidInput,
-                    "id: Invalid input: expected string, received undefined",
-                ));
-            };
-            let core_target = state.core.target().await;
-            match crate::native::task_stop_sync::http_probe(core_target.clone(), id).await {
-                Ok(probe) if crate::native::task_stop_sync::task_stop_stays_forwarded(&probe) => {
-                    let Some(target) = core_target else {
-                        return proxy::unavailable(false);
-                    };
-                    return proxy::forward(
-                        Request::from_parts(parts, Body::from(bytes)),
-                        target,
-                        auth,
-                    )
-                    .await;
-                }
-                Ok(probe) => Some(probe),
-                Err(error) => return native_error(error),
-            }
-        } else {
-            None
-        };
         let result = if op.name.starts_with("plugin.") {
             if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
                 eprintln!("native {}", op.name);
@@ -895,70 +781,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             } else {
                 None
             };
-            let task_stop_effects = if task_stop_probe_cache.is_some() {
-                let id = params
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                let before = task_stop_probe_cache
-                    .as_ref()
-                    .and_then(|probe| probe.get("beforeState"))
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned);
-                state.core.target().await.map(|target| {
-                    let id = id.clone();
-                    let before = before.clone();
-                    Box::pin(async move {
-                        crate::native::task_stop_sync::http_effects(
-                            Some(target),
-                            &id,
-                            before.as_deref(),
-                        )
-                        .await
-                    }) as pacer_foundation::api::OpFuture<'_>
-                })
-            } else {
-                None
-            };
-            let task_review_effects = if task_review_probe_cache.is_some() {
-                let id = params
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                let verdict = params
-                    .get("verdict")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                let kind = params
-                    .get("kind")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned);
-                let note = params
-                    .get("note")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned);
-                state.core.target().await.map(|target| {
-                    let id = id.clone();
-                    let verdict = verdict.clone();
-                    let kind = kind.clone();
-                    let note = note.clone();
-                    Box::pin(async move {
-                        crate::native::task_review_sync::http_effects(
-                            Some(target),
-                            &id,
-                            &verdict,
-                            kind.as_deref(),
-                            note.as_deref(),
-                        )
-                        .await
-                    }) as pacer_foundation::api::OpFuture<'_>
-                })
-            } else {
-                None
-            };
             call_native(
                 &request_ctx,
                 op,
@@ -971,10 +793,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 snapshot_sync,
                 None,
                 core_bridge_sync,
-                task_stop_probe_cache,
-                task_stop_effects,
-                task_review_probe_cache,
-                task_review_effects,
             )
             .await
         };
@@ -1003,7 +821,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         };
     }
     if !state.scoped_work
-        && !state.forward_log_follow
         && auth != auth::AuthKind::Task
         && req.uri().path().starts_with("/v3/tasks/")
         && req.uri().path().ends_with("/log")
@@ -1207,7 +1024,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
     if still_core_route(path)
         || auth == auth::AuthKind::Task
         || state.scoped_work
-        || forward_escape(&state, &req, path)
+        || forward_escape(&state, path)
     {
         let Some(target) = state.core.target().await else {
             return proxy::unavailable(path.starts_with("/app/"));
@@ -1279,25 +1096,13 @@ fn stream_turn(path: &str) -> Option<&str> {
     path.strip_prefix("/v3/assistant/turns/")?
         .strip_suffix("/stream")
 }
-/// The `PACER_FORWARD_OPS=http.events` and `http.task_log_follow` escapes skip
-/// their native handlers above; keep their final hop to Core intact.
-fn forward_escape(state: &Listener, req: &Request<Body>, path: &str) -> bool {
-    if state.forward_events && path == "/v3/events" {
-        return true;
-    }
-    if (state.forward_hello && path == "/v3/hello")
+/// The `PACER_FORWARD_OPS=http.events` (and hello, snapshot, session exchange) escapes skip their
+/// native handlers above; keep their final hop to Core intact.
+fn forward_escape(state: &Listener, path: &str) -> bool {
+    (state.forward_events && path == "/v3/events")
+        || (state.forward_hello && path == "/v3/hello")
         || (state.forward_snapshot && path == "/v3/snapshot")
         || (state.forward_session_exchange && path == "/v3/session/exchange")
-    {
-        return true;
-    }
-    state.forward_log_follow
-        && path.starts_with("/v3/tasks/")
-        && path.ends_with("/log")
-        && req.uri().query().is_some_and(|query| {
-            form_urlencoded::parse(query.as_bytes())
-                .any(|(key, value)| key == "follow" && value == "1")
-        })
 }
 
 /// A hold or release must be visible to the next snapshot read, so a mode
@@ -1376,9 +1181,6 @@ pub async fn run_serve(
         eprintln!("pacer: PACER_FORWARD_OPS={forward}");
     }
     let registry = service_registry(if scoped_work { "*" } else { forward });
-    let forward_log_follow = forward.split(',').any(|name| {
-        js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.task_log_follow"
-    });
     let forward_events = forward
         .split(',')
         .any(|name| js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.events");
@@ -1633,7 +1435,6 @@ pub async fn run_serve(
         registry,
         scoped_work,
         plugins,
-        forward_log_follow,
         forward_events,
         snapshot: read_cache::ReadCache::new(),
         forward_hello,

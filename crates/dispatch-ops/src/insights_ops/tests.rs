@@ -61,14 +61,6 @@ fn input_reports_field_issues_before_refinements() {
         "from: Too small: expected number to be >=0; to: Too small: expected number to be >0"
     );
     assert!(message(json!({"from":0,"to":86400,"bucket":"week","repo":"r"})).is_none());
-    assert!(insights_stays_forwarded(
-        "insights.summary",
-        &json!({"from":1e15,"to":1e15+1.0})
-    ));
-    assert!(!insights_stays_forwarded(
-        "insights.summary",
-        &json!({"from":1,"to":2})
-    ));
     assert_eq!(js_round(2.5), 3.0);
     assert_eq!(js_round(-2.5), -2.0);
 }

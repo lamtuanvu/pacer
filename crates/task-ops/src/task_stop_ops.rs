@@ -3,7 +3,7 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
-use pacer_lifecycle::{RecordStopError, record_task_stop, record_task_stop_native};
+use pacer_lifecycle::{RecordStopError, record_task_stop_native};
 use pacer_read_model::tasks::{ordinary_visibility, task_data};
 use pacer_store::{TaskStore, publish};
 use serde_json::{Map, Value, json};
@@ -11,10 +11,6 @@ use serde_json::{Map, Value, json};
 use super::lifecycle_ops::{
     invalid, object, optional_expect_rev, project_api_task, require_string,
 };
-
-pub fn needs_task_stop_bridge(op: &str) -> bool {
-    matches!(op, "task.stop")
-}
 
 pub fn task_stop_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
     Box::pin(async move {
@@ -69,35 +65,6 @@ fn map_stop_error(ctx: &Ctx, store: &mut TaskStore, error: RecordStopError) -> C
         }
         RecordStopError::Store(error) => CoreError::new(Code::Internal, error.to_string()),
     }
-}
-
-pub fn task_stop<'a>(
-    ctx: &'a Ctx,
-    params: Value,
-    probe: Value,
-    effects: OpFuture<'a>,
-) -> OpFuture<'a> {
-    Box::pin(async move {
-        let p = object(&params)?;
-        let id = require_task_id(p, "id")?;
-        let expect_rev = optional_expect_rev(p)?;
-        let runner_alive = probe
-            .get("runnerAlive")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let mut store = TaskStore::open(&ctx.pacer_home)
-            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-        let task = match record_task_stop(&mut store, &id, expect_rev, ctx.now, runner_alive) {
-            Ok(task) => task,
-            Err(error) => return Err(map_stop_error(ctx, &mut store, error)),
-        };
-        let kind = task.get("kind").and_then(Value::as_str).unwrap_or("");
-        if ordinary_visibility(kind, false) != "engine-owned" {
-            let event = json!({"type":"task","data": task_data(&task, &|_| false)});
-            publish_report(publish(ctx, &[event]));
-        }
-        effects.await
-    })
 }
 
 /// `task.stop` with the core off (R52): the request is recorded and the attempt's tracker, or

@@ -20,87 +20,6 @@ fn message(op: &str, params: Value) -> String {
 }
 
 #[test]
-fn valid_requests_forward_to_core() {
-    let ctx = ctx(&[]);
-    for (op, params) in [
-        ("dispatch.submit", json!({"goal": "g", "repo": "/r"})),
-        ("dispatch.child", json!({"goal": "g", "requestId": "r1"})),
-        ("dispatch.wait", json!({"id": "t", "timeout_s": 3000})),
-        (
-            "dispatch.review",
-            json!({"id": "t", "accepted": false, "note": "n", "expect_rev": 2}),
-        ),
-        (
-            "dispatch.retry",
-            json!({"id": "t", "expect_rev": 1, "requestId": "r", "feedback": ""}),
-        ),
-        (
-            "dispatch.answer",
-            json!({"id": "t", "expect_rev": 1, "requestId": "r", "text": "yes"}),
-        ),
-        ("dispatch.stop", json!({"id": "t"})),
-        (
-            "dispatch.stop",
-            json!({"id": "t", "expect_rev": 3, "extra": 1}),
-        ),
-    ] {
-        assert!(lifecycle_stays_forwarded(&ctx, op, &params), "{op}");
-    }
-    assert!(!lifecycle_stays_forwarded(
-        &ctx,
-        "dispatch.tree",
-        &json!({"id": "t"})
-    ));
-}
-
-#[test]
-fn options_forward_whatever_the_other_fields_hold() {
-    let ctx = ctx(&[]);
-    assert!(lifecycle_stays_forwarded(
-        &ctx,
-        "dispatch.submit",
-        &json!({"goal": 1, "options": {"bogus": true}})
-    ));
-    assert!(lifecycle_stays_forwarded(
-        &ctx,
-        "dispatch.child",
-        &json!({"options": null})
-    ));
-    assert!(!lifecycle_stays_forwarded(
-        &ctx,
-        "dispatch.wait",
-        &json!({"options": {}})
-    ));
-}
-
-#[test]
-fn numbers_serde_may_round_differently_forward() {
-    let ctx = ctx(&[]);
-    let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
-    for body in [
-        r#"{"id": "t", "timeout_s": 1.5}"#,
-        r#"{"id": "t", "timeout_s": 3000.0}"#,
-        r#"{"id": "t", "timeout_s": 1e300}"#,
-        r#"{"id": "", "timeout_s": 99999999999999999999}"#,
-    ] {
-        assert!(
-            lifecycle_stays_forwarded(&ctx, "dispatch.wait", &parse(body)),
-            "{body}"
-        );
-    }
-    for body in [
-        r#"{"id": "", "timeout_s": 18446744073709551615}"#,
-        r#"{"id": "", "timeout_s": -9223372036854775808}"#,
-        r#"{"id": "", "extra": 1.5}"#,
-    ] {
-        assert!(
-            !lifecycle_stays_forwarded(&ctx, "dispatch.wait", &parse(body)),
-            "{body}"
-        );
-    }
-}
-
-#[test]
 fn issues_follow_zod_key_order_and_text() {
     assert_eq!(
         message("dispatch.submit", json!({})),
@@ -181,11 +100,6 @@ async fn callers_without_a_grant_are_refused_before_params() {
         ),
     ] {
         let ctx = ctx(&[env]);
-        assert!(!lifecycle_stays_forwarded(
-            &ctx,
-            "dispatch.submit",
-            &json!({})
-        ));
         let err = dispatch_submit(&ctx, json!("bad")).await.unwrap_err();
         assert_eq!((err.code, err.message.as_str()), (Code::NotAllowed, text));
     }

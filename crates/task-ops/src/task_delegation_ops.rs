@@ -1,16 +1,10 @@
 //! Selective native `task.delegate`, `task.retry`, `task.retry_all`, `task.answer`, `task.ask`
 //! and `doctor.fix.delegate` (`src/api/ops.ts`).
 //!
-//! Each front door asks [`admit`] once per request. Rust answers only what TypeScript decides
-//! before any effect: the enforcement identity, the Zod issues in schema key order, the executor
-//! refusals, and the task-record refusals that cannot depend on the filesystem or on a lease.
-//! Every other request reaches Core unchanged, so Core keeps repository resolution, plugin policy,
-//! admission, work grants, messaging, `_run` spawn and supervision, and sees the caller's own body
-//! and authentication.
-//!
-//! A task id that is well formed but missing stays with Core for `task.retry` and `task.answer`:
-//! `retryTask` takes a desktop-update work lease first, and that lease can refuse with a conflict.
-//! A store Rust cannot read also stays with Core, which owns that failure's reply.
+//! Each front door asks [`admit`] once per request. Rust answers every request itself: the
+//! enforcement identity, the Zod issues in schema key order, the executor refusals, the task-record
+//! refusals and the delegation itself (core on or off). Only a request carrying an assistant or
+//! work grant, and operations outside the shape table, reach Core.
 #![allow(clippy::result_large_err)]
 use pacer_foundation::{
     Ctx,
@@ -39,7 +33,6 @@ pub const DELEGATION_OPS: &[&str] = &[
 
 /// `EXECUTOR_DELEGATE_ERROR` in `src/tasks/api.ts`.
 const EXECUTOR_DELEGATE_ERROR: &str = "PACER_ROLE=executor: pacer executors cannot delegate onward; complete the assigned task directly.";
-const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 /// What a front door does with a request [`admit`] did not refuse.
 #[derive(Debug, PartialEq)]
@@ -94,7 +87,7 @@ const KINDS: &[&str] = &[
 ];
 
 /// `delegateSchema` with `repo` required. `dispatch` is `z.unknown()`; `base` and `messaging` are
-/// absent because any request carrying them goes to Core (see [`core_validates`]).
+/// absent: the native delegation reads `base` itself and takes no `messaging` field.
 const DELEGATE: Shape = &[
     (
         "difficulty",
@@ -282,18 +275,6 @@ fn field_issues(name: &str, field: Field, value: &Value, issues: &mut Vec<String
     }
 }
 
-/// Requests whose validation only Core can answer exactly: `base` runs `git check-ref-format`,
-/// `messaging` has its own schema, and a fractional, exponent or unsafe number may read
-/// differently in serde_json and `JSON.parse`.
-fn core_validates(op: &str, shape: Shape, p: &Map<String, Value>) -> bool {
-    (op == "task.delegate" && (p.contains_key("base") || p.contains_key("messaging")))
-        || shape.iter().any(|(name, field, _)| {
-            matches!(field, Field::Int(..) | Field::Num(..) | Field::PositiveInt)
-                && matches!(p.get(*name), Some(Value::Number(n))
-                    if n.is_f64() || n.as_f64().is_none_or(|n| n.abs() > MAX_SAFE_INTEGER))
-        })
-}
-
 fn params_issues(shape: Shape, p: &Map<String, Value>) -> Vec<String> {
     let mut issues = Vec::new();
     for &(name, field, required) in shape {
@@ -349,12 +330,9 @@ fn unmanaged(ctx: &Ctx, id: &str) -> Option<bool> {
     work_node_exists(&mut store, id).map(|managed| !managed)
 }
 
-/// What follows the checks the front doors share. With the core on, the request goes to Core;
-/// with it off, the native admission answers (S1.8).
+/// What follows the checks the front doors share: the native admission answers (S1.8, and with
+/// the core on too since S1.15 step 7). Any other operation of the shape table goes to Core.
 fn proceed(ctx: &Ctx, op: &str, p: &Map<String, Value>) -> Result<Admission, CoreError> {
-    if !pacer_foundation::core_off::is_off() {
-        return Ok(Admission::Core);
-    }
     match op {
         "task.delegate" => native::delegate(ctx, p),
         "task.retry" => native::retry(ctx, p),
@@ -497,10 +475,6 @@ pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError
             )));
         }
     };
-    // With the core off nothing can take the request, so the native checks answer it all.
-    if !pacer_foundation::core_off::is_off() && core_validates(op, shape, p) {
-        return Ok(Admission::Core);
-    }
     let issues = params_issues(shape, p);
     if !issues.is_empty() {
         return Err(invalid(issues.join("; ")));

@@ -45,7 +45,6 @@ async fn front_door_without_core() -> (
         registry: service_registry(""),
         scoped_work: false,
         plugins: crate::native::plugins::Service::default(),
-        forward_log_follow: false,
         forward_events: false,
         snapshot: read_cache::ReadCache::new(),
         forward_hello: false,

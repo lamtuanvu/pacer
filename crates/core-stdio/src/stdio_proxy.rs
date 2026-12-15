@@ -408,16 +408,11 @@ async fn forward_input<
             && let Some(request) = request.as_ref()
         {
             let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-            if pacer_foundation::core_off::is_off()
-                && pacer_server_ops::native::core_off_lifecycle(op.name)
-            {
+            if pacer_server_ops::native::native_lifecycle(&ctx.at_now(), op.name, &params) {
                 pacer_server_ops::native::msg_write_sync::trace(op.name, request.get("id"));
-                let result = pacer_server_ops::native::core_off_lifecycle_call(
-                    &ctx.at_now(),
-                    op.name,
-                    params,
-                )
-                .await;
+                let result =
+                    pacer_server_ops::native::native_lifecycle_call(&ctx.at_now(), op.name, params)
+                        .await;
                 if let Some(id) = request.get("id") {
                     write_line(out, &rpc_line(id, result)?).await?;
                 }
@@ -433,7 +428,7 @@ async fn forward_input<
                     let result = match admitted {
                         Ok(Admission::Core) => {
                             if let Some(result) =
-                                pacer_server_ops::native::doctor_fix::core_off_reply(
+                                pacer_server_ops::native::doctor_fix::native_reply(
                                     &request_ctx,
                                     op.name,
                                     &params,
@@ -645,32 +640,16 @@ async fn forward_input<
                         None,
                         None,
                     );
-                    let result = if pacer_foundation::core_off::is_off() {
-                        let mut bridge = pacer_server_ops::native::task_send_ops::NativeBridge {
-                            ctx: request_ctx.clone(),
-                        };
-                        pacer_server_ops::native::task_send_ops::task_send(
-                            &request_ctx,
-                            params,
-                            by,
-                            &mut bridge,
-                        )
-                        .await
-                    } else {
-                        let mut bridge = pacer_server_ops::native::task_send_sync::StdioBridge {
-                            core: &mut core,
-                            prefix: sync.0,
-                            key: sync.1,
-                            replies: &mut *sync.2,
-                        };
-                        pacer_server_ops::native::task_send_ops::task_send(
-                            &request_ctx,
-                            params,
-                            by,
-                            &mut bridge,
-                        )
-                        .await
+                    let mut bridge = pacer_server_ops::native::task_send_ops::NativeBridge {
+                        ctx: request_ctx.clone(),
                     };
+                    let result = pacer_server_ops::native::task_send_ops::task_send(
+                        &request_ctx,
+                        params,
+                        by,
+                        &mut bridge,
+                    )
+                    .await;
                     if let Some(id) = request.get("id") {
                         write_line(out, &rpc_line(id, result)?).await?;
                     }
@@ -698,49 +677,18 @@ async fn forward_input<
                 }
                 if pacer_server_ops::native::enforcement_ops::needs_dispatch_parts(op.name) {
                     pacer_server_ops::native::msg_write_sync::trace(op.name, request.get("id"));
-                    if pacer_foundation::core_off::is_off() {
-                        let result = match op.name {
-                            "dispatch.enforcement" => {
-                                pacer_server_ops::native::enforcement_ops::dispatch_enforcement_native(
-                                    &request_ctx,
-                                    params,
-                                )
-                                .await
-                            }
-                            _ => {
-                                pacer_server_ops::native::enforcement_ops::dispatch_enforcement_denied_native(
-                                    &request_ctx,
-                                    params,
-                                )
-                                .await
-                            }
-                        };
-                        if let Some(id) = request.get("id") {
-                            write_line(out, &rpc_line(id, result)?).await?;
-                        }
-                        continue;
-                    }
-                    let mut bridge =
-                        pacer_server_ops::native::dispatch_enforcement_sync::StdioBridge {
-                            core: &mut core,
-                            prefix: sync.0,
-                            key: sync.1,
-                            replies: &mut *sync.2,
-                        };
                     let result = match op.name {
                         "dispatch.enforcement" => {
-                            pacer_server_ops::native::enforcement_ops::dispatch_enforcement(
+                            pacer_server_ops::native::enforcement_ops::dispatch_enforcement_native(
                                 &request_ctx,
                                 params,
-                                &mut bridge,
                             )
                             .await
                         }
                         _ => {
-                            pacer_server_ops::native::enforcement_ops::dispatch_enforcement_denied(
+                            pacer_server_ops::native::enforcement_ops::dispatch_enforcement_denied_native(
                                 &request_ctx,
                                 params,
-                                &mut bridge,
                             )
                             .await
                         }
@@ -853,246 +801,6 @@ async fn forward_input<
                     }
                     continue;
                 }
-                if op.name == "task.wait" {
-                    let task_id = params
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    if task_id.is_empty() {
-                        if let Some(id) = request.get("id") {
-                            let error = CoreError::new(
-                                Code::InvalidInput,
-                                "id: Invalid input: expected string, received undefined",
-                            );
-                            let response =
-                                json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
-                            let mut bytes = serde_json::to_vec(&response)?;
-                            bytes.push(b'\n');
-                            write_line(out, &bytes).await?;
-                        }
-                        continue;
-                    }
-                    match pacer_server_ops::native::task_wait_sync::stdio_probe(
-                        &mut core, sync.0, sync.1, &task_id, sync.2,
-                    )
-                    .await
-                    {
-                        Ok(probe)
-                            if pacer_server_ops::native::task_wait_sync::task_wait_stays_forwarded(&probe) =>
-                        {
-                            core.write_all(&line).await?;
-                            core.flush().await?;
-                            continue;
-                        }
-                        Ok(_) => {}
-                        Err(error) => {
-                            if let Some(id) = request.get("id") {
-                                let response =
-                                    json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
-                                let mut bytes = serde_json::to_vec(&response)?;
-                                bytes.push(b'\n');
-                                write_line(out, &bytes).await?;
-                            }
-                            continue;
-                        }
-                    }
-                }
-                if op.name == "task.review" {
-                    let task_id = params
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    if task_id.is_empty() {
-                        if let Some(id) = request.get("id") {
-                            let error = CoreError::new(
-                                Code::InvalidInput,
-                                "id: Invalid input: expected string, received undefined",
-                            );
-                            let response =
-                                json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
-                            let mut bytes = serde_json::to_vec(&response)?;
-                            bytes.push(b'\n');
-                            write_line(out, &bytes).await?;
-                        }
-                        continue;
-                    }
-                    match pacer_server_ops::native::task_review_sync::stdio_probe(
-                        &mut core, sync.0, sync.1, &params, sync.2,
-                    )
-                    .await
-                    {
-                        Ok(probe)
-                            if pacer_server_ops::native::task_review_sync::task_review_stays_forwarded(
-                                &probe,
-                            ) =>
-                        {
-                            core.write_all(&line).await?;
-                            core.flush().await?;
-                            continue;
-                        }
-                        Ok(probe) => {
-                            let verdict = params
-                                .get("verdict")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_owned();
-                            let kind = params
-                                .get("kind")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned);
-                            let note = params
-                                .get("note")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned);
-                            let task_id = task_id.clone();
-                            let result = call_native(
-                                &request_ctx,
-                                op,
-                                params,
-                                request.get("id"),
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                Some(probe),
-                                Some(Box::pin(pacer_server_ops::native::task_review_sync::stdio_effects(
-                                    &mut core,
-                                    sync.0,
-                                    sync.1,
-                                    &task_id,
-                                    &verdict,
-                                    kind.as_deref(),
-                                    note.as_deref(),
-                                    sync.2,
-                                ))
-                                    as pacer_foundation::api::OpFuture<'_>),
-                            )
-                            .await;
-                            if let Some(id) = request.get("id") {
-                                let response = match result {
-                                    Ok(value) => {
-                                        json!({"jsonrpc":"2.0", "id":id, "result":value})
-                                    }
-                                    Err(error) => {
-                                        json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)})
-                                    }
-                                };
-                                let mut bytes = serde_json::to_vec(&response)?;
-                                bytes.push(b'\n');
-                                write_line(out, &bytes).await?;
-                            }
-                            continue;
-                        }
-                        Err(error) => {
-                            if let Some(id) = request.get("id") {
-                                let response =
-                                    json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
-                                let mut bytes = serde_json::to_vec(&response)?;
-                                bytes.push(b'\n');
-                                write_line(out, &bytes).await?;
-                            }
-                            continue;
-                        }
-                    }
-                }
-                if op.name == "task.stop" {
-                    let task_id = params
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    if task_id.is_empty() {
-                        if let Some(id) = request.get("id") {
-                            let error = CoreError::new(
-                                Code::InvalidInput,
-                                "id: Invalid input: expected string, received undefined",
-                            );
-                            let response =
-                                json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
-                            let mut bytes = serde_json::to_vec(&response)?;
-                            bytes.push(b'\n');
-                            write_line(out, &bytes).await?;
-                        }
-                        continue;
-                    }
-                    match pacer_server_ops::native::task_stop_sync::stdio_probe(
-                        &mut core, sync.0, sync.1, &task_id, sync.2,
-                    )
-                    .await
-                    {
-                        Ok(probe)
-                            if pacer_server_ops::native::task_stop_sync::task_stop_stays_forwarded(&probe) =>
-                        {
-                            core.write_all(&line).await?;
-                            core.flush().await?;
-                            continue;
-                        }
-                        Ok(probe) => {
-                            let before = probe
-                                .get("beforeState")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned);
-                            let task_id = task_id.clone();
-                            let result = call_native(
-                                &request_ctx,
-                                op,
-                                params,
-                                request.get("id"),
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                Some(probe),
-                                Some(Box::pin(pacer_server_ops::native::task_stop_sync::stdio_effects(
-                                    &mut core,
-                                    sync.0,
-                                    sync.1,
-                                    &task_id,
-                                    before.as_deref(),
-                                    sync.2,
-                                ))
-                                    as pacer_foundation::api::OpFuture<'_>),
-                                None,
-                                None,
-                            )
-                            .await;
-                            if let Some(id) = request.get("id") {
-                                let response = match result {
-                                    Ok(value) => {
-                                        json!({"jsonrpc":"2.0", "id":id, "result":value})
-                                    }
-                                    Err(error) => {
-                                        json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)})
-                                    }
-                                };
-                                let mut bytes = serde_json::to_vec(&response)?;
-                                bytes.push(b'\n');
-                                write_line(out, &bytes).await?;
-                            }
-                            continue;
-                        }
-                        Err(error) => {
-                            if let Some(id) = request.get("id") {
-                                let response =
-                                    json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
-                                let mut bytes = serde_json::to_vec(&response)?;
-                                bytes.push(b'\n');
-                                write_line(out, &bytes).await?;
-                            }
-                            continue;
-                        }
-                    }
-                }
                 let add_params = (op.name == "account.add").then(|| params.clone());
                 let mut result = if pacer_server_ops::native::needs_usage_broker(op.name) {
                     let broker_params =
@@ -1110,10 +818,6 @@ async fn forward_input<
                                 broker_params,
                             )) as pacer_foundation::api::OpFuture<'_>,
                         ),
-                        None,
-                        None,
-                        None,
-                        None,
                         None,
                         None,
                         None,
@@ -1158,10 +862,6 @@ async fn forward_input<
                             ),
                             None,
                             None,
-                            None,
-                            None,
-                            None,
-                            None,
                         )) as pacer_foundation::api::OpFuture<'_>,
                         Err(error) => Box::pin(async move { Err(error) })
                             as pacer_foundation::api::OpFuture<'_>,
@@ -1186,12 +886,31 @@ async fn forward_input<
                         None,
                         None,
                         None,
-                        None,
-                        None,
-                        None,
-                        None,
                     )
                     .await
+                } else if matches!(op.name, "dispatch.refresh" | "limits.refresh") {
+                    // These read the status computation, which makes plugin calls through the
+                    // core link: keep pumping core frames while it waits.
+                    let read_op = call_native(
+                        &request_ctx,
+                        op,
+                        params,
+                        request.get("id"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+                    pacer_server_ops::native::status_runtime::pump_frames(
+                        read_op,
+                        &mut plugins.frames,
+                        &mut core,
+                    )
+                    .await
+                    .unwrap_or_else(pump_failed)
                 } else if op.name == "account.list" {
                     // The parts are computed natively; the status computation makes plugin
                     // calls, so keep pumping core frames while it waits.
@@ -1213,10 +932,6 @@ async fn forward_input<
                             ),
                         )
                             as pacer_foundation::api::OpFuture<'_>),
-                        None,
-                        None,
-                        None,
-                        None,
                     );
                     pacer_server_ops::native::status_runtime::pump_frames(
                         list_op,
@@ -1249,10 +964,6 @@ async fn forward_input<
                                     sync.2,
                                 ))
                                     as pacer_foundation::api::OpFuture<'_>),
-                                None,
-                                None,
-                                None,
-                                None,
                             )
                             .await
                         }
@@ -1268,10 +979,6 @@ async fn forward_input<
                             &mut core, sync.0, sync.1, op.name, sync.2,
                         ))
                             as pacer_foundation::api::OpFuture<'_>),
-                        None,
-                        None,
-                        None,
-                        None,
                         None,
                         None,
                         None,

@@ -17,23 +17,9 @@ use crate::learning_ops::num;
 
 const AGENTS: [&str; 6] = ["claude-code", "codex", "cursor", "grok", "agy", "opencode"];
 const DAY: f64 = 86400.0;
-/// Integral inputs above this print differently in `JSON.stringify` and serde_json.
-const MAX_EXACT: f64 = 1e15;
 
 fn internal(error: impl ToString) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())
-}
-
-/// Requests whose echoed numbers only TypeScript formats (core-on; the core-off door writes
-/// them with `learning_ops::num`).
-pub fn insights_stays_forwarded(op: &str, params: &Value) -> bool {
-    op == "insights.summary"
-        && ["from", "to"].iter().any(|key| {
-            params
-                .get(key)
-                .and_then(Value::as_f64)
-                .is_some_and(|n| n.abs() >= MAX_EXACT)
-        })
 }
 
 fn segment(s: &str) -> bool {

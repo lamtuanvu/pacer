@@ -50,33 +50,7 @@ fn params_match_zod_issue_text() {
 }
 
 #[test]
-fn forwards_items_and_stores_typescript_owns() {
-    let dir = tempfile::tempdir().unwrap();
-    let c = ctx(&dir);
-    let forwarded = |op: &str, id: &str| attention_stays_forwarded(&c, op, &json!({"id": id}));
-    assert!(!forwarded("attention.dismiss", "setup:usage"));
-    assert!(!forwarded("attention.snooze", "failed:t-1"));
-    assert!(forwarded("attention.dismiss", "failed:t-1"));
-    assert!(!forwarded("attention.snooze", "discovery-network:abc"));
-    assert!(!forwarded("task.get", "failed:t-1"));
-    fs::create_dir_all(dir.path().join("state")).unwrap();
-    fs::write(
-        dir.path().join("state/attention.json"),
-        r#"{"setup:usage":5}"#,
-    )
-    .unwrap();
-    assert!(forwarded("attention.dismiss", "setup:usage"));
-    assert!(!forwarded("attention.dismiss", "setup:other"));
-    fs::write(dir.path().join("state/attention.json"), "[]").unwrap();
-    assert!(forwarded("attention.dismiss", "setup:other"));
-    fs::write(dir.path().join("state/attention.json"), "not json").unwrap();
-    assert!(!forwarded("attention.dismiss", "setup:other"));
-    fs::write(dir.path().join("strategy.yaml"), "planner: [").unwrap();
-    assert!(forwarded("attention.dismiss", "setup:other"));
-}
-
-#[test]
-fn forwards_workflow_items_to_typescript() {
+fn only_items_no_task_derives_forward_and_only_with_the_core_on() {
     let dir = tempfile::tempdir().unwrap();
     let c = ctx(&dir);
     let forwarded = |op: &str, id: &str| attention_stays_forwarded(&c, op, &json!({"id": id}));
@@ -97,6 +71,12 @@ fn forwards_workflow_items_to_typescript() {
         assert!(forwarded("attention.dismiss", id), "{id}");
         assert!(!forwarded("task.get", id), "{id}");
     }
+    // The machine, session, setup, account and update items come from the core's parts.
+    assert!(forwarded("attention.snooze", "setup:usage"));
+    assert!(forwarded("attention.dismiss", "discovery-network:abc"));
+    // Every task-derived item is answered natively.
+    assert!(!forwarded("attention.dismiss", "failed:t-1"));
+    assert!(!forwarded("attention.snooze", "review:t-1"));
     // Questions and prompt waits are composed natively.
     assert!(!forwarded("attention.snooze", "question:q_abcdefghij"));
     assert!(!forwarded("attention.snooze", "prompt_wait:t-1"));

@@ -84,11 +84,6 @@ async fn refresh_answers_backoff_and_forwards_a_due_refresh() {
         "planner: codex\naccounts: {codex: {kind: codex}}\n",
         &[],
     );
-    assert!(planning_stays_forwarded(
-        &ctx,
-        "dispatch.refresh",
-        &json!({})
-    ));
     let err = dispatch_refresh(&ctx, json!({"runner": "nope"}))
         .await
         .unwrap_err();
@@ -103,20 +98,10 @@ async fn refresh_answers_backoff_and_forwards_a_due_refresh() {
         .unwrap()
         .execute("INSERT INTO work_refresh(scope,attempted,retry_at,failures) VALUES('all',1,1800000000.5,0)", [])
         .unwrap();
-    assert!(!planning_stays_forwarded(
-        &ctx,
-        "dispatch.refresh",
-        &json!({})
-    ));
     assert_eq!(
         dispatch_refresh(&ctx, json!({})).await.unwrap(),
         json!({"state": "backoff", "retryAt": 1_800_000_000.5, "observations": 0})
     );
-    assert!(planning_stays_forwarded(
-        &ctx,
-        "dispatch.refresh",
-        &json!({"force": true})
-    ));
 }
 
 #[tokio::test]
@@ -134,18 +119,6 @@ async fn consent_rewrites_the_schedule_with_javascript_bytes() {
         std::fs::read_to_string(&path).unwrap(),
         r#"{"consent":{"7":"granted","b":"declined","a":"granted"},"attempts":{"k":{"lastCostPct":1,"at":1e+21}}}"#
     );
-    std::fs::write(&path, r#"{"consent":"text"}"#).unwrap();
-    assert!(planning_stays_forwarded(
-        &ctx,
-        "dispatch.enforcement.consent",
-        &json!({})
-    ));
-    std::fs::write(&path, "[1]").unwrap();
-    assert!(!planning_stays_forwarded(
-        &ctx,
-        "dispatch.enforcement.consent",
-        &json!({})
-    ));
 }
 
 #[test]

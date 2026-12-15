@@ -9,23 +9,16 @@ use pacer_account_ops::account_list_ops;
 use pacer_config_ops::config_writes;
 pub use pacer_core_bridge::config_sync;
 pub use pacer_core_bridge::core_bridge_sync;
-pub(crate) use pacer_core_bridge::dispatch_parts_sync;
-use pacer_dispatch_ops::dependency_writes;
-use pacer_dispatch_ops::insights_ops;
-use pacer_dispatch_ops::planning_ops;
 pub use pacer_dispatch_ops::preview_ops;
 use pacer_setup::doctor_ops;
 pub mod preview_bridge;
+pub use pacer_dispatch_ops::enforcement_ops;
 use pacer_foundation::{
     Ctx,
     api::{CoreError, NativeOp, Registry},
 };
-pub use preview_bridge::dispatch_preview_stays_forwarded;
-use serde_json::Value;
-pub mod dispatch_enforcement_sync;
-pub use dispatch_enforcement_sync::dispatch_enforcement_stays_forwarded;
-pub use pacer_dispatch_ops::enforcement_ops;
 pub use pacer_task_ops::session_lifecycle_ops::session_lifecycle_stays_forwarded;
+use serde_json::Value;
 pub mod dispatch_lifecycle_sync;
 use pacer_config_ops::engine_ops;
 use pacer_config_ops::host_check_clean_setup_ops;
@@ -56,23 +49,14 @@ pub mod snapshot_parts;
 pub mod status_runtime;
 pub(crate) mod usage_jobs;
 pub mod workflow_steps;
-pub use pacer_core_bridge::task_review_sync;
 use pacer_task_ops::snapshot_get_ops;
 pub use pacer_task_ops::status_ops;
 pub use pacer_task_ops::task_delegation_ops;
 pub(crate) use pacer_task_ops::task_dismiss_ops;
-use pacer_task_ops::task_review_ops;
 pub use pacer_task_ops::task_send_ops;
 pub mod assistant_turn_sync;
-pub mod task_send_sync;
-pub use pacer_core_bridge::task_stop_sync;
-pub use pacer_core_bridge::task_wait_sync;
-use pacer_task_ops::task_stop_ops;
 
-pub use dependency_writes::dependencies_waive_stays_forwarded;
-pub(crate) use dispatch_lifecycle_sync::dispatch_lifecycle_stays_forwarded;
 pub(crate) use host_check_clean_setup_ops::host_stays_forwarded;
-pub use insights_ops::insights_stays_forwarded;
 #[doc(hidden)]
 pub use machine_identity::set_identity_platform_for_tests;
 pub(crate) use msg_ops::{msg_answer_stays_forwarded, msg_stays_forwarded};
@@ -85,12 +69,10 @@ pub use pacer_account_ops::account_stays_forwarded;
 use pacer_config_ops::strategy_preview_ops;
 #[doc(hidden)]
 pub use pacer_discovery_ops::network::set_probe_outputs_for_tests;
-pub use planning_ops::planning_stays_forwarded;
 
 /// Re-exports that preserve the forward names for the per-area modules in [`forward`]
 /// (the M3 gate counts the `*_stays_forwarded` names, and `config_ops_diff`
 /// uses them as public API). The HTTP and stdio doors call [`forward::stays_forwarded`].
-pub use forward::job::stays_forwarded as job_strategy_setup_stays_forwarded;
 pub use forward::runner::stays_forwarded as runner_attention_stays_forwarded;
 pub use forward::service::stays_forwarded as service_agent_stays_forwarded;
 pub use forward::strategy::stays_forwarded as strategy_settings_stays_forwarded;
@@ -106,30 +88,27 @@ pub fn usage_broker_params(op: &str, params: &Value) -> Value {
     }
 }
 
-/// `mode.hold`, `routing.route` and `task.retry_options` inputs only TypeScript answers.
-pub use forward::status::stays_forwarded as status_residue_stays_forwarded;
+pub use pacer_task_ops::task_stop_ops::task_stop_native;
 pub(crate) use task_dismiss_ops::workflow_hold_stays_forwarded;
-pub(crate) use task_review_ops::needs_task_review_bridge;
-pub(crate) use task_stop_ops::needs_task_stop_bridge;
-pub use task_stop_ops::task_stop_native;
 
-/// Operations whose core-off answer is native on every door (S1.11, S1.15): wait, review and stop
-/// (R52: the stop is recorded and the supervise loop carries it out), and the attention actions
-/// (answer, dismiss and request-review take their own routes).
-pub fn core_off_lifecycle(op: &str) -> bool {
-    matches!(
-        op,
-        "task.wait"
-            | "task.review"
-            | "task.stop"
-            | "attention.dismiss"
-            | "attention.snooze"
-            | "snapshot.get"
-    )
+/// Operations every front door answers natively, with the core on or off (S1.11, S1.15): wait,
+/// review and stop (R52: the stop is recorded and the supervise loop carries it out), and the
+/// attention actions, except a workflow run's items with the core on (see
+/// [`forward::stays_forwarded`]). `snapshot.get` joins them with the core off only: with the
+/// core on it composes over the core's probe parts and forwards while a workflow run is live.
+pub fn native_lifecycle(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    match op {
+        "task.wait" | "task.review" | "task.stop" => true,
+        "attention.dismiss" | "attention.snooze" => {
+            !attention_ops::attention_stays_forwarded(ctx, op, params)
+        }
+        "snapshot.get" => pacer_foundation::core_off::is_off(),
+        _ => false,
+    }
 }
 
 #[allow(clippy::result_large_err)]
-pub async fn core_off_lifecycle_call(
+pub async fn native_lifecycle_call(
     ctx: &Ctx,
     op: &str,
     params: Value,
@@ -242,10 +221,6 @@ pub async fn call_native(
     snapshot_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     _host_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     core_bridge_sync: Option<pacer_foundation::api::OpFuture<'_>>,
-    task_stop_probe: Option<Value>,
-    task_stop_effects: Option<pacer_foundation::api::OpFuture<'_>>,
-    task_review_probe: Option<Value>,
-    task_review_effects: Option<pacer_foundation::api::OpFuture<'_>>,
 ) -> Result<Value, CoreError> {
     if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
         if let Some(id) = request_id {
@@ -258,21 +233,6 @@ pub async fn call_native(
         return Err(CoreError::new(
             pacer_foundation::api::Code::Unavailable,
             "endpoint synchronization bridge unavailable",
-        ));
-    }
-    if needs_task_stop_bridge(op.name) && (task_stop_probe.is_none() || task_stop_effects.is_none())
-    {
-        return Err(CoreError::new(
-            pacer_foundation::api::Code::Unavailable,
-            "task stop bridge unavailable",
-        ));
-    }
-    if needs_task_review_bridge(op.name)
-        && (task_review_probe.is_none() || task_review_effects.is_none())
-    {
-        return Err(CoreError::new(
-            pacer_foundation::api::Code::Unavailable,
-            "task review bridge unavailable",
         ));
     }
     let result = if op.name == "host.set" {
@@ -322,40 +282,6 @@ pub async fn call_native(
         match op.name {
             "task.list" => session_ops::task_list(ctx, params, probe).await?,
             _ => unreachable!("needs_session_probe"),
-        }
-    } else if needs_task_stop_bridge(op.name) {
-        let probe = task_stop_probe.ok_or_else(|| {
-            CoreError::new(
-                pacer_foundation::api::Code::Unavailable,
-                "task stop bridge unavailable",
-            )
-        })?;
-        let effects = task_stop_effects.ok_or_else(|| {
-            CoreError::new(
-                pacer_foundation::api::Code::Unavailable,
-                "task stop effects bridge unavailable",
-            )
-        })?;
-        match op.name {
-            "task.stop" => task_stop_ops::task_stop(ctx, params, probe, effects).await?,
-            _ => unreachable!("needs_task_stop_bridge"),
-        }
-    } else if needs_task_review_bridge(op.name) {
-        let probe = task_review_probe.ok_or_else(|| {
-            CoreError::new(
-                pacer_foundation::api::Code::Unavailable,
-                "task review bridge unavailable",
-            )
-        })?;
-        let effects = task_review_effects.ok_or_else(|| {
-            CoreError::new(
-                pacer_foundation::api::Code::Unavailable,
-                "task review effects bridge unavailable",
-            )
-        })?;
-        match op.name {
-            "task.review" => task_review_ops::task_review(ctx, params, probe, effects).await?,
-            _ => unreachable!("needs_task_review_bridge"),
         }
     } else if op.name == "account.add" && core_bridge_sync.is_none() {
         // Without list parts an endpoint add still answers; a Claude or Codex add reports them missing.

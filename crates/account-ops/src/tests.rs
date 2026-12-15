@@ -95,11 +95,6 @@ async fn refusals_cover_missing_accounts_and_keys() {
         error.message,
         "No executor on this account has a model yet, so it has no spend to check."
     );
-    assert!(account_stays_forwarded(
-        &ctx,
-        "account.usage.check",
-        &json!({"account": "claude", "consent": true})
-    ));
     // A Claude add is native; a malformed one keeps TypeScript's Zod text.
     assert!(!account_stays_forwarded(
         &ctx,

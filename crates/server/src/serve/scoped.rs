@@ -125,8 +125,8 @@ pub(super) async fn handle(
         scoped.env.remove("PACER_ROLE");
     }
     let params_id = params.get("id").and_then(Value::as_str).map(str::to_owned);
-    let result = if crate::native::core_off_lifecycle(name) {
-        crate::native::core_off_lifecycle_call(&scoped, name, params).await
+    let result = if crate::native::native_lifecycle(&scoped, name, &params) {
+        crate::native::native_lifecycle_call(&scoped, name, params).await
     } else {
         (op.call)(&scoped, params).await
     };

@@ -87,13 +87,9 @@ impl Steps for NativeSteps {
     }
 }
 
-/// Core-off front door: `Some(reply)` for `doctor.fix.delegate`, `None` for any other request.
-pub async fn core_off_reply(
-    ctx: &Ctx,
-    op: &str,
-    params: &Value,
-) -> Option<Result<Value, CoreError>> {
-    if op != "doctor.fix.delegate" || !pacer_foundation::core_off::is_off() {
+/// Front door, core on or off: `Some(reply)` for `doctor.fix.delegate`, `None` for any other request.
+pub async fn native_reply(ctx: &Ctx, op: &str, params: &Value) -> Option<Result<Value, CoreError>> {
+    if op != "doctor.fix.delegate" {
         return None;
     }
     Some(delegate_fix(ctx, params, &NativeSteps).await)

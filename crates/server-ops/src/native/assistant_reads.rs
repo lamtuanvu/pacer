@@ -86,8 +86,7 @@ impl ReadOps for ServeReads {
                     let registry = crate::native::service_registry("");
                     let native = registry.get(op).ok_or_else(|| unavailable(op))?;
                     crate::native::call_native(
-                        ctx, native, params, None, None, None, None, None, None, None, None, None,
-                        None, None, None,
+                        ctx, native, params, None, None, None, None, None, None, None, None,
                     )
                     .await
                 }
