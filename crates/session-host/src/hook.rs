@@ -144,14 +144,14 @@ pub fn verify_hook_destination(
     Ok(dest)
 }
 
-struct ReportRun {
-    dir: PathBuf,
-    home: PathBuf,
-    id: String,
-    attempt: String,
+pub(crate) struct ReportRun {
+    pub(crate) dir: PathBuf,
+    pub(crate) home: PathBuf,
+    pub(crate) id: String,
+    pub(crate) attempt: String,
 }
 
-fn report_run(path: &str) -> Result<ReportRun, String> {
+pub(crate) fn report_run(path: &str) -> Result<ReportRun, String> {
     let invalid = || {
         "invalid PACER_RUN_DIR layout; expected <pacerHome>/runs/<task-id>/<attempt> without symlink escapes".to_owned()
     };
@@ -395,7 +395,7 @@ fn head_chars(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
-fn constant_time_nonempty_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_nonempty_eq(a: &[u8], b: &[u8]) -> bool {
     if a.is_empty() || a.len() != b.len() {
         return false;
     }
@@ -406,7 +406,7 @@ fn constant_time_nonempty_eq(a: &[u8], b: &[u8]) -> bool {
     std::hint::black_box(diff) == 0
 }
 
-fn js_truthy(v: &Value) -> bool {
+pub(crate) fn js_truthy(v: &Value) -> bool {
     match v {
         Value::Null | Value::Bool(false) => false,
         Value::Bool(true) => true,

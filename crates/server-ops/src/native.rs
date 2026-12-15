@@ -65,6 +65,7 @@ pub(crate) use pacer_task_ops::task_dismiss_ops;
 use pacer_task_ops::task_review_ops;
 pub use pacer_task_ops::task_send_ops;
 pub mod assistant_turn_sync;
+pub mod task_clean;
 pub mod task_send_sync;
 pub use pacer_core_bridge::task_stop_sync;
 pub use pacer_core_bridge::task_wait_sync;

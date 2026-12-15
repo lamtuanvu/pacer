@@ -5785,6 +5785,28 @@
       "representative": false
     }
   },
+  "task.clean": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
   "task.delegate": {
     "base": {
       "empty": false,

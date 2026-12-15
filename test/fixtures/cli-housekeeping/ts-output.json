@@ -1,0 +1,694 @@
+{
+  "strategy": "planner: codex\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n",
+  "seed": {
+    "empty": [],
+    "dry": [
+      {
+        "task": {
+          "id": "t-20261001-100000-0001",
+          "rev": 1,
+          "state": "done",
+          "createdAt": 1789999940,
+          "settledAt": 1790000000,
+          "brief": {
+            "repo": "$REPO",
+            "goal": "goal t-20261001-100000-0001",
+            "difficulty": "simple"
+          },
+          "attempts": [
+            {
+              "startedAt": 1789999940,
+              "endedAt": 1790000000,
+              "executor": "claude-code"
+            }
+          ],
+          "executor": "claude-code",
+          "timeoutS": 1800,
+          "kind": "feature",
+          "requestedExecutor": null,
+          "review": {
+            "at": 1790000060,
+            "accepted": true
+          }
+        },
+        "worktree": "clean"
+      },
+      {
+        "task": {
+          "id": "t-20261001-100000-0002",
+          "rev": 1,
+          "state": "done",
+          "createdAt": 1789999940,
+          "settledAt": 1790000000,
+          "brief": {
+            "repo": "$REPO",
+            "goal": "goal t-20261001-100000-0002",
+            "difficulty": "simple"
+          },
+          "attempts": [
+            {
+              "startedAt": 1789999940,
+              "endedAt": 1790000000,
+              "executor": "claude-code"
+            }
+          ],
+          "executor": "claude-code",
+          "timeoutS": 1800,
+          "kind": "feature",
+          "requestedExecutor": null,
+          "dismissed": 1790000060
+        },
+        "worktree": "clean"
+      }
+    ],
+    "sweep": [
+      {
+        "task": {
+          "id": "t-20261001-100000-0011",
+          "rev": 1,
+          "state": "done",
+          "createdAt": 1789999940,
+          "settledAt": 1790000000,
+          "brief": {
+            "repo": "$REPO",
+            "goal": "goal t-20261001-100000-0011",
+            "difficulty": "simple"
+          },
+          "attempts": [
+            {
+              "startedAt": 1789999940,
+              "endedAt": 1790000000,
+              "executor": "claude-code"
+            }
+          ],
+          "executor": "claude-code",
+          "timeoutS": 1800,
+          "kind": "feature",
+          "requestedExecutor": null,
+          "review": {
+            "at": 1790000060,
+            "accepted": true
+          }
+        },
+        "worktree": "clean"
+      },
+      {
+        "task": {
+          "id": "t-20261001-100000-0012",
+          "rev": 1,
+          "state": "done",
+          "createdAt": 1789999940,
+          "settledAt": 1790000000,
+          "brief": {
+            "repo": "$REPO",
+            "goal": "goal t-20261001-100000-0012",
+            "difficulty": "simple"
+          },
+          "attempts": [
+            {
+              "startedAt": 1789999940,
+              "endedAt": 1790000000,
+              "executor": "claude-code"
+            }
+          ],
+          "executor": "claude-code",
+          "timeoutS": 1800,
+          "kind": "feature",
+          "requestedExecutor": null,
+          "review": {
+            "at": 1790000060,
+            "accepted": true
+          }
+        },
+        "worktree": "dirty"
+      },
+      {
+        "task": {
+          "id": "t-20261001-100000-0013",
+          "rev": 1,
+          "state": "done",
+          "createdAt": 1789999940,
+          "settledAt": 1790000000,
+          "brief": {
+            "repo": "$REPO",
+            "goal": "goal t-20261001-100000-0013",
+            "difficulty": "simple"
+          },
+          "attempts": [
+            {
+              "startedAt": 1789999940,
+              "endedAt": 1790000000,
+              "executor": "claude-code"
+            }
+          ],
+          "executor": "claude-code",
+          "timeoutS": 1800,
+          "kind": "feature",
+          "requestedExecutor": null
+        },
+        "worktree": "clean"
+      }
+    ],
+    "json": [
+      {
+        "task": {
+          "id": "t-20261001-100000-0021",
+          "rev": 1,
+          "state": "done",
+          "createdAt": 1789999940,
+          "settledAt": 1790000000,
+          "brief": {
+            "repo": "$REPO",
+            "goal": "goal t-20261001-100000-0021",
+            "difficulty": "simple"
+          },
+          "attempts": [
+            {
+              "startedAt": 1789999940,
+              "endedAt": 1790000000,
+              "executor": "claude-code"
+            }
+          ],
+          "executor": "claude-code",
+          "timeoutS": 1800,
+          "kind": "feature",
+          "requestedExecutor": null,
+          "review": {
+            "at": 1790000060,
+            "accepted": true
+          }
+        },
+        "worktree": "clean"
+      },
+      {
+        "task": {
+          "id": "t-20261001-100000-0022",
+          "rev": 1,
+          "state": "done",
+          "createdAt": 1789999940,
+          "settledAt": 1790000000,
+          "brief": {
+            "repo": "$REPO",
+            "goal": "goal t-20261001-100000-0022",
+            "difficulty": "simple"
+          },
+          "attempts": [
+            {
+              "startedAt": 1789999940,
+              "endedAt": 1790000000,
+              "executor": "claude-code"
+            }
+          ],
+          "executor": "claude-code",
+          "timeoutS": 1800,
+          "kind": "feature",
+          "requestedExecutor": null,
+          "review": {
+            "at": 1790000060,
+            "accepted": true
+          }
+        },
+        "worktree": "dirty"
+      }
+    ],
+    "main": [
+      {
+        "task": {
+          "id": "t-20261001-100000-0031",
+          "rev": 1,
+          "state": "done",
+          "createdAt": 1789999940,
+          "settledAt": 1790000000,
+          "brief": {
+            "repo": "$REPO",
+            "goal": "goal t-20261001-100000-0031",
+            "difficulty": "simple"
+          },
+          "attempts": [
+            {
+              "startedAt": 1789999940,
+              "endedAt": 1790000000,
+              "executor": "claude-code"
+            }
+          ],
+          "executor": "claude-code",
+          "timeoutS": 1800,
+          "kind": "feature",
+          "requestedExecutor": null
+        }
+      }
+    ],
+    "cfg": []
+  },
+  "cases": [
+    {
+      "name": "clean nothing",
+      "home": "empty",
+      "args": [
+        "clean"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "nothing to clean\n",
+      "stderr": ""
+    },
+    {
+      "name": "clean nothing json",
+      "home": "empty",
+      "args": [
+        "clean",
+        "--json"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "{\"removed\":[],\"kept\":[]}\n",
+      "stderr": ""
+    },
+    {
+      "name": "clean dry run",
+      "home": "dry",
+      "args": [
+        "clean",
+        "--dry-run"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "t-20261001-100000-0002 would be removed\nt-20261001-100000-0001 would be removed\n",
+      "stderr": ""
+    },
+    {
+      "name": "clean dry run json",
+      "home": "dry",
+      "args": [
+        "clean",
+        "--dry-run",
+        "--json"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "{\"removed\":[\"t-20261001-100000-0002\",\"t-20261001-100000-0001\"],\"kept\":[]}\n",
+      "stderr": ""
+    },
+    {
+      "name": "clean sweep",
+      "home": "sweep",
+      "args": [
+        "clean"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "t-20261001-100000-0011 removed\nt-20261001-100000-0012 kept: uncommitted changes; use --force\n",
+      "stderr": ""
+    },
+    {
+      "name": "clean again",
+      "home": "sweep",
+      "args": [
+        "clean"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "t-20261001-100000-0012 kept: uncommitted changes; use --force\n",
+      "stderr": ""
+    },
+    {
+      "name": "clean force",
+      "home": "sweep",
+      "args": [
+        "clean",
+        "--force"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "t-20261001-100000-0012 removed\n",
+      "stderr": ""
+    },
+    {
+      "name": "clean json",
+      "home": "json",
+      "args": [
+        "clean",
+        "--json"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "{\"removed\":[\"t-20261001-100000-0021\"],\"kept\":[{\"id\":\"t-20261001-100000-0022\",\"reason\":\"uncommitted changes; use --force\"}]}\n",
+      "stderr": ""
+    },
+    {
+      "name": "clean force json",
+      "home": "json",
+      "args": [
+        "clean",
+        "--force",
+        "--json"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "{\"removed\":[\"t-20261001-100000-0022\"],\"kept\":[]}\n",
+      "stderr": ""
+    },
+    {
+      "name": "report-limit until",
+      "home": "main",
+      "args": [
+        "report-limit",
+        "claude-code",
+        "--until",
+        "1790000000"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "claude-code exhausted until 1790000000\n",
+      "stderr": ""
+    },
+    {
+      "name": "report-limit account",
+      "home": "main",
+      "args": [
+        "report-limit",
+        "codex",
+        "--until",
+        "1790000500"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "codex exhausted until 1790000500\n",
+      "stderr": ""
+    },
+    {
+      "name": "report-limit unknown",
+      "home": "main",
+      "args": [
+        "report-limit",
+        "nope",
+        "--until",
+        "1790000000"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown provider \"nope\"\n"
+    },
+    {
+      "name": "report-limit bad until",
+      "home": "main",
+      "args": [
+        "report-limit",
+        "claude-code",
+        "--until",
+        "soon"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: until must be unix seconds\n"
+    },
+    {
+      "name": "report no task",
+      "home": "main",
+      "args": [
+        "report",
+        "--outcome",
+        "done",
+        "--summary",
+        "x"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: user reports require an explicit --task from the user's own CLI; pacer report must run in the executor's launch environment for agent reports\n"
+    },
+    {
+      "name": "report unknown task",
+      "home": "main",
+      "args": [
+        "report",
+        "--task",
+        "t-20261001-100000-9999",
+        "--outcome",
+        "done",
+        "--summary",
+        "x"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: task t-20261001-100000-9999 not found in PACER_HOME; pacer report must run in the executor's launch environment\n"
+    },
+    {
+      "name": "report settled task",
+      "home": "main",
+      "args": [
+        "report",
+        "--task",
+        "t-20261001-100000-0031",
+        "--outcome",
+        "done",
+        "--summary",
+        "x"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: task t-20261001-100000-0031 is not running (state: done); report only for the active attempt\n"
+    },
+    {
+      "name": "report bad id",
+      "home": "main",
+      "args": [
+        "report",
+        "--task",
+        "a b",
+        "--outcome",
+        "done",
+        "--summary",
+        "x"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: invalid session task id\n"
+    },
+    {
+      "name": "report as executor",
+      "home": "main",
+      "args": [
+        "report",
+        "--task",
+        "t-20261001-100000-0031",
+        "--outcome",
+        "done",
+        "--summary",
+        "x"
+      ],
+      "env": {
+        "PACER_ROLE": "executor"
+      },
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: user reports require an explicit --task from the user's own CLI; pacer report must run in the executor's launch environment for agent reports\n"
+    },
+    {
+      "name": "config get key",
+      "home": "cfg",
+      "args": [
+        "config",
+        "get",
+        "update_check"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "update_check: true (default)\n",
+      "stderr": ""
+    },
+    {
+      "name": "config get key json",
+      "home": "cfg",
+      "args": [
+        "config",
+        "get",
+        "update_check",
+        "--json"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "{\n  \"value\": true,\n  \"source\": \"default\"\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "config get unknown",
+      "home": "cfg",
+      "args": [
+        "config",
+        "get",
+        "bogus"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown config key: bogus\n"
+    },
+    {
+      "name": "config set",
+      "home": "cfg",
+      "args": [
+        "config",
+        "set",
+        "update_check",
+        "false"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "update_check: true → false\n--- $PACER_HOME/strategy.yaml\n+++ $PACER_HOME/strategy.yaml\n@@ -9,0 +9,1 @@\n+update_check: false\nUndo: pacer config set update_check true\n",
+      "stderr": ""
+    },
+    {
+      "name": "config get after set",
+      "home": "cfg",
+      "args": [
+        "config",
+        "get",
+        "update_check"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "update_check: false ($PACER_HOME/strategy.yaml)\n",
+      "stderr": ""
+    },
+    {
+      "name": "config set number",
+      "home": "cfg",
+      "args": [
+        "config",
+        "set",
+        "task_retention_days",
+        "30"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "task_retention_days: 14 → 30\n--- $PACER_HOME/strategy.yaml\n+++ $PACER_HOME/strategy.yaml\n@@ -10,0 +10,1 @@\n+task_retention_days: 30\nUndo: pacer config set task_retention_days 14\n",
+      "stderr": ""
+    },
+    {
+      "name": "config set refused",
+      "home": "cfg",
+      "args": [
+        "config",
+        "set",
+        "update_check",
+        "maybe"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: update_check must be true or false\n"
+    },
+    {
+      "name": "config set unknown key",
+      "home": "cfg",
+      "args": [
+        "config",
+        "set",
+        "bogus",
+        "1"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: unknown config key: bogus\n"
+    },
+    {
+      "name": "config get all json",
+      "home": "cfg",
+      "args": [
+        "config",
+        "get",
+        "--json"
+      ],
+      "env": {},
+      "shape": true,
+      "code": 0,
+      "stdout": "{\n  \"execution.auto_clean\": {\n    \"value\": true,\n    \"source\": \"default\"\n  },\n  \"task_retention_days\": {\n    \"value\": 30,\n    \"source\": \"$PACER_HOME/strategy.yaml\"\n  },\n  \"execution.local_max_tasks\": {\n    \"value\": \"unlimited\",\n    \"source\": \"default\"\n  },\n  \"execution.local_memory_pressure_limit\": {\n    \"value\": \"critical\",\n    \"source\": \"default\"\n  },\n  \"execution.local_load_limit\": {\n    \"value\": \"off\",\n    \"source\": \"default\"\n  },\n  \"execution.launch_mode\": {\n    \"value\": \"interactive\",\n    \"source\": \"default\"\n  },\n  \"execution.backend\": {\n    \"value\": \"direct\",\n    \"source\": \"default\"\n  },\n  \"planner\": {\n    \"value\": \"codex\",\n    \"source\": \"$PACER_HOME/strategy.yaml\"\n  },\n  \"pacing.order\": {\n    \"value\": [\n      \"codex\",\n      \"claude-code\"\n    ],\n    \"source\": \"default\"\n  },\n  \"pacing.policy\": {\n    \"value\": \"priority\",\n    \"source\": \"default\"\n  },\n  \"pacing.planner_reserve\": {\n    \"value\": 15,\n    \"source\": \"default\"\n  },\n  \"pacing.planner_reserve_headroom\": {\n    \"value\": 25,\n    \"source\": \"default\"\n  },\n  \"pacing.planner_probe\": {\n    \"value\": \"ask\",\n    \"source\": \"default\"\n  },\n  \"pacing.accounts\": {\n    \"value\": \"spread\",\n    \"source\": \"default\"\n  },\n  \"pacing.fill_threshold\": {\n    \"value\": 90,\n    \"source\": \"default\"\n  },\n  \"pacing.balance\": {\n    \"value\": \"off\",\n    \"source\": \"default\"\n  },\n  \"pacing.planner_tier_fallback\": {\n    \"value\": \"on\",\n    \"source\": \"default\"\n  },\n  \"update_check\": {\n    \"value\": false,\n    \"source\": \"$PACER_HOME/strategy.yaml\"\n  },\n  \"update_channel\": {\n    \"value\": \"stable\",\n    \"source\": \"default\"\n  },\n  \"terminal.app\": {\n    \"value\": \"Terminal\",\n    \"source\": \"default\"\n  },\n  \"terminal.open\": {\n    \"value\": \"\",\n    \"source\": \"default\"\n  }\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "config migrate",
+      "home": "cfg",
+      "args": [
+        "config",
+        "migrate"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 0,
+      "stdout": "Strategy already uses accounts and runners; nothing changed.\n",
+      "stderr": ""
+    },
+    {
+      "name": "config usage",
+      "home": "cfg",
+      "args": [
+        "config"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer config get [key] [--json] | set <key> <value> | migrate\n"
+    },
+    {
+      "name": "config set no value",
+      "home": "cfg",
+      "args": [
+        "config",
+        "set",
+        "update_check"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer config get [key] [--json] | set <key> <value> | migrate\n"
+    },
+    {
+      "name": "config unknown action",
+      "home": "cfg",
+      "args": [
+        "config",
+        "frob"
+      ],
+      "env": {},
+      "shape": false,
+      "code": 2,
+      "stdout": "",
+      "stderr": "pacer: usage: pacer config get [key] [--json] | set <key> <value> | migrate\n"
+    }
+  ]
+}

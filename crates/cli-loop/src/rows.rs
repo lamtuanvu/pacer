@@ -1,7 +1,7 @@
 //! The table rows of the core-loop read verbs. `pacer-cli-verbs` lists them in help order.
 //! The usage text stays the one the TypeScript CLI printed; the flags and arguments drive the
 //! parser.
-use crate::{lifecycle, limits, prune, review, route, status, tasks};
+use crate::{clean, config, lifecycle, limits, prune, report, review, route, status, tasks};
 use pacer_cli_kit::{
     roles::RoleSet,
     table::{Group, Op, Verb, exit},
@@ -15,6 +15,7 @@ const DELEGATE_JSON: &str = "delegate: task_id, title, goal, state, kind, placem
 const REVIEW_JSON: &str = "review: the result of the verdict (task, retry when the verdict started one; merge and resolution_task on a merge conflict).";
 const REQUEST_JSON: &str = "task request-review: task.";
 const PRUNE_JSON: &str = "tasks prune: dryRun, bytesSaved, workingSetBytes, tasks (id, archivePath, files, bytes, bytesSaved).";
+const CLEAN_JSON: &str = "clean: removed, kept (id, reason), worktree_bytes (id, bytes).";
 const TASK_JSON: &str = "tasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.";
 
 pub const STATUS: Verb = Verb::new(
@@ -210,3 +211,51 @@ pub const RESTORE: Verb = Verb::new(
 .op(Op::Call("task.restore"))
 .native(prune::restore)
 .json_fields(&[TASK_JSON]);
+
+pub const CLEAN: Verb = Verb::new(
+    &["clean"],
+    Group::CoreLoop,
+    "remove worktrees of reviewed or dismissed tasks (branches stay)",
+    RoleSet::PERSON,
+)
+.text("[--dry-run] [--force] [--json]")
+.args(&[])
+.flags(clean::FLAGS)
+.op(Op::Call("task.clean"))
+.native(clean::clean)
+.json_fields(&[CLEAN_JSON]);
+
+pub const REPORT: Verb = Verb::new(
+    &["report"],
+    Group::CoreLoop,
+    "report a delegated task's outcome",
+    RoleSet::PERSON,
+)
+.text("--task <task-id> --outcome done|failed|needs-input|running --summary <text>")
+.args(report::REPORT_ARGS)
+.flags(report::REPORT_FLAGS)
+.native(report::report);
+
+pub const REPORT_LIMIT: Verb = Verb::new(
+    &["report-limit"],
+    Group::CoreLoop,
+    "record an executor limit",
+    RoleSet::PERSON,
+)
+.text("<provider> [--until <unix-seconds>]")
+.args(report::LIMIT_ARGS)
+.flags(report::LIMIT_FLAGS)
+.op(Op::Call("limits.report"))
+.native(report::report_limit);
+
+pub const CONFIG: Verb = Verb::new(
+    &["config"],
+    Group::CoreLoop,
+    "read and change settings",
+    RoleSet::PERSON,
+)
+.text("get [key] [--json] | set <key> <value> | migrate")
+.args(config::ARGS)
+.flags(config::FLAGS)
+.op(Op::Call("config.get"))
+.native(config::config);

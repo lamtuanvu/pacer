@@ -7718,6 +7718,18 @@
       ],
       "additionalProperties": false
     },
+    "TaskCleanParams": {
+      "type": "object",
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "TaskDelegateParams": {
       "type": "object",
       "properties": {

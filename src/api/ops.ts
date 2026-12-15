@@ -383,6 +383,7 @@ export const OPS: Record<string, OpDef> = {
   "files.search": op({ ...OP_SCHEMAS["files.search"], handler: (ctx, p) => searchFiles(ctx, p) }),
   "task.prune": op({ ...OP_SCHEMAS["task.prune"], handler: (ctx, p) => pruneTasks(ctx, { dryRun: p.dry_run }) }),
   "task.restore": op({ ...OP_SCHEMAS["task.restore"], handler: async (ctx, p) => summarizeTask(await restoreTask(ctx, p.id)) }),
+  "task.clean": op({ ...OP_SCHEMAS["task.clean"], handler: (ctx, p) => core.tasks.clean(ctx, { dryRun: p.dry_run, force: p.force }) }),
   "task.list": op({ ...OP_SCHEMAS["task.list"], handler: (ctx,p) => {
     const limit=p.limit??20, {q,include_run_steps:includeRunSteps,...rest}=p;
     const selected=pageVisibleTasks(ctx,{...rest,query:q,limit,includeRunSteps:includeRunSteps===true});
