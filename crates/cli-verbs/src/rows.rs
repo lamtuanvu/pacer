@@ -18,8 +18,6 @@ const E: R = R::EXECUTOR_STRICT;
 
 use Group::{Accounts, CoreLoop, Install, Meta, Sessions, Workflow};
 
-const DELEGATE_JSON: &str = "delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).";
-
 const PANEL_PLUGIN: &str = "the Orca panel plugin was removed; manage plugins with `pacer plugin list|enable|disable|remove`";
 
 pub static VERBS: &[Verb] = &[
@@ -57,11 +55,8 @@ pub static VERBS: &[Verb] = &[
         .text("strategy list | show | set | remove")
         .hidden()
         .native(verbs::strategy::usage),
-    Verb::new(&["delegate"], CoreLoop, "create and route a task", P)
-        .text("[--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>] [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force] [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>] [--interactive] [--group <name>]")
-        .json_fields(&[DELEGATE_JSON]),
-    Verb::new(&["wait"], CoreLoop, "wait for a task to settle (default 600, max 3000); exit 2 on timeout", P)
-        .text("<task-id> [--timeout <seconds>] [--json]"),
+    pacer_cli_loop::rows::DELEGATE,
+    pacer_cli_loop::rows::WAIT,
     Verb::new(&["review"], CoreLoop, "record a review", P.or(W).or(RUN))
         .text("<task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json]"),
     Verb::new(&["task", "request-review"], CoreLoop, "request a human decision", P)
@@ -70,14 +65,12 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["tasks", "prune"], CoreLoop, "archive old settled tasks", P).text("[--dry-run] [--json]"),
     Verb::new(&["tasks", "restore"], CoreLoop, "restore archived artifacts", P).text("<task-id> [--json]"),
     pacer_cli_loop::rows::TASKS,
-    Verb::new(&["stop"], CoreLoop, "stop a running task", P.or(RUN))
-        .text("<task-id> [--json]")
-        .exit(&[exit("conflict", 1)]),
+    pacer_cli_loop::rows::STOP,
     Verb::new(&["answer"], CoreLoop, "answer a question; resumes the session or retries", P.or(RUN))
         .text("<task|question> \"<text>\" [--note <text>] [--expect-rev <n>] [--json] [--]"),
     Verb::new(&["send"], CoreLoop, "deliver a message into a running interactive lane's live terminal", P)
         .text("<task> \"<message>\" [--force] [--json]"),
-    Verb::new(&["retry"], CoreLoop, "re-delegate a task's stored brief", P).text("<task-id> [--executor <id>] [--json]"),
+    pacer_cli_loop::rows::RETRY,
     Verb::new(&["clean"], CoreLoop, "remove worktrees of reviewed or dismissed tasks (branches stay)", P)
         .text("[--dry-run] [--force] [--json]"),
     Verb::new(&["report"], CoreLoop, "report a delegated task's outcome", P)

@@ -1,10 +1,12 @@
-//! The core-loop read verbs: `status`, `tasks`, `limits` and `route`. Each calls the operation
+//! The core-loop verbs: the reads `status`, `tasks`, `limits` and `route`, and the lifecycle
+//! verbs `delegate`, `wait`, `stop` and `retry`. Each calls the operation
 //! the TypeScript command computed in process, prints the operation result unchanged for `--json`
 //! and renders the text the TypeScript CLI printed otherwise. The rows live here so the table in
 //! `pacer-cli-verbs` only lists them.
 pub use pacer_cli_kit::{error, invocation, roles, table};
 
 mod common;
+pub mod lifecycle;
 pub mod limits;
 pub mod route;
 pub mod rows;

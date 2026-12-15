@@ -37,7 +37,7 @@ pub fn timeout_for(op: &str) -> Duration {
     match op {
         "assistant.selftest" | "assistant.ask" | "assistant.summarise" => LONG_TIMEOUT,
         "canvas.check.run" => CHECK_TIMEOUT,
-        "canvas.comment.wait" => Duration::from_secs(3005),
+        "canvas.comment.wait" | "task.wait" => Duration::from_secs(3005),
         "canvas.board.report" | "canvas.board.screenshot" | "canvas.board.set" => RENDER_TIMEOUT,
         "plugin.tool.call" | "plugin.command.run" => PLUGIN_RUN_TIMEOUT,
         _ => DEFAULT_TIMEOUT,
@@ -106,8 +106,11 @@ fn base(env: &CliEnv) -> Result<String, CliError> {
     }
 }
 
+/// What `connect` says when `PACER_PORT` names a service that does not answer.
+pub const SERVICE_UNAVAILABLE: &str = "The selected service is unavailable";
+
 fn unavailable_service() -> CliError {
-    CliError::new(Code::NotAllowed, "The selected service is unavailable")
+    CliError::new(Code::NotAllowed, SERVICE_UNAVAILABLE)
         .hint("Start pacer serve on the selected PACER_PORT; local fallback is disabled.")
 }
 
