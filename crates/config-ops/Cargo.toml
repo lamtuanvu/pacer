@@ -21,7 +21,7 @@ pacer-repos = { path = "../repos" }
 pacer-models = { path = "../models" }
 pacer-js-json = { path = "../js-json" }
 regex = "1"
-icu_collator = { version = "=2.4.0", features = ["unstable"] }
+icu_collator = { version = "=2.4.1", features = ["unstable"] }
 ryu-js = "1"
 tokio.workspace = true
 hex = "0.4"
