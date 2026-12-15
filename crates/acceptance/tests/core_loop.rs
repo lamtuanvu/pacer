@@ -184,7 +184,7 @@ fn core_off_cli_verb_without_a_native_handler_exits_69() {
     assert!(
         output
             .stderr
-            .contains("`strategy build` is not available in this build yet"),
+            .contains("`strategy` is not available in this build yet"),
         "{}",
         output.stderr
     );
