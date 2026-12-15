@@ -1908,6 +1908,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-cli-loop"
+version = "0.2.3"
+dependencies = [
+ "pacer-cli-kit",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-repos",
+ "pacer-status",
+ "pacer-update",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pacer-cli-verbs"
 version = "0.2.3"
 dependencies = [
@@ -1919,6 +1933,7 @@ dependencies = [
  "pacer-agent-connect",
  "pacer-canvas",
  "pacer-cli-kit",
+ "pacer-cli-loop",
  "pacer-config",
  "pacer-config-ops",
  "pacer-doctor",

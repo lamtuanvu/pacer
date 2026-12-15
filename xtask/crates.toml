@@ -142,14 +142,17 @@ heavy = ["axum", "hyper"]
 [crates.pacer-cli-kit]
 layer = 14
 # Planned LOC: <= 5,000 (CLI client, argument and rendering kit).
-[crates.pacer-cli-verbs]
+[crates.pacer-cli-loop]
 layer = 15
+# Planned LOC: <= 6,000 (core-loop verbs: status, tasks, limits and route first; S1.16).
+[crates.pacer-cli-verbs]
+layer = 16
 # Planned LOC: <= 10,000; accounts/canvas are the next split if it grows.
 [crates.pacer-cli]
-layer = 16
+layer = 17
 # Planned LOC: <= 5,000 (front door, hooks, status line and self-repair).
 [crates.pacer]
-layer = 17
+layer = 18
 binary = true
 [crates.pacer-plugin]
 layer = "sdk"
