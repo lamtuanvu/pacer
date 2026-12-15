@@ -98,7 +98,8 @@ pub(crate) use task_dismiss_ops::workflow_hold_stays_forwarded;
 /// core on it composes over the core's probe parts and forwards while a workflow run is live.
 pub fn native_lifecycle(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
-        "task.wait" | "task.review" | "task.stop" => true,
+        "task.wait" => true,
+        "task.review" | "task.stop" => !pacer_task_ops::core_on::stays_forwarded(ctx, op, params),
         "attention.dismiss" | "attention.snooze" => {
             !attention_ops::attention_stays_forwarded(ctx, op, params)
         }

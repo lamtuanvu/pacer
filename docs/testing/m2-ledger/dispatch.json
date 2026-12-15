@@ -17,7 +17,8 @@
       "name": "dispatch.child",
       "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.config.get",
@@ -71,7 +72,7 @@
       "name": "dispatch.explain",
       "status": "native",
       "slice": "M2 wave 4",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::preview_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::preview_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
       "exception": "a `via: dispatch` explain under a `dispatch.engine: plugin:*` strategy forwards while the core is on, because only the core's plugin host runs a decision engine; core off it ranks by the ladder. Tracked as S1-X1 in docs/testing/s1-divergences.md; it must close before S8.1."
     },
     {
@@ -96,7 +97,7 @@
       "name": "dispatch.preview",
       "status": "native",
       "slice": "M2 wave 4",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::preview_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::preview_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
       "exception": "a preview under a `dispatch.engine: plugin:*` strategy forwards while the core is on, because only the core's plugin host runs a decision engine; core off it answers unavailable. Tracked as S1-X1 in docs/testing/s1-divergences.md; it must close before S8.1."
     },
     {
@@ -109,13 +110,15 @@
       "name": "dispatch.retry",
       "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.review",
       "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1."
     },
     {
       "name": "dispatch.stop",
@@ -127,7 +130,8 @@
       "name": "dispatch.submit",
       "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.tierTargets.get",

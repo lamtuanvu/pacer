@@ -10,7 +10,7 @@
 //! native and 15.4 the notification operations). Everything else in S1 is covered, and the list
 //! is checked against the catalog so it cannot name an operation that does not exist or has
 //! left S1.
-use pacer_acceptance::{Opts, Recipe, Sandbox, Service};
+use pacer_acceptance::{Opts, Recipe, Rpc, Sandbox, Service};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, fs};
 
@@ -256,6 +256,8 @@ const CORE_ON_EXCEPTIONS: &[(&str, &str)] = &[(
     "snapshot.get",
     "composes over the core's workflow parts while a workflow run is live",
 )];
+// S1-X4 to S1-X7 forward only for inputs the sweep does not send (a policy plugin, a remote
+// runner, a stored non-queued task, a quota-metered claude account), so the sweep stays native.
 
 fn forwarded_to_fake_core(body: &str) -> bool {
     body.contains("\"core\":\"fake\"") || body.contains("\"core\": \"fake\"")
@@ -314,15 +316,47 @@ fn every_s1_operation_answers_natively_with_the_core_on() {
     assert_eq!(rpc.finish(), Some(0));
 }
 
+/// One request, over HTTP and over stdio, and whether each reached the fake core.
+fn reaches_core(
+    sb: &Sandbox,
+    service: &Service,
+    rpc: &mut Rpc,
+    op: &str,
+    params: &Value,
+) -> (bool, bool) {
+    let http = forwarded_to_fake_core(&sb.http(service, op, params.clone()).body);
+    let stdio = forwarded_to_fake_core(&rpc.call(op, params.clone()).to_string());
+    (http, stdio)
+}
+
+fn assert_forwards(sb: &Sandbox, service: &Service, rpc: &mut Rpc, op: &str, params: Value) {
+    assert_eq!(
+        reaches_core(sb, service, rpc, op, &params),
+        (true, true),
+        "{op} {params} should forward (http, stdio)"
+    );
+}
+
+fn assert_native(sb: &Sandbox, service: &Service, rpc: &mut Rpc, op: &str, params: Value) {
+    assert_eq!(
+        reaches_core(sb, service, rpc, op, &params),
+        (false, false),
+        "{op} {params} should answer natively (http, stdio)"
+    );
+}
+
 /// The operations that stay with the core while it is on really do (so the exception list cannot
-/// outlive its reason): a plugin decision engine's preview and explain, and a workflow-kind
-/// attention item.
+/// outlive its reason): S1-X1 a plugin decision engine's preview and explain, S1-X2 an
+/// attention item no task derives, S1-X3 the snapshot. The policy, stop, usage and runner
+/// exceptions (S1-X4 to S1-X7) have their own tests below.
 #[test]
 fn the_core_on_exceptions_still_forward() {
     let sb = setup_with(Opts::core_on());
     let plugin = format!("{STRATEGY}dispatch: {{engine: 'plugin:demo'}}\n");
     fs::write(sb.pacer_home().join("strategy.yaml"), plugin).unwrap();
     let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
     let repo = sb.repo().display().to_string();
     for (op, params) in [
         (
@@ -336,27 +370,214 @@ fn the_core_on_exceptions_still_forward() {
         ("attention.dismiss", json!({"id": "step_failed:run-1:s1"})),
         (
             "attention.snooze",
-            json!({"id": "run_review:run-1", "until": 4_102_444_800_u64}),
+            json!({"id": "run_review:run-1", "for": "1h"}),
         ),
+        ("attention.dismiss", json!({"id": ""})),
+        ("attention.dismiss", json!({"id": "bogus"})),
     ] {
-        let reply = sb.http(&service, op, params.clone());
-        assert!(
-            forwarded_to_fake_core(&reply.body),
-            "{op} {params} did not forward: {}",
-            reply.body
-        );
+        assert_forwards(&sb, &service, &mut rpc, op, params);
     }
     // The machine, setup and update items are the core's too; a task item answers natively.
     for id in ["setup:usage", "machine:m-1", "update:1.0.0"] {
-        let reply = sb.http(&service, "attention.dismiss", json!({"id": id}));
-        assert!(forwarded_to_fake_core(&reply.body), "{id}: {}", reply.body);
+        assert_forwards(
+            &sb,
+            &service,
+            &mut rpc,
+            "attention.dismiss",
+            json!({"id": id}),
+        );
     }
-    let reply = sb.http(
+    assert_native(
+        &sb,
         &service,
+        &mut rpc,
         "attention.dismiss",
         json!({"id": "failed:t-20261102-101125-16a9"}),
     );
-    assert!(!forwarded_to_fake_core(&reply.body), "{}", reply.body);
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+fn delegations(repo: &str) -> Vec<(&'static str, Value)> {
+    let catalog: Value = serde_json::from_str(CATALOG).unwrap();
+    let mut out = Vec::new();
+    for op in [
+        "task.delegate",
+        "task.retry",
+        "task.retry_all",
+        "doctor.fix.delegate",
+        "dispatch.submit",
+        "dispatch.child",
+        "dispatch.retry",
+        "task.review",
+        "dispatch.review",
+    ] {
+        let mut params = sample(&catalog[op]["params"]);
+        if params.get("repo").is_some() {
+            params["repo"] = json!(repo);
+        }
+        out.push((op, params));
+    }
+    out
+}
+
+/// S1-X4: with the core on a closed policy, or an enabled policy plugin, sends admission and
+/// review to the core, which asks the plugin; with neither (or the grant disabled) they stay
+/// native.
+#[test]
+fn a_policy_plugin_or_a_closed_policy_keeps_delegation_with_the_core_on() {
+    let grant = "plugins:\n  installed:\n    fx-policy: {version: 1.0.0, hash: abc, capabilities: [policy], policy: true}\n";
+    let closed = "plugins:\n  policy: {mode: closed}\n";
+    let disabled = "plugins:\n  disabled: [fx-policy]\n  installed:\n    fx-policy: {version: 1.0.0, hash: abc, capabilities: [policy], policy: true}\n";
+    for (extra, forwards) in [
+        (grant, true),
+        (closed, true),
+        (disabled, false),
+        ("", false),
+    ] {
+        let sb = setup_with(Opts::core_on());
+        fs::write(
+            sb.pacer_home().join("strategy.yaml"),
+            format!("{STRATEGY}{extra}"),
+        )
+        .unwrap();
+        let service = sb.serve_ready();
+        let mut rpc = sb.stdio();
+        rpc.call("hello", json!({"protocol": 3}));
+        let repo = sb.repo().display().to_string();
+        for (op, params) in delegations(&repo) {
+            let (http, stdio) = reaches_core(&sb, &service, &mut rpc, op, &params);
+            assert_eq!(
+                (http, stdio),
+                (forwards, forwards),
+                "{op} with `{extra}` (http, stdio)"
+            );
+        }
+        assert_eq!(rpc.finish(), Some(0));
+    }
+}
+
+/// S1-X7: a runner admission excludes (a remote host) forwards when it is named or routing could
+/// pick it; a built-in runner named explicitly stays native.
+#[test]
+fn an_excluded_runner_keeps_delegation_with_the_core_on() {
+    let sb = setup_with(Opts::core_on());
+    let strategy = STRATEGY.replace(
+        "runners:\n  claude-code: {}\n  codex: {}\n",
+        "runners:\n  claude-code: {}\n  codex: {}\n  codex@box: {}\nhosts:\n  box: {ssh: example-host}\n",
+    );
+    fs::write(sb.pacer_home().join("strategy.yaml"), strategy).unwrap();
+    let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let repo = sb.repo().display().to_string();
+    let named = |executor: &str| {
+        let mut params = delegations(&repo)
+            .into_iter()
+            .find(|(op, _)| *op == "task.delegate")
+            .unwrap()
+            .1;
+        params["executor"] = json!(executor);
+        params
+    };
+    assert_forwards(&sb, &service, &mut rpc, "task.delegate", named("codex@box"));
+    assert_native(&sb, &service, &mut rpc, "task.delegate", named("codex"));
+    // Nothing named: routing may pick the remote runner, so the core decides.
+    let mut catalog_params = delegations(&repo);
+    catalog_params.retain(|(op, _)| ["task.delegate", "dispatch.submit"].contains(op));
+    for (op, params) in catalog_params {
+        assert_forwards(&sb, &service, &mut rpc, op, params);
+    }
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// S1-X5: with the core on only the core's supervisor carries out a stop of a task that is not
+/// queued; a queued, absent or already finished-by-store task answers natively.
+#[test]
+fn stopping_a_task_that_is_not_queued_keeps_with_the_core_on() {
+    let sb = setup_with(Opts::core_on());
+    let now = now_s();
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    for (id, state) in [
+        ("t-20261215-120000-aaaa", "queued"),
+        ("t-20261215-120004-eeee", "queued"),
+        ("t-20261215-120001-bbbb", "running"),
+        ("t-20261215-120002-cccc", "needs_input"),
+        ("t-20261215-120003-dddd", "done"),
+    ] {
+        store
+            .insert(
+                &json!({"id": id, "rev": 1, "state": state, "createdAt": now,
+                    "brief": {"repo": sb.repo(), "goal": "work"}, "attempts": []}),
+                now,
+            )
+            .unwrap();
+    }
+    drop(store);
+    let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    for id in [
+        "t-20261215-120001-bbbb",
+        "t-20261215-120002-cccc",
+        "t-20261215-120003-dddd",
+    ] {
+        assert_forwards(&sb, &service, &mut rpc, "task.stop", json!({"id": id}));
+    }
+    assert_native(
+        &sb,
+        &service,
+        &mut rpc,
+        "task.stop",
+        json!({"id": "t-20261215-129999-zzzz"}),
+    );
+    // A queued task stops natively (each door stops its own, since a stop changes the state).
+    let http = sb.http(
+        &service,
+        "task.stop",
+        json!({"id": "t-20261215-120000-aaaa"}),
+    );
+    assert!(!forwarded_to_fake_core(&http.body), "{}", http.body);
+    let stdio = rpc.call("task.stop", json!({"id": "t-20261215-120004-eeee"}));
+    assert!(!forwarded_to_fake_core(&stdio.to_string()), "{stdio}");
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// S1-X6: the Claude usage probe arrives with the agent harness (S2), so with the core on a
+/// quota-metered claude account's check goes to the core; other accounts answer natively.
+#[test]
+fn the_claude_usage_probe_keeps_with_the_core_on() {
+    let sb = setup_with(Opts::core_on());
+    let strategy = STRATEGY.replace(
+        "claude: {kind: claude, usage: unmetered, usage_source: unmetered}",
+        "claude: {kind: claude, usage: quota}",
+    );
+    fs::write(sb.pacer_home().join("strategy.yaml"), strategy).unwrap();
+    let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    assert_forwards(
+        &sb,
+        &service,
+        &mut rpc,
+        "account.usage.check",
+        json!({"account": "claude", "consent": true}),
+    );
+    // Without the consent the refusal is the same on both sides, so it stays native.
+    assert_native(
+        &sb,
+        &service,
+        &mut rpc,
+        "account.usage.check",
+        json!({"account": "claude"}),
+    );
+    assert_native(
+        &sb,
+        &service,
+        &mut rpc,
+        "account.usage.check",
+        json!({"account": "codex"}),
+    );
+    assert_eq!(rpc.finish(), Some(0));
 }
 
 /// Every operation still listed as not yet native really still forwards; the list shrinks only

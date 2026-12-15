@@ -20,7 +20,8 @@
     {
       "name": "task.delegate",
       "status": "native",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-task-ops::task_delegation_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-task-ops::task_delegation_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md."
     },
     {
       "name": "task.diff",
@@ -78,12 +79,14 @@
     {
       "name": "task.retry",
       "status": "native",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-task-ops::task_delegation_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-task-ops::task_delegation_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md."
     },
     {
       "name": "task.retry_all",
       "status": "native",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-task-ops::task_delegation_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-task-ops::task_delegation_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md."
     },
     {
       "name": "task.retry_options",
@@ -95,7 +98,8 @@
       "name": "task.review",
       "status": "native",
       "slice": "P6",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-task-ops::task_review_native. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-task-ops::task_review_native. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1."
     },
     {
       "name": "task.send",
@@ -113,7 +117,8 @@
       "name": "task.stop",
       "status": "native",
       "slice": "P6",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-task-ops::task_stop_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-task-ops::task_stop_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "a stop of a task that is not queued (or whose record cannot be read) forwards while the core is on, because only the core's supervisor carries out a recorded stop; native records stopPending and publishes it. A queued or unknown task, and every stop with the core off, answers natively. Tracked as S1-X5 in docs/testing/s1-divergences.md."
     },
     {
       "name": "task.takeover",

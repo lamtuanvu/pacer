@@ -15,6 +15,7 @@ pub(crate) mod account;
 pub(crate) mod assistant;
 pub(crate) mod canvas;
 pub(crate) mod client;
+pub(crate) mod core_on;
 pub(crate) mod desktop;
 pub(crate) mod dispatch;
 pub(crate) mod host;
@@ -47,16 +48,19 @@ static AREAS: &[(&str, AreaFn)] = &[
     ("session", session::stays_forwarded),
     ("client", client::stays_forwarded),
     ("assistant", assistant::stays_forwarded),
+    ("core_on", core_on::stays_forwarded),
 ];
 
 /// Whether `op` with `params` stays forwarded to the TypeScript core. Both the
 /// HTTP (serve) and stdio doors call this; `ctx` must be current (at `now`).
 ///
-/// No S1 operation forwards, with the core on or off, except the three listed in the gate's S1
-/// exceptions: a plugin decision engine in `dispatch.preview` and `dispatch.explain` (dispatch
-/// area), workflow-run attention items in `attention.dismiss` and `attention.snooze`, and
-/// `snapshot.get` while a workflow run is live (runner area). All three forward only with the
-/// core on.
+/// No S1 operation forwards with the core off. With the core on these S1 inputs still do, each
+/// a named exception in the ledger and `docs/testing/s1-divergences.md`: a plugin decision
+/// engine in `dispatch.preview`/`dispatch.explain` (X1), attention items no task derives (X2),
+/// `snapshot.get` while a workflow run is live (X3), delegation and review with policy plugins
+/// in play (X4), `task.stop` of a task that is not queued (X5), the Claude usage probe of
+/// `account.usage.check` (X6) and a runner on a remote host, an executor plugin or an Orca
+/// account (X7; `core_on`).
 pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     AREAS.iter().any(|(_, area)| area(ctx, op, params))
 }

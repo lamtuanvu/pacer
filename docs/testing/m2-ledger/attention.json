@@ -5,14 +5,14 @@
       "name": "attention.dismiss",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-task-ops::attention_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-task-ops::attention_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
       "exception": "an item no task derives (workflow, machine, session, setup, executor, account, update and discovery-network items) forwards while the core is on, because the TypeScript core owns those items and the runs behind them; every task-derived item, and every item with the core off, answers natively. Tracked as S1-X2 in docs/testing/s1-divergences.md."
     },
     {
       "name": "attention.snooze",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-task-ops::attention_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-task-ops::attention_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
       "exception": "an item no task derives (workflow, machine, session, setup, executor, account, update and discovery-network items) forwards while the core is on, because the TypeScript core owns those items and the runs behind them; every task-derived item, and every item with the core off, answers natively. Tracked as S1-X2 in docs/testing/s1-divergences.md."
     }
   ]

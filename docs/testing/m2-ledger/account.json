@@ -53,7 +53,8 @@
       "name": "account.usage.check",
       "status": "native",
       "slice": "M2 accounts",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-account-ops (usage job on the generic job engine). Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-account-ops (usage job on the generic job engine). Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "a consented check of a Claude account with usage: quota forwards while the core is on, because the usage probe (a small Claude Code task) arrives with the agent harness (S2). Every other account answers natively. Tracked as S1-X6 in docs/testing/s1-divergences.md."
     }
   ]
 }
