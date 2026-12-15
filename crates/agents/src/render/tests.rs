@@ -116,7 +116,7 @@ fn acp_joins_chunks_and_renders_tools() {
     let out = rendered(acp::DRIVER_ID, &fixture(ACP, "turn_updates"));
     assert_eq!(
         out,
-        "[tool] shell (execute)\n[result] completed ok\n[plan] write out.txt\nanswer to: do the task"
+        "[tool] shell (execute)\n[result] completed ok\n[plan] write out.txt\nanswer to: do the task\n"
     );
     let ended = rendered(
         acp::DRIVER_ID,
@@ -135,4 +135,14 @@ fn an_unknown_driver_gets_clipped_json() {
     let out = rendered("fake", &[json!({"type": "result", "text": long})]);
     assert!(out.starts_with("{\"type\":\"result\""), "{out}");
     assert!(out.ends_with("...\n") && out.len() < 450, "{out}");
+}
+
+#[test]
+fn acp_pages_never_glue_a_text_line_to_the_next_line() {
+    let chunk = json!({"method": "session/update", "params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "I will list files"}}}});
+    let tool = json!({"method": "session/update", "params": {"update": {"sessionUpdate": "tool_call", "title": "ls", "kind": "execute"}}});
+    let both = rendered(acp::DRIVER_ID, &[chunk.clone(), tool.clone()]);
+    let split = rendered(acp::DRIVER_ID, &[chunk]) + &rendered(acp::DRIVER_ID, &[tool]);
+    assert_eq!(both, "I will list files\n[tool] ls (execute)\n");
+    assert_eq!(split, both);
 }

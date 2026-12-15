@@ -119,7 +119,10 @@ fn a_line_longer_than_a_page_is_skipped() {
         out.push_str(&page.stdout);
         offset = page.next_stdout;
     }
-    assert_eq!(out, "after\n");
+    assert_eq!(
+        out,
+        format!("[skipped {PAGE} bytes of a line longer than a page]\nafter\n")
+    );
     assert_eq!(offset, (big.len() + after.len()) as u64);
 }
 
@@ -190,5 +193,77 @@ fn the_exit_receipt_is_accepted_as_javascript_accepts_it() {
             fs::write(dir.path().join("exit"), value).unwrap();
             assert_eq!(read_page(&task, 0, 0).unwrap().done, expected, "{value:?}");
         }
+    }
+}
+
+fn delta_line(seq: u64) -> String {
+    journal_line(
+        seq,
+        json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"x"}}}),
+    )
+}
+
+fn pages(task: &Value) -> Vec<Page> {
+    let mut offset = 0;
+    let mut out = Vec::new();
+    loop {
+        let page = read_page(task, offset, 0).unwrap();
+        if page.next_stdout == offset {
+            return out;
+        }
+        offset = page.next_stdout;
+        out.push(page);
+    }
+}
+
+#[test]
+fn a_page_that_renders_to_nothing_still_advances_and_the_text_after_it_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("launch.json"), r#"{"driver":"claude"}"#).unwrap();
+    let mut journal = String::new();
+    let mut seq = 0;
+    while journal.len() < PAGE as usize + 4096 {
+        seq += 1;
+        journal.push_str(&delta_line(seq));
+    }
+    let text_at = journal.len();
+    journal.push_str(&journal_line(seq + 1, text("after the deltas")));
+    fs::write(dir.path().join("protocol.jsonl"), &journal).unwrap();
+    let task = json!({"state":"done","run":{"dir":dir.path()},"attempts":[]});
+    let first = read_page(&task, 0, 0).unwrap();
+    assert_eq!(first.stdout, "");
+    assert!(first.next_stdout > 0 && first.done);
+    let all = pages(&task);
+    assert_eq!(
+        all.iter().map(|p| p.stdout.as_str()).collect::<String>(),
+        "after the deltas\n"
+    );
+    assert_eq!(all.last().unwrap().next_stdout, journal.len() as u64);
+    assert!(text_at > PAGE as usize);
+}
+
+#[test]
+fn many_lines_across_page_boundaries_are_neither_dropped_nor_repeated() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("launch.json"), r#"{"driver":"claude"}"#).unwrap();
+    let count = 6_000;
+    let journal: String = (1..=count)
+        .map(|n| journal_line(n, text(&format!("line {n} {}", "p".repeat(60)))))
+        .collect();
+    assert!(journal.len() > 2 * PAGE as usize);
+    fs::write(dir.path().join("protocol.jsonl"), &journal).unwrap();
+    let task = json!({"state":"running","run":{"dir":dir.path()},"attempts":[]});
+    let all = pages(&task);
+    assert!(all.len() >= 3);
+    let joined: String = all.iter().map(|p| p.stdout.as_str()).collect();
+    let expected: String = (1..=count)
+        .map(|n| format!("line {n} {}\n", "p".repeat(60)))
+        .collect();
+    assert_eq!(joined, expected);
+    assert_eq!(all.last().unwrap().next_stdout, journal.len() as u64);
+    let mut at = 0;
+    for page in &all {
+        assert!(page.next_stdout - at <= PAGE);
+        at = page.next_stdout;
     }
 }

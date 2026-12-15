@@ -106,7 +106,7 @@ fn driver_of(dir: &Path) -> String {
 
 /// Renders the complete journal lines in the next page of at most [`PAGE`] bytes. A torn or
 /// damaged line is skipped. An unfinished last line waits for the next read, unless the page holds
-/// no line break at all and is full: such a line is longer than a page and is skipped.
+/// no line break at all and is full: such a line is longer than a page; it is skipped with a note.
 fn rendered(file: &Path, driver: &str, offset: u64) -> Result<(String, u64), CoreError> {
     let io = |error: std::io::Error| CoreError::new(Code::Internal, error.to_string());
     let mut file = match File::open(file) {
@@ -121,16 +121,21 @@ fn rendered(file: &Path, driver: &str, offset: u64) -> Result<(String, u64), Cor
     }
     let mut bytes = Vec::new();
     file.take(PAGE).read_to_end(&mut bytes).map_err(io)?;
+    let oversized = !bytes.contains(&b'\n') && bytes.len() as u64 == PAGE;
     let used = match bytes.iter().rposition(|b| *b == b'\n') {
         Some(end) => end + 1,
-        None if bytes.len() as u64 == PAGE => bytes.len(),
+        None if oversized => bytes.len(),
         None => 0,
     };
     let lines: Vec<JournalLine> = bytes[..used]
         .split(|b| *b == b'\n')
         .filter_map(|line| serde_json::from_slice(line).ok())
         .collect();
-    Ok((render(driver, &lines), offset + used as u64))
+    let mut text = render(driver, &lines);
+    if oversized {
+        text = format!("[skipped {used} bytes of a line longer than a page]\n");
+    }
+    Ok((text, offset + used as u64))
 }
 
 fn read_from(file: Option<&Path>, offset: u64) -> Result<(String, u64), CoreError> {

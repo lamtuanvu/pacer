@@ -17,7 +17,7 @@ const ARG_MAX: usize = 200;
 const RESULT_MAX: usize = 400;
 
 /// Renders journal lines in order. Agent text that does not end in a newline (ACP chunks) stays
-/// open, and the next non-text line starts on a fresh line.
+/// open within a page, and the next non-text line starts on a fresh line.
 pub struct Renderer<'a> {
     driver: &'a str,
     out: String,
@@ -42,7 +42,12 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    pub fn finish(self) -> String {
+    /// The page's text. A page that ends inside an open text line is closed with a newline, so
+    /// the next page never continues it: reads at any offsets never glue two lines together.
+    pub fn finish(mut self) -> String {
+        if !self.out.is_empty() && !self.out.ends_with('\n') {
+            self.out.push('\n');
+        }
         self.out
     }
 

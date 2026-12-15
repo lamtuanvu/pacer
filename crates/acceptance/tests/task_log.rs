@@ -300,3 +300,53 @@ fn a_home_written_by_the_typescript_release_keeps_its_stdout() {
     );
     assert!(!sb.marker_present(), "the core tripwire ran");
 }
+
+#[test]
+fn a_long_native_log_follows_across_page_boundaries_and_ends_with_done() {
+    let sb = setup("claude-code");
+    let line = |n: usize| format!("line {n:05} {}", "w".repeat(200));
+    let mut acts: Vec<claude::Act> = (0..2_000).map(|n| claude::Act::text(&line(n))).collect();
+    acts.push(claude::Act::ok("all done"));
+    let s = claude::Scenario {
+        turns: vec![acts],
+        ..claude::Scenario::default()
+    };
+    let file = scenario(&sb, "claude", &s.to_json());
+    agent(
+        &sb,
+        "claude",
+        "*stream-json*",
+        ("PACER_STUB_CLAUDE_SCENARIO", &file),
+        env!("CARGO_BIN_EXE_pacer-stub-claude"),
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service);
+    assert_eq!(settled(&sb, &service, &id)["state"], "done");
+    let journal = fs::metadata(
+        sb.pacer_home()
+            .join("runs")
+            .join(&id)
+            .join("1/protocol.jsonl"),
+    )
+    .unwrap()
+    .len();
+    assert!(journal > 2 * 256 * 1024, "{journal}");
+    let expected: String = (0..2_000).map(|n| format!("{}\n", line(n))).collect();
+    let (streamed, _, done) = follow(&sb, &service, &id);
+    assert!(done, "no event: done");
+    assert_eq!(streamed, expected);
+    let (mut offset, mut paged) = (0, String::new());
+    loop {
+        let page = sb
+            .http(&service, "task.log", json!({"id": id, "stdout": offset}))
+            .json()["result"]
+            .clone();
+        paged.push_str(page["stdout"].as_str().unwrap());
+        let next = page["next"]["stdout"].as_u64().unwrap();
+        if next == offset {
+            break;
+        }
+        offset = next;
+    }
+    assert_eq!((paged, offset), (expected, journal));
+}

@@ -19,6 +19,8 @@ struct Offsets {
     stderr: u64,
 }
 struct Chunk {
+    /// The offsets moved: output may have been read even when it renders to no text.
+    advanced: bool,
     stdout: String,
     stderr: String,
     done: bool,
@@ -44,11 +46,13 @@ async fn read_chunk(home: &Path, id: &str, offsets: &mut Offsets) -> Result<Chun
     .await
     .map_err(|error| native_error(CoreError::new(Code::Internal, error.to_string())))?
     .map_err(native_error)?;
+    let advanced = page.next_stdout > next.stdout || page.next_stderr > next.stderr;
     *offsets = Offsets {
         stdout: page.next_stdout,
         stderr: page.next_stderr,
     };
     Ok(Chunk {
+        advanced,
         stdout: page.stdout,
         stderr: page.stderr,
         done: page.done,
@@ -64,14 +68,13 @@ async fn drain(
 ) -> Result<bool, Response> {
     for _ in 0..limit {
         let chunk = read_chunk(home, id, offsets).await?;
-        let empty = chunk.stdout.is_empty() && chunk.stderr.is_empty();
-        if !empty {
+        if !chunk.stdout.is_empty() || !chunk.stderr.is_empty() {
             frames.push_back(log_frame(&chunk.stdout, &chunk.stderr));
         }
         if !chunk.done {
             return Ok(false);
         }
-        if empty {
+        if !chunk.advanced {
             frames.push_back("event: done\ndata: {}\n\n".into());
             return Ok(true);
         }
@@ -91,11 +94,11 @@ pub async fn follow(ctx: Ctx, id: String) -> Response {
     if !first.stdout.is_empty() || !first.stderr.is_empty() {
         frames.push_back(log_frame(&first.stdout, &first.stderr));
     }
-    let mut done = first.done && first.stdout.is_empty() && first.stderr.is_empty();
+    let mut done = first.done && !first.advanced;
     if done {
         frames.push_back("event: done\ndata: {}\n\n".to_owned());
     } else if first.done {
-        done = match drain(&home, &id, &mut offsets, &mut frames, 3).await {
+        done = match drain(&home, &id, &mut offsets, &mut frames, 64).await {
             Ok(done) => done,
             Err(response) => return response,
         };
@@ -114,7 +117,7 @@ pub async fn follow(ctx: Ctx, id: String) -> Response {
                     return None;
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
-                match drain(&home, &id, &mut offsets, &mut frames, 4).await {
+                match drain(&home, &id, &mut offsets, &mut frames, 16).await {
                     Ok(ended) => done = ended,
                     Err(response) => {
                         return Some((
