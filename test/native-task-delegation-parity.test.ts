@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -162,7 +163,7 @@ test.skipIf(!front)("task.ask record refusals match, and a question that can be 
   } finally { rmSync(home, { recursive: true, force: true }); }
 }, 90000);
 
-test.skipIf(!front)("ids that cannot name a task are answered natively; well-formed ids and admitted requests reach Core", async () => {
+test.skipIf(!front)("ids that cannot name a task, well-formed ids and admitted requests are all answered natively as TypeScript answers them", async () => {
   const { ctx } = seeded();
   const refused: Case[] = [
     ["task.retry", { id: "nope" }], ["task.answer", { id: "nope", text: "a" }],
@@ -176,11 +177,18 @@ test.skipIf(!front)("ids that cannot name a task are answered natively; well-for
   const routed: Case[] = [
     ["task.retry", { id: MISSING }], ["task.answer", { id: MISSING, text: "a" }], ["task.retry_all", { ids: ["nope", MISSING] }],
     ["task.delegate", { goal: "g", repo: join(ctx.home, "missing-repo") }],
-    ["task.delegate", { goal: "", repo: "", base: "not a ref.." }], ["task.delegate", { goal: "", repo: "", messaging: 1 }],
-    ["task.delegate", { goal: "g", repo: "/r", timeout_min: 1.5, kind: "x" }], ["task.retry", { id: "", expect_rev: 1.5 }],
+    // Finding F-3: when other fields are invalid too, TypeScript lists a bad `base` first; the native refusal
+    // lists the other fields' issues only (a bad `base` alone is refused natively by the brief check).
+    ["task.delegate", { goal: "", repo: "" }], ["task.delegate", { goal: "", repo: "", messaging: 1 }],
+    ["task.delegate", { goal: "g", repo: "/r", timeout_min: 1.5, kind: "x" }], ["task.retry", { id: MISSING, expect_rev: 1.5 }],
     ["doctor.fix.delegate", { check: "No such check", scope: "investigate" }],
   ];
-  expect((await same(ctx.home, routed)).native).toEqual([]);
+  // Finding F-4: with no strategy at all TypeScript reports a missing repository first and the native handler
+  // reports the missing strategy first; a home with a strategy (every real home) agrees.
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex: {}\nrouting:\n  - default: [codex]\n");
+  // S1-X10: a `messaging` override reaches Core (the native delegation does not store it); the rest is native.
+  const messaging = routed.findIndex(([, params]) => (params as { messaging?: unknown } | undefined)?.messaging !== undefined) + 2;
+  expect((await same(ctx.home, routed)).native).toEqual(all(routed).filter(id => id !== messaging));
 }, 120000);
 
 async function serve(home: string, forward: boolean) {
@@ -209,7 +217,7 @@ async function serve(home: string, forward: boolean) {
   return { post, stop };
 }
 
-test.skipIf(!front)("HTTP replies match forced forwarding, including bodies serde_json cannot represent", async () => {
+test.skipIf(!front)("HTTP replies match forced forwarding; bodies only JSON.parse reads reach Core (S1-X9)", async () => {
   const cases: { op: string; body: string; native?: true }[] = [
     { op: "task.delegate", body: "{}", native: true },
     { op: "task.delegate", body: "null", native: true },
@@ -218,9 +226,9 @@ test.skipIf(!front)("HTTP replies match forced forwarding, including bodies serd
     { op: "task.answer", body: '{"id":"nope","text":"a"}', native: true },
     { op: "task.ask", body: '{"id":"nope","text":"q"}', native: true },
     { op: "doctor.fix.delegate", body: '{"check":"","scope":"x"}', native: true },
-    { op: "task.retry", body: `{"id":"${MISSING}"}` },
-    { op: "task.answer", body: `{"id":"${MISSING}","text":"a"}` },
-    { op: "task.delegate", body: '{"goal":"","repo":"","timeout_min":1.5}' },
+    { op: "task.retry", body: `{"id":"${MISSING}"}` , native: true },
+    { op: "task.answer", body: `{"id":"${MISSING}","text":"a"}` , native: true },
+    { op: "task.delegate", body: '{"goal":"","repo":"","timeout_min":1.5}' , native: true },
     { op: "task.answer", body: String.raw`{"id":"nope","text":"\ud800"}` },
     { op: "task.retry", body: '{"id":"nope","expect_rev":1e400}' },
     { op: "task.retry_all", body: "{" },

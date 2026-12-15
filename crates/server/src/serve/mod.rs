@@ -138,7 +138,7 @@ struct Listener {
     /// `PACER_CORE=off`: no TypeScript core exists, so every hop to it answers `unavailable`.
     core_off: bool,
 }
-async fn forward_plugin_read(
+async fn forward_to_core(
     state: &Listener,
     parts: axum::http::request::Parts,
     bytes: axum::body::Bytes,
@@ -422,37 +422,38 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         let params: Value = match decoded {
             Ok(params) => params,
             Err(error) if plugin && error == pacer_plugin_ops::json::NESTING_FALLBACK => {
-                return forward_plugin_read(&state, parts, bytes, auth).await;
+                return forward_to_core(&state, parts, bytes, auth).await;
             }
             Err(_)
                 if crate::native::dispatch_lifecycle_sync::forwards_undecodable_body(op.name)
                     || (crate::native::assistant_turn_sync::needs_bridge(op.name)
                         && !state.core_off) =>
             {
-                let Some(target) = state.core.target().await else {
-                    return proxy::unavailable(false);
-                };
-                return proxy::forward(Request::from_parts(parts, Body::from(bytes)), target, auth)
-                    .await;
+                return forward_to_core(&state, parts, bytes, auth).await;
             }
             Err(_) => return native_error(CoreError::new(Code::InvalidInput, "body is not JSON")),
         };
-        // Wait, review, stop and the attention actions are native, core on or off (S1.11, S1.15).
+        // Wait, review, stop and the attention actions are native, core on or off (S1.11, S1.15);
+        // an attention item they cannot find goes to the core with the core on (S1-X8).
+        let mut fallback = false;
         if crate::native::native_lifecycle(&ctx, op.name, &params) {
             crate::native::msg_write_sync::trace(op.name, None);
-            return match crate::native::native_lifecycle_call(&ctx.at_now(), op.name, params).await
+            match crate::native::native_lifecycle_call(&ctx.at_now(), op.name, params.clone()).await
             {
-                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                Err(error) => native_error(error),
-            };
+                Ok(result) => {
+                    return native_json(StatusCode::OK, serde_json::json!({"result":result}));
+                }
+                Err(error)
+                    if pacer_task_ops::attention_ops::unknown_item_falls_back(op.name, &error) =>
+                {
+                    fallback = true;
+                }
+                Err(error) => return native_error(error),
+            }
         }
         // The shared per-area forward decision: HTTP and stdio agree.
-        if crate::native::forward::stays_forwarded(&ctx, op.name, &params) {
-            let Some(target) = state.core.target().await else {
-                return proxy::unavailable(false);
-            };
-            return proxy::forward(Request::from_parts(parts, Body::from(bytes)), target, auth)
-                .await;
+        if fallback || crate::native::forward::stays_forwarded(&ctx, op.name, &params) {
+            return forward_to_core(&state, parts, bytes, auth).await;
         }
         if crate::native::task_delegation_ops::is_delegation_op(op.name) {
             use crate::native::task_delegation_ops::Admission;
@@ -517,11 +518,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 Err(error)
                     if error.message == crate::native::msg_writes::FORWARD_DUPLICATE_ANSWER =>
                 {
-                    let Some(target) = state.core.target().await else {
-                        return proxy::unavailable(false);
-                    };
-                    proxy::forward(Request::from_parts(parts, Body::from(bytes)), target, auth)
-                        .await
+                    forward_to_core(&state, parts, bytes, auth).await
                 }
                 Err(error) => native_error(error),
             };
@@ -805,7 +802,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         {
             // Read envelopes may be replayed safely against the TS reference.
             // Mutations must not replay after a native prepare/effect path.
-            return forward_plugin_read(&state, parts, bytes, auth).await;
+            return forward_to_core(&state, parts, bytes, auth).await;
         }
         return match result {
             Ok(result) if plugin => {

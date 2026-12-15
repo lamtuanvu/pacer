@@ -413,6 +413,13 @@ async fn forward_input<
                 let result =
                     pacer_server_ops::native::native_lifecycle_call(&ctx.at_now(), op.name, params)
                         .await;
+                if matches!(&result, Err(error)
+                    if pacer_task_ops::attention_ops::unknown_item_falls_back(op.name, error))
+                {
+                    core.write_all(&line).await?;
+                    core.flush().await?;
+                    continue;
+                }
                 if let Some(id) = request.get("id") {
                     write_line(out, &rpc_line(id, result)?).await?;
                 }

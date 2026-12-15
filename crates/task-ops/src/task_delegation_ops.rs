@@ -266,6 +266,15 @@ fn field_issues(name: &str, field: Field, value: &Value, issues: &mut Vec<String
             Some(n) if n <= 0.0 => {
                 issues.push(format!("{name}: Too small: expected number to be >0"));
             }
+            // `z.number().int().positive()`: a fraction is not an int, and past 2^53 - 1 it is not safe.
+            Some(n) if n.fract() != 0.0 => {
+                issues.push(format!("{name}: Invalid input: expected int, received number"));
+            }
+            Some(n) if n > 9_007_199_254_740_991.0 => {
+                issues.push(format!(
+                    "{name}: Too big: expected int to be <=9007199254740991"
+                ));
+            }
             Some(_) => {}
             None => issues.push(expected(name, "number", value)),
         },

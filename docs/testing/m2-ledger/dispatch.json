@@ -11,14 +11,15 @@
       "name": "dispatch.answer",
       "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "With the core on, an HTTP body serde_json rejects but JSON.parse reads forwards, because the core words its own validation. Tracked as S1-X9 in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.child",
       "status": "native",
       "slice": "M2 dispatch lifecycle",
       "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
-      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md."
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md. With the core on, an HTTP body serde_json rejects but JSON.parse reads forwards, because the core words its own validation. Tracked as S1-X9 in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.config.get",
@@ -111,27 +112,28 @@
       "status": "native",
       "slice": "M2 dispatch lifecycle",
       "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
-      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md."
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md. With the core on, an HTTP body serde_json rejects but JSON.parse reads forwards, because the core words its own validation. Tracked as S1-X9 in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.review",
       "status": "native",
       "slice": "M2 dispatch lifecycle",
       "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
-      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1."
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. With the core on, an HTTP body serde_json rejects but JSON.parse reads forwards, because the core words its own validation. Tracked as S1-X9 in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.stop",
       "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "With the core on, an HTTP body serde_json rejects but JSON.parse reads forwards, because the core words its own validation. Tracked as S1-X9 in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.submit",
       "status": "native",
       "slice": "M2 dispatch lifecycle",
       "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
-      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md."
+      "exception": "while the core is on, a closed policy or an enabled policy-plugin grant (or an unreadable strategy) forwards it, because only the core asks the policy plugins and a closed policy refuses without one; with neither, and core off, it answers natively. Tracked as S1-X4 in docs/testing/s1-divergences.md; it must close before S8.1. A named or routable remote-host, executor-plugin or Orca-account runner also forwards while the core is on, because native admission excludes them. Tracked as S1-X7 in docs/testing/s1-divergences.md. With the core on, an HTTP body serde_json rejects but JSON.parse reads forwards, because the core words its own validation. Tracked as S1-X9 in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.tierTargets.get",
@@ -155,7 +157,8 @@
       "name": "dispatch.wait",
       "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
+      "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "With the core on, an HTTP body serde_json rejects but JSON.parse reads forwards, because the core words its own validation. Tracked as S1-X9 in docs/testing/s1-divergences.md."
     }
   ]
 }

@@ -60,6 +60,50 @@ pub fn policy_repo(ctx: &Ctx, value: &str, projects: &Value) -> Result<Value, Co
     policy_repo_with(ctx, value, projects, LockOptions::default())
 }
 
+/// `requireRepoDirectory` (`src/core/repos.ts`): the refusals a missing or non-directory path gets
+/// before anything registers it.
+fn require_repo_directory(path: &str) -> Result<(), CoreError> {
+    // TypeScript names the canonical path: the deepest existing ancestor resolved, the rest kept.
+    let shown = || {
+        let mut rest = Vec::new();
+        let mut at = Path::new(path);
+        loop {
+            if let Ok(real) = std::fs::canonicalize(at) {
+                let mut out = real;
+                out.extend(rest.iter().rev());
+                return out.display().to_string();
+            }
+            match (at.parent(), at.file_name()) {
+                (Some(parent), Some(name)) => {
+                    rest.push(name.to_owned());
+                    at = parent;
+                }
+                _ => return path.to_owned(),
+            }
+        }
+    };
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err(CoreError::new(
+            Code::InvalidInput,
+            format!("repo is not a directory: {}", shown()),
+        )),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Err(CoreError::new(
+                Code::InvalidInput,
+                format!("repo does not exist: {}", shown()),
+            ))
+        }
+        // Any other failure is left to the registration, as before.
+        Err(_) => Ok(()),
+    }
+}
+
 /// [`policy_repo`] with the `repos` lock bound the caller can afford (the drain waits 250 ms).
 pub fn policy_repo_with(
     ctx: &Ctx,
@@ -70,6 +114,7 @@ pub fn policy_repo_with(
     if !Path::new(value).is_absolute() {
         return registered(ctx, value, false);
     }
+    require_repo_directory(value)?;
     let strict = policy_is_strict(projects);
     let mut repo = with_lock(ctx, "repos", lock, || {
         pacer_repos::register_repo(ctx, value, strict)

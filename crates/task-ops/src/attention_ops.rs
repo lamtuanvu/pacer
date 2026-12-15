@@ -293,6 +293,16 @@ fn transaction(
     .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
 }
 
+/// With the core on, an `attention.dismiss`/`snooze` whose item the native raise cannot find goes
+/// to the core instead (S1-X8): the core may raise it from session, status or workflow parts the
+/// native service does not see. Nothing has been written when this error is returned.
+pub fn unknown_item_falls_back(op: &str, error: &CoreError) -> bool {
+    !pacer_foundation::core_off::is_off()
+        && matches!(op, "attention.dismiss" | "attention.snooze")
+        && error.code == Code::UnknownTask
+        && error.message.starts_with("unknown attention item ")
+}
+
 fn unknown(id: &str) -> CoreError {
     CoreError::new(
         Code::UnknownTask,

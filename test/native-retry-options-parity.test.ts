@@ -272,7 +272,7 @@ test.skipIf(!front)("front door serves task.retry_options natively and matches f
   }
 }, 180_000);
 
-test.skipIf(!front)("a project policy and unloadable strategies stay forwarded; a remote runner is excluded natively (R23)", async () => {
+test.skipIf(!front)("a project policy and unloadable strategies are answered natively; a remote runner is excluded natively (R23)", async () => {
   const policy = ctxFor(PROVIDERS);
   const remote = ctxFor("planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nhosts:\n  devbox: {ssh: devbox, repos: {}}\nrunners:\n  claude-code: {}\n  codex@devbox: {}\n");
   const broken = ctxFor(BROKEN);
@@ -280,10 +280,10 @@ test.skipIf(!front)("a project policy and unloadable strategies stay forwarded; 
   try {
     const id = task(policy, null);
     writeFileSync(join(policy.pacerHome, "project-strategies.json"), "{}");
-    await compare(policy, { id }, false);
+    await compare(policy, { id }, true);
     await compare(remote, { id: task(remote, null) }, true, { r23: true });
-    await compare(broken, { id: task(broken, null) }, false);
-    await compare(missing, { id: task(missing, null) }, false);
+    await compare(broken, { id: task(broken, null) }, true);
+    await compare(missing, { id: task(missing, null) }, true);
   } finally {
     for (const ctx of [policy, remote, broken, missing]) rmSync(ctx.home, { recursive: true, force: true });
   }

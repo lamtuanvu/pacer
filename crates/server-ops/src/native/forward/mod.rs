@@ -60,7 +60,9 @@ static AREAS: &[(&str, AreaFn)] = &[
 /// `snapshot.get` while a workflow run is live (X3), delegation and review with policy plugins
 /// in play (X4), `task.stop` of a task that is not queued (X5), the Claude usage probe of
 /// `account.usage.check` (X6) and a runner on a remote host, an executor plugin or an Orca
-/// account (X7; `core_on`).
+/// account (X7; `core_on`), an attention item the native raise cannot find (X8, after the
+/// native call), a body only `JSON.parse` reads (X9, at the HTTP door) and a `messaging`
+/// override on `task.delegate` (X10; `core_on`).
 pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     AREAS.iter().any(|(_, area)| area(ctx, op, params))
 }

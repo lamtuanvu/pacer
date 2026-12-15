@@ -259,6 +259,26 @@ const CORE_ON_EXCEPTIONS: &[(&str, &str)] = &[(
 // S1-X4 to S1-X7 forward only for inputs the sweep does not send (a policy plugin, a remote
 // runner, a stored non-queued task, a quota-metered claude account), so the sweep stays native.
 
+/// A failed task whose `failed:<id>` attention item the native service raises itself.
+const FAILED_TASK: &str = "t-20261102-101125-16a9";
+/// A second one: a dismissed item is not found by a snooze, so the sweep snoozes this one.
+const SNOOZED_TASK: &str = "t-20261102-101125-16b0";
+
+fn seed_failed_task(sb: &Sandbox) {
+    let now = now_s();
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    for id in [FAILED_TASK, SNOOZED_TASK] {
+        store
+            .insert(
+                &json!({"id": id, "rev": 1, "state": "failed", "createdAt": now,
+                    "settledAt": now, "brief": {"repo": sb.repo(), "goal": "broke"},
+                    "attempts": [], "result": {"summary": "failed", "exitCode": 1}}),
+                now,
+            )
+            .unwrap();
+    }
+}
+
 fn forwarded_to_fake_core(body: &str) -> bool {
     body.contains("\"core\":\"fake\"") || body.contains("\"core\": \"fake\"")
 }
@@ -269,6 +289,7 @@ fn forwarded_to_fake_core(body: &str) -> bool {
 #[test]
 fn every_s1_operation_answers_natively_with_the_core_on() {
     let sb = setup_with(Opts::core_on());
+    seed_failed_task(&sb);
     let service = sb.serve_ready();
     let catalog: Value = serde_json::from_str(CATALOG).unwrap();
     let exceptions: BTreeSet<&str> = CORE_ON_EXCEPTIONS.iter().map(|(op, _)| *op).collect();
@@ -282,9 +303,14 @@ fn every_s1_operation_answers_natively_with_the_core_on() {
         let mut edge = edge_sample(schema);
         let mut minimal = sample(schema);
         if op.starts_with("attention.") {
-            // An id no task derives is the core's (exception below); a task item is native.
-            edge["id"] = json!("failed:t-20261102-101125-16a9");
-            minimal["id"] = json!("failed:t-20261102-101125-16a9");
+            // An id no task derives is the core's (exceptions below); a seeded task item is native.
+            let item = if op == "attention.snooze" {
+                SNOOZED_TASK
+            } else {
+                FAILED_TASK
+            };
+            edge["id"] = json!(format!("failed:{item}"));
+            minimal["id"] = json!(format!("failed:{item}"));
         }
         for (params, what) in [(minimal, "minimal"), (edge.clone(), "edge")] {
             let reply = sb.http(&service, &op, params.clone());
@@ -347,11 +373,13 @@ fn assert_native(sb: &Sandbox, service: &Service, rpc: &mut Rpc, op: &str, param
 
 /// The operations that stay with the core while it is on really do (so the exception list cannot
 /// outlive its reason): S1-X1 a plugin decision engine's preview and explain, S1-X2 an
-/// attention item no task derives, S1-X3 the snapshot. The policy, stop, usage and runner
+/// attention item no task derives, S1-X3 the snapshot, S1-X8 an attention id the native raise
+/// cannot find, S1-X9 a body serde_json rejects. The policy, stop, usage and runner
 /// exceptions (S1-X4 to S1-X7) have their own tests below.
 #[test]
 fn the_core_on_exceptions_still_forward() {
     let sb = setup_with(Opts::core_on());
+    seed_failed_task(&sb);
     let plugin = format!("{STRATEGY}dispatch: {{engine: 'plugin:demo'}}\n");
     fs::write(sb.pacer_home().join("strategy.yaml"), plugin).unwrap();
     let service = sb.serve_ready();
@@ -394,6 +422,24 @@ fn the_core_on_exceptions_still_forward() {
         "attention.dismiss",
         json!({"id": "failed:t-20261102-101125-16a9"}),
     );
+    // S1-X8: an id the native raise cannot find goes to the core (it may raise it itself), for a
+    // task kind too; nothing is written natively first.
+    for op_params in [
+        (
+            "attention.dismiss",
+            json!({"id": "failed:t-20261102-999999-ffff"}),
+        ),
+        (
+            "attention.snooze",
+            json!({"id": "stuck:t-20261102-999999-ffff", "for": "4h"}),
+        ),
+        (
+            "attention.dismiss",
+            json!({"id": "question:q_nosuchquestion"}),
+        ),
+    ] {
+        assert_forwards(&sb, &service, &mut rpc, op_params.0, op_params.1);
+    }
     assert_eq!(rpc.finish(), Some(0));
 }
 
@@ -454,6 +500,31 @@ fn a_policy_plugin_or_a_closed_policy_keeps_delegation_with_the_core_on() {
         }
         assert_eq!(rpc.finish(), Some(0));
     }
+}
+
+/// S1-X10: a `task.delegate` that carries a `messaging` override goes to the core, which stores it.
+#[test]
+fn a_messaging_override_keeps_task_delegate_with_the_core_on() {
+    let sb = setup_with(Opts::core_on());
+    let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let repo = sb.repo().display().to_string();
+    assert_forwards(
+        &sb,
+        &service,
+        &mut rpc,
+        "task.delegate",
+        json!({"repo": repo, "goal": "g", "messaging": {"rules": []}}),
+    );
+    assert_native(
+        &sb,
+        &service,
+        &mut rpc,
+        "task.delegate",
+        json!({"repo": repo, "goal": "g"}),
+    );
+    assert_eq!(rpc.finish(), Some(0));
 }
 
 /// S1-X7: a runner admission excludes (a remote host) forwards when it is named or routing could
@@ -699,11 +770,15 @@ fn the_sweep_a_edge_inputs_answer_natively() {
     assert_eq!(error["code"], "invalid_input", "{error}");
     assert_eq!(error["message"], "Unknown account constructor", "{error}");
 
-    // A strategy that does not load: every group answers with loadStrategy's text.
+    // A strategy that does not load: every group answers with loadStrategy's text, except
+    // `task.retry_options`, which offers no options (as `optionsFor` does).
     fs::write(sb.pacer_home().join("strategy.yaml"), "planner: [\n").unwrap();
+    assert_eq!(
+        result_of(&sb, &service, "task.retry_options", json!({"id": id})),
+        json!([])
+    );
     for (op, params) in [
         ("routing.route", json!({})),
-        ("task.retry_options", json!({"id": id})),
         ("mode.hold", json!({"mode": "strict"})),
         ("limits.refresh", json!({})),
         ("account.usage.check", json!({"account": "claude"})),
@@ -1420,4 +1495,56 @@ fn the_notification_operations_answer_natively_over_stdio() {
         (Some(key.as_str()), Some(true))
     );
     assert_eq!(rpc.finish(), Some(0));
+}
+
+/// S1-X9: with the core on a body serde_json rejects but `JSON.parse` reads (a lone surrogate
+/// escape, an exponent past the f64 range) goes to the core for the delegation and dispatch
+/// lifecycle operations; with the core off it is answered natively as "body is not JSON".
+#[test]
+fn a_body_serde_rejects_reaches_the_core_with_the_core_on() {
+    let on = setup_with(Opts::core_on());
+    let service = on.serve_ready();
+    // The core child may still be starting: wait until a forwarded request reaches it.
+    assert!(
+        on.wait_until(std::time::Duration::from_secs(30), || {
+            forwarded_to_fake_core(
+                &on.http(&service, "attention.dismiss", json!({"id": "setup:usage"}))
+                    .body,
+            )
+        }),
+        "the fake core never answered"
+    );
+    let bodies: [(&str, &[u8]); 4] = [
+        ("dispatch.submit", br#"{"goal":"\ud83d","repo":""}"#),
+        ("dispatch.wait", br#"{"id":"missing","timeout_s":1e400}"#),
+        ("task.delegate", br#"{"goal":"\udfff","repo":"/r"}"#),
+        ("task.retry", br#"{"id":"t","expect_rev":1e400}"#),
+    ];
+    for (op, body) in bodies {
+        let reply = on.http_request(
+            &service,
+            "POST",
+            &format!("/v3/ops/{op}"),
+            &[("content-type", "application/json")],
+            Some(body),
+        );
+        assert!(forwarded_to_fake_core(&reply.body), "{op}: {}", reply.body);
+    }
+    let off = setup();
+    let service = off.serve_ready();
+    for (op, body) in bodies {
+        let reply = off.http_request(
+            &service,
+            "POST",
+            &format!("/v3/ops/{op}"),
+            &[("content-type", "application/json")],
+            Some(body),
+        );
+        assert_eq!(reply.status, 400, "{op}: {}", reply.body);
+        assert!(
+            reply.body.contains("body is not JSON"),
+            "{op}: {}",
+            reply.body
+        );
+    }
 }

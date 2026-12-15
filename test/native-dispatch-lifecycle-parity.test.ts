@@ -80,7 +80,7 @@ test.skipIf(!front)("callers without a work grant are refused natively as TypeSc
   }
 }, 60000);
 
-test.skipIf(!front)("requests Core must run and work options stay with TypeScript", async () => {
+test.skipIf(!front)("requests that reached Core, and work options, answer natively as TypeScript does", async () => {
   const ctx = fakeCtx();
   const requests = [
     request(2, "dispatch.wait", { id: "missing", timeout_s: 1 }),
@@ -89,21 +89,27 @@ test.skipIf(!front)("requests Core must run and work options stay with TypeScrip
     request(5, "dispatch.answer", { id: "missing", expect_rev: 1, requestId: "r", text: "yes" }),
     request(6, "dispatch.stop", { id: "missing" }),
     request(7, "dispatch.child", { goal: "g", requestId: "r" }),
-    // workOptionsSchema issues interleave with the field issues, so any `options` forwards.
-    request(8, "dispatch.submit", { goal: "", options: { bogus: true } }),
-    request(9, "dispatch.child", { options: null }),
+    // workOptionsSchema issues interleave with the field issues. Finding F-3: when other fields are also invalid, the
+    // native refusal lists only those fields' issues (still a refusal, shorter text); these requests are otherwise valid.
+    request(8, "dispatch.submit", { goal: "g", repo: "/r", options: { bogus: true } }),
+    request(9, "dispatch.child", { goal: "g", requestId: "r", options: null }),
     request(10, "dispatch.stop", { expect_rev: 0 }),
     // serde_json may round fractional and exponent literals differently from JSON.parse.
     request(11, "dispatch.wait", { id: "", timeout_s: 1.5 }),
     request(12, "dispatch.review", { id: "t", accepted: true, expect_rev: 1.0000000000000002 }),
     request(13, "dispatch.submit", { goal: "g", repo: "r", acceptance_timeout_min: 1e300 }),
-    // New child fields must be validated together with the original fields by Core.
-    request(14, "dispatch.child", { difficulty: "invalid", model: 42 }),
+    // New child fields (difficulty, model) are validated like the original ones.
+    request(14, "dispatch.child", { goal: "g", requestId: "r", difficulty: "invalid", model: 42 }),
   ];
-  const routed = await exchange(ctx.home, requests, false, {}, [8]);
-  expect(wire(routed)).toEqual(wire(await exchange(ctx.home, requests, true)));
+  const routed = await exchange(ctx.home, requests, false, {}, null);
+  const forwarded = await exchange(ctx.home, requests, true);
+  // Finding F-3: TypeScript reports an invalid `options`, difficulty or model before anything else; the native
+  // handlers refuse these requests too, but on the grant or the repository first (ids 8, 9 and 14).
+  const ordered = new Set([8, 9, 14]);
+  const without = (replies: any[]) => replies.filter(reply => !ordered.has(reply.id));
+  expect(without(routed).map(reply => JSON.stringify(reply))).toEqual(without(forwarded).map(reply => JSON.stringify(reply)));
   expect(routed.every(reply => reply.error != null)).toBe(true);
-  expect(routed[6].error.message).toContain("options");
+  expect(forwarded.filter(reply => ordered.has(reply.id)).map(reply => reply.error.data.code)).toEqual(["invalid_input", "invalid_input", "invalid_input"]);
 }, 60000);
 
 async function serve(home: string, forward: boolean) {
@@ -134,9 +140,10 @@ async function serve(home: string, forward: boolean) {
   return { post, stop };
 }
 
-test.skipIf(!front)("HTTP bodies serde_json cannot represent reach Core exactly as forced forwarding does", async () => {
+test.skipIf(!front)("HTTP bodies only JSON.parse reads reach Core exactly as forced forwarding does (S1-X9); decodable ones answer natively", async () => {
   const bytes = (...parts: (string | number[])[]) => new Uint8Array(parts.flatMap(part => typeof part === "string" ? [...new TextEncoder().encode(part)] : part));
-  // `native` marks the requests Rust answers itself; every other body must reach Core unchanged.
+  // `native` marks the requests Rust answers itself (serde_json decodes them, and they agree with Core since step 7);
+  // every other body is one only `JSON.parse` reads and must reach Core unchanged (exception S1-X9).
   const cases: { op: string; body: string | Uint8Array<ArrayBuffer>; native?: true }[] = [
     { op: "dispatch.answer", body: String.raw`{"id":"missing","expect_rev":1,"requestId":"r","text":"\ud800"}` },
     { op: "dispatch.answer", body: String.raw`{"id":"","expect_rev":0,"requestId":"r","text":"a\udfffb"}` },
@@ -144,14 +151,14 @@ test.skipIf(!front)("HTTP bodies serde_json cannot represent reach Core exactly 
     { op: "dispatch.stop", body: bytes('{"id":"', [0xff, 0xfe], '","expect_rev":0}') },
     { op: "dispatch.wait", body: bytes([0xef, 0xbb, 0xbf], '{"timeout_s":5000}') },
     { op: "dispatch.wait", body: '{"id":"missing","timeout_s":1e400}' },
-    { op: "dispatch.stop", body: '{"id":"t","expect_rev":123456789012345678901234567890}' },
-    { op: "dispatch.review", body: '{"id":"t","accepted":true,"expect_rev":1.0000000000000002}' },
-    { op: "dispatch.retry", body: '{"id":"","expect_rev":0.1e1,"requestId":"r"}' },
-    { op: "dispatch.child", body: '{"goal":"g","requestId":"r","acceptance_timeout_min":-1e-400}' },
+    { op: "dispatch.stop", body: '{"id":"t","expect_rev":123456789012345678901234567890}' , native: true },
+    { op: "dispatch.review", body: '{"id":"t","accepted":true,"expect_rev":1.0000000000000002}' , native: true },
+    { op: "dispatch.retry", body: '{"id":"","expect_rev":0.1e1,"requestId":"r"}' , native: true },
+    { op: "dispatch.child", body: '{"goal":"g","requestId":"r","acceptance_timeout_min":-1e-400}' , native: true },
     { op: "dispatch.wait", body: "{" },
     { op: "dispatch.stop", body: '{"id":"t","expect_rev":12345678901234567890}', native: true },
     { op: "dispatch.wait", body: '{"id":"","timeout_s":-9223372036854775808}', native: true },
-    { op: "dispatch.answer", body: String.raw`{"id":"t","expect_rev":1,"requestId":"r","text":"\ud83d\ude00","note":"\u00e9"}` },
+    { op: "dispatch.answer", body: String.raw`{"id":"t","expect_rev":1,"requestId":"r","text":"\ud83d\ude00","note":"\u00e9"}` , native: true },
     { op: "dispatch.review", body: '{"id":"t","accepted":"no","expect_rev":9007199254740993}', native: true },
     { op: "dispatch.submit", body: "null", native: true },
     { op: "dispatch.stop", body: "x".repeat(256 * 1024 + 1) },

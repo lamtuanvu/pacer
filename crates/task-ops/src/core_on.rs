@@ -10,6 +10,8 @@
 //! - S1-X7: a runner on a remote host, an executor plugin or an Orca account. Admission here
 //!   excludes them.
 //!
+//! - S1-X10: `task.delegate` with a `messaging` override. The native delegation does not store it.
+//!
 //! Every predicate is false with the core off, where the native answers are the behaviour.
 use pacer_config::strategy::{StrategyError, load_strategy};
 use pacer_foundation::Ctx;
@@ -101,6 +103,10 @@ pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
         return false;
     }
     if ADMITTING.contains(&op) {
+        // S1-X10: the native delegation takes no `messaging` override; the core stores it on the task.
+        if op == "task.delegate" && params.get("messaging").is_some() {
+            return true;
+        }
         return policy_plugins(ctx) || excluded_runner(ctx, params);
     }
     if REVIEWING.contains(&op) {
@@ -171,6 +177,22 @@ mod tests {
             &ctx,
             "task.delegate",
             &json!({"executor": "claude-code"})
+        ));
+    }
+
+    #[test]
+    fn a_messaging_override_keeps_task_delegate_with_the_core() {
+        let (_dir, ctx) = ctx(BASE);
+        assert!(stays_forwarded(
+            &ctx,
+            "task.delegate",
+            &json!({"messaging": {"rules": []}})
+        ));
+        assert!(!stays_forwarded(&ctx, "task.delegate", &json!({})));
+        assert!(!stays_forwarded(
+            &ctx,
+            "task.retry",
+            &json!({"messaging": {}})
         ));
     }
 

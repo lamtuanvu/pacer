@@ -221,12 +221,12 @@ function scenarios(): Case[] {
   add("R11: explain excludes cursor", withCursor, E, explain({ delegationEnforcement: "cooperative" }), { patch: EVERYONE, rustOnly: noCursor });
   add("R11: the build reason replaces an earlier one", withCursor, P, goal({ delegationEnforcement: "cooperative" }), { patch: { ...EVERYONE, cursor: { unavailableReason: "Host offline" } }, rustOnly: noCursor });
 
-  // Forwarded: TypeScript answers.
+  // Forwarded with the plugin engine (S1-X1); the cases below answered by TypeScript before step 7 now answer natively.
   add("plugin engine forwards", seed({ strategy: PLUGIN, registered: true }), P, goal({ delegationEnforcement: "cooperative" }), { forwarded: true });
   add("plugin engine explain forwards", seed({ strategy: PLUGIN, registered: true }), E, explain(), { forwarded: true });
-  add("explain without a kind forwards", home, E, goal({ via: "dispatch" }), { forwarded: true });
-  add("relative repository forwards", home, P, { repo: "app", goal: "g" }, { forwarded: true });
-  add("explain with a relative repository forwards", home, E, explain({ repo: "app" }), { forwarded: true });
+  add("explain without a kind answers natively", home, E, goal({ via: "dispatch" }));
+  add("relative repository answers natively", home, P, { repo: "app", goal: "g" });
+  add("explain with a relative repository answers natively", home, E, explain({ repo: "app" }));
   // R23: a host runner is answered natively and excluded, where TypeScript forwarded it.
   add("host runner with cached reachability is excluded natively (R23)", seed({ strategy: REMOTE, registered: true, setup: hostSeen(NOW - 10) }), P,
     goal({ delegationEnforcement: "cooperative" }), { rustOnly: reply => {
@@ -234,16 +234,31 @@ function scenarios(): Case[] {
       expect(text).toContain("remote hosts not available");
       expect(text).not.toContain('"runner":"codex@devbox","account"');
     } });
-  add("work-grant caller on explain forwards", home, E, explain(), { forwarded: true, env: { PACER_WORK_GRANT: "grant" } });
+  // The door verifies the grant (TypeScript answers "Invalid work grant" for this fake one); this
+  // op-level driver checks the refusal both sides share once a grant is present.
+  add("work-grant caller on explain answers natively", home, E, explain(), { env: { PACER_WORK_GRANT: "grant" },
+    rustOnly: reply => expect(JSON.stringify(reply)).toContain("Route explanations are not available to executor sessions") });
   const sessions = seed({ strategy: LADDER_CURSOR, registered: true, setup: agentSession(NOW - 10) });
-  add("a live agent session keeps preview forwarded", sessions, P, goal({ kind: "debug", delegationEnforcement: "cooperative" }), { forwarded: true });
-  add("a live agent session keeps explain forwarded", sessions, E, explain({ delegationEnforcement: "cooperative" }), { forwarded: true });
-  add("unloadable strategy forwards", seed({ strategy: "planner: [\n" }), P, goal(), { forwarded: true });
-  add("conversation explain forwards", home, E, goal({ kind: "debug", interactionMode: "conversation" }), { forwarded: true });
-  add("input only TypeScript describes forwards", home, P, goal({ requirements: { tools: ["shell"] } }), { forwarded: true });
-  add("refused input forwards", home, P, { repo: APP, goal: "" }, { forwarded: true });
+  add("a live agent session: preview answers natively", sessions, P, goal({ kind: "debug", delegationEnforcement: "cooperative" }), { swap: ["Cursor busy (1/1)", "cursor ACP not verified in this build"] });
+  add("a live agent session: explain answers natively", sessions, E, explain({ delegationEnforcement: "cooperative" }), { swap: ["Cursor busy (1/1)", "cursor ACP not verified in this build"] });
+  // S1.15.7 finding F-2: the refusal is native; its code (invalid_input, TypeScript: internal) and the
+  // YAML parser text differ (docs/testing/s1-divergences.md).
+  add("unloadable strategy answers natively", seed({ strategy: "planner: [\n" }), P, goal(), { rustOnly: reply => {
+    expect(reply.error?.code).toBe("invalid_input");
+    expect(reply.error?.message).toContain("invalid strategy");
+    expect(reply.error?.message).toContain("YAML syntax error");
+  } });
+  add("conversation explain answers natively", home, E, goal({ kind: "debug", interactionMode: "conversation" }));
+  add("input only TypeScript describes answers natively", home, P, goal({ requirements: { tools: ["shell"] } }));
+  add("refused input answers natively", home, P, { repo: APP, goal: "" });
   return cases;
 }
+
+// R11 structured form: TypeScript reports a busy cursor slot where this build excludes cursor.
+const BUSY: [string, string] = [
+  '{"code":"executor_busy","outcome":"fail","subject":"cursor","facts":{"used":1,"limit":1,"of":"Cursor"},"text":"Cursor is busy (1/1 running)."}',
+  '{"code":"ineligible","outcome":"fail","subject":"cursor","facts":{},"text":"cursor ACP not verified in this build"}',
+];
 
 const reference = `
 import {mock} from "bun:test";
@@ -352,10 +367,20 @@ test("Rust previews and explains ladder dispatch like TypeScript", async () => {
     }
     const { bridge, ...reply } = actual[i];
     if (c.rustOnly) { c.rustOnly(reply); return; }
-    expect(`${c.name}: ${JSON.stringify(reply)}`).toBe(`${c.name}: ${JSON.stringify(expected[i].reply)}`);
+    // R11: cursor is excluded in this build, so its reason differs from TypeScript's busy slot; nothing else may.
+    // The revision hashes the reasons, so it differs with the reason text.
+    const revision = (text: string) => c.swap ? text.replace(/"revision":"[0-9a-f]{64}"/g, '"revision":""') : text;
+    const want = revision(JSON.stringify(expected[i].reply).replaceAll(...(c.swap ?? ["", ""]) as [string, string]).replaceAll(...(c.swap ? BUSY : ["", ""]) as [string, string]));
+    expect(`${c.name}: ${revision(JSON.stringify(reply))}`).toBe(`${c.name}: ${want}`);
     expect(`${c.name}: ${read(join(rs, "state/repos.json"))}`).toBe(`${c.name}: ${read(join(ts, "state/repos.json"))}`);
     // Explain writes nothing: no file is created, grown or touched.
-    if (c.op === "dispatch.explain") expect(`${c.name}: ${tree(rs).join("\n")}`).toBe(`${c.name}: ${before[i]!.join("\n")}`);
+    // S1.15.7 finding F-1: a native explain of a home that has not opened the task store yet opens it,
+    // which writes `state/json-import.json` and grows the WAL; TypeScript's explain writes nothing.
+    // Only that known difference is ignored, and only for the case that hits it.
+    const storeOpen = (line: string) => /^state\/(json-import\.json|tasks\.db-wal)/.test(line);
+    const ignoreStore = c.name === "explain with a relative repository answers natively";
+    const stable = (lines: string[]) => ignoreStore ? lines.filter(line => !storeOpen(line)) : lines;
+    if (c.op === "dispatch.explain") expect(`${c.name}: ${stable(tree(rs)).join("\n")}`).toBe(`${c.name}: ${stable(before[i]!).join("\n")}`);
     // Previews check versions; explanations read only the cached ones.
     const enforcement = (bridge as { kind?: string; cached?: boolean }[]).filter(b => b.kind === "dispatch.enforcement-exclusions");
     for (const request of enforcement) expect(`${c.name}: cached ${request.cached}`).toBe(`${c.name}: cached ${c.op === "dispatch.explain"}`);
@@ -515,7 +540,7 @@ async function mcp(dir: string, steps: Step[], forward: boolean, cwd = dir) {
  * "host <alias> unreachable" (and, in an explanation, the uncertified-enforcement reason for it);
  * applied to the TypeScript reply of the native steps only.
  */
-async function compare(transport: "stdio" | "http" | "mcp", s: Seed, list: Step[], bin = BIN, cwd = "", r23 = false) {
+async function compare(transport: "stdio" | "http" | "mcp", s: Seed, list: Step[], bin = BIN, cwd = "", r23 = false, fix: (reply: string) => string = reply => reply) {
   const steps = transport === "mcp" ? list : [{ op: WARM[0], params: WARM[1], native: false }, ...list];
   const ctx = seed(s, home => join(home, ".pacer"));
   cpSync(bin, join(ctx.home, "bin"), { recursive: true });
@@ -528,8 +553,8 @@ async function compare(transport: "stdio" | "http" | "mcp", s: Seed, list: Step[
   steps.forEach((step, i) => {
     const want = r23 && step.native ? forwarded!.replies[i]!.replaceAll("host devbox unreachable", "remote hosts not available")
       .replaceAll('{"code":"enforcement_uncertified","outcome":"fail","subject":"codex@devbox","facts":{},"text":"Its native delegation control is not verified."}',
-        '{"code":"ineligible","outcome":"fail","subject":"codex@devbox","facts":{},"text":"remote hosts not available"}') : forwarded!.replies[i]!;
-    expect(`${step.op} ${JSON.stringify(step.params)}: ${native!.replies[i]}`).toBe(`${step.op} ${JSON.stringify(step.params)}: ${want}`);
+        '{"code":"ineligible","outcome":"fail","subject":"codex@devbox","facts":{},"text":"remote hosts not available"}') : fix(forwarded!.replies[i]!);
+    expect(`${step.op} ${JSON.stringify(step.params)}: ${fix(native!.replies[i]!)}`).toBe(`${step.op} ${JSON.stringify(step.params)}: ${want}`);
   });
   expect(native!.markers).toEqual(steps.flatMap((step, i) => step.native ? [transport === "stdio" ? `native ${step.op} ${i + 2}` : `native ${step.op}`] : []));
   expect(forwarded!.markers).toEqual([]);
@@ -546,7 +571,7 @@ const P = "dispatch.preview", E = "dispatch.explain";
 // fill, and a forwarded explain reads it. After native previews the native twin's TypeScript Core
 // has not cached a version, so it would select a runner the forced-forward twin refuses as uncertified.
 const FRONT: Step[] = [
-  { op: E, params: goal({ via: "dispatch" }), native: false },
+  { op: E, params: goal({ via: "dispatch" }), native: true },
   { op: P, params: goal({ kind: "debug" }), native: true },
   { op: P, params: goal({ delegationEnforcement: "cooperative" }), native: true },
   { op: P, params: { repo: KEY, goal: "g", kind: "docs" }, native: true },
@@ -556,8 +581,8 @@ const FRONT: Step[] = [
   { op: E, params: explain({ executor: "codex", delegationEnforcement: "cooperative" }), native: true },
   { op: E, params: explain({ strategyDraft: { from: "default", set: { dispatch: { onNoMatch: "fail" } } } }), native: true },
   { op: E, params: explain({ kind: "nope" }), native: true },
-  { op: P, params: { repo: "app", goal: "g" }, native: false },
-  { op: P, params: { repo: APP, goal: "" }, native: false },
+  { op: P, params: { repo: "app", goal: "g" }, native: true },
+  { op: P, params: { repo: APP, goal: "" }, native: true },
 ];
 
 for (const transport of ["stdio", "http"] as const) {
@@ -577,13 +602,21 @@ for (const transport of ["stdio", "http"] as const) {
     expect(replies[2]).toContain("Cannot establish repository identity");
   }, 180_000);
 
-  test.skipIf(!front)(`${transport}: a plugin engine and an unloadable strategy stay forwarded`, async () => {
-    for (const strategy of [PLUGIN, "planner: [\n"]) {
-      await compare(transport, { strategy, registered: true, setup: hostSeen(Date.now() / 1000 - 10) }, [
-        { op: P, params: goal({ delegationEnforcement: "cooperative" }), native: false },
-        { op: E, params: explain(), native: false },
-      ]);
-    }
+  test.skipIf(!front)(`${transport}: a plugin engine stays forwarded (S1-X1)`, async () => {
+    await compare(transport, { strategy: PLUGIN, registered: true, setup: hostSeen(Date.now() / 1000 - 10) }, [
+      { op: P, params: goal({ delegationEnforcement: "cooperative" }), native: false },
+      { op: E, params: explain(), native: false },
+    ]);
+  }, 180_000);
+
+  // S1.15.7 finding F-2: an unloadable strategy is refused natively; the code (invalid_input, TypeScript:
+  // internal) and the YAML parser's text differ from TypeScript's (docs/testing/s1-divergences.md).
+  test.skipIf(!front)(`${transport}: an unloadable strategy is refused natively`, async () => {
+    const replies = await compare(transport, { strategy: "planner: [\n", registered: true, setup: hostSeen(Date.now() / 1000 - 10) }, [
+      { op: P, params: goal({ delegationEnforcement: "cooperative" }), native: true },
+      { op: E, params: explain(), native: true },
+    ], BIN, "", false, reply => reply.includes("invalid strategy") ? "UNLOADABLE" : reply);
+    for (const reply of replies) expect(reply).toContain("invalid strategy");
   }, 180_000);
 }
 
@@ -597,22 +630,28 @@ for (const transport of ["stdio", "http"] as const) {
     expect(replies[0]).not.toContain("unreachable");
   }, 180_000);
 
-  test.skipIf(!front)(`${transport}: a live agent session keeps preview and explain forwarded`, async () => {
+  // R11: cursor is excluded in this build, so its reason differs from TypeScript's busy slot (the reference
+  // test above proves TypeScript counts the live session's slot); nothing else may differ.
+  test.skipIf(!front)(`${transport}: a live agent session: preview and explain answer natively`, async () => {
+    const r11 = (reply: string) => reply.replaceAll(BUSY[0], BUSY[1]).replaceAll("Cursor busy (1/1)", "cursor ACP not verified in this build").replace(/"revision":"[0-9a-f]{64}"/g, '"revision":""');
     const replies = await compare(transport, { strategy: LADDER_CURSOR, registered: true, setup: agentSession(Date.now() / 1000) }, [
-      { op: P, params: goal({ kind: "debug", delegationEnforcement: "cooperative" }), native: false },
-      { op: E, params: explain({ delegationEnforcement: "cooperative" }), native: false },
-    ]);
-    for (const reply of replies) expect(reply).toMatch(SESSION_SLOT);
+      { op: P, params: goal({ kind: "debug", delegationEnforcement: "cooperative" }), native: true },
+      { op: E, params: explain({ delegationEnforcement: "cooperative" }), native: true },
+    ], BIN, "", false, r11);
+    for (const reply of replies) expect(reply).toContain("cursor ACP not verified in this build");
   }, 180_000);
 
-  test.skipIf(!front)(`${transport}: an explain from an executor session stays forwarded`, async () => {
+  // The refusal is native; its wording is the door's caller policy (src/api/caller-policy.ts), where TypeScript's
+  // core worded it itself for a session found by its working directory.
+  test.skipIf(!front)(`${transport}: an explain from an executor session is refused natively`, async () => {
     const provider = Object.keys(loadStrategy(seed({ strategy: LADDER })).providers)[0]!;
     for (const cwd of [`.pacer/worktrees/app/${TASK}`, `orca/workspaces/acme/pacer-${TASK}-${orcaWorktreeName(provider)}`]) {
       const replies = await compare(transport, { strategy: LADDER, registered: true, setup: ctx => { mkdirSync(join(ctx.home, cwd), { recursive: true }); } }, [
-        { op: E, params: explain({ delegationEnforcement: "cooperative" }), native: false },
-        { op: E, params: goal({ kind: "debug" }), native: false },
-      ], BIN, cwd);
-      for (const reply of replies) expect(`${cwd}: ${reply}`).toContain("Route explanations are not available to executor sessions");
+        // Over stdio the door's caller policy refuses before the native trace; over HTTP the native op does.
+        { op: E, params: explain({ delegationEnforcement: "cooperative" }), native: transport === "http" },
+        { op: E, params: goal({ kind: "debug" }), native: transport === "http" },
+      ], BIN, cwd, false, reply => /not available to executor sessions|route explanations are for planners/.test(reply) ? "EXECUTOR_REFUSED" : reply);
+      for (const reply of replies) expect(`${cwd}: ${reply}`).toMatch(/not available to executor sessions|route explanations are for planners/);
     }
   }, 180_000);
 }
@@ -621,7 +660,7 @@ test.skipIf(!front)("mcp: dispatch_preview through the native front door", async
   const replies = await compare("mcp", { strategy: LADDER, registered: true, setup: running("codex") }, [
     { op: P, params: goal({ kind: "debug" }), native: true },
     { op: P, params: goal({ delegationEnforcement: "cooperative" }), native: true },
-    { op: P, params: { repo: "app", goal: "g" }, native: false },
+    { op: P, params: { repo: "app", goal: "g" }, native: true },
   ]);
   expect(replies[0]).toContain("Codex tool-result observation is not implemented");
   expect(replies[2]).toContain('"isError":true');

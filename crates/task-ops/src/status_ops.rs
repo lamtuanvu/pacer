@@ -404,6 +404,10 @@ pub async fn task_retry_options(
     let mut store = pacer_store::TaskStore::open(&ctx.pacer_home)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
     let task = retry::retry_task(&mut store, id).map_err(read_model_error)?;
+    // `optionsFor`: a strategy that does not load offers no options (it is not an error).
+    if load_strategy(&ctx.pacer_home).is_err() {
+        return Ok(json!([]));
+    }
     let selection = retry_selection(ctx, &task)?;
     let mut parts = parts.await?;
     apply_build_exclusions(ctx, &mut parts)?;
