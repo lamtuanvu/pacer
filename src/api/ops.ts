@@ -70,6 +70,7 @@ import * as endpoints from "../core/endpoints";
 import * as opencodeSetup from "../core/opencode-setup";
 import { availableModels } from "../models/available";
 import { redactEndpointMessage } from "../endpoints/state";
+import { deleteKey } from "../endpoints/keys";
 import * as executorSettings from "../core/executor-settings";
 import * as runnerModels from "../core/runner-models";
 import * as tierTargets from "../core/tier-targets";
@@ -288,7 +289,8 @@ export const OPS: Record<string, OpDef> = {
   "account.edit": op({ ...OP_SCHEMAS["account.edit"], handler: (ctx, p, deps) => mutation(ctx, "accounts", () => endpointAction(p.key, () => endpoints.editEndpoint(ctx, p, deps.endpoint))) }),
   "account.test": op({ ...OP_SCHEMAS["account.test"], handler: (ctx, p, deps) => mutation(ctx, "accounts", () => endpointAction(undefined, () => endpoints.testEndpoint(ctx, p.name, deps.endpoint))) }),
   "account.adopt": op({ ...OP_SCHEMAS["account.adopt"], handler: (ctx, p, deps) => mutation(ctx, "accounts", () => endpointAction(p.key, () => endpoints.adoptEndpoint(ctx, p, deps.endpoint))) }),
-  "account.remove": op({ ...OP_SCHEMAS["account.remove"], handler: (ctx, p) => mutation(ctx, "accounts", async () => { const {migrated} = await accounts.remove(ctx, p.name, {deleteHome: p.delete_home}); return {removed: true, ...(migrated ? {migrated} : {})}; }) }),
+  "account.remove": op({ ...OP_SCHEMAS["account.remove"], handler: (ctx, p) => mutation(ctx, "accounts", async () => { const stored = loadStrategy(ctx).accounts[p.name]?.connection?.key; const {migrated} = await accounts.remove(ctx, p.name, {deleteHome: p.delete_home}); if (p.delete_key && stored && (stored === "file" || stored === "keychain")) await deleteKey(ctx, p.name, stored); return {removed: true, ...(migrated ? {migrated} : {})}; }) }),
+  "account.set": op({ ...OP_SCHEMAS["account.set"], handler: (ctx, p) => mutation(ctx, "accounts", () => accounts.setAllowPaid(ctx, p.name, p.allow_paid)) }),
   "runner.add": op({ ...OP_SCHEMAS["runner.add"], handler: (ctx, p, deps) => "interactive" in p ? interactiveTerminal(ctx,p,deps) : mutation(ctx, "runners", async () => {
     const {id, migrated} = await runnersConfig.add(ctx, p);
     return {id, ...(migrated ? {migrated} : {}), ...(p.test !== false ? {job: await checkRunner(ctx, id, deps.runnerCheck)} : {})};
