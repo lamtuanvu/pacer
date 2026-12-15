@@ -4,7 +4,6 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
-import { taskWaitProbe } from "../src/api/task-wait-bridge";
 import { fakeCtx } from "./helpers";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 
@@ -44,19 +43,6 @@ async function waitExchange(home: string, taskId: string, forward: boolean) {
     }
   }
 }
-
-test("taskWaitProbe allows native wait for a settled done task", () => {
-  const ctx = fakeCtx();
-  const task = createTask(ctx, { brief: { goal: "g", repo: ctx.home }, kind: null, requestedExecutor: null, timeoutS: 60 });
-  updateTask(ctx, task.id, x => { x.state = "done"; });
-  expect(taskWaitProbe(ctx, task.id)).toEqual({ forward: false, reason: "settled" });
-});
-
-test("taskWaitProbe forwards for a running task", () => {
-  const ctx = fakeCtx();
-  const task = createTask(ctx, { brief: { goal: "g", repo: ctx.home }, kind: null, requestedExecutor: null, timeoutS: 60 });
-  expect(taskWaitProbe(ctx, task.id)).toEqual({ forward: true, reason: "not settled" });
-});
 
 test.skipIf(!front)("native task.wait matches TypeScript for a settled task", async () => {
   const ctx = fakeCtx();

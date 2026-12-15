@@ -53,17 +53,6 @@ export async function runStdio(
           result = null;
           break;
         }
-        case "_internal.dispatch.parts": {
-          const key = o.nativeConfigKey;
-          if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
-            throw new CoreError("unknown_op", "unknown operation");
-          }
-          const { key: _key, ...params } = r.params as Record<string, unknown>;
-          const { dispatchPartsFor, DISPATCH_PARTS_MAX } = await import("./dispatch-parts-bridge");
-          if (Buffer.byteLength(line) > DISPATCH_PARTS_MAX) throw new CoreError("too_large", "request exceeds 256 KiB");
-          result = await dispatchPartsFor(getCtx(), params);
-          break;
-        }
         case "_internal.config-host.parts": {
           const key = o.nativeConfigKey;
           if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
@@ -96,17 +85,6 @@ export async function runStdio(
           }
           break;
         }
-        case "_internal.task-read.parts": {
-          const key = o.nativeConfigKey;
-          if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
-            throw new CoreError("unknown_op", "unknown operation");
-          }
-          const id = (r.params as { id?: unknown }).id;
-          if (typeof id !== "string" || !id) throw new CoreError("invalid_input", "id required");
-          const { taskReadParts } = await import("./task-read-bridge");
-          result = await taskReadParts(getCtx(), id);
-          break;
-        }
         case "_internal.snapshot-probe.parts": {
           const key = o.nativeConfigKey;
           if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
@@ -115,87 +93,6 @@ export async function runStdio(
           const { key: _key, ...params } = r.params as Record<string, unknown>;
           const { snapshotProbeParts, parseSnapshotProbeOpts } = await import("./snapshot-probe-bridge");
           result = await snapshotProbeParts(getCtx(), parseSnapshotProbeOpts(params));
-          break;
-        }
-        case "_internal.task-wait.probe": {
-          const key = o.nativeConfigKey;
-          if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
-            throw new CoreError("unknown_op", "unknown operation");
-          }
-          const id = (r.params as { id?: unknown }).id;
-          if (typeof id !== "string" || !id) throw new CoreError("invalid_input", "id required");
-          const { taskWaitProbe } = await import("./task-wait-bridge");
-          result = taskWaitProbe(getCtx(), id);
-          break;
-        }
-        case "_internal.task-stop.probe": {
-          const key = o.nativeConfigKey;
-          if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
-            throw new CoreError("unknown_op", "unknown operation");
-          }
-          const id = (r.params as { id?: unknown }).id;
-          if (typeof id !== "string" || !id) throw new CoreError("invalid_input", "id required");
-          const { taskStopProbe } = await import("./task-stop-bridge");
-          result = taskStopProbe(getCtx(), id);
-          break;
-        }
-        case "_internal.task-stop.effects": {
-          const key = o.nativeConfigKey;
-          if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
-            throw new CoreError("unknown_op", "unknown operation");
-          }
-          const id = (r.params as { id?: unknown }).id;
-          const beforeState = (r.params as { beforeState?: unknown }).beforeState;
-          if (typeof id !== "string" || !id) throw new CoreError("invalid_input", "id required");
-          const { taskStopAfterStore } = await import("./task-stop-bridge");
-          result = await taskStopAfterStore(getCtx(), id, typeof beforeState === "string" ? beforeState : null);
-          break;
-        }
-        case "_internal.task-review.probe": {
-          const key = o.nativeConfigKey;
-          if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
-            throw new CoreError("unknown_op", "unknown operation");
-          }
-          const probeParams = (r.params as { params?: unknown }).params;
-          if (!probeParams || typeof probeParams !== "object" || Array.isArray(probeParams)) {
-            throw new CoreError("invalid_input", "params required");
-          }
-          const id = (probeParams as { id?: unknown }).id;
-          if (typeof id !== "string" || !id) throw new CoreError("invalid_input", "id required");
-          const { taskReviewProbe } = await import("./task-review-bridge");
-          result = taskReviewProbe(getCtx(), id, probeParams as { verdict?: unknown; expect_state?: unknown });
-          break;
-        }
-        case "_internal.task-review.effects": {
-          const key = o.nativeConfigKey;
-          if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
-            throw new CoreError("unknown_op", "unknown operation");
-          }
-          const id = (r.params as { id?: unknown }).id;
-          const verdict = (r.params as { verdict?: unknown }).verdict;
-          const kind = (r.params as { kind?: unknown }).kind;
-          const note = (r.params as { note?: unknown }).note;
-          if (typeof id !== "string" || !id) throw new CoreError("invalid_input", "id required");
-          if (verdict !== "accept" && verdict !== "reject") throw new CoreError("invalid_input", "verdict required");
-          const { taskReviewAfterStore } = await import("./task-review-bridge");
-          result = await taskReviewAfterStore(
-            getCtx(),
-            id,
-            verdict,
-            typeof kind === "string" ? kind : undefined,
-            typeof note === "string" ? note : undefined,
-          );
-          break;
-        }
-        case "_internal.task-auto-clean": {
-          const key = o.nativeConfigKey;
-          if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
-            throw new CoreError("unknown_op", "unknown operation");
-          }
-          const ids = (r.params as { ids?: unknown }).ids;
-          if (!Array.isArray(ids) || ids.some(id => typeof id !== "string")) throw new CoreError("invalid_input", "ids required");
-          const { taskAutoCleanBridge } = await import("./task-clean-bridge");
-          result = await taskAutoCleanBridge(getCtx(), ids);
           break;
         }
         case "_internal.msg.effects": {
@@ -214,15 +111,6 @@ export async function runStdio(
           }
           const { hostEffectsBridge } = await import("./host-effects-bridge");
           result = await hostEffectsBridge(getCtx(), (r.params as { request?: unknown }).request, o.opDeps);
-          break;
-        }
-        case "_internal.task-send": {
-          const key = o.nativeConfigKey;
-          if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
-            throw new CoreError("unknown_op", "unknown operation");
-          }
-          const { taskSendBridge } = await import("./task-send-bridge");
-          result = await taskSendBridge(getCtx(), (r.params as { request?: unknown }).request);
           break;
         }
         case "_internal.assistant.turn": {

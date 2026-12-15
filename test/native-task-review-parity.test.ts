@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
 import { eventsSince } from "../src/api/events";
-import { taskReviewProbe } from "../src/api/task-review-bridge";
 import { fakeCtx } from "./helpers";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 
@@ -66,21 +65,6 @@ async function reviewExchange(
   }
 }
 
-test("taskReviewProbe allows native accept for a simple done task", () => {
-  const ctx = fakeCtx();
-  const task = createTask(ctx, { brief: { goal: "g", repo: ctx.home }, kind: null, requestedExecutor: null, timeoutS: 60 });
-  updateTask(ctx, task.id, t => { t.state = "done"; });
-  expect(taskReviewProbe(ctx, task.id, { verdict: "accept" })).toEqual({ forward: false });
-});
-
-test("taskReviewProbe forwards accepting a diagnostics fix so TypeScript reruns its check", () => {
-  const ctx = fakeCtx();
-  const task = createTask(ctx, { brief: { goal: "g", repo: ctx.home }, kind: "debug", requestedExecutor: null, timeoutS: 60 });
-  updateTask(ctx, task.id, t => { t.state = "done"; t.diagnosticCheck = "CLI codex"; });
-  expect(taskReviewProbe(ctx, task.id, { verdict: "accept" })).toEqual({ forward: true, reason: "diagnostic recheck" });
-  expect(taskReviewProbe(ctx, task.id, { verdict: "reject" })).toEqual({ forward: false });
-});
-
 // S1.16.3 made the recheck native: the stdio door waits for it before it exits, so the one-shot process records it.
 test.skipIf(!front)("native task.review of a diagnostics fix answers natively and records the recheck", async () => {
   const ctx = fakeCtx();
@@ -101,13 +85,6 @@ test.skipIf(!front)("native task.review of a diagnostics fix answers natively an
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
-});
-
-test("taskReviewProbe forwards send_back and retry", () => {
-  const ctx = fakeCtx();
-  const task = createTask(ctx, { brief: { goal: "g", repo: ctx.home }, kind: null, requestedExecutor: null, timeoutS: 60 });
-  expect(taskReviewProbe(ctx, task.id, { verdict: "send_back" })).toEqual({ forward: true, reason: "verdict" });
-  expect(taskReviewProbe(ctx, task.id, { verdict: "retry" })).toEqual({ forward: true, reason: "verdict" });
 });
 
 test.skipIf(!front)("native task.review matches TypeScript for accept on a non-managed task", async () => {
