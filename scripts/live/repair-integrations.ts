@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openOps } from "../lib/rust-ops";
-import { record, type Session } from "./core";
+import { ensureNotifierStubs, record, type Session } from "./core";
 
 /** How the planner hooks quote an argv into one command string (the installer's `shellCommand`). */
 const shq = (value: string): string => /^[A-Za-z0-9_\/.:=@%+-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
@@ -16,12 +16,14 @@ export async function exerciseIntegrationSelection(
   }
   const home = join(root, "integration-home");
   mkdirSync(home, { mode: 0o700 }); // Exclusive: refuse partial/reused state.
+  // This fixture runs the front, core and an op child with a system-only PATH; recording notifier stubs lead it so no real OS notifier is reachable.
+  const stubBin = ensureNotifierStubs(join(root, "notifier"));
   const codex = join(home, ".codex"), claude = join(home, ".claude");
   const env = {
     HOME: home, PACER_HOME: join(home, ".pacer"), PACER_BIN: front,
     CODEX_HOME: codex, CLAUDE_CONFIG_DIR: claude,
     XDG_CONFIG_HOME: join(home, ".config"), XDG_CACHE_HOME: join(home, ".cache"),
-    TMPDIR: join(home, "tmp"), PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    TMPDIR: join(home, "tmp"), PATH: `${stubBin}:/usr/bin:/bin:/usr/sbin:/sbin`,
     PACER_NO_UPDATE_CHECK: "1", PACER_NO_SELF_REPAIR: "1",
     PACER_PORT: String(session.port), LANG: "C",
   };
@@ -53,7 +55,7 @@ export async function exerciseIntegrationSelection(
   try {
     const preview = await ops.call("agent.preview", { agent: "codex" }) as { revision: string };
     await ops.call("agent.connect", { agent: "codex", consent: true, preview_revision: preview.revision });
-    // Recording stubs shadow claude, codex, cursor and opencode on the op child's PATH; none may have started.
+    // openOps puts its own recording agent stubs (claude, codex, cursor, opencode) ahead of this PATH for the op child only (the setup and hook probes above run no agent); the notifier stubs lead the rest of it; none may have started.
     must(ops.spawnedAgents().length === 0, `agent.connect started an agent CLI: ${ops.spawnedAgents().join("; ")}`);
   } catch (error) { failed = true; throw error; }
   finally {

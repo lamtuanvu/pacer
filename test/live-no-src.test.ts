@@ -226,6 +226,18 @@ describe("rust-only sandbox isolation", () => {
     for (const name of NOTIFIER_STUBS) expect(statSync(join(stubBin, name)).mode & 0o777).toBe(0o700);
     expect(fixtureEnvironment({ root: join(dir, "ota"), pacerHome: join(dir, "home"), innerPort: 49100 } as never).PATH).toBe(env.PATH);
   });
+  test("the repair-integrations and upgrade fixtures put the notifier stubs first on their PATH", () => {
+    const read = (file: string) => readFileSync(join(import.meta.dir, "../scripts/live", file), "utf8");
+    const repair = read("repair-integrations.ts");
+    expect(repair).toContain("PATH: `${stubBin}:/usr/bin:/bin:/usr/sbin:/sbin`");
+    expect(repair.indexOf("ensureNotifierStubs(join(root, \"notifier\"))")).toBeGreaterThan(0);
+    expect(repair).not.toContain('PATH: "/usr/bin:/bin:/usr/sbin:/sbin"');
+    const upgrade = read("upgrade.ts");
+    expect(upgrade).toContain("PATH: `${ensureNotifierStubs(join(r.policy.root, \"notifier\"))}:");
+    // The service started by launchd gets the harness-written plist, whose PATH leads with the same bin; installed before bootstrap.
+    expect(upgrade.indexOf("ensureNotifierStubs(join(r.policy.root, \"notifier\"));\n  writeFileSync")).toBeGreaterThan(0);
+    expect(upgrade).not.toContain("PATH: process.env.PATH, LANG");
+  });
   test("no fixture's home/bin, which leads PATH ahead of the stubs, holds a notifier name", () => {
     const NOTIFIER_STUBS = ["osascript", "notify-send", "terminal-notifier"]; // mirrors core.ts; the shadowing test above pins the real list
     for (const file of ["seed.ts", "native-config.ts"]) {
