@@ -161,8 +161,8 @@ fn an_array_root_succeeds_without_writing_as_typescript_does() {
     write_store(&dir, "[]");
     transaction(&c, "setup:usage", &item("setup:usage"), true, set_dismissed).unwrap();
     assert_eq!(store(&dir), "[]");
-    let error = transaction(&c, "setup:other", &item("setup:usage"), true, set_dismissed)
-        .unwrap_err();
+    let error =
+        transaction(&c, "setup:other", &item("setup:usage"), true, set_dismissed).unwrap_err();
     assert_eq!(error.code, Code::UnknownTask);
 }
 
@@ -172,16 +172,22 @@ fn a_primitive_root_or_entry_is_an_internal_error_not_a_retry() {
     let c = ctx(&dir);
     for text in ["5", r#""x""#, "true"] {
         write_store(&dir, text);
-        let error = transaction(&c, "setup:usage", &item("setup:usage"), true, set_dismissed)
-            .unwrap_err();
+        let error =
+            transaction(&c, "setup:usage", &item("setup:usage"), true, set_dismissed).unwrap_err();
         assert_eq!(error.code, Code::Internal, "{text}");
         assert_eq!(store(&dir), text);
     }
     for entry in ["5", "0", r#""x""#, "false"] {
         let text = format!(r#"{{"setup:usage":{entry}}}"#);
         write_store(&dir, &text);
-        let error = transaction(&c, "setup:usage", &item("setup:usage"), false, set_dismissed)
-            .unwrap_err();
+        let error = transaction(
+            &c,
+            "setup:usage",
+            &item("setup:usage"),
+            false,
+            set_dismissed,
+        )
+        .unwrap_err();
         assert_eq!(error.code, Code::Internal, "{entry}");
         assert_eq!(store(&dir), text);
     }
