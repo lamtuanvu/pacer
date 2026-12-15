@@ -11,6 +11,7 @@
 //! Admission, reservations and launches stay with the operation handlers.
 pub mod capacity;
 pub mod classifier;
+pub mod classifier_config;
 pub mod classify;
 pub mod enforcement;
 pub mod machine;

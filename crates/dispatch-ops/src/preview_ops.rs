@@ -4,7 +4,8 @@
 //! cache-only usage-broker status parts, the local guardrails with the classifier check
 //! (`dispatch.executor-guards`), and native-control enforcement
 //! (`dispatch.enforcement-exclusions`), whose version probes and certificate fingerprints
-//! only TypeScript computes. Inputs only TypeScript answers forward ([`stays_forwarded`]).
+//! only TypeScript computes. Only a plugin decision engine forwards, with the core on
+//! ([`stays_forwarded`]).
 #![allow(clippy::result_large_err)]
 use pacer_config::{
     strategy::{default_dispatch_config, display_name, load_strategy},
@@ -27,6 +28,7 @@ use pacer_lifecycle::{
     TASK_KINDS, files_search::executor_session, project_selection, read_project_strategies,
     resolve_runner, slot_limit, slot_use,
 };
+use pacer_routing::classifier_config::classifier_problems;
 use pacer_routing::classify::{Classifier, Decision, Rules};
 use pacer_routing::support::{LocalHost, mark_unsupported};
 use pacer_store::TaskFilter;
@@ -35,10 +37,7 @@ use std::time::{Duration, Instant};
 
 use crate::dispatch_ops::authorize;
 use crate::planning_ops::{now, open};
-use crate::policy::{
-    agent_sessions_may_hold_slots, internal, policy_error, policy_repo, policy_repo_read_only,
-    repo_needs_core,
-};
+use crate::policy::{internal, policy_error, policy_repo, policy_repo_read_only};
 use crate::preview_input::validate;
 
 type Object = Map<String, Value>;
@@ -195,47 +194,27 @@ fn strategy_of(ctx: &Ctx, input: &Object) -> Option<Result<Value, CoreError>> {
     }
 }
 
-/// Inputs only TypeScript answers: input Rust does not validate exactly like zod; an
-/// explain without `kind` (the rules classifier), a conversation's ranking, or from an
-/// executor session; a plugin engine; a repository,
-/// policy or registry only TypeScript reads; live agent sessions holding slots. The caller
-/// checks that Rust loads the strategy Bun loads and reads a `strategyDraft` alike.
+/// The one input of these operations that still goes to the TypeScript core, and only with the
+/// core on: a plugin decision engine (`dispatch.engine: plugin:*`) for `dispatch.preview` and a
+/// `via: dispatch` `dispatch.explain`. Only the core's plugin host runs one; the native service
+/// has none, so with the core off the operations answer `unavailable` (previews) or rank by the
+/// ladder (explains), listed in `docs/testing/s1-divergences.md` as S1-X1. Every other input is
+/// answered here with the core on or off.
 pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    let Some(input) = parse(op, params) else {
-        return true;
-    };
-    let explain = op == "dispatch.explain";
-    let ranked = explain && text(&input, "via") == Some("delegate");
-    if explain {
-        let providers = || {
-            load_strategy(&ctx.pacer_home)
-                .ok()
-                .and_then(|s| {
-                    s["providers"]
-                        .as_object()
-                        .map(|p| p.keys().cloned().collect())
-                })
-                .unwrap_or_default()
-        };
-        if !input.contains_key("kind")
-            || ranked && text(&input, "interactionMode") == Some("conversation")
-            || ctx.env.contains_key("PACER_WORK_GRANT")
-            || std::env::current_dir().map_or(true, |cwd| executor_session(ctx, &cwd, providers))
-        {
-            return true;
-        }
+    if pacer_foundation::core_off::is_off() || !needs_dispatch_parts(op) {
+        return false;
     }
-    let strategy = match strategy_of(ctx, &input) {
-        None => return true,
-        Some(Err(_)) => return false,
-        Some(Ok(strategy)) => strategy,
+    let Some(input) = parse(op, params) else {
+        return false;
     };
-    let plugin = strategy["dispatch"]["engine"]
-        .as_str()
-        .is_some_and(|engine| engine.starts_with("plugin:"));
-    plugin && !ranked
-        || repo_needs_core(ctx, text(&input, "repo").unwrap_or_default(), !explain)
-        || agent_sessions_may_hold_slots(ctx)
+    let ranked = op == "dispatch.explain" && text(&input, "via") == Some("delegate");
+    !ranked
+        && matches!(
+            strategy_of(ctx, &input),
+            Some(Ok(strategy)) if strategy["dispatch"]["engine"]
+                .as_str()
+                .is_some_and(|engine| engine.starts_with("plugin:"))
+        )
 }
 
 /// `slotUse(tasks, ctx)`: tasks that hold a slot plus the open agent sessions, which hold one
@@ -784,10 +763,20 @@ pub async fn dispatch_preview(
         ),
     };
     // With no kind, the rules classifier answers over the goal alone (TypeScript `detectKind`
-    // asks the `rules` adapter): nothing is logged and no other adapter is consulted. A strategy
-    // that loaded has a valid classifier section, so `invalid_config` cannot arise here.
+    // asks the `rules` adapter): nothing is logged and no other adapter is consulted. A
+    // `classifier` section that fails validation (`classifierConfig`) leaves the kind unknown and
+    // adds `classifier_unavailable` (`invalid_config`) to the uncertainty.
+    let mut issue: Option<Value> = None;
     let kind: Value = match kind {
         Some(kind) => json!({"value": kind, "source": "given"}),
+        None if !classifier_valid(&strategy) => {
+            issue = Some(info(
+                "classifier_unavailable",
+                json!({"error": "invalid_config"}),
+                None,
+            ));
+            json!({"value": null, "source": "unknown"})
+        }
         None => {
             let state = json!({
                 "goal": text(&input, "goal").unwrap_or_default(),
@@ -803,6 +792,12 @@ pub async fn dispatch_preview(
                 None => json!({"value": null, "source": "unknown"}),
             }
         }
+    };
+    let with_issue = |mut explanation: Value| {
+        if let (Some(issue), Some(list)) = (&issue, explanation["uncertainty"].as_array_mut()) {
+            list.push(issue.clone());
+        }
+        explanation
     };
     let store = ReadOnlyStore::open(&ctx.pacer_home, false)?;
     let pause = read_pause(ctx);
@@ -824,7 +819,7 @@ pub async fn dispatch_preview(
             pause.as_ref(),
         )
         .await?;
-        return Ok(ranked);
+        return Ok(with_issue(ranked));
     }
     let difficulty = text(&input, "difficulty").unwrap_or("standard");
     let planner = input.get("allowDelegation") == Some(&json!(true));
@@ -855,7 +850,32 @@ pub async fn dispatch_preview(
         uncertainty: &ro.uncertainty,
         engine_not_running: ro.engine_not_running.as_deref(),
     };
-    build_explanation(&explain, &ladder)
+    build_explanation(&explain, &ladder).map(with_issue)
+}
+
+/// `classifierConfig(strategy)` accepts the strategy's `classifier` section: provider tiers are
+/// keyed by resolved runner id, as TypeScript maps them before validating.
+fn classifier_valid(strategy: &Value) -> bool {
+    let mut section = strategy.get("classifier").cloned();
+    if let Some(Value::Object(map)) = section.as_mut()
+        && let Some(Value::Object(tiers)) = map.get("tiers")
+    {
+        let resolved: Map<String, Value> = tiers
+            .iter()
+            .map(|(id, tier)| {
+                let key = resolve_runner(strategy, id)
+                    .and_then(|runner| runner["id"].as_str())
+                    .unwrap_or(id);
+                (key.to_owned(), tier.clone())
+            })
+            .collect();
+        map.insert("tiers".to_owned(), Value::Object(resolved));
+    }
+    let providers = strategy["providers"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    classifier_problems(section.as_ref(), &providers).is_empty()
 }
 
 /// A decision engine that is a plugin cannot run in a service with no core (the plugin engine

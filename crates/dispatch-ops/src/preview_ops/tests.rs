@@ -138,10 +138,11 @@ fn parse_applies_zod_defaults_and_refuses_what_rust_might_misjudge() {
 }
 
 #[test]
-fn forwards_inputs_only_typescript_answers() {
+fn only_a_plugin_engine_forwards() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(dir.path(), STRATEGY);
     let repo = repo(dir.path());
+    let preview = json!({"repo": repo, "goal": "g"});
     let explain = |extra: Value| {
         let mut params = json!({"repo": repo, "goal": "g", "kind": "tests"});
         params
@@ -150,24 +151,17 @@ fn forwards_inputs_only_typescript_answers() {
             .extend(extra.as_object().unwrap().clone());
         stays_forwarded(&ctx, "dispatch.explain", &params)
     };
-    assert!(!explain(json!({})));
-    assert!(!explain(
-        json!({"via": "dispatch", "interactionMode": "conversation"})
-    ));
-    assert!(explain(json!({"interactionMode": "conversation"})));
-    assert!(explain(json!({"kind": null})));
-    assert!(explain(json!({"repo": "not/registered"})));
-    assert!(!explain(json!({"strategyDraft": {"from": "missing"}})));
-    let preview = json!({"repo": repo, "goal": "g"});
+    // A ladder strategy answers natively whatever the input: no kind, a conversation, an
+    // unregistered repository, an executor session, an unreadable or invalid draft.
     assert!(!stays_forwarded(&ctx, "dispatch.preview", &preview));
-    assert!(stays_forwarded(
-        &ctx,
-        "dispatch.explain",
-        &json!({"repo": repo, "goal": "g"})
-    ));
+    assert!(!explain(json!({})));
+    assert!(!explain(json!({"interactionMode": "conversation"})));
+    assert!(!explain(json!({"kind": null})));
+    assert!(!explain(json!({"repo": "not/registered"})));
+    assert!(!explain(json!({"strategyDraft": {"from": "missing"}})));
     let mut grant = ctx.clone();
     grant.env.insert("PACER_WORK_GRANT".into(), "g".into());
-    assert!(stays_forwarded(
+    assert!(!stays_forwarded(
         &grant,
         "dispatch.explain",
         &json!({"repo": repo, "goal": "g", "kind": "tests"})
@@ -177,7 +171,9 @@ fn forwards_inputs_only_typescript_answers() {
     std::fs::write(ctx.pacer_home.join("strategy.yaml"), plugin).unwrap();
     assert!(stays_forwarded(&ctx, "dispatch.preview", &preview));
     assert!(explain(json!({"via": "dispatch"})));
+    // A delegated explain ranks by the ladder natively.
     assert!(!explain(json!({})));
+    assert!(!stays_forwarded(&ctx, "task.list", &preview));
 
     let hosted = "planner: claude-code\naccounts: {claude: {kind: claude}, codex: {kind: codex}}\nrunners: {claude-code: {}, codex@devbox: {}}\nhosts:\n  devbox: {ssh: devbox, repos: {}}\n";
     std::fs::write(ctx.pacer_home.join("strategy.yaml"), hosted).unwrap();
@@ -185,7 +181,7 @@ fn forwards_inputs_only_typescript_answers() {
     // Host runners are excluded natively ("remote hosts not available"), not forwarded.
     assert!(!stays_forwarded(&ctx, "dispatch.preview", &preview));
     std::fs::write(ctx.pacer_home.join("strategy.yaml"), "not: [valid").unwrap();
-    assert!(stays_forwarded(&ctx, "dispatch.preview", &preview));
+    assert!(!stays_forwarded(&ctx, "dispatch.preview", &preview));
 }
 
 #[tokio::test]
@@ -498,4 +494,40 @@ fn open_agent_sessions_hold_slots() {
     let used = slot_use_with_sessions(&ctx, &[]);
     assert_eq!(used["byExecutor"]["codex"], 1, "{used}");
     assert_eq!(used["local"], 1, "{used}");
+}
+
+#[tokio::test]
+async fn an_invalid_classifier_section_leaves_the_kind_unknown_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let bogus = format!("{STRATEGY}classifier: {{default: bogus}}\n");
+    let ctx = ctx(dir.path(), &bogus);
+    let repo = repo(dir.path());
+    for via in ["dispatch", "delegate"] {
+        let mut fake = Fake::default();
+        let params = json!({"repo": repo, "goal": "fix the flaky parser", "via": via});
+        let out = dispatch_preview(&ctx, "dispatch.explain", params, &mut fake)
+            .await
+            .unwrap();
+        assert_eq!(
+            out["kind"],
+            json!({"value": null, "source": "unknown"}),
+            "{via}"
+        );
+        let last = out["uncertainty"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
+        assert_eq!(last["code"], "classifier_unavailable", "{via}");
+        assert_eq!(last["outcome"], "info", "{via}");
+        assert_eq!(last["facts"]["error"], "invalid_config", "{via}");
+    }
+    // A kind the caller names is never classified, so the bad section is not consulted.
+    let mut fake = Fake::default();
+    let params = json!({"repo": repo, "goal": "g", "kind": "tests"});
+    let out = dispatch_preview(&ctx, "dispatch.explain", params, &mut fake)
+        .await
+        .unwrap();
+    assert_eq!(out["kind"], json!({"value": "tests", "source": "given"}));
 }
