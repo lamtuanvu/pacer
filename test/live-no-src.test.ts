@@ -189,6 +189,50 @@ describe("rust-only sandbox isolation", () => {
     expect(lines).toHaveLength(NOTIFIER_STUBS.length);
     lines.forEach((line, index) => expect(line).toMatch(new RegExp(`^\\d{4}-\\d\\d-\\d\\dT[\\d:]+Z ${NOTIFIER_STUBS[index]} -e display notification$`)));
   });
+  test("a notifier stub logs one literal line per call even when an argument holds backslash escapes", async () => {
+    const { installNotifierStubs } = await import("../scripts/live/core");
+    const dir = mkdtempSync(join(tmpdir(), "pacer-live-notifier-esc-"));
+    scratch.push(dir);
+    mkdirSync(join(dir, "bin")); mkdirSync(join(dir, "logs"));
+    installNotifierStubs(dir);
+    const result = Bun.spawnSync([join(dir, "bin/osascript"), "a\\nb", "c\\td"], { stdout: "pipe", stderr: "pipe" });
+    expect(result.exitCode).toBe(0);
+    const lines = readFileSync(join(dir, "logs/notifier-stubs.log"), "utf8").trimEnd().split("\n");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toEndWith(" osascript a\\nb c\\td");
+  });
+  test("up() installs the notifier stubs before it launches the service", () => {
+    const source = readFileSync(join(import.meta.dir, "../scripts/live/core.ts"), "utf8");
+    const body = source.slice(source.indexOf("export async function up("));
+    const install = body.indexOf("installNotifierStubs(root)");
+    const launchAt = body.search(/\blaunch\(/);
+    expect(install).toBeGreaterThan(0);
+    expect(launchAt).toBeGreaterThan(install);
+    expect(body.slice(Math.max(0, install - 80), install)).toContain("!realNotifier");
+  });
+  test("the integrations and OTA fixtures put the notifier stubs first on the PATH they run services and apps with", async () => {
+    const integrations = readFileSync(join(import.meta.dir, "../scripts/live/integrations.ts"), "utf8");
+    expect(integrations.indexOf("ensureNotifierStubs(root)")).toBeGreaterThan(0);
+    expect(integrations).toContain("PATH: `${stubBin}:${process.env.PATH ?? \"\"}`");
+    expect(integrations.indexOf("ensureNotifierStubs(root)")).toBeLessThan(integrations.indexOf("const cli = async"));
+    const { fixtureEnvironment } = await import("../scripts/live/ota-native");
+    const { NOTIFIER_STUBS } = await import("../scripts/live/core");
+    const dir = mkdtempSync(join(tmpdir(), "pacer-live-ota-notifier-"));
+    scratch.push(dir);
+    const env = fixtureEnvironment({ root: join(dir, "ota"), pacerHome: join(dir, "home"), innerPort: 49100 } as never);
+    const stubBin = join(dir, "ota/notifier/bin");
+    expect(env.PATH!.split(":")[0]).toBe(stubBin);
+    expect(env.PATH).toBe(`${stubBin}:/usr/bin:/bin:/usr/sbin:/sbin`);
+    for (const name of NOTIFIER_STUBS) expect(statSync(join(stubBin, name)).mode & 0o777).toBe(0o700);
+    expect(fixtureEnvironment({ root: join(dir, "ota"), pacerHome: join(dir, "home"), innerPort: 49100 } as never).PATH).toBe(env.PATH);
+  });
+  test("no fixture's home/bin, which leads PATH ahead of the stubs, holds a notifier name", () => {
+    const NOTIFIER_STUBS = ["osascript", "notify-send", "terminal-notifier"]; // mirrors core.ts; the shadowing test above pins the real list
+    for (const file of ["seed.ts", "native-config.ts"]) {
+      const text = readFileSync(join(import.meta.dir, "../scripts/live", file), "utf8");
+      for (const name of NOTIFIER_STUBS) expect(text).not.toMatch(new RegExp(`\\b${name}\\b`));
+    }
+  });
   test("the default mode does not suggest --core off for options that mode refuses; a core fixture needs no src/", async () => {
     const { transitionalCoreArgv } = await import("../scripts/lib/ts-core");
     const message = (hint: boolean) => { try { transitionalCoreArgv("/nonexistent", "x", hint); } catch (error) { return String(error); } return ""; };

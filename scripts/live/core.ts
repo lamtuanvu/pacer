@@ -187,6 +187,7 @@ export function sandboxEnv(session: Session, inherited = process.env): NodeJS.Pr
     PACER_ORCA_USER_DATA: join(session.root, "orca-profile"),
     ...(session.seed ? {
       HOME: join(session.root, "home"),
+      // home/bin stays first: the seed's refusing opencode/codex stand-ins must win over the agent stubs in bin/. It holds no notifier names (a test asserts that), so bin/ notifier stubs still resolve.
       PATH: `${join(session.root, "home/bin")}:${join(session.root, "bin")}:${inherited.PATH ?? ""}`,
       CODEX_HOME: join(session.root, "home/accounts/team"),
       CLAUDE_CONFIG_DIR: join(session.root, "home/.claude"),
@@ -211,7 +212,15 @@ export function installAgentStubs(root: string): void {
 export const NOTIFIER_STUBS = ["osascript", "notify-send", "terminal-notifier"];
 export function installNotifierStubs(root: string): void {
   const log = shellQuote(join(root, "logs/notifier-stubs.log"));
-  for (const name of NOTIFIER_STUBS) atomicWrite(join(root, "bin", name), `#!/bin/sh\necho "$(date -u +%Y-%m-%dT%H:%M:%SZ) ${name} $*" >> ${log}\nexit 0\n`, 0o700);
+  // printf, not echo: sh's echo expands backslash escapes, so an argument like `a\nb` would forge a second log line.
+  for (const name of NOTIFIER_STUBS) atomicWrite(join(root, "bin", name), `#!/bin/sh\nprintf '%s %s %s\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ${name} "$*" >> ${log}\nexit 0\n`, 0o700);
+}
+/** Stubs for a fixture root that `up()` did not create (integrations, OTA): makes `bin/` and `logs/`, installs, and returns the `bin/` to put first on PATH. */
+export function ensureNotifierStubs(root: string): string {
+  mkdirSync(join(root, "bin"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(root, "logs"), { recursive: true, mode: 0o700 });
+  installNotifierStubs(root);
+  return join(root, "bin");
 }
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;

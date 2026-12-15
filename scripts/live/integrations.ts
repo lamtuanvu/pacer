@@ -2,7 +2,7 @@ import { transitionalCoreArgv } from "../lib/ts-core";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { checkout, healthy, liveRoot, record, shellQuote, validId, type Session } from "./core";
+import { checkout, ensureNotifierStubs, healthy, liveRoot, record, shellQuote, validId, type Session } from "./core";
 
 export function integrationsFixtureRoot(session: Session): string {
   const expected = join(liveRoot, validId(session.id));
@@ -29,7 +29,9 @@ export async function exerciseIntegrations(session: Session): Promise<void> {
   const coreArgv = transitionalCoreArgv(checkout, "live integrations");
   const wrapper = join(root, "pacer");
   writeFileSync(wrapper, `#!/bin/sh\nexec ${coreArgv.map(shellQuote).join(" ")} "$@"\n`, { mode: 0o700 });
-  const env = { ...process.env, HOME: home, PACER_HOME: state, CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"), PACER_BIN: wrapper, PACER_PORT: "0", PACER_NO_UPDATE_CHECK: "1", PACER_ORCA_USER_DATA: join(root, "orca"), PACER_BACKEND: "direct" };
+  // This fixture runs `pacer serve` with the caller's PATH; the real OS notifiers must not be reachable from it.
+  const stubBin = ensureNotifierStubs(root);
+  const env = { ...process.env, PATH: `${stubBin}:${process.env.PATH ?? ""}`, HOME: home, PACER_HOME: state, CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"), PACER_BIN: wrapper, PACER_PORT: "0", PACER_NO_UPDATE_CHECK: "1", PACER_ORCA_USER_DATA: join(root, "orca"), PACER_BACKEND: "direct" };
   writeFileSync(join(state, "strategy.yaml"), JSON.stringify({ planner: "codex#work", accounts: { codex: { kind: "codex", usage: "quota" }, work: { kind: "codex", home: work, usage: "quota" } }, runners: { codex: {}, "codex#work": {} }, routing: [{ default: ["codex#work"] }] }), { mode: 0o600 });
   const cli = async (...args: string[]) => {
     const argv = [...coreArgv, ...args];
