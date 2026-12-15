@@ -27,7 +27,7 @@ The S1 operations (steps 15.2 to 15.7) and the S1.16 verbs answer natively, with
 | `dispatch.explain` with an invalid `classifier` section and no `kind` | Kind unknown, with the `classifier_unavailable` (`invalid_config`) reason last in `uncertainty`, from a port of `validateClassifier` (`pacer-routing::classifier_config`) | Same | Closed in 15.7 (3b P3-1) | closed |
 | `dispatch.dependencies.waive`, `task.delegate` and the other S1 ops with an undecodable body, core on | `invalid_input`: `body is not JSON`, as core off | The core's own parse error wording | Step 15.7 removed the forward that carried the raw body | accepted |
 | `task.delegate` `messaging` field, core on | Not validated natively (the field is not read) | Zod issue for a malformed `messaging` | The core-on-only validation went with the forward; core off never had it | accepted |
-| `task.stop` while the core runs the supervisor, core on | Records the stop and signals the runner natively; the core's supervision observes it | The core stops the task | No core bridge for `task.stop` after 15.7; live core-on check is in the 15.7 report | accepted, verified live |
+| `task.stop` while the core runs the supervisor, core on | Records the stop and signals the runner natively; the core's supervision observes it | The core stops the task | No core bridge for `task.stop` after 15.7. Stopping a queued task core-on was checked live; stopping a running task the core supervises is UNVERIFIED live (no runnable agent in the sandbox) | accepted |
 
 ## Core-on exceptions
 
