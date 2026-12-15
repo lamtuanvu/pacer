@@ -69,6 +69,7 @@ function files(home: string) {
 }
 function fixtureEnv(session: Session, home: string, forwarded: boolean) {
   const env=sandboxEnv(session);
+  // home/bin (the opencode stand-in) leads on purpose: sandboxEnv's bin/ also holds an opencode agent stub that must not win. home/bin holds no notifier names (tested), so the bin/ notifier stubs still resolve.
   return {...env,PATH:`${join(home,"bin")}:${env.PATH ?? ""}`,HOME:home,PACER_HOME:home,PACER_BIN:pacerArgv(session)[0],
     PACER_ORCA_USER_DATA:join(home,"orca-user-data"),CODEX_HOME:join(home,".codex"),CLAUDE_CONFIG_DIR:join(home,".claude"),
     XDG_CONFIG_HOME:join(home,".config"),XDG_DATA_HOME:join(home,".local/share"),PACER_DEBUG_NATIVE:"1",PACER_NO_SELF_REPAIR:"1",

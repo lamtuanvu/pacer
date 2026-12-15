@@ -63,6 +63,7 @@ test("the fixture policy and plist use the fixture label, never the real one", (
   const text = fixturePlist(policy, "/fixture/bin/pacer");
   expect(text).toContain(`<key>Label</key><string>${policy.serviceLabel}</string>`);
   expect(text).toContain("<key>PACER_RELEASE_BASE</key>");
+  expect(text).toContain(`<key>PATH</key><string>${join(policy.root, "notifier/bin")}:`);
   expect(text).toContain(`<key>PACER_HOME</key><string>${policy.home}</string>`);
   expect(text).not.toContain(`<string>${LABEL}</string>`);
   expect(() => fixturePlist({ ...policy, serviceLabel: LABEL }, "/fixture/bin/pacer")).toThrow("service label");

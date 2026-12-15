@@ -19,11 +19,12 @@ import { buildUpgradeFixtures, cleanupUpgrade, forceUpgradeHandoverFailure, kick
 import { armSessionStreamFault, type StreamFaultMode } from "./session-stream-fault";
 
 const usage = `usage: bun run live <command> [--id <id>]
-  up [--repo-template <dir>] [--seed ui|plugin-remove] [--front-door rust] [--core off] [--native-test-ops] [--native-forward-echo] [--native-plugin-host] [--waiting-session-fixture] [--real-keychain]
+  up [--repo-template <dir>] [--seed ui|plugin-remove] [--front-door rust] [--core off] [--native-test-ops] [--native-forward-echo] [--native-plugin-host] [--waiting-session-fixture] [--real-keychain] [--real-notifier]
      [--local-model-ports <ollama>,<lmstudio>] [--local-model-fixture <modes>] [--core-fixture <test/fixtures file>] [--native-forward-ops <ops>]
                                   start isolated service and disposable repo; ui seeds sample data;
                                   plugin-remove adds one inert removable plugin;
                                   --real-keychain uses the login Keychain instead of a security stub;
+                                  --real-notifier keeps the system osascript/notify-send/terminal-notifier instead of recording stubs (logs/notifier-stubs.log);
                                   fixture options need --native-test-ops;
                                   --native-plugin-host starts the service with PACER_NATIVE_PLUGIN_HOST=1
   ota prepare --from-app <path> --to-app <path>
@@ -88,7 +89,7 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
     if (valueOptions.has(arg)) {
       if (!before[i + 1] || before[i + 1].startsWith("--")) throw Error(`${arg} requires a value`);
       options.set(arg, before[++i]);
-    } else if (["--keep", "--print", "--fixture-continue-old-service", "--baseline-request-stages", "--real-keychain", "--native-test-ops", "--native-forward-echo", "--native-plugin-host", "--stop-service", "--waiting-session-fixture"].includes(arg)) flags.add(arg);
+    } else if (["--keep", "--print", "--fixture-continue-old-service", "--baseline-request-stages", "--real-keychain", "--real-notifier", "--native-test-ops", "--native-forward-echo", "--native-plugin-host", "--stop-service", "--waiting-session-fixture"].includes(arg)) flags.add(arg);
     else if (arg.startsWith("--")) throw Error(`Unknown option: ${arg}`);
     else positionals.push(arg);
   }
@@ -99,6 +100,7 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
   if (options.has("--seed") && (command !== "up" && command !== "plan")) throw Error("--seed is only valid for up");
   if (options.has("--front-door") && (command !== "up" && command !== "plan")) throw Error("--front-door is only valid for up");
   if (flags.has("--real-keychain") && (command !== "up" && command !== "plan")) throw Error("--real-keychain is only valid for up");
+  if (flags.has("--real-notifier") && (command !== "up" && command !== "plan")) throw Error("--real-notifier is only valid for up");
   if (flags.has("--native-test-ops") && (command !== "up" && command !== "plan")) throw Error("--native-test-ops is only valid for up");
   if (flags.has("--native-forward-echo") && (command !== "up" && command !== "plan")) throw Error("--native-forward-echo is only valid for up");
   if (flags.has("--native-plugin-host") && (command !== "up" && command !== "plan")) throw Error("--native-plugin-host is only valid for up");
@@ -111,14 +113,14 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
   if (options.has("--core") && (!coreOff || (command !== "up" && command !== "plan"))) throw Error("--core accepts only off, and only for up or plan");
   if (command === "up") {
     const fixtures = { localModelPorts: options.get("--local-model-ports"), localModelFixture: options.get("--local-model-fixture"), coreFixture: options.get("--core-fixture"), nativeForwardOps: options.get("--native-forward-ops") };
-    console.log(JSON.stringify(await up(id, options.get("--repo-template"), undefined, options.get("--seed"), options.get("--front-door"), flags.has("--real-keychain"), flags.has("--native-test-ops"), flags.has("--native-forward-echo"), fixtures, flags.has("--waiting-session-fixture"), flags.has("--native-plugin-host"), coreOff), null, 2));
+    console.log(JSON.stringify(await up(id, options.get("--repo-template"), undefined, options.get("--seed"), options.get("--front-door"), flags.has("--real-keychain"), flags.has("--native-test-ops"), flags.has("--native-forward-echo"), fixtures, flags.has("--waiting-session-fixture"), flags.has("--native-plugin-host"), coreOff, flags.has("--real-notifier")), null, 2));
     return 0;
   }
   if (command === "plan") {
-    if (forwarded.length || positionals.length || [...options.keys()].some(key => !["--id", "--core", "--repo-template", "--seed", "--front-door", "--local-model-ports", "--local-model-fixture", "--core-fixture", "--native-forward-ops"].includes(key)) || [...flags].some(flag => !["--real-keychain", "--native-test-ops", "--native-forward-echo", "--native-plugin-host", "--waiting-session-fixture"].includes(flag)))
+    if (forwarded.length || positionals.length || [...options.keys()].some(key => !["--id", "--core", "--repo-template", "--seed", "--front-door", "--local-model-ports", "--local-model-fixture", "--core-fixture", "--native-forward-ops"].includes(key)) || [...flags].some(flag => !["--real-keychain", "--real-notifier", "--native-test-ops", "--native-forward-echo", "--native-plugin-host", "--waiting-session-fixture"].includes(flag)))
       throw Error("usage: live plan [up options]");
     const fixtures = { localModelPorts: options.get("--local-model-ports"), localModelFixture: options.get("--local-model-fixture"), coreFixture: options.get("--core-fixture"), nativeForwardOps: options.get("--native-forward-ops") };
-    console.log(JSON.stringify(planUp(id, options.get("--repo-template"), options.get("--seed"), options.get("--front-door"), flags.has("--real-keychain"), flags.has("--native-test-ops"), flags.has("--native-forward-echo"), fixtures, flags.has("--waiting-session-fixture"), flags.has("--native-plugin-host"), coreOff), null, 2));
+    console.log(JSON.stringify(planUp(id, options.get("--repo-template"), options.get("--seed"), options.get("--front-door"), flags.has("--real-keychain"), flags.has("--native-test-ops"), flags.has("--native-forward-echo"), fixtures, flags.has("--waiting-session-fixture"), flags.has("--native-plugin-host"), coreOff, undefined, flags.has("--real-notifier")), null, 2));
     return 0;
   }
   if (command === "status") {

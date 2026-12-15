@@ -14,6 +14,7 @@ import { fixtureProcessSchema } from "./ota-exercise-record";
 import { installationFingerprint } from "../lib/installation";
 import { processIdentity } from "../lib/process-identity";
 import type { Installation } from "@pacer/view-model/wire/update-status";
+import { ensureNotifierStubs } from "./core";
 import { FIXTURE_IDENTIFIERS } from "../lib/desktop-identifiers";
 import { parsePlistDictionary } from "../lib/plist";
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -59,8 +60,10 @@ export function seedFixtureConsent(state: Pick<OtaRecord, "pacerHome" | "current
 function lstatExists(path: string): boolean {
   try { lstatSync(path); return true; } catch { return false; }
 }
+/** Every pacer run and desktop launch of the fixture goes through this env, so the recording notifier stubs (state.root/notifier) are installed here, before any child starts, and lead PATH. */
 export function fixtureEnvironment(state: OtaRecord): Record<string, string> {
-  return { HOME: state.pacerHome, PACER_HOME: state.pacerHome, PACER_PORT: String(state.innerPort), PACER_DISCOVERY: "off", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+  const stubBin = ensureNotifierStubs(join(state.root, "notifier"));
+  return { HOME: state.pacerHome, PACER_HOME: state.pacerHome, PACER_PORT: String(state.innerPort), PACER_DISCOVERY: "off", PATH: `${stubBin}:/usr/bin:/bin:/usr/sbin:/sbin` };
 }
 async function run(state: OtaRecord, argv: string[]): Promise<string> {
   const child = Bun.spawn(argv, { env: fixtureEnvironment(state), stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 30000 });
