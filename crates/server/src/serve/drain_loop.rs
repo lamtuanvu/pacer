@@ -97,7 +97,8 @@ fn seam_signals(ctx: &Ctx) -> Option<Signals> {
     })
 }
 
-/// The `test-seams` launcher (never built by a release build, which always selects the attempt runner): appends `{id, executor, lease, dir}` to
+/// The `test-seams` launcher (compiled into a release build but unreachable there, because a
+/// release build always selects the attempt runner): appends `{id, executor, lease, dir}` to
 /// `<pacer home>/.test-launches.jsonl` and starts nothing. `PACER_TEST_LAUNCH=fail` makes it
 /// refuse, so the requeue path can be seen.
 pub(super) struct SeamLauncher;
