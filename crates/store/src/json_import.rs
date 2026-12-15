@@ -110,11 +110,6 @@ pub(crate) fn done(db: &Connection) -> Result<bool> {
     Ok(version >= 1)
 }
 
-/// Whether the home holds any task JSON copy an import would read.
-pub fn has_candidates(home: &Path) -> io::Result<bool> {
-    Ok(!candidates(home)?.is_empty())
-}
-
 /// Runs the import unless the database says it finished, then records it.
 /// Returns the report of the pass, or None when there was nothing to do.
 ///

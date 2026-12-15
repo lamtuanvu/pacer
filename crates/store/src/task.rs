@@ -267,10 +267,6 @@ fn system_time_ms(time: SystemTime) -> f64 {
     };
     sign * (duration.as_secs() as f64 * 1000.0 + f64::from(duration.subsec_nanos()) / 1_000_000.0)
 }
-#[cfg(test)]
-fn mtime_ms(path: &Path) -> Result<f64> {
-    Ok(system_time_ms(fs::metadata(path)?.modified()?))
-}
 #[cfg(unix)]
 pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -349,10 +345,6 @@ fn with_sync<T>(
     }
     result
 }
-
-#[path = "task_log_reader.rs"]
-mod log_reader;
-pub use log_reader::TaskLogReader;
 
 /// Same object list as TypeScript `schemaReady` in `src/tasks/store.ts`.
 /// Retries `run` while SQLite reports SQLITE_BUSY, for up to `limit`.

@@ -32,7 +32,6 @@ pub use record::{TaskRecord, TaskState};
 pub use retention::{PruneResult, PrunedTask};
 pub use task::{
     ImportReport, JSON_IMPORT_MARKER, JSON_RECOVERY_PREFIX, SCHEMA_VERSION, StoreError, TaskFilter,
-    TaskLogReader, TaskStore, awaits_answer, is_task_id, recover_from_json, retention_eligible,
-    settled_at,
+    TaskStore, awaits_answer, is_task_id, recover_from_json, retention_eligible, settled_at,
 };
 pub use transition::Transition;

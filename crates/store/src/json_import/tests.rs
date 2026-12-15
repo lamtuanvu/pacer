@@ -382,7 +382,7 @@ fn higher_rev_wins_and_newer_mtime_breaks_ties() {
 fn a_fresh_home_imports_nothing_and_creates_no_tasks_directory() {
     let home = tempfile::tempdir().unwrap();
     let h = home.path();
-    assert!(!has_candidates(h).unwrap());
+    assert!(candidates(h).unwrap().is_empty());
     drop(TaskStore::open(h).unwrap());
     assert!(!h.join("tasks").exists());
     assert_eq!(marker(h).unwrap()["files"], 0);

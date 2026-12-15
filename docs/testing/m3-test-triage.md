@@ -733,7 +733,6 @@ Code files that reach `src/` transitively: 1369, of which 80 are `kept` (direct 
 | `test/fixtures/streamlocal-forward.ts` | support | `kept` | none | 12 | 0 | no | streamlocal |
 | `test/fixtures/task-admission/review-worker.ts` | support | `src-unit` | src | 13 | 2 | yes | review |
 | `test/fixtures/task-lock-holder.ts` | support | `src-unit` | src | 21 | 2 | yes | task |
-| `test/fixtures/task-log-core.ts` | support | `src-unit` | src | 21 | 3 | yes | task |
 | `test/fixtures/task-preparation-worker.ts` | support | `src-unit` | src | 24 | 2 | yes | task |
 | `test/fixtures/terminal-browser.tsx` | support | `src-unit` | src | 41 | 1 | yes | terminal |
 | `test/fixtures/terminal-events-browser.tsx` | support | `src-unit` | src | 44 | 1 | yes | terminal |

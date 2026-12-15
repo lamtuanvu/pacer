@@ -1177,34 +1177,3 @@ fn a_prune_that_crashed_part_way_into_a_json_archive_is_completed() {
     assert!(store.prune(1, false, 100_004.0).is_err());
     assert!(log.exists() && result.exists());
 }
-
-/// The log stream's reader refuses a lost database after the import the same
-/// way the store does, instead of answering "no such task".
-#[test]
-fn the_log_reader_refuses_a_lost_database_after_the_import() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path();
-    fs::create_dir_all(home.join("tasks")).unwrap();
-    fs::write(
-        home.join(format!("tasks/{ID}.json")),
-        serde_json::to_vec(&task()).unwrap(),
-    )
-    .unwrap();
-    drop(TaskStore::open(home).unwrap());
-    let reader = pacer_store::TaskLogReader::open(home).unwrap();
-    assert!(reader.read(ID).unwrap().is_some());
-    for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
-        let _ = fs::remove_file(home.join("state").join(name));
-    }
-    assert!(matches!(
-        reader.read(ID).unwrap_err(),
-        StoreError::ImportRecoveryRequired
-    ));
-    assert!(matches!(
-        pacer_store::TaskLogReader::open(home)
-            .unwrap()
-            .read(ID)
-            .unwrap_err(),
-        StoreError::ImportRecoveryRequired
-    ));
-}
