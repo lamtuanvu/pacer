@@ -161,10 +161,7 @@ fn s7_a_corrupt_pause_file_holds_and_warns() {
 /// S8: `mode.hold` with 20 concurrent `snapshot.get`: every reply is JSON, none a 500.
 #[test]
 fn s8_mode_hold_with_concurrent_snapshots_answers_json() {
-    let mut sb = setup();
-    // `snapshot.get` still asks the core for the probes other slices own (tasks, setup, machine);
-    // core-off it answers `unavailable`, which is JSON. Only the status part is S1.5's.
-    sb.allow_core_reach("snapshot (core parts)");
+    let sb = setup();
     let service = sb.serve();
     let sb = &sb;
     let service = &service;

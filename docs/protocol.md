@@ -99,7 +99,7 @@ Subscription notifications use `{ jsonrpc: "2.0", method: "event", params: { seq
 
 ## Snapshot
 
-The snapshot contains only `seq`, `at`, `service`, `planner`, `mode`, `policy`, `counts`, `attention`, `executors`, `machine`, `accounts`, `hosts`, `repos`, `tasks`, `today`, `setup`, `pause`, `strategies` and optional `desktopUpdates`. Removed: `v`, `budget`, `alerts`, `console`, `consoles`, `serviceInstalled`. Use `planner`/`accounts`/`executors`, `attention` and `setup` instead. Read-model fields:
+The snapshot contains only `seq`, `at`, `service`, `planner`, `mode`, `policy`, `counts`, `attention`, `executors`, `machine`, `accounts`, `hosts`, `repos`, `tasks`, `today`, `setup`, `pause`, `strategies`, optional `desktopUpdates` and optional `degraded`. `degraded` is a list of `{section, slice}` naming snapshot sections that have no native source yet and carry neutral values; a client never treats a section listed there as a real answer, and an absent or empty list means every section is real. `snapshot.get` and `routing.status` take an optional `repo` (an absolute path or a registered repository key): the status then lists the runners that repository's project policy leaves out as excluded, reason `project policy (<key>)`. Removed: `v`, `budget`, `alerts`, `console`, `consoles`, `serviceInstalled`. Use `planner`/`accounts`/`executors`, `attention` and `setup` instead. Read-model fields:
 
 | Field | Contents |
 |---|---|
@@ -616,10 +616,41 @@ Params JSON Schema:
     },
     "delete_home": {
       "type": "boolean"
+    },
+    "delete_key": {
+      "type": "boolean"
     }
   },
   "required": [
     "name"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `account.set`
+
+Set whether an account may use paid overflow after its included quota.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "allow_paid": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "name",
+    "allow_paid"
   ],
   "additionalProperties": false
 }
@@ -8165,7 +8196,13 @@ Params JSON Schema:
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "repo": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  },
   "additionalProperties": false
 }
 ```
@@ -10100,7 +10137,13 @@ Params JSON Schema:
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "repo": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  },
   "additionalProperties": false
 }
 ```

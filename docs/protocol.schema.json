@@ -5884,7 +5884,13 @@
     },
     "RoutingStatusParams": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
       "additionalProperties": false
     },
     "RunAnswerParams": {
@@ -7269,7 +7275,13 @@
     },
     "SnapshotGetParams": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
       "additionalProperties": false
     },
     "StepArtifactParams": {

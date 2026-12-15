@@ -63,7 +63,7 @@ export const interactive = z.object({
 });
 
 export const coreOps = {
-  "snapshot.get": schema({ description: "Read the complete current v3 snapshot, counts, attention and activity, with its event sequence.", params: z.object({}) }),
+  "snapshot.get": schema({ description: "Read the complete current v3 snapshot, counts, attention and activity, with its event sequence.", params: z.object({ repo: z.string().min(1).max(4096).optional() }) }),
   "api.list": schema({ description: "Discover operations by optional name prefix and case-insensitive name/description search; parameter schemas are omitted.", params: z.object({ prefix: z.string().max(128).optional(), search: z.string().max(256).optional() }) }),
   "api.describe": schema({ description: "Describe one operation and its JSON parameter schema; semantic validation also runs when called.", params: z.object({ name: z.string().min(1).max(128) }) }),
   "project.strategy.list": schema({ description: "List repository executor overrides, including policies for absent checkouts.", params: z.object({}) }),
@@ -200,7 +200,7 @@ export const coreOps = {
   "account.usage.check": schema({ description: "Check usage for an account independently of its planner or executor role. Claude requires explicit consent for a quota-consuming small task; poll job.get for progress and observation outcome.", params: z.object({account: id, consent: z.boolean().optional()}) }),
   "limits.refresh": schema({ description: "Refresh configured account usage from each provider's available source without starting an agent turn.", params: z.object({ account: id.optional() }) }),
   "limits.report": schema({ description: "Mark a provider's account exhausted until unix seconds or its cooldown.", params: z.object({ provider: id, until: z.number().optional() }) }),
-  "routing.status": schema({ description: "Current budget and routing status.", params: z.object({}) }),
+  "routing.status": schema({ description: "Current budget and routing status.", params: z.object({ repo: z.string().min(1).max(4096).optional() }) }),
   "dispatch.config.get": schema({ description: "Read the active planner and effective dispatcher configuration, including built-in defaults.", params: z.object({}) }),
   "dispatch.tierTargets.get": schema({ description: "Read the active tier targets against the strategy revision; built-in defaults when the setup saves none.", params: z.object({}) }),
   "dispatch.tierTargets.set": schema({ description: "Save tier targets in the active setup against the expected revision; refuses a decreasing mapping.", params: z.object({expectedRevision:z.string().min(1),targets:tierTargetsSchema}) }),

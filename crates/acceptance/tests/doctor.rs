@@ -90,15 +90,8 @@ fn world(test: &str, strategy: Option<&str>) -> World {
 }
 
 impl World {
-    /// The link check reads `/v3/snapshot`, which a core-off serve answers after trying the
-    /// core for its parts: the harness records that attempt, so each serve scenario names it.
-    fn expect_snapshot_reach(&mut self) {
-        self.sb.allow_core_reach("snapshot (core parts)");
-    }
-
     /// A running serve that the recording manager reports as the job, the service installed.
     fn installed_service(&mut self) -> Service {
-        self.expect_snapshot_reach();
         let service = self.sb.serve();
         fs::create_dir_all(&self.root).unwrap();
         fs::write(self.root.join("pid"), service.pid.to_string()).unwrap();
@@ -276,8 +269,7 @@ mod with_the_recording_service_manager {
         // A Claude planner: hooks apply. The service is never registered, the codex CLI is
         // gone, the Claude settings carry no hooks, and the pacer skill was edited.
         let yaml = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  codex: {}\n";
-        let mut w = world("b", Some(yaml));
-        w.expect_snapshot_reach();
+        let w = world("b", Some(yaml));
         let service = w.sb.serve();
         fs::create_dir_all(&w.root).unwrap();
         fs::write(w.root.join("pid"), service.pid.to_string()).unwrap();

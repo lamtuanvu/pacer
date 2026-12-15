@@ -148,19 +148,6 @@ pub fn snapshot_get_stays_forwarded(ctx: &Ctx, op: &str) -> bool {
             .unwrap_or(true)
 }
 
-fn parse_params(params: &Value) -> Result<(), CoreError> {
-    let map = params.as_object().ok_or_else(|| {
-        invalid(format!(
-            "params: Invalid input: expected object, received {}",
-            type_name(params)
-        ))
-    })?;
-    if !map.is_empty() {
-        return Err(invalid("params: Unrecognized key(s) in object"));
-    }
-    Ok(())
-}
-
 fn truth(value: &Value) -> bool {
     value.as_bool().unwrap_or(false)
 }
@@ -278,7 +265,7 @@ pub fn model() -> &'static Mutex<ReadModel> {
     MODEL.get_or_init(|| Mutex::new(ReadModel::new()))
 }
 
-pub(crate) fn local_zone(ctx: &Ctx) -> chrono_tz::Tz {
+pub fn local_zone(ctx: &Ctx) -> chrono_tz::Tz {
     if let Some(name) = ctx.env.get("TZ")
         && let Ok(zone) = name.parse()
     {
@@ -300,17 +287,53 @@ pub fn snapshot_get_stub(_: &Ctx, _: Value) -> pacer_foundation::api::OpFuture<'
 }
 
 pub async fn snapshot_get(ctx: &Ctx, params: Value, parts: Value) -> Result<Value, CoreError> {
-    parse_params(&params)?;
+    let repo = crate::status_ops::repo_param(&params)?;
     let bridge = parse_snapshot_parts(parts)?;
     let alive_pids = bridge.alive_pids;
-    let alive = move |pid: i64| alive_pids.contains(&pid);
-    let input = SnapshotInput::new(&bridge.probes, bridge.status);
+    compose(ctx, repo, &bridge.probes, bridge.status, &move |pid| {
+        alive_pids.contains(&pid)
+    })
+}
+
+/// The snapshot wire over composed probes. FIX3: with a `repo`, the status the snapshot is read
+/// from lists the runners that repo's project policy leaves out as excluded.
+pub fn compose(
+    ctx: &Ctx,
+    repo: Option<String>,
+    probes: &Probes,
+    mut status: StatusInput,
+    alive: &dyn Fn(i64) -> bool,
+) -> Result<Value, CoreError> {
+    if let (Some(repo), StatusInput::Provided(status)) = (repo, &mut status) {
+        let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home)?;
+        crate::status_ops::scope_status_to_repo(ctx, &strategy, status, &repo)?;
+    }
+    let input = SnapshotInput::new(probes, status);
     let result = model()
         .lock()
         .map_err(|_| CoreError::new(Code::Internal, "read model lock poisoned"))?
-        .snapshot(ctx, input, local_zone(ctx), &alive)
+        .snapshot(ctx, input, local_zone(ctx), alive)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-    with_workflow_attention(ctx, result.wire())
+    let mut wire = with_workflow_attention(ctx, result.wire())?;
+    mark_unreachable_repos(&mut wire);
+    Ok(wire)
+}
+
+/// `repos[].unreachable` (`src/api/read-model/index.ts`): the path probe's cached verdict, then a
+/// background refresh, so a read never touches a repo path that may hang.
+fn mark_unreachable_repos(wire: &mut Value) {
+    let Some(repos) = wire["snapshot"]["repos"].as_array_mut() else {
+        return;
+    };
+    for repo in repos {
+        let Some(path) = repo["path"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        if pacer_repos::cached_path(&path).unreachable {
+            repo["unreachable"] = Value::Bool(true);
+        }
+        pacer_repos::schedule_refresh(&path);
+    }
 }
 
 #[cfg(test)]
@@ -318,6 +341,19 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_repo_the_path_probe_marked_unreachable_says_so() {
+        pacer_repos::mark_unreachable("/pacer-s155-unreachable/a");
+        let mut wire = json!({"snapshot": {"repos": [
+            {"key": "a", "path": "/pacer-s155-unreachable/a", "label": "a"},
+            {"key": "b", "path": "/pacer-s155-reachable/b", "label": "b"},
+        ]}});
+        mark_unreachable_repos(&mut wire);
+        let repos = &wire["snapshot"]["repos"];
+        assert_eq!(repos[0]["unreachable"], true);
+        assert!(repos[1].get("unreachable").is_none());
+    }
 
     #[test]
     fn resolved_budget_dismissal_does_not_hide_the_next_episode() {

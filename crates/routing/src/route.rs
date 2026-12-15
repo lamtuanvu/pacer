@@ -157,6 +157,33 @@ pub fn exclude_by_policy(
     }
 }
 
+/// FIX3: a status read for one repository. Executors the project policy leaves out leave
+/// `ranked` and `uncertain` and are listed as excluded, reason `project policy (<key>)`.
+pub fn scope_status(strategy: &Value, status: &mut Value, selection: &Selection) {
+    let statuses: Map<String, Value> = status["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p["id"].as_str()?.to_owned(), p.clone())))
+        .collect();
+    let allowed = |row: &Value| {
+        row["id"]
+            .as_str()
+            .is_some_and(|id| selection.executors.iter().any(|e| e == id))
+    };
+    let mut excluded: Vec<Value> = status["executors"]["excluded"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for key in ["ranked", "uncertain"] {
+        if let Some(rows) = status["executors"][key].as_array_mut() {
+            rows.retain(|row| allowed(row));
+        }
+    }
+    exclude_by_policy(strategy, &statuses, selection, &mut excluded);
+    status["executors"]["excluded"] = json!(excluded);
+}
+
 /// What `route` is asked.
 pub struct RouteRequest<'a> {
     pub strategy: &'a Value,

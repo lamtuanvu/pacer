@@ -8,6 +8,11 @@ pub const FLAGS: &[Flag] = &[
     Flag::boolean("line", "one-line status"),
     Flag::boolean("json", "print the JSON the operation returned"),
     Flag::valued("hook", "<planner>", "session hook output for a planner"),
+    Flag::valued(
+        "repo",
+        "<path-or-key>",
+        "list the runners this repository's policy excludes",
+    ),
     Flag::valued("width", "<n>", "line width (with --line)"),
     Flag::boolean("no-color", "no colour (with --line)"),
 ];
@@ -28,9 +33,11 @@ pub fn status(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     if line || hook {
         return Err(CliError::pass_to_core());
     }
-    let status = inv
-        .call("routing.status", json!({}))
-        .map_err(service_hint)?;
+    let params = inv
+        .args
+        .flag("repo")
+        .map_or_else(|| json!({}), |repo| json!({"repo": repo}));
+    let status = inv.call("routing.status", params).map_err(service_hint)?;
     if json {
         inv.io.line(&pretty(&status, 1));
         return Ok(0);

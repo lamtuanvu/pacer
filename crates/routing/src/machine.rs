@@ -132,16 +132,17 @@ static CACHE: Mutex<Option<(Instant, Signals)>> = Mutex::new(None);
 
 /// The shared system sample; reuses one taken within [`MACHINE_SAMPLE_MS`].
 pub fn system_signals() -> Signals {
-    let Ok(mut cache) = CACHE.lock() else {
-        return sample(&SystemReaders);
-    };
-    if let Some((at, signals)) = *cache
+    // The lock is not held while sampling: a slow `sysctl` must not stall other readers.
+    if let Ok(cache) = CACHE.lock()
+        && let Some((at, signals)) = *cache
         && at.elapsed().as_millis() < MACHINE_SAMPLE_MS
     {
         return signals;
     }
     let signals = sample(&SystemReaders);
-    *cache = Some((Instant::now(), signals));
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = Some((Instant::now(), signals));
+    }
     signals
 }
 

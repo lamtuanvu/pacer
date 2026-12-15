@@ -50,8 +50,6 @@ fn health_update_stores_fingerprint_and_clears_required_at_a_bound() {
     use std::os::unix::fs::PermissionsExt;
     let mut sb = world(None);
     sb.set_env("PACER_TEST_DOCTOR_HANG_MS", "50");
-    // Doctor probes the snapshot; its remaining TS-only parts are outside S4.8.
-    sb.allow_core_reach("snapshot (core parts)");
     std::fs::write(sb.pacer_home().join("setup-health.required"), "1\n").unwrap();
     let service = sb.serve();
     let started = std::time::Instant::now();
@@ -298,7 +296,6 @@ fn unchanged_clean_health_fingerprint_can_skip_full_window() {
     );
     sb.set_env("PACER_TEST_DESKTOP_IDENTIFIER", "dev.pacer.desktop.fixture");
     sb.set_env("PACER_TEST_SERVICE_WAIT_MS", "800");
-    sb.allow_core_reach("snapshot (core parts)");
     let service = sb.serve();
     std::fs::write(root.join("pid"), service.pid.to_string()).unwrap();
     sb.set_env("PACER_PORT", &service.port.to_string());
