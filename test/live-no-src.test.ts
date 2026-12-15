@@ -162,6 +162,33 @@ describe("rust-only sandbox isolation", () => {
     }
     expect(readFileSync(join(dir, "logs/agent-stubs.log"), "utf8").trim().split("\n")).toEqual(AGENT_CLI_STUBS.map(name => `${name} --version`));
   });
+  test("recording notifier stubs shadow the system notifiers and never reach them", async () => {
+    const { installNotifierStubs, NOTIFIER_STUBS, sandboxEnv } = await import("../scripts/live/core");
+    expect(NOTIFIER_STUBS).toEqual(["osascript", "notify-send", "terminal-notifier"]);
+    const dir = mkdtempSync(join(tmpdir(), "pacer-live-notifier-"));
+    scratch.push(dir);
+    mkdirSync(join(dir, "bin")); mkdirSync(join(dir, "logs"));
+    installNotifierStubs(dir);
+    // A "system" directory holding real-looking notifiers that must stay unreached.
+    const system = join(dir, "system"); mkdirSync(system);
+    const reached = join(dir, "reached");
+    for (const name of NOTIFIER_STUBS) writeFileSync(join(system, name), `#!/bin/sh\necho ${name} >> ${reached}\n`, { mode: 0o700 });
+    const env = sandboxEnv({ id: "x", root: dir, port: 49000, coreOff: true as const, frontDoor: "rust" as const } as never, { HOME: "/real-home", PATH: `${system}:/usr/bin:/bin` });
+    const dirs = env.PATH!.split(":");
+    expect(dirs.indexOf(join(dir, "bin"))).toBeGreaterThanOrEqual(0);
+    expect(dirs.indexOf(join(dir, "bin"))).toBeLessThan(dirs.indexOf(system));
+    for (const name of NOTIFIER_STUBS) {
+      const resolved = Bun.spawnSync(["/bin/sh", "-c", `command -v ${name}`], { env, stdout: "pipe" }).stdout.toString().trim();
+      expect(resolved).toBe(join(dir, "bin", name));
+      expect(statSync(resolved).mode & 0o777).toBe(0o700);
+      const result = Bun.spawnSync([name, "-e", "display notification"], { env, stdout: "pipe", stderr: "pipe" });
+      expect(result.exitCode).toBe(0);
+    }
+    expect(existsSync(reached)).toBe(false);
+    const lines = readFileSync(join(dir, "logs/notifier-stubs.log"), "utf8").trim().split("\n");
+    expect(lines).toHaveLength(NOTIFIER_STUBS.length);
+    lines.forEach((line, index) => expect(line).toMatch(new RegExp(`^\\d{4}-\\d\\d-\\d\\dT[\\d:]+Z ${NOTIFIER_STUBS[index]} -e display notification$`)));
+  });
   test("the default mode does not suggest --core off for options that mode refuses; a core fixture needs no src/", async () => {
     const { transitionalCoreArgv } = await import("../scripts/lib/ts-core");
     const message = (hint: boolean) => { try { transitionalCoreArgv("/nonexistent", "x", hint); } catch (error) { return String(error); } return ""; };

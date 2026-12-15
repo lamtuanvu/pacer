@@ -66,6 +66,10 @@ export interface Session {
   nativeForwardOps?: string;
   /** The sandbox uses the login Keychain instead of the `security` stub; `down` deletes its identity items. */
   realKeychain?: true;
+  /** `--real-notifier`: the sandbox keeps the system's OS notifier commands instead of recording stubs. */
+  realNotifier?: true;
+  /** Where the recording OS notifier stubs append one line per call (absent with `--real-notifier`). */
+  notifierStubLog?: string;
   stopped?: boolean;
   desktopPid?: number;
   desktopExecutable?: string;
@@ -202,6 +206,12 @@ export function sandboxEnv(session: Session, inherited = process.env): NodeJS.Pr
 export const AGENT_CLI_STUBS = ["claude", "codex", "cursor-agent", "opencode"];
 export function installAgentStubs(root: string): void {
   for (const name of AGENT_CLI_STUBS) atomicWrite(join(root, "bin", name), `#!/bin/sh\necho "${name} $*" >> ${shellQuote(join(root, "logs/agent-stubs.log"))}\nexit 97\n`, 0o700);
+}
+/** OS notification commands `OsNotifier::resolve` finds on PATH; recording stubs keep a sandbox from posting a real banner. */
+export const NOTIFIER_STUBS = ["osascript", "notify-send", "terminal-notifier"];
+export function installNotifierStubs(root: string): void {
+  const log = shellQuote(join(root, "logs/notifier-stubs.log"));
+  for (const name of NOTIFIER_STUBS) atomicWrite(join(root, "bin", name), `#!/bin/sh\necho "$(date -u +%Y-%m-%dT%H:%M:%SZ) ${name} $*" >> ${log}\nexit 0\n`, 0o700);
 }
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
@@ -376,7 +386,7 @@ export function validateUpOptions(o: { id?: string; seed?: string; frontDoor?: s
   return frontDoor === "rust" ? "rust" : undefined;
 }
 /** Validates `up` options and returns what it would do. Starts nothing, builds nothing, allocates no port, writes no file. */
-export function planUp(id = "<generated>", template?: string, seed?: string, frontDoor?: string, realKeychain = false, nativeTestOps = false, nativeForwardEcho = false, fixtures: NativeFixtures = {}, waitingFixture = false, nativePluginHost = false, coreOff = false, base = liveRoot): Record<string, unknown> {
+export function planUp(id = "<generated>", template?: string, seed?: string, frontDoor?: string, realKeychain = false, nativeTestOps = false, nativeForwardEcho = false, fixtures: NativeFixtures = {}, waitingFixture = false, nativePluginHost = false, coreOff = false, base = liveRoot, realNotifier = false): Record<string, unknown> {
   const effective = validateUpOptions({ id: id === "<generated>" ? undefined : id, seed, frontDoor, nativeTestOps, nativeForwardEcho, nativePluginHost, fixtures, coreOff });
   const rust = effective === "rust";
   const target = process.env.CARGO_TARGET_DIR ?? join(checkout, "target");
@@ -391,12 +401,13 @@ export function planUp(id = "<generated>", template?: string, seed?: string, fro
     core,
     ...(coreOff ? { home: join(root, "home"), homeNote: "HOME, CODEX_HOME, CLAUDE_CONFIG_DIR and XDG_* point into the sandbox even without --seed", agentCliStubs: { names: AGENT_CLI_STUBS, dir: join(root, "bin"), log: join(root, "logs/agent-stubs.log"), exit: 97 } } : {}),
     ports: "two free loopback ports, never 4317, chosen when `up` runs",
-    stubs: ["launchctl", "systemctl", "ssh", ...(realKeychain ? [] : ["security"])],
+    stubs: ["launchctl", "systemctl", "ssh", ...(realKeychain ? [] : ["security"]), ...(realNotifier ? [] : NOTIFIER_STUBS)],
+    ...(realNotifier ? { realNotifier } : { notifierStubs: { names: NOTIFIER_STUBS, dir: join(root, "bin"), log: join(root, "logs/notifier-stubs.log"), exit: 0 } }),
     seed: seed ?? null, repoTemplate: template ?? null, realKeychain, nativeTestOps, waitingFixture, nativePluginHost,
     touchesRealInstall: false,
   };
 }
-export async function up(id = `live-${Date.now()}`, template?: string, base = liveRoot, seed?: string, frontDoor?: string, realKeychain = false, nativeTestOps = false, nativeForwardEcho = false, fixtures: NativeFixtures = {}, waitingFixture = false, nativePluginHost = false, coreOff = false): Promise<Session> {
+export async function up(id = `live-${Date.now()}`, template?: string, base = liveRoot, seed?: string, frontDoor?: string, realKeychain = false, nativeTestOps = false, nativeForwardEcho = false, fixtures: NativeFixtures = {}, waitingFixture = false, nativePluginHost = false, coreOff = false, realNotifier = false): Promise<Session> {
   validateSeed(seed); // narrows the type; validateUpOptions repeats it for planUp
   frontDoor = validateUpOptions({ id, seed, frontDoor, nativeTestOps, nativeForwardEcho, nativePluginHost, fixtures, coreOff });
   if (frontDoor === "rust") {
@@ -409,7 +420,7 @@ export async function up(id = `live-${Date.now()}`, template?: string, base = li
   while (innerPort === port) innerPort = await freePort();
   mkdirSync(base, { recursive: true, mode: 0o700 });
   mkdirSync(root, { mode: 0o700 }); // Refuse existing sessions, including stopped ones.
-  const session: Session = { serviceSource: sourceFingerprint(checkout), id, root, port, innerPort, seed, ...(frontDoor === "rust" ? { frontDoor } : {}), ...(coreOff ? { coreOff: true as const } : {}), ...(nativeTestOps ? { nativeTestOps: true as const } : {}), ...(waitingFixture ? { waitingFixture: true as const } : {}), ...(nativeForwardEcho ? { nativeForwardEcho: true as const } : {}), ...(nativePluginHost ? { nativePluginHost: true as const } : {}), ...Object.fromEntries(Object.entries(fixtures).filter(([, value]) => value !== undefined)), ...(realKeychain ? { realKeychain: true as const } : {}), pid: 1, createdAt: new Date().toISOString(), tmp: realpathSync(tmpdir()) };
+  const session: Session = { serviceSource: sourceFingerprint(checkout), id, root, port, innerPort, seed, ...(frontDoor === "rust" ? { frontDoor } : {}), ...(coreOff ? { coreOff: true as const } : {}), ...(nativeTestOps ? { nativeTestOps: true as const } : {}), ...(waitingFixture ? { waitingFixture: true as const } : {}), ...(nativeForwardEcho ? { nativeForwardEcho: true as const } : {}), ...(nativePluginHost ? { nativePluginHost: true as const } : {}), ...Object.fromEntries(Object.entries(fixtures).filter(([, value]) => value !== undefined)), ...(realKeychain ? { realKeychain: true as const } : {}), ...(realNotifier ? { realNotifier: true as const } : { notifierStubLog: join(root, "logs/notifier-stubs.log") }), pid: 1, createdAt: new Date().toISOString(), tmp: realpathSync(tmpdir()) };
   try {
     for (const dir of ["home", "bin", "repo", "logs", "evidence", "orca-profile"]) mkdirSync(join(root, dir), { mode: 0o700 });
     if (nativeTestOps) cpSync(join(process.env.CARGO_TARGET_DIR ?? join(checkout, "target"), "debug/pacer"), join(root, "bin/native-pacer"));
@@ -421,6 +432,8 @@ export async function up(id = `live-${Date.now()}`, template?: string, base = li
     installShim(session);
     if (coreOff) installAgentStubs(root);
     for (const manager of ["launchctl", "systemctl"]) atomicWrite(join(root, "bin", manager), "#!/bin/sh\necho 'Live validation D3: service manager refused' >&2\nexit 3\n", 0o700);
+    // OsNotifier::resolve finds osascript/notify-send on PATH; stub them before the service starts unless --real-notifier.
+    if (!realNotifier) installNotifierStubs(root);
     // The machine identity lives in the login Keychain on macOS; sandboxes use a stub unless --real-keychain.
     prepareKeychain(session);
     // Remote host checks reach only a fake host home inside the sandbox; there is no real-ssh option.
