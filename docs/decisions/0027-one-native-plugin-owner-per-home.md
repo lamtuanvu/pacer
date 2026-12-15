@@ -2,7 +2,7 @@
 
 Date: 2026-11-12
 
-Status: Proposed. Accepted when the maintainer merges it.
+Status: Proposed. Accepted when the maintainer merges it. Amended by [ADR 0037](0037-plugin-host-service.md) (proposed, 2026-12-15): one detached plugin host per home replaces serve's owner and per-connection owners; items 1 and 3 to 6, the OD-7 socket refusal and the consequences on stdio owners, task runners and plain CLI commands are superseded once it is accepted.
 
 With the native plugin host on (`PACER_NATIVE_PLUGIN_HOST=1`), `pacer serve` runs a Rust
 `ProcessOwner` that starts and supervises plugin children. It publishes that owner on
