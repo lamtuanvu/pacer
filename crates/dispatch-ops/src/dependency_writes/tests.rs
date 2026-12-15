@@ -238,11 +238,15 @@ async fn params_report_zod_issues_in_schema_order() {
 }
 
 #[test]
-fn reason_slices_utf16_units_and_forwards_split_pairs() {
+fn reason_slices_utf16_units_and_marks_split_pairs() {
     let even = "😀".repeat(2000);
-    assert_eq!(reason_text(&even), Some("😀".repeat(1000).as_str()));
+    assert_eq!(reason_cut(&even), ("😀".repeat(1000), false));
     let odd = format!("a{}", "😀".repeat(1500));
-    assert_eq!(reason_text(&odd), None);
+    // The cut falls inside a pair: the text keeps what precedes it and a replacement character.
+    assert_eq!(
+        reason_cut(&odd),
+        (format!("a{}\u{FFFD}", "😀".repeat(999)), true)
+    );
     assert!(dependencies_waive_stays_forwarded(
         "dispatch.dependencies.waive",
         &json!({"reason": odd})

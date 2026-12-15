@@ -18,21 +18,6 @@ const SLICES: &str = include_str!("../../server-ops/src/op_slices.json");
 
 /// S1 operations whose core-off answer is not native yet, with the step that owns them.
 const NOT_YET: &[(&str, &str)] = &[
-    // 15.3 sweep B.
-    ("dispatch.preview", "15.3"),
-    ("dispatch.explain", "15.3"),
-    ("dispatch.enforcement", "15.3"),
-    ("dispatch.enforcement.consent", "15.3"),
-    ("dispatch.enforcement.denied", "15.3"),
-    ("dispatch.enforcement.probe", "15.3"),
-    ("dispatch.dependencies.waive", "15.3"),
-    ("dispatch.refresh", "15.3"),
-    ("dispatch.stop", "15.3"),
-    ("dispatch.review", "15.3"),
-    ("attention.dismiss", "15.3"),
-    ("attention.snooze", "15.3"),
-    ("task.send", "15.3"),
-    ("doctor.fix.delegate", "15.3"),
     // 15.4: no native handler yet (`notifications.get` and `.set` are native).
     ("notifications.ack", "15.4"),
     ("notifications.health", "15.4"),
@@ -106,21 +91,25 @@ fn s1_ops() -> Vec<String> {
         .collect()
 }
 
-fn answered_natively(sb: &Sandbox, service: &Service, op: &str, params: Value, what: &str) {
+/// Why `op` did not answer natively, if it did not.
+fn not_native(
+    sb: &Sandbox,
+    service: &Service,
+    op: &str,
+    params: Value,
+    what: &str,
+) -> Option<String> {
     let reply = sb.http(service, op, params.clone());
     let body: Value = serde_json::from_str(&reply.body).unwrap_or(Value::Null);
     let code = body["error"]["code"].as_str().unwrap_or_default();
-    assert!(
-        code != "unavailable" && reply.status != 502 && reply.status != 503,
-        "{op} ({what}) did not answer natively with params {params}: {} {}",
-        reply.status,
-        reply.body
-    );
-    assert!(
-        reply.status != 200 || body.get("result").is_some(),
-        "{op} ({what}): 200 without a result: {}",
-        reply.body
-    );
+    let unavailable = code == "unavailable" || reply.status == 502 || reply.status == 503;
+    let empty = reply.status == 200 && body.get("result").is_none();
+    (unavailable || empty).then(|| {
+        format!(
+            "{op} ({what}) did not answer natively with params {params}: {} {}",
+            reply.status, reply.body
+        )
+    })
 }
 
 #[test]
@@ -149,15 +138,23 @@ fn every_s1_operation_answers_with_the_core_off() {
         .map(|(op, _)| *op)
         .collect();
     let mut covered = 0;
+    let mut failures = Vec::new();
     for op in s1_ops() {
         if skipped.contains(op.as_str()) {
             continue;
         }
         let schema = &catalog[&op]["params"];
-        answered_natively(&sb, &service, &op, sample(schema), "minimal");
-        answered_natively(&sb, &service, &op, json!({"__edge__": 1}), "edge");
+        for (params, what) in [
+            (sample(schema), "minimal"),
+            (json!({"__edge__": 1}), "edge"),
+        ] {
+            if let Some(failure) = not_native(&sb, &service, &op, params, what) {
+                failures.push(failure);
+            }
+        }
         covered += 1;
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(covered >= 70, "only {covered} operations were exercised");
 }
 
@@ -298,6 +295,238 @@ fn the_sweep_a_edge_inputs_answer_natively_over_stdio() {
         assert_ne!(error["code"], "unavailable", "{op}: {reply}");
         assert!(
             error["message"].as_str().unwrap().contains(text),
+            "{op}: {reply}"
+        );
+    }
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+fn codes(explanation: &Value) -> Vec<String> {
+    explanation["uncertainty"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|u| u["code"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Step 15.3 edge inputs of the previews, each of which the preview predicate used to forward.
+#[test]
+fn the_sweep_b_previews_answer_natively() {
+    let sb = setup();
+    let service = sb.serve_ready();
+    let repo = sb.repo().display().to_string();
+
+    // Input the schema refuses answers its issues, as the operation registry joins them.
+    for op in ["dispatch.preview", "dispatch.explain"] {
+        let error = error_of(&sb, &service, op, json!({"repo": 5, "extra": true}));
+        assert_eq!(error["code"], "invalid_input", "{op}: {error}");
+        let message = error["message"].as_str().unwrap();
+        assert!(
+            message.contains("repo: Invalid input: expected string, received number")
+                && message.contains("goal: Invalid input: expected string, received undefined")
+                && message.contains("params: Unrecognized key: \"extra\""),
+            "{op}: {message}"
+        );
+    }
+    let error = error_of(
+        &sb,
+        &service,
+        "dispatch.explain",
+        json!({"repo": repo, "goal": "g", "via": "other", "requirements": {"context": 0}}),
+    );
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("requirements.context: Too small: expected number to be >0")
+            && message.contains("via: Invalid option: expected one of \"dispatch\"|\"delegate\""),
+        "{message}"
+    );
+
+    // No kind: the classifier plugin is not called, the kind stays unknown and says why.
+    for via in ["delegate", "dispatch"] {
+        let explanation = result_of(
+            &sb,
+            &service,
+            "dispatch.explain",
+            json!({"repo": repo, "goal": "fix the flaky test", "via": via}),
+        );
+        assert_eq!(
+            explanation["kind"],
+            json!({"value": null, "source": "unknown"})
+        );
+        assert!(
+            codes(&explanation).contains(&"classifier_unavailable".to_owned()),
+            "{explanation}"
+        );
+    }
+    let given = result_of(
+        &sb,
+        &service,
+        "dispatch.explain",
+        json!({"repo": repo, "goal": "fix the flaky test", "kind": "debug"}),
+    );
+    assert_eq!(given["kind"]["source"], "given", "{given}");
+    assert!(
+        !codes(&given).contains(&"classifier_unavailable".to_owned()),
+        "{given}"
+    );
+
+    // A conversation's ranking and an unknown kind answer natively.
+    result_of(
+        &sb,
+        &service,
+        "dispatch.explain",
+        json!({"repo": repo, "goal": "g", "kind": "debug", "interactionMode": "conversation"}),
+    );
+    let error = error_of(
+        &sb,
+        &service,
+        "dispatch.explain",
+        json!({"repo": repo, "goal": "g", "kind": "nope"}),
+    );
+    assert_eq!(error["message"], "Unknown kind \"nope\"", "{error}");
+
+    // A decision engine that is a plugin cannot run here: the explanation says so and ranks by
+    // the ladder; a preview takes the ladder as its fallback.
+    let plugin =
+        STRATEGY.to_owned() + "dispatch:\n  engine: plugin:decider\n  engineFallback: ladder\n";
+    fs::write(sb.pacer_home().join("strategy.yaml"), &plugin).unwrap();
+    let explanation = result_of(
+        &sb,
+        &service,
+        "dispatch.explain",
+        json!({"repo": repo, "goal": "g", "kind": "debug", "via": "dispatch"}),
+    );
+    assert!(
+        codes(&explanation).contains(&"engine_not_running".to_owned()),
+        "{explanation}"
+    );
+    let preview = result_of(
+        &sb,
+        &service,
+        "dispatch.preview",
+        json!({"repo": repo, "goal": "g", "kind": "debug"}),
+    );
+    assert_eq!(preview["fallback"]["from"], "plugin:decider", "{preview}");
+
+    // A strategy that does not load answers with the loader's text.
+    fs::write(sb.pacer_home().join("strategy.yaml"), "planner: [\n").unwrap();
+    for op in ["dispatch.preview", "dispatch.explain"] {
+        let error = error_of(
+            &sb,
+            &service,
+            op,
+            json!({"repo": repo, "goal": "g", "kind": "debug"}),
+        );
+        assert_ne!(error["code"], "unavailable", "{op}: {error}");
+        assert!(
+            error["message"].as_str().unwrap().contains("strategy"),
+            "{op}: {error}"
+        );
+    }
+}
+
+/// Step 15.3 inputs of the enforcement consent, the attention actions and the doctor fix.
+#[test]
+fn the_sweep_b_state_edge_inputs_answer_natively() {
+    let sb = setup();
+    let service = sb.serve_ready();
+
+    // A schedule file TypeScript reads as empty (bad JSON, or a consent it spreads) is rewritten.
+    let state = sb.pacer_home().join("state");
+    fs::create_dir_all(&state).unwrap();
+    for stored in [
+        "{not json",
+        r#"{"consent":"ab","attempts":null}"#,
+        r#"{"consent":7}"#,
+    ] {
+        fs::write(state.join("certification-schedule.json"), stored).unwrap();
+        let reply = result_of(
+            &sb,
+            &service,
+            "dispatch.enforcement.consent",
+            json!({"account": "codex", "granted": true}),
+        );
+        assert_eq!(reply, json!({"account": "codex", "consent": "granted"}));
+    }
+    let written = fs::read_to_string(state.join("certification-schedule.json")).unwrap();
+    assert_eq!(written, r#"{"consent":{"codex":"granted"},"attempts":{}}"#);
+
+    // The attention actions answer for workflow kinds and unknown items without a core.
+    for (op, params) in [
+        ("attention.dismiss", json!({"id": "orchestrator_failed:r1"})),
+        ("attention.dismiss", json!({"id": "publish_hold:r1"})),
+        (
+            "attention.snooze",
+            json!({"id": "budget_run:r1", "for": "1h"}),
+        ),
+        ("attention.dismiss", json!({"id": "nothing:here"})),
+    ] {
+        let error = error_of(&sb, &service, op, params.clone());
+        assert_eq!(error["code"], "unknown_task", "{op}: {error}");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("unknown attention item"),
+            "{op}: {error}"
+        );
+    }
+
+    // A run's review gate stays until the work is decided, whoever asks.
+    let error = error_of(
+        &sb,
+        &service,
+        "attention.dismiss",
+        json!({"id": "run_review:r1"}),
+    );
+    assert_eq!(error["code"], "not_allowed", "{error}");
+
+    // An unknown work item for the waive and the stop answers as TypeScript's registry does.
+    for (op, params) in [
+        (
+            "dispatch.dependencies.waive",
+            json!({"id": "w_1", "dependency": "w_2", "reason": "ok", "expect_rev": 1}),
+        ),
+        ("dispatch.stop", json!({"id": "w_1"})),
+        ("dispatch.review", json!({"id": "w_1", "accepted": true})),
+        ("task.send", json!({"id": "t_nothere", "text": "hi"})),
+    ] {
+        let error = error_of(&sb, &service, op, params);
+        assert_ne!(error["code"], "unavailable", "{op}: {error}");
+    }
+}
+
+/// The stdio door shares the decisions: previews and the waive answer natively there too.
+#[test]
+fn the_sweep_b_inputs_answer_natively_over_stdio() {
+    let sb = setup();
+    let repo = sb.repo().display().to_string();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let reply = rpc.call("dispatch.explain", json!({"repo": repo, "goal": "g"}));
+    assert_eq!(reply["result"]["kind"]["source"], "unknown", "{reply}");
+    let reply = rpc.call("dispatch.preview", json!({"goal": "g"}));
+    assert_eq!(reply["error"]["data"]["code"], "invalid_input", "{reply}");
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("repo: Invalid input"),
+        "{reply}"
+    );
+    for (op, params) in [
+        ("attention.dismiss", json!({"id": "step_failed:r1"})),
+        ("dispatch.stop", json!({"id": "w_1"})),
+        ("task.send", json!({"id": "t_nothere", "text": "hi"})),
+        (
+            "dispatch.enforcement.consent",
+            json!({"account": "codex", "granted": false}),
+        ),
+    ] {
+        let reply = rpc.call(op, params);
+        assert_ne!(
+            reply["error"]["data"]["code"], "unavailable",
             "{op}: {reply}"
         );
     }

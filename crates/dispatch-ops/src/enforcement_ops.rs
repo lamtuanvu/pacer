@@ -38,7 +38,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::dispatch_ops::{finish, params_object, string_issues};
-use crate::planning_ops::{now, read_schedule};
+use crate::planning_ops::{now, read_schedule_js};
 use crate::policy::{internal, policy_error, policy_repo, repo_needs_core};
 
 type Object = Map<String, Value>;
@@ -788,11 +788,7 @@ pub fn dispatch_enforcement<'a>(
         let repo = policy_repo(ctx, repo_input, &projects)?;
         let repo_path = repo["path"].as_str().unwrap_or_default().to_owned();
         let now = now(ctx);
-        let Some((consent, attempts)) = read_schedule(ctx) else {
-            return Err(unavailable(
-                "pacer core must read the certification schedule",
-            ));
-        };
+        let (consent, attempts) = read_schedule_js(ctx);
         let Some(srefs) = StrategyRefs::of(&strategy) else {
             return Err(CoreError::new(
                 Code::Internal,
