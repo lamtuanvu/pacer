@@ -8,9 +8,9 @@ rust-version.workspace = true
 
 [features]
 default = ["core"]
-core = ["pacer-server/core", "pacer-cli-kit/core"]
-test-seams = ["pacer-server/test-seams", "pacer-install/test-seams", "pacer-update/test-seams", "pacer-cli-kit/test-seams"]
-test-ops = ["pacer-server/test-ops", "pacer-cli-kit/test-ops"]
+core = ["pacer-server/core", "pacer-cli-kit/core", "pacer-cli-loop/core"]
+test-seams = ["pacer-server/test-seams", "pacer-install/test-seams", "pacer-update/test-seams", "pacer-cli-kit/test-seams", "pacer-cli-loop/test-seams"]
+test-ops = ["pacer-server/test-ops", "pacer-cli-kit/test-ops", "pacer-cli-loop/test-ops"]
 
 [dependencies]
 pacer-config-ops = { path = "../config-ops" }
@@ -43,6 +43,7 @@ pacer-update = { path = "../update" }
 pacer-message-turns = { path = "../message-turns" }
 pacer-remote = { path = "../remote" }
 pacer-cli-kit = { path = "../cli-kit", default-features = false }
+pacer-cli-loop = { path = "../cli-loop", default-features = false }
 
 [lints]
 workspace = true

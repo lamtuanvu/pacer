@@ -115,9 +115,10 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 12 | `pacer-core-stdio` (`crates/core-stdio`) | Stdio JSON-RPC door, supervised TypeScript core child, plugin line, secrets and HttpIpc. Deleted at S8.1 with `pacer-core-bridge` | ≤ 5,000 | `axum`, `hyper` |
 | 13 | `pacer-server` (`crates/server`) | HTTP, SSE, WebSocket, MCP, embedded app assets. Warning band after S6.SS: native dispatch and the stdio door moved out; remaining HTTP door measured 11,456 LOC | ≤ 12,000 | `axum`, `hyper`, `rmcp` |
 | 14 | `pacer-cli-kit` (`crates/cli-kit`) | CLI client, argument and row types, output, help rendering and invocation context | ≤ 5,000 | none |
-| 15 | `pacer-cli-verbs` (`crates/cli-verbs`) | Native verb handlers and argument registry; warning band accepted for accounts and canvas, the next split if it grows | ≤ 10,000 | none |
-| 16 | `pacer-cli` (`crates/cli`) | Front door, router, dispatch, hook commands, status line and self-repair | ≤ 5,000 | none |
-| 17 | `pacer` (`crates/pacer`) | Binary | ≤ 500 | none |
+| 15 | `pacer-cli-loop` (`crates/cli-loop`) | Core-loop verb handlers and their table rows (`status`, `tasks`, `limits`, `route`; later `delegate`, `wait`, `review`, `dispatch` and the rest of S1.16). New crate, S1.16 step 1, maintainer decision 2026-12-15 (Q1); layers above 14 shifted up by one | ≤ 6,000 | none |
+| 16 | `pacer-cli-verbs` (`crates/cli-verbs`) | Native verb handlers and argument registry; warning band accepted for accounts and canvas, the next split if it grows | ≤ 10,000 | none |
+| 17 | `pacer-cli` (`crates/cli`) | Front door, router, dispatch, hook commands, status line and self-repair | ≤ 5,000 | none |
+| 18 | `pacer` (`crates/pacer`) | Binary | ≤ 500 | none |
 | SDK | `pacer-plugin` (`crates/plugin-sdk`) | Rust plugin SDK; features `testing`, `install`, `exec`, `wasm`; depends on the plugin protocol crates (`pacer-plugin-protocol`, `pacer-plugin-decision-protocol`, `pacer-plugin-agent-session-protocol`) only; `pacer_plugin::types` re-exports all three | 1,200 core, 3,500–4,000 with features | `wit-bindgen` (feature `wasm`) |
 | SDK | `pacer-fixtures` (`crates/fixtures`) | Conformance fixture plugins | 300–400 | none |
 | Plugins | `plugins-rs/<id>` | One bundled plugin each | 100–2,500 each | per plugin, listed in `xtask/crates.toml` |

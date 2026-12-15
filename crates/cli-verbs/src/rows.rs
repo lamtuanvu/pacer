@@ -18,21 +18,13 @@ const E: R = R::EXECUTOR_STRICT;
 
 use Group::{Accounts, CoreLoop, Install, Meta, Sessions, Workflow};
 
-const STATUS_JSON: &str =
-    "status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.";
-const LINE_JSON: &str = "status --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.";
-const ROUTE_JSON: &str = "route: kind, ranked, excluded.";
 const DELEGATE_JSON: &str = "delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).";
-const TASK_JSON: &str = "tasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.";
 
 const PANEL_PLUGIN: &str = "the Orca panel plugin was removed; manage plugins with `pacer plugin list|enable|disable|remove`";
 
 pub static VERBS: &[Verb] = &[
     // Core loop.
-    Verb::new(&["status"], CoreLoop, "budget status (default: text report)", P)
-        .text("[--line | --json | --hook <planner>]")
-        .hook(HookKind::UserPlanner)
-        .json_fields(&[STATUS_JSON, LINE_JSON]),
+    pacer_cli_loop::rows::STATUS,
     Verb::new(&["pause"], CoreLoop, "pause delegation", P)
         .args(verbs::delegation::PAUSE_ARGS)
         .op(Op::Call("delegation.pause"))
@@ -40,9 +32,7 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["resume"], CoreLoop, "resume delegation", P)
         .op(Op::Call("delegation.resume"))
         .native(verbs::delegation::resume),
-    Verb::new(&["route"], CoreLoop, "executors pacer would use, in order (default repo: current directory)", P)
-        .text("[kind] [--repo <path-or-key>] [--difficulty <d>] [--json] | --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]")
-        .json_fields(&[ROUTE_JSON]),
+    pacer_cli_loop::rows::ROUTE,
     Verb::new(&["project", "strategy", "list"], CoreLoop, "list repository executor policies", P)
         .flags(verbs::strategy::PROJECT_LIST_FLAGS)
         .op(Op::Call("project.strategy.list"))
@@ -79,9 +69,7 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["dismiss"], CoreLoop, "hide settled tasks", P).text("<task-id...>"),
     Verb::new(&["tasks", "prune"], CoreLoop, "archive old settled tasks", P).text("[--dry-run] [--json]"),
     Verb::new(&["tasks", "restore"], CoreLoop, "restore archived artifacts", P).text("<task-id> [--json]"),
-    Verb::new(&["tasks"], CoreLoop, "recent tasks; --include-run-steps adds workflow step tasks", P)
-        .text("[<task-id>] [--all] [--json] [--include-run-steps]")
-        .json_fields(&[TASK_JSON]),
+    pacer_cli_loop::rows::TASKS,
     Verb::new(&["stop"], CoreLoop, "stop a running task", P.or(RUN))
         .text("<task-id> [--json]")
         .exit(&[exit("conflict", 1)]),
@@ -95,9 +83,7 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["report"], CoreLoop, "report a delegated task's outcome", P)
         .text("--task <task-id> --outcome done|failed|needs-input|running --summary <text>"),
     Verb::new(&["report-limit"], CoreLoop, "record an executor limit", P).text("<provider> [--until <unix-seconds>]"),
-    Verb::new(&["limits"], CoreLoop, "inspect or refresh account usage", P)
-        .text("check [--json] | refresh [account] [--json]")
-        .exit(&[exit("refresh failed", 1)]),
+    pacer_cli_loop::rows::LIMITS,
     Verb::new(&["use"], CoreLoop, "switch strategy (\"default\" is strategy.yaml)", P)
         .args(verbs::strategy::USE_ARG)
         .op(Op::Call("strategy.use"))

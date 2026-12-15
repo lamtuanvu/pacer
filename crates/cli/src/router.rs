@@ -70,9 +70,15 @@ fn usage_error(io: &mut Io, verb: &Verb, error: &args::UsageError, json: bool) {
     io.error_line(&help::usage_line(verb));
 }
 
-fn run_native(verb: &'static Verb, parsed: Parsed, env: &CliEnv) -> Outcome {
+/// Whether this command line is a planner hook (silent, fail-open). `status` is one only with
+/// `--hook`; its report and `--json` are ordinary commands.
+fn is_hook_call(verb: &Verb, rest: &[String]) -> bool {
+    verb.hook.is_some() && (verb.path != ["status"] || rest.iter().any(|a| a == "--hook"))
+}
+
+fn run_native(verb: &'static Verb, parsed: Parsed, env: &CliEnv, rest: &[String]) -> Outcome {
     let json = parsed.has("json");
-    if verb.hook.is_some() {
+    if is_hook_call(verb, rest) {
         return Outcome::Done(hooks::run_fail_open(verb, parsed, env));
     }
     let (mut io, result, secrets) = execute(verb, parsed, env, client::Options::default());
@@ -125,7 +131,7 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
     }
     match roles::gate(env, verb, &rest) {
         Gate::Silent => return Outcome::Done(exit::OK),
-        Gate::Refuse(message) if verb.hook.is_some() => {
+        Gate::Refuse(message) if is_hook_call(verb, &rest) => {
             return Outcome::Done(hooks::fault(verb, env, message));
         }
         Gate::Refuse(message) => {
@@ -185,7 +191,7 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
             io.line(help::verb_help(verb).trim_end_matches('\n'));
             Outcome::Done(io.flush())
         }
-        Parse::Usage(error) if verb.hook.is_some() => {
+        Parse::Usage(error) if is_hook_call(verb, &rest) => {
             Outcome::Done(hooks::fault(verb, env, &error.problem))
         }
         Parse::Usage(error) => {
@@ -193,6 +199,6 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
             io.flush();
             Outcome::Done(exit::FAILURE)
         }
-        Parse::Ok(parsed) => run_native(verb, parsed, env),
+        Parse::Ok(parsed) => run_native(verb, parsed, env, &rest),
     }
 }

@@ -1,0 +1,8 @@
+Account claude
+- Claude: Uncertain fallback · Executor availability is not confirmed; No budget observation is available
+Account codex
+- Codex: Unavailable · Sign-in is required
+policy: open
+Mode: NORMAL - Claude usage not measured yet (waiting for the first status-line update).
+No executor available (codex: signed out — run codex login). Claude does the work; keep it lean.
+Pace clock: calendar (not enough activity history yet)
