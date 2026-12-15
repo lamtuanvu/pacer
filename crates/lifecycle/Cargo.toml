@@ -18,7 +18,7 @@ serde_json = { workspace = true, features = ["raw_value", "float_roundtrip"] }
 thiserror.workspace = true
 regex = "1"
 url = "2"
-icu_collator = { version = "=2.4.0", features = ["unstable"] }
+icu_collator = { version = "=2.4.1", features = ["unstable"] }
 
 [[bin]]
 name = "task_diff_probe"

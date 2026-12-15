@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-icu_collator = { version = "=2.4.0", features = ["unstable"] }
+icu_collator = { version = "=2.4.1", features = ["unstable"] }
 pacer-plugin-protocol = { path = "../plugin-protocol" }
 pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
