@@ -156,3 +156,11 @@ async fn params_and_identities_match_zod_and_the_work_gate() {
         Code::NotAllowed
     );
 }
+
+#[test]
+fn num_writes_large_integers_as_digits() {
+    assert_eq!(num(1e15).to_string(), "1000000000000000");
+    assert_eq!(num(9_007_199_254_740_994.0).to_string(), "9007199254740994");
+    assert_eq!(num(-1e16).to_string(), "-10000000000000000");
+    assert_eq!(num(1.5).to_string(), "1.5");
+}

@@ -103,3 +103,20 @@ async fn cancel_settles_steps_writes_the_file_and_redacts_the_event() {
     let again = job_cancel(&ctx, json!({"id": "j"})).await.unwrap();
     assert_eq!(again, out);
 }
+
+#[tokio::test]
+async fn a_file_the_registry_cannot_read_is_an_unknown_job_and_is_left_out_of_the_list() {
+    let (_dir, ctx) = home(100.0);
+    fs::write(directory(&ctx).join("foreign.json"), "{not json").unwrap();
+    put(&ctx, "ok", &job("ok", "running", 50.0, false));
+    for result in [
+        job_get(&ctx, json!({"id": "foreign"})).await,
+        job_cancel(&ctx, json!({"id": "foreign"})).await,
+    ] {
+        let error = result.unwrap_err();
+        assert_eq!(error.code, Code::InvalidInput);
+        assert_eq!(error.message, "unknown job foreign");
+    }
+    let listed = job_list(&ctx, json!({})).await.unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+}

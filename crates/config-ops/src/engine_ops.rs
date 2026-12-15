@@ -15,7 +15,7 @@ const MODES: [&str; 4] = ["strict", "normal", "relaxed", "emergency"];
 
 /// `mode.hold` without `until` loads the strategy; one Rust does not load the way
 /// TypeScript does keeps `loadStrategy`'s error text. An `until` Rust cannot write as
-/// `JSON.stringify` does also forwards.
+/// `JSON.stringify` does also forwards (core-on only: the core-off door refuses it).
 pub fn mode_hold_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
     match params.get("until") {
         None => !matches!(strategy_load::native_load(&ctx.pacer_home), Some(Ok(_))),
@@ -176,6 +176,13 @@ pub async fn mode_hold(
     parts: Option<OpFuture<'_>>,
 ) -> Result<Value, CoreError> {
     let (mode, until) = parse_hold(&params)?;
+    // A `Value` holds no integer past 2^64, so such an `until` cannot be stored as
+    // `JSON.stringify` writes it: refuse it rather than write another spelling.
+    if until.is_some_and(|until| until >= mode_hold::UNTIL_WRITTEN_IN_FULL) {
+        return Err(invalid(
+            "until: Too big: expected number to be <=18446744073709551615",
+        ));
+    }
     let until = match until {
         Some(until) => until,
         None => {

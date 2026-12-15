@@ -267,7 +267,15 @@ pub fn usage_check_plan(
     if let Some(error) = refusals::refusal(ctx, "account.usage.check", params) {
         return Err(error);
     }
-    let strategy = refusals::strategy_of(ctx, &account).ok_or_else(forwarded)?;
+    // Without a core nothing else answers: a name only `Object.prototype` resolves is unknown, and
+    // a strategy that does not load answers with `loadStrategy`'s text.
+    if prototype_key(&account) {
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            format!("Unknown account {account}"),
+        ));
+    }
+    let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home)?;
     let a = &strategy["accounts"][account.as_str()];
     Ok(UsageCheckPlan {
         probe: a["kind"] == "claude" && a["usage"] == "quota",

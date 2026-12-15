@@ -25,6 +25,15 @@ pub(crate) fn num(n: f64) -> Value {
         Value::Null
     } else if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
         json!(n as i64)
+    } else if n.fract() == 0.0 {
+        // Past 2^53 `JSON.stringify` writes the shortest round-trip digits padded with zeros
+        // (below 1e21), as `f64`'s `Display` does; serde_json would write an exponent.
+        let digits = format!("{n}");
+        digits
+            .parse::<i64>()
+            .map(|v| json!(v))
+            .or_else(|_| digits.parse::<u64>().map(|v| json!(v)))
+            .unwrap_or_else(|_| json!(n))
     } else {
         json!(n)
     }

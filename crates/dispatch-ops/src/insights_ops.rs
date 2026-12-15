@@ -24,7 +24,8 @@ fn internal(error: impl ToString) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())
 }
 
-/// Requests whose echoed numbers only TypeScript formats.
+/// Requests whose echoed numbers only TypeScript formats (core-on; the core-off door writes
+/// them with `learning_ops::num`).
 pub fn insights_stays_forwarded(op: &str, params: &Value) -> bool {
     op == "insights.summary"
         && ["from", "to"].iter().any(|key| {

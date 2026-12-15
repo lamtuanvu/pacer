@@ -113,14 +113,7 @@ pub(crate) fn account_usage_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 
 pub(crate) fn limits_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        let Some(targets) =
-            pacer_config_ops::limits_refresh_ops::limits_refresh_targets(ctx, &params)?
-        else {
-            return Err(CoreError::new(
-                Code::Unavailable,
-                "limits.refresh cannot read this strategy natively",
-            ));
-        };
+        let targets = pacer_config_ops::limits_refresh_ops::limits_refresh_targets(ctx, &params)?;
         let rt = status()?;
         let mut rows = Vec::with_capacity(targets.len());
         for (name, capability) in targets {

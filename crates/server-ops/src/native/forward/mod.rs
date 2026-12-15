@@ -55,8 +55,29 @@ static AREAS: &[(&str, AreaFn)] = &[
     ("assistant", assistant::stays_forwarded),
 ];
 
+/// The S1 operations (S1.15 step 2) whose core-off answer is native for every input: the routing,
+/// retry-options, mode-hold, limits-refresh, usage-check, insights and job operations. Each
+/// reproduces the TypeScript text for the inputs its area predicate used to forward (a strategy
+/// that does not load, an unregistered relative repo, an `until` past the JS-exact range, a job
+/// file the registry cannot describe). With the core off there is no core to forward to, so they
+/// never forward; the core-on predicates stay until the forwards are removed (step 15.7).
+const CORE_OFF_NATIVE: &[&str] = &[
+    "routing.route",
+    "task.retry_options",
+    "mode.hold",
+    "limits.refresh",
+    "account.usage.check",
+    "insights.summary",
+    "job.list",
+    "job.get",
+    "job.cancel",
+];
+
 /// Whether `op` with `params` stays forwarded to the TypeScript core. Both the
 /// HTTP (serve) and stdio doors call this; `ctx` must be current (at `now`).
 pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    if pacer_foundation::core_off::is_off() && CORE_OFF_NATIVE.contains(&op) {
+        return false;
+    }
     AREAS.iter().any(|(_, area)| area(ctx, op, params))
 }

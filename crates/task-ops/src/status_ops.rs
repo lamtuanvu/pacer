@@ -265,12 +265,23 @@ pub async fn routing_route(
         repo,
         difficulty,
     } = parse_route_params(&params)?;
+    // `route`'s default `s = loadStrategy(ctx)` runs before the repo is resolved: a strategy that
+    // does not load answers first, with `loadStrategy`'s text.
+    load_strategy(&ctx.pacer_home)?;
     // Policy refusals still precede the status read, as in TypeScript.
     let policy = match &repo {
         None => None,
         Some(value) => {
             let projects = read_project_strategies(&ctx.pacer_home).map_err(policy_error)?;
-            let repo = policy_repo(ctx, value, &projects)?;
+            let repo = policy_repo(ctx, value, &projects).map_err(|mut error| {
+                // A relative value names a registered repository: say which one is unknown.
+                if !std::path::Path::new(value).is_absolute()
+                    && error.message == "repo must be an absolute path or a registered repo key"
+                {
+                    error = error.hint(format!("No repository is registered as {value}."));
+                }
+                error
+            })?;
             Some((
                 repo["key"].as_str().unwrap_or_default().to_owned(),
                 projects,
