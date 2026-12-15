@@ -44,3 +44,31 @@ pub(crate) fn service_hint(mut error: CliError) -> CliError {
     }
     error
 }
+
+/// A float that holds a whole number prints as the integer, as JavaScript spells it.
+pub(crate) fn whole_numbers(value: &mut Value) {
+    match value {
+        Value::Number(n) => {
+            if let Some(f) = n
+                .as_f64()
+                .filter(|f| n.is_f64() && f.fract() == 0.0 && f.abs() < 9e15)
+            {
+                *value = Value::from(f as i64);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(whole_numbers),
+        Value::Object(map) => map.values_mut().for_each(whole_numbers),
+        _ => {}
+    }
+}
+
+/// `JSON.stringify(value)` (no indent) or `JSON.stringify(value, null, n)`, with whole numbers
+/// spelled as integers.
+pub(crate) fn stringify(value: &Value, indent: Option<usize>) -> String {
+    let mut value = value.clone();
+    whole_numbers(&mut value);
+    match indent {
+        Some(n) => pretty(&value, n),
+        None => value.to_string(),
+    }
+}
