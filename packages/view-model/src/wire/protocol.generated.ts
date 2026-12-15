@@ -74,6 +74,12 @@ export type AccountModelsParams = {
 export type AccountRemoveParams = {
   name: string;
   delete_home?: boolean;
+  delete_key?: boolean;
+};
+
+export type AccountSetParams = {
+  name: string;
+  allow_paid: boolean;
 };
 
 export type AccountSigninParams = {
