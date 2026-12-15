@@ -20,6 +20,12 @@ pub(crate) fn set_status(rt: &Arc<StatusRuntime>) {
     *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(rt));
 }
 
+/// Whether a service set its status runtime in this process. A short-lived CLI process that runs
+/// an operation in process has none, and must not leave work scheduled for after it exits.
+pub(crate) fn serving() -> bool {
+    STATUS.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
 /// The serving runtime; a process with no service (the CLI's in-process registry) reads through
 /// a local one, as the TypeScript command did.
 pub(crate) fn status() -> Result<Arc<StatusRuntime>, CoreError> {
@@ -133,7 +139,9 @@ pub(crate) fn limits_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 /// the observations written (`refreshObservations`, `src/dispatch/refresh.ts`).
 pub(crate) fn dispatch_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
-        use pacer_dispatch_ops::planning_ops::{RefreshStep, refresh_observations, refresh_step};
+        use pacer_dispatch_ops::planning_ops::{
+            RefreshStep, refresh_ctx, refresh_observations, refresh_step,
+        };
         let (runner, force) = match refresh_step(ctx, &params) {
             RefreshStep::Done(reply) => return reply,
             RefreshStep::NeedsStatus { runner, force } => (runner, force),
@@ -141,8 +149,10 @@ pub(crate) fn dispatch_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         let rt = status()?;
         let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home)
             .map_err(|e| CoreError::new(Code::Internal, format!("load strategy: {e}")))?;
+        // One clock for the status and the observations, as `refreshObservations` has.
+        let at = refresh_ctx(ctx);
         let current =
-            pacer_status::compute::compute_status(ctx, &strategy, &Default::default(), &rt).await?;
+            pacer_status::compute::compute_status(&at, &strategy, &Default::default(), &rt).await?;
         refresh_observations(ctx, &current, runner.as_deref(), force)
     })
 }

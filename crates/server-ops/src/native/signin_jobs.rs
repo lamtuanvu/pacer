@@ -34,6 +34,10 @@ fn delay(ctx: &Ctx) -> Duration {
 }
 
 fn schedule_refresh(ctx: &Ctx, account: String) {
+    // With no service (the CLI's in-process registry) the process exits before the delay ends.
+    if !super::usage_jobs::serving() {
+        return;
+    }
     let Ok(status) = super::usage_jobs::status() else {
         return;
     };
@@ -86,4 +90,25 @@ pub(crate) fn account_signin(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         schedule_refresh(ctx, plan.account);
         Ok(plan.reply)
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_process_with_no_service_schedules_no_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::with(
+            dir.path().into(),
+            dir.path().join(".pacer"),
+            HashMap::new(),
+            1_700_000_000.0,
+        );
+        assert!(!super::super::usage_jobs::serving());
+        schedule_refresh(&ctx, "acct".into());
+        let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(pending.as_ref().is_none_or(HashMap::is_empty));
+    }
 }

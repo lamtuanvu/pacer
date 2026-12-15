@@ -11,16 +11,13 @@ use crate::common::{stringify, text};
 use crate::dispatch_text::{preview_text, tree_text};
 use crate::lifecycle::{gate, needs_front_door, not_running, number, resolve};
 use crate::{error::CliError, invocation::Invocation, table::Arg};
-use pacer_foundation::api::Code;
 use serde_json::{Map, Value, json};
 
-/// What a command says when the operation needs the running service (a bridge or a front door
-/// only it holds): `service_not_running`, as the other lifecycle verbs do.
+/// What a command says when the operation needs a front door only the running service holds:
+/// `service_not_running`, as the other lifecycle verbs do.
 fn map(what: String) -> impl Fn(CliError) -> CliError {
     move |error| {
-        if needs_front_door(&error)
-            || (error.code == Code::Unavailable && error.message.contains("bridge"))
-        {
+        if needs_front_door(&error) {
             not_running(&what)
         } else {
             error

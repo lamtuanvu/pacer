@@ -871,6 +871,47 @@ fn node_row(r: &Row<'_>) -> rusqlite::Result<NodeRow> {
     })
 }
 
+/// The keys of `workOptionsSchema` in the order Zod prints them; the store keeps them sorted.
+const OPTION_KEYS: [&str; 14] = [
+    "requirements",
+    "preferences",
+    "model",
+    "kind",
+    "difficulty",
+    "delegationEnforcement",
+    "allowDelegation",
+    "maxDepth",
+    "maxDescendants",
+    "maxConcurrent",
+    "maxAttempts",
+    "priority",
+    "expiresAt",
+    "estimatePct",
+];
+
+/// `keys` first, in that order, then any other key as stored.
+fn in_order(mut map: Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
+    let mut ordered = Map::new();
+    for key in keys {
+        if let Some(value) = map.shift_remove(*key) {
+            ordered.insert((*key).to_owned(), value);
+        }
+    }
+    ordered.extend(map);
+    ordered
+}
+
+/// Work options as TypeScript prints them: schema key order, `requirements` as `minTier`,
+/// `tools`, `context`.
+fn schema_order(options: Map<String, Value>) -> Map<String, Value> {
+    let mut options = in_order(options, &OPTION_KEYS);
+    if let Some(Value::Object(requirements)) = options.get_mut("requirements") {
+        let taken = std::mem::take(requirements);
+        *requirements = in_order(taken, &["minTier", "tools", "context"]);
+    }
+    options
+}
+
 /// `node(r)`: stored options default to cooperative enforcement.
 fn node_json(row: &NodeRow) -> Result<Map<String, Value>, WorkReadError> {
     let stored: Value = serde_json::from_str(&row.options)?;
@@ -883,7 +924,7 @@ fn node_json(row: &NodeRow) -> Result<Map<String, Value>, WorkReadError> {
     node.insert("parentId".into(), row.parent_id.clone());
     node.insert("rootId".into(), json!(row.root_id));
     node.insert("depth".into(), row.depth.clone());
-    node.insert("options".into(), Value::Object(options));
+    node.insert("options".into(), Value::Object(schema_order(options)));
     node.insert(
         "dependencies".into(),
         serde_json::from_str(&row.dependencies)?,

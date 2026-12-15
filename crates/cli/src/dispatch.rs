@@ -1,7 +1,7 @@
 use crate::core_exec::{CoreMissing, CoreMode, child_env, core_mode, exec_core, resolve_core};
 use crate::{
     env::CliEnv,
-    router::{Outcome, Unknown, route},
+    router::{Outcome, route},
     table::VERBS,
 };
 use std::collections::HashMap;
@@ -103,17 +103,12 @@ pub fn main(argv: Vec<String>) -> i32 {
         }
     };
     pacer_foundation::core_off::set_off(mode == CoreMode::Off);
-    // The table answers native rows, refuses a caller its role does not allow, and rejects an
-    // unknown verb when no core exists. Everything else passes to the paths below.
+    // The table answers native rows, refuses a caller its role does not allow and rejects an
+    // unknown verb. Only the rows without a handler pass to the paths below.
     {
-        let unknown = if mode == CoreMode::Off {
-            Unknown::Refuse
-        } else {
-            Unknown::Pass
-        };
         let mut cli_env = CliEnv::from_vars(env.clone());
         cli_env.core = mode != CoreMode::Off;
-        if let Outcome::Done(code) = route(VERBS, args, &cli_env, unknown) {
+        if let Outcome::Done(code) = route(VERBS, args, &cli_env) {
             return code;
         }
     }

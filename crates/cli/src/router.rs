@@ -1,6 +1,7 @@
 //! Matches argv to a table row, applies the role gate, parses the arguments and runs a native
-//! verb. Rows that are not native are handed back (`Outcome::Pass`) so the caller keeps its
-//! existing path for them.
+//! verb. Every word the TypeScript CLI knew has a row (`tests/table.rs`), so a word the table
+//! does not know is refused here. Rows without a handler (`strategy build`, `dashboard` and the
+//! install family) are handed back (`Outcome::Pass`) so the caller keeps its existing path.
 use crate::{
     args::{self, Parse, Parsed},
     client,
@@ -20,15 +21,6 @@ pub enum Outcome {
     /// The command ran (or was refused); this is the exit code.
     Done(i32),
     /// Not a native verb: the caller hands it to the core, or reports it unavailable.
-    Pass,
-}
-
-/// What `route` does with a word the table does not know.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unknown {
-    /// Exit 2 with `unknown command`.
-    Refuse,
-    /// Let the caller's existing path answer (the core, while it exists).
     Pass,
 }
 
@@ -100,7 +92,7 @@ fn run_native(verb: &'static Verb, parsed: Parsed, env: &CliEnv, rest: &[String]
 }
 
 /// Handles one command line. `args` excludes the program name.
-pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unknown) -> Outcome {
+pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv) -> Outcome {
     if let Some(code) = crate::verbs::messages::internal_wait(args) {
         return Outcome::Done(code);
     }
@@ -113,9 +105,6 @@ pub fn route(table: &'static [Verb], args: &[String], env: &CliEnv, unknown: Unk
         Some(_) => args.to_vec(),
     };
     let Some((verb, rest)) = find(table, &words) else {
-        if unknown == Unknown::Pass {
-            return Outcome::Pass;
-        }
         io.error_line(&format!(
             "pacer: unknown command \"{}\"",
             output::strip_controls(&words[0])
