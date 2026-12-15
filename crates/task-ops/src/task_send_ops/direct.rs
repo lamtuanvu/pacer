@@ -23,6 +23,42 @@ pub fn direct_input_available(t: &Value) -> bool {
 fn unavailable(e: impl ToString) -> CoreError {
     CoreError::new(Code::Unavailable, e.to_string())
 }
+/// `clean`: the label without control characters.
+fn clean(label: &str) -> String {
+    label
+        .chars()
+        .filter(|c| !matches!(*c, '\u{0}'..='\u{1f}' | '\u{7f}'))
+        .collect()
+}
+/// `viewerName`: the label without its `app:` or `cli:` prefix.
+fn viewer_name(label: &str) -> String {
+    let name = label
+        .strip_prefix("app:")
+        .or_else(|| label.strip_prefix("cli:"))
+        .unwrap_or(label);
+    if name.is_empty() {
+        "another viewer"
+    } else {
+        name
+    }
+    .to_owned()
+}
+/// A delivery refused before anything was typed (`typeIntoSession`'s `pending`).
+fn not_delivered(reason: &str) -> CoreError {
+    conflict(format!(
+        "Not delivered: {}. Nothing was typed; try again",
+        clean(reason)
+    ))
+}
+/// A failure while talking to the session (`sendDirectInput`'s catch).
+fn input_failed(error: CoreError) -> CoreError {
+    if error.code == Code::Unavailable && error.message != NO_RUN {
+        unavailable(format!("Interactive input failed: {}", error.message))
+    } else {
+        error
+    }
+}
+const NO_RUN: &str = "No interactive run";
 fn conflict(e: impl ToString) -> CoreError {
     CoreError::new(Code::Conflict, e.to_string())
 }
@@ -58,7 +94,7 @@ fn ready(ctx: &Ctx, id: &str, dir: &str) -> bool {
 async fn type_input(ctx: &Ctx, task: &Value, text: &str) -> Result<(), CoreError> {
     let dir = task["run"]["dir"]
         .as_str()
-        .ok_or_else(|| unavailable("No interactive run"))?;
+        .ok_or_else(|| unavailable(NO_RUN))?;
     let mut socket = UnixStream::connect(session_socket(Path::new(dir)))
         .await
         .map_err(unavailable)?;
@@ -82,7 +118,7 @@ async fn type_input(ctx: &Ctx, task: &Value, text: &str) -> Result<(), CoreError
                 break;
             }
             if kind == 15 && v["ok"] != true {
-                return Err(conflict(
+                return Err(not_delivered(
                     v["reason"]
                         .as_str()
                         .unwrap_or("the session refused the delivery"),
@@ -97,9 +133,12 @@ async fn type_input(ctx: &Ctx, task: &Value, text: &str) -> Result<(), CoreError
                 break;
             }
             if v["reason"] == "refused" || v["controller"].is_string() {
-                return Err(conflict(
-                    "The terminal is controlled by another viewer; nothing was typed",
-                ));
+                return Err(conflict(format!(
+                    "The terminal is controlled from {}; nothing was typed",
+                    clean(&viewer_name(
+                        v["controller"].as_str().unwrap_or("another viewer")
+                    ))
+                )));
             }
         }
     }
@@ -115,7 +154,7 @@ async fn type_input(ctx: &Ctx, task: &Value, text: &str) -> Result<(), CoreError
         )
         .await?;
         return Err(conflict(
-            "The task's run changed before delivery; nothing was typed",
+            "The task's run or question changed before delivery; nothing was typed",
         ));
     }
     let clean: String = text
@@ -146,15 +185,19 @@ async fn type_input(ctx: &Ctx, task: &Value, text: &str) -> Result<(), CoreError
             if v["ok"] == true {
                 break;
             }
-            let reason = v["reason"]
-                .as_str()
-                .unwrap_or("the delivery window ended before input was submitted");
             // Only an unused window guarantees that the host dropped all input.
             // Other failures after typing are uncertain, as in typeIntoSession.
             return Err(if v["cause"] == "expired-unused" {
-                conflict(reason)
+                not_delivered(
+                    v["reason"]
+                        .as_str()
+                        .unwrap_or("the delivery window expired"),
+                )
             } else {
-                unavailable(reason)
+                unavailable(format!(
+                    "the delivery window ended before the input was submitted: {}",
+                    v["reason"].as_str().unwrap_or("undefined")
+                ))
             });
         }
         if minor < 2 && kind == 5 && v["you"] != true {
@@ -191,10 +234,19 @@ impl Bridge for NativeBridge {
             let claim = store.with_task_lock(id, |locked| -> Result<_, Refusal> {
                 let t = locked.read()?;
                 check_record(&t, &p)?;
-                if !t["live"].is_null() || !direct_input_available(&t) {
-                    return Err(Refusal::Core(unavailable(
-                        "this task has no native live terminal to send into",
-                    )));
+                if !t["live"].is_null() {
+                    // A backend-owned worker: only the TypeScript backends deliver to it.
+                    return Err(Refusal::Core(unavailable(format!(
+                        "the {} backend cannot deliver live input",
+                        t["live"]["backend"].as_str().unwrap_or_default()
+                    ))));
+                }
+                if !direct_input_available(&t) {
+                    return Err(Refusal::Core(
+                        unavailable("this task has no live terminal to send into").hint(
+                            "only an interactive lane (delegate --interactive) on a backend that keeps its worker live accepts messages",
+                        ),
+                    ));
                 }
                 let previous = t["driving"].clone();
                 let contended = previous.is_object()
@@ -223,7 +275,7 @@ impl Bridge for NativeBridge {
             let by = by.to_owned();
             let id = id.to_owned();
             let delivery = async move {
-                let result = type_input(&ctx, &task, &p.text).await;
+                let result = type_input(&ctx, &task, &p.text).await.map_err(input_failed);
                 let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
                 if let Err(e) = result {
                     store
