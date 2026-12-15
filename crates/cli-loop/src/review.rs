@@ -17,6 +17,7 @@ use crate::{
 use pacer_cli_kit::caller_policy;
 use pacer_foundation::api::Code;
 use serde_json::{Map, Value, json};
+use std::io::IsTerminal;
 
 const JSON_HELP: &str = "print the JSON the operation returned";
 /// The largest `expect_rev` the schema takes.
@@ -250,8 +251,18 @@ pub fn answer(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         params.insert("id".into(), json!(target));
         params.insert("text".into(), json!(answer));
         gate(inv, "task.answer", &params)?;
-        inv.call("task.answer", Value::Object(params))
-            .map_err(map("answering a task"))?
+        // The person at a terminal answers as `human`, so a forward keeps `from: human`.
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let human = caller_policy::local_human(inv.env, &cwd, std::io::stdin().is_terminal());
+        let client = inv
+            .client_for("task.answer")
+            .map_err(map("answering a task"))?;
+        let called = if human {
+            client.call_as_human("task.answer", Value::Object(params))
+        } else {
+            client.call("task.answer", Value::Object(params))
+        };
+        called.map_err(map("answering a task"))?
     };
     // The answer is always the JSON; `--json` only indents it.
     let indent = inv.args.has("json").then_some(2);

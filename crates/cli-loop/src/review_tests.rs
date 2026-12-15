@@ -146,3 +146,30 @@ fn json_is_spelled_as_javascript_does() {
     );
     assert!(stringify(&result, Some(2)).contains("\n  \"task\": {\n    \"rev\": 2,"));
 }
+
+/// `answer` sends the participant TypeScript's `localHuman` named: the person at a terminal,
+/// never an agent, an orchestrator turn, a run-grant holder or a pipe.
+#[test]
+fn only_a_person_at_a_terminal_answers_as_the_human() {
+    use pacer_cli_kit::{caller_policy::local_human, env::CliEnv};
+    let env = |pairs: &[(&str, &str)]| {
+        CliEnv::from_vars(
+            std::iter::once(("HOME", "/nowhere"))
+                .chain(pairs.iter().copied())
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
+        )
+    };
+    let cwd = std::path::Path::new("/nowhere");
+    assert!(local_human(&env(&[]), cwd, true));
+    assert!(!local_human(&env(&[]), cwd, false));
+    for marked in [
+        ("PACER_ROLE", "orchestrator"),
+        ("PACER_RUN_GRANT", "grant"),
+        ("CLAUDECODE", "1"),
+        ("CODEX_THREAD_ID", "t"),
+        ("PACER_PLANNER_SESSION", "p"),
+    ] {
+        assert!(!local_human(&env(&[marked]), cwd, true), "{marked:?}");
+    }
+}

@@ -7,6 +7,7 @@
 use pacer_acceptance::stubs::claude::{Act, Scenario};
 use pacer_acceptance::{Opts, Output, Sandbox, Service};
 use serde_json::{Value, json};
+use sha2::Digest;
 use std::{
     fs,
     path::Path,
@@ -820,4 +821,165 @@ fn shape(value: &Value) -> String {
         Value::Number(_) => "number".into(),
         Value::String(_) => "string".into(),
     }
+}
+
+fn ok(sb: &Sandbox, service: &Service, op: &str, params: Value) -> Value {
+    let reply = sb.http(service, op, params);
+    assert_eq!(reply.status, 200, "{op}: {}", reply.body);
+    reply.json()["result"].clone()
+}
+
+/// A run waiting on a human step, and a live run grant for it (`mcp_grants`/`run_grant` fixture).
+fn granted_run(sb: &Sandbox, service: &Service, decision: &str) -> (String, String) {
+    let id = format!("grant-{decision}");
+    let source = format!(
+        "id: {id}\nversion: 1\nentry: q\nsteps:\n  q:\n    type: human\n    decision: {decision}\n    question:\n      text: Continue?\n      kind: yes_no\n  done:\n    type: end\nedges:\n  - [q, done]\n"
+    );
+    ok(sb, service, "workflow.add", json!({"source": source}));
+    let run = ok(
+        sb,
+        service,
+        "run.start",
+        json!({"workflow": id, "repo": sb.repo(), "brief": "wait"}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let token = format!("prg_{:0>64}", hex::encode(decision));
+    db.execute("INSERT INTO workflow_turns(id, run_id, planner, status, started_at, deadline) VALUES (?, ?, 'claude-code', 'running', 1, 9.0e15)", rusqlite::params![format!("cli-turn-{decision}"), run]).unwrap();
+    db.execute(
+        "INSERT INTO work_grants(hash,task_id,attempt,expires,kind,conversation_id) VALUES (?,?,0,9.0e15,'run',?)",
+        rusqlite::params![
+            hex::encode(sha2::Sha256::digest(token.as_bytes())),
+            format!("cli-turn-{decision}"),
+            run
+        ],
+    )
+    .unwrap();
+    (run, token)
+}
+
+fn as_orchestrator(sb: &mut Sandbox, service: &Service, token: &str) {
+    sb.set_env("PACER_PORT", &service.port.to_string());
+    sb.set_env("PACER_ROLE", "orchestrator");
+    sb.set_env("PACER_RUN_GRANT", token);
+}
+
+#[test]
+fn an_orchestrator_with_a_run_grant_reviews_its_own_run_and_nothing_else() {
+    let mut sb = home();
+    let service = sb.serve();
+    let (own, token) = granted_run(&sb, &service, "must");
+    let (foreign, _) = granted_run(&sb, &service, "auto");
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    let ids = ["t-20261211-000000-aabb", "t-20261211-000001-aacc"];
+    for (run, id) in [(&own, ids[0]), (&foreign, ids[1])] {
+        store.insert(&json!({"id": id, "rev": 1, "state": "done", "kind": "debug", "brief": {"repo": sb.repo(), "goal": "review"}, "createdAt": 1, "attempts": [], "result": {"status": "done", "report": "ok", "files": ""}}), 1.0).unwrap();
+        db.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,task_id,status,started_at,advanced_at) VALUES (?,'review',1,'',?,'done',1,1)", rusqlite::params![run, id]).unwrap();
+    }
+    as_orchestrator(&mut sb, &service, &token);
+    // Not the own run's task: the service refuses, whatever the CLI would have sent.
+    let refused = sb.cli(&["review", ids[1], "--accept"]);
+    assert_ne!(refused.code, 0, "{}", refused.stdout);
+    assert!(stored(&sb, ids[1])["review"].is_null());
+    // The own run's task: reviewed, with no `expect_rev` sent (the grant cannot read the rev).
+    let accepted = sb.cli(&["review", ids[0], "--accept", "--note", "by the grant"]);
+    assert_eq!(accepted.code, 0, "{}", accepted.stderr);
+    assert_eq!(accepted.stdout, format!("{} reviewed\n", ids[0]));
+    let review = &stored(&sb, ids[0])["review"];
+    assert_eq!(review["accepted"], true, "{review}");
+    assert_eq!(review["note"], "by the grant", "{review}");
+    quiet(&sb);
+}
+
+#[test]
+fn an_orchestrator_with_a_run_grant_answers_its_own_runs_question() {
+    let mut sb = home();
+    let service = sb.serve();
+    let (run, token) = granted_run(&sb, &service, "auto");
+    let current = ok(&sb, &service, "run.get", json!({"id": run}));
+    ok(
+        &sb,
+        &service,
+        "run.set_auto",
+        json!({"id": run, "expect_rev": current["run"]["rev"], "auto": true}),
+    );
+    let question = ok(&sb, &service, "question.list", json!({"run": run}))[0].clone();
+    let qid = question["id"].as_str().unwrap().to_owned();
+    as_orchestrator(&mut sb, &service, &token);
+    let answered = sb.cli(&["answer", &qid, "yes"]);
+    assert_eq!(answered.code, 0, "{}", answered.stderr);
+    // The answer is the question as the service holds it now, on one line.
+    assert_eq!(answered.stdout.trim_end().lines().count(), 1);
+    let printed = json_of(&answered);
+    assert_eq!(printed["status"], "answered", "{printed}");
+    assert_eq!(printed["answer"], "yes", "{printed}");
+    assert_eq!(printed["answeredBy"], "orchestrator", "{printed}");
+    let held = ok(&sb, &service, "question.get", json!({"id": qid}));
+    assert_eq!(held["status"], "answered", "{held}");
+    quiet(&sb);
+}
+
+/// Accepting a task a diagnostics check started reruns the check, as TypeScript did, and records
+/// the outcome on the task and in the activity feed.
+#[test]
+fn accepting_a_doctor_fix_task_rechecks_its_diagnostic() {
+    let (sb, service) = running(&two_turns());
+    let mark = |id: &str, check: &str| {
+        pacer_store::TaskStore::open(sb.pacer_home())
+            .unwrap()
+            .update_current(id, 1_800_000_000.0, |task| {
+                task["diagnosticCheck"] = check.into();
+                Ok(())
+            })
+            .unwrap();
+    };
+    let wait_recheck = |id: &str| -> Value {
+        let until = std::time::Instant::now() + WAIT;
+        loop {
+            let recheck = stored(&sb, id)["diagnosticRecheck"].clone();
+            if !recheck.is_null() || std::time::Instant::now() > until {
+                return recheck;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    let activity =
+        || fs::read_to_string(sb.pacer_home().join("state/activity.jsonl")).unwrap_or_default();
+    // A check the rerun still reports healthy: fixed.
+    let fixed = done_task(&sb, "fix the strategy check");
+    mark(&fixed, "Strategy");
+    let out = sb.cli(&["review", &fixed, "--accept"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let recheck = wait_recheck(&fixed);
+    assert_eq!(recheck["passed"], true, "{recheck}");
+    assert!(recheck["at"].is_number() && recheck["detail"].is_string());
+    assert!(
+        activity().contains("Fixed and rechecked · Strategy"),
+        "{}",
+        activity()
+    );
+    // A check the rerun does not report at all did not pass.
+    let broken = done_task(&sb, "fix a check that never runs");
+    mark(&broken, "Imaginary check");
+    let out = sb.cli(&["review", &broken, "--accept"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let recheck = wait_recheck(&broken);
+    assert_eq!(recheck["passed"], false, "{recheck}");
+    assert_eq!(recheck["level"], Value::Null, "{recheck}");
+    assert!(
+        activity().contains("Still failing after fix · Imaginary check: The check did not run."),
+        "{}",
+        activity()
+    );
+    // A rejected review and a task no check started rechecks nothing.
+    let plain = done_task(&sb, "an ordinary task");
+    let out = sb.cli(&["review", &plain, "--accept"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(stored(&sb, &plain)["diagnosticRecheck"].is_null());
+    drop(service);
 }
