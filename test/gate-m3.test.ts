@@ -4,7 +4,7 @@ import { dirname, join, relative } from "node:path";
 import { tmpDir } from "./helpers";
 import { maskRust } from "../scripts/gate/forward-terms";
 import {
-  collect, compareRows, main, parseRaises, raiseValuesFromBody, renderReport, rustNonTest, selectiveDeclared, selectiveMismatch, sliceForwards, type RowId,
+  collect, compareRows, main, parseRaises, raiseValuesFromBody, renderReport, rustNonTest, selectiveDeclared, selectiveMismatch, sliceExceptions, sliceForwards, type RowId,
 } from "../scripts/gate/m3";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "gate-m3");
@@ -524,7 +524,7 @@ test("src_ts_lines skips generated files", () => {
 
 test("the report footer says what forward_terms does not count", () => {
   const text = renderReport(collect(tree({})), false);
-  for (const term of ["scoped_work", "AuthKind::Task", "Preview", "forward_events", "forward_log_follow", "PACER_FORWARD_OPS", "HttpEffects"]) {
+  for (const term of ["scoped_work", "AuthKind::Task", "Preview", "forward_events", "PACER_FORWARD_OPS", "HttpEffects"]) {
     expect(text).toContain(term);
   }
 });
@@ -662,6 +662,29 @@ test("--slices --slice S1 fails while an S1 operation still reaches the core and
   const clean = ledgerTree({ "a.set": "S1" }, [{ name: "a.set", status: "native" }]);
   expect(main(["--slices", "--slice", "S1", "--root", clean])).toBe(0);
   expect(main(["--slices", "--root", dirty])).toBe(0);
+});
+
+test("a native operation with a stated core-on exception is listed and never counted", () => {
+  const root = tree({
+    "crates/server-ops/src/op_slices.json": JSON.stringify({ "a.get": "S1", "a.set": "S1" }),
+    "docs/testing/m2-ledger/a.json": JSON.stringify({ area: "a", operations: [
+      { name: "a.get", status: "native", reason: "r", exception: "forwards a plugin engine while the core is on" },
+      { name: "a.set", status: "native", reason: "r" },
+    ] }),
+  });
+  expect(sliceExceptions(root)).toEqual([{ slice: "S1", op: "a.get", reason: "forwards a plugin engine while the core is on" }]);
+  expect(sliceForwards(root).find(c => c.slice === "S1")).toEqual({ slice: "S1", forwarded: 0, selective: 0, ops: [] });
+  expect(main(["--slices", "--slice", "S1", "--root", root])).toBe(0);
+});
+
+test("an exception needs a reason and a native operation", () => {
+  const rows = (op: Record<string, unknown>) => tree({
+    "crates/server-ops/src/op_slices.json": JSON.stringify({ "a.get": "S1" }),
+    "docs/testing/m2-ledger/a.json": JSON.stringify({ area: "a", operations: [{ name: "a.get", reason: "r", ...op }] }),
+  });
+  expect(() => sliceExceptions(rows({ status: "native", exception: " " }))).toThrow(/no reason/);
+  expect(() => sliceExceptions(rows({ status: "selective", exception: "why" }))).toThrow(/belongs to a native operation/);
+  expect(main(["--slices", "--slice", "S1", "--root", rows({ status: "native", exception: "" })])).toBe(1);
 });
 
 test("--slice rejects a name outside S1..S7", () => {

@@ -48,7 +48,7 @@
 //    are listed by `unclassifiedSinks` and ratcheted as `forward_unclassified`, so moving a forward
 //    elsewhere cannot make the count fall. Not followed: function pointers (`.fallback(handle)`), `pub use`
 //    re-exports, duplicate function names, Core writes outside `stdio*.rs` files.
-//    Not counted at all: scoped_work, AuthKind::Task, Preview, forward_events, forward_log_follow,
+//    Not counted at all: scoped_work, AuthKind::Task, Preview, forward_events,
 //    PACER_FORWARD_OPS, the app-page and unknown-route fallbacks, and the `*_bridge`/HttpEffects bridges.
 //
 // Known limits: merging two leaf predicates into one function in another crate lowers the count

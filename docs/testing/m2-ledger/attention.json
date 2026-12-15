@@ -3,15 +3,17 @@
   "operations": [
     {
       "name": "attention.dismiss",
-      "status": "selective",
+      "status": "native",
       "slice": "M2",
-      "reason": "`pacer-task-ops::attention_ops` raises items with `pacer_read_model::attention::raised` over the snapshot probe bridge (`snapshotProbeParts` with `{status:false}`, plus a native read-only status or a fresh `statusCached: true` from `status_runtime::with_native_status`, as in TypeScript `raisedItems`) and owns the `state/attention.json` transaction under the shared `attention` lock: Zod issue text, `unknown attention item` errors, unchanged-store no-op and JS-stringified bytes (`src/core/attention.ts`, `src/attention/store.ts`). Selectively forwards `discovery-network` items (raised from the radio network in TypeScript memory), dismissing task items (TypeScript also dismisses the task), an unloadable strategy, and store files or entries the TypeScript transaction would throw on."
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-task-ops::attention_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "an item no task derives (workflow, machine, session, setup, executor, account, update and discovery-network items) forwards while the core is on, because the TypeScript core owns those items and the runs behind them; every task-derived item, and every item with the core off, answers natively. Tracked as S1-X2 in docs/testing/s1-divergences.md."
     },
     {
       "name": "attention.snooze",
-      "status": "selective",
+      "status": "native",
       "slice": "M2",
-      "reason": "`pacer-task-ops::attention_ops` raises items with `pacer_read_model::attention::raised` over the snapshot probe bridge (`snapshotProbeParts` with `{status:false}`, plus a native read-only status or a fresh `statusCached: true` from `status_runtime::with_native_status`, as in TypeScript `raisedItems`) and owns the `state/attention.json` transaction under the shared `attention` lock: Zod issue text, `unknown attention item` errors, unchanged-store no-op and JS-stringified bytes (`src/core/attention.ts`, `src/attention/store.ts`). Selectively forwards `discovery-network` items (raised from the radio network in TypeScript memory), dismissing task items (TypeScript also dismisses the task), an unloadable strategy, and store files or entries the TypeScript transaction would throw on."
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-task-ops::attention_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "an item no task derives (workflow, machine, session, setup, executor, account, update and discovery-network items) forwards while the core is on, because the TypeScript core owns those items and the runs behind them; every task-derived item, and every item with the core off, answers natively. Tracked as S1-X2 in docs/testing/s1-divergences.md."
     }
   ]
 }

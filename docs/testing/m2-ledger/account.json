@@ -51,9 +51,9 @@
     },
     {
       "name": "account.usage.check",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 accounts",
-      "reason": "`pacer-account-ops` refuses natively with `accountUsageCapability`'s outcomes: unknown accounts, unmetered accounts, accounts whose usage cannot be refreshed (`pacer_engine::usage_refresh::refresh_capability`), and Claude quota probes without consent. Starting the usage job (probe or refresh through plugin/CLI readers and `usageRefreshDone`) forwards."
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-account-ops (usage job on the generic job engine). Residual differences are recorded in docs/testing/s1-divergences.md."
     }
   ]
 }

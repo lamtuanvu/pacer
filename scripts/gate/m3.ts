@@ -73,7 +73,7 @@ const LEDGER_STATUSES = ["native", "forwarded", "selective"];
 /** What `forward_terms` does not count; printed under the report table. */
 export const FORWARD_TERMS_NOTE =
   "`forward_terms` counts the guards of the HTTP and stdio routers only. It does not count scoped_work, AuthKind::Task, "
-  + "AuthKind::Preview, forward_events, forward_log_follow, PACER_FORWARD_OPS, the app-page and unknown-route fallbacks, "
+  + "AuthKind::Preview, forward_events, PACER_FORWARD_OPS, the app-page and unknown-route fallbacks, "
   + "or the `*_bridge` and HttpEffects bridges. Sites outside the two doors are the `forward_unclassified` row. "
   + "All three code-level forwarding rows (`forward_terms`, `forward_unclassified`, `proxy_forward`) are name-matched text heuristics, "
   + "reported for visibility and not enforced (`--ratchet-heuristic` ratchets them). Known undercounts: duplicate fn names, glob imports, "
@@ -797,6 +797,36 @@ export function sliceForwards(root: string): SliceCount[] {
   return [...out.values()].sort((a, b) => a.slice.localeCompare(b.slice));
 }
 
+/** A native operation that still reaches the core in one stated case (the ledger row's `exception`). */
+export interface SliceException { slice: string; op: string; reason: string }
+
+/**
+ * The ledger rows that are `native` but carry an `exception`: the one input or mode in which the operation still
+ * reaches the core. They are listed, never counted, and an exception must name its reason. A row with an exception
+ * must not be `forwarded` or `selective` (those already count).
+ */
+export function sliceExceptions(root: string): SliceException[] {
+  const table = readText(root, SLICE_TABLE);
+  if (table === null || !hasLedgerDir(root)) return [];
+  const slices = JSON.parse(table) as Record<string, string>;
+  const out: SliceException[] = [];
+  for (const name of readdirSync(join(root, LEDGER_DIR)).filter(f => f.endsWith(".json")).sort()) {
+    const doc = JSON.parse(readFileSync(join(root, LEDGER_DIR, name), "utf8")) as { operations: { name: string; status: string; exception?: unknown }[] };
+    for (const op of doc.operations) {
+      if (op.exception === undefined) continue;
+      if (typeof op.exception !== "string" || op.exception.trim() === "") throw new GateError(`slices: ${op.name} (${LEDGER_DIR}/${name}) has an exception with no reason`);
+      if (op.status !== "native") throw new GateError(`slices: ${op.name} (${LEDGER_DIR}/${name}) has an exception but is ${op.status}; an exception belongs to a native operation`);
+      out.push({ slice: slices[op.name] ?? "?", op: op.name, reason: op.exception });
+    }
+  }
+  return out.sort((a, b) => a.op.localeCompare(b.op));
+}
+
+export function renderExceptions(exceptions: SliceException[]): string {
+  if (exceptions.length === 0) return "";
+  return ["", "Core-on exceptions (listed, not counted):", ...exceptions.map(e => `- ${e.slice} ${e.op}: ${e.reason}`)].join("\n") + "\n";
+}
+
 export function renderSlices(counts: SliceCount[], verbose: boolean): string {
   const lines = ["| Slice | Forwarded | Selective |", "| --- | ---: | ---: |"];
   for (const c of counts) lines.push(`| ${c.slice} | ${c.forwarded} | ${c.selective} |`);
@@ -844,13 +874,14 @@ export function main(argv: string[]): number {
   if (mode === "--slices" || sliceFlag.value !== null) {
     // The per-slice exit gate: `--slices --slice S1` exits 1 while any S1 operation still reaches the core.
     let counts: SliceCount[];
-    try { counts = sliceForwards(rootDir); } catch (error) {
+    let exceptions: SliceException[];
+    try { counts = sliceForwards(rootDir); exceptions = sliceExceptions(rootDir); } catch (error) {
       if (!(error instanceof GateError)) throw error;
       console.error(error.message);
       return 1;
     }
     const shown = sliceFlag.value === null ? counts : counts.filter(c => c.slice === sliceFlag.value);
-    console.log(renderSlices(shown, rest.includes("--verbose")));
+    console.log(renderSlices(shown, rest.includes("--verbose")) + renderExceptions(exceptions.filter(e => sliceFlag.value === null || e.slice === sliceFlag.value)));
     return sliceFlag.value !== null && shown.some(c => c.forwarded + c.selective > 0) ? 1 : 0;
   }
   const rows = collect(rootDir);

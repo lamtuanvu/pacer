@@ -3,9 +3,8 @@
   "operations": [
     {
       "name": "doctor.fix.delegate",
-      "status": "selective",
-      "reason": "`pacer-task-ops::task_delegation_ops` answers the enforcement-identity refusal, the Zod issues in schema key order and the executor refusal. Residual: every other request is forwarded unchanged, because the brief comes from the service's latest `doctor.run` result, never client text, and the task goes through `task.delegate` routing, pacing and review in Core. Parity: `test/native-task-delegation-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-task-ops::task_delegation_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "doctor.run",

@@ -18,6 +18,8 @@ export interface LedgerOperation {
   reason: string;
   /** Route cell override, only when it cannot be derived from status and slice. */
   route?: string;
+  /** A native operation that still reaches the core in one stated case; the gate lists it, never counts it. */
+  exception?: string;
 }
 
 export interface LedgerArea {
@@ -48,6 +50,8 @@ export function loadAreas(dir = LEDGER_DIR): LedgerOperation[] {
       if (op.name.split(".")[0] !== area) throw new Error(`${file}: ${op.name} does not belong to area ${area}`);
       if (!STATUSES.includes(op.status)) throw new Error(`${file}: ${op.name} has invalid status ${String(op.status)}`);
       if (!op.reason || /[\r\n]/.test(op.reason)) throw new Error(`${file}: ${op.name} needs a single-line reason`);
+      if (op.exception !== undefined && (typeof op.exception !== "string" || !op.exception.trim() || /[\r\n]/.test(op.exception))) throw new Error(`${file}: ${op.name} needs a single-line exception reason`);
+      if (op.exception !== undefined && op.status !== "native") throw new Error(`${file}: ${op.name} has an exception but is not native`);
       if (/[\r\n]/.test(op.slice ?? "") || /[\r\n]/.test(op.route ?? "")) throw new Error(`${file}: ${op.name} has a multi-line slice or route`);
       const prior = seen.get(op.name);
       if (prior) throw new Error(`${file}: ${op.name} is already listed in ${prior}`);
@@ -67,7 +71,7 @@ export function routeCell(op: LedgerOperation): string {
 
 export function renderOperations(ops: readonly LedgerOperation[]): string {
   const lines = ["| Operation | M2 P3-D route | Retained TypeScript caller or reason |", "| --- | --- | --- |"];
-  for (const op of ops) lines.push(`| \`${op.name}\` | ${routeCell(op)} | ${op.reason} |`);
+  for (const op of ops) lines.push(`| \`${op.name}\` | ${routeCell(op)} | ${op.reason}${op.exception ? ` **Core-on exception:** ${op.exception}` : ""} |`);
   return lines.join("\n");
 }
 

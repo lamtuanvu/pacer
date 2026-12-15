@@ -9,17 +9,15 @@
     },
     {
       "name": "dispatch.answer",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "Refusals only are native; every request that passes them is Forwarded (P6) unchanged to TypeScript, and no lifecycle effect runs in Rust. Rust (`pacer-dispatch-ops::lifecycle_ops`) refuses natively with `authorizeWorkOperation`'s caller refusals (the enforcement identity and executors without a work grant) and the Zod issue text, in schema key order with code-point string bounds; work-grant callers never reach the native registry. `crates/server-ops/src/native/dispatch_lifecycle_sync.rs` forwards the original request, so Core sees the caller's own body and auth, including HTTP bodies serde_json rejects (unpaired surrogate escapes, invalid UTF-8, a BOM, numbers past the f64 range) and schema fields holding a fractional, exponent or out-of-range number. Forwarded: the managed-work transactions at `expect_rev` (review acceptance, lineage retry, executor Q&A resume and subtree stop in `reviewWork`, `retryWork`, `answerWork` and `stopWork`, with their messaging turns and runner spawn) stay on Core. Parity: `test/native-dispatch-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native refusals (M2 dispatch lifecycle, selective)"
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.child",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "Refusals only are native; every request that passes them is Forwarded (P6) unchanged to TypeScript, and no lifecycle effect runs in Rust. Rust (`pacer-dispatch-ops::lifecycle_ops`) refuses natively with `authorizeWorkOperation`'s caller refusals (the enforcement identity and executors without a work grant) and the Zod issue text, in schema key order with code-point string bounds; work-grant callers never reach the native registry. `crates/server-ops/src/native/dispatch_lifecycle_sync.rs` forwards the original request, so Core sees the caller's own body and auth, including HTTP bodies serde_json rejects (unpaired surrogate escapes, invalid UTF-8, a BOM, numbers past the f64 range) and schema fields holding a fractional, exponent or out-of-range number. Forwarded: root and scoped child admission (work grants, queue mutation, delegation policy, prepared admission and `launchTaskRunner` spawn in `submitWork` and `delegateChild`) stays on Core. Any `options` forwards, because `workOptionsSchema` issues interleave with the other fields' issues; `dispatch.child` requests containing `difficulty` or `model` also forward so Core validates the complete updated schema. Parity: `test/native-dispatch-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native refusals (M2 dispatch lifecycle, selective)"
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.config.get",
@@ -35,33 +33,33 @@
     },
     {
       "name": "dispatch.dependencies.waive",
-      "status": "selective",
+      "status": "native",
       "slice": "P6 dispatch writes",
-      "reason": "`pacer-dispatch-ops::dependency_writes` owns `setWorkDependencies` and `waiveWorkDependency`: the same-root, self and cycle checks, the deduplicated `work_nodes.dependencies` write (clearing waivers) or the waiver upsert, the revision bump with its `work_task_changed` trigger, then the `dependencies.changed`/`dependencies.waived` event and the dependency-wait sync, all in one IMMEDIATE transaction under the task lock (`TaskStore::update_admitted_then`); the reply is the native `scopedWorkTree`. TypeScript publishes no event or activity for either op, so Rust publishes none. `waive` forwards only a reason whose `trim().slice(0, 2000)` cut would split a surrogate pair, which a Rust string cannot hold. Callers holding a work grant are forwarded like every dispatch op. A pipelined stdio session may answer that forwarded request after later native ones."
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::dependency_writes. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.enforcement",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 wave 4",
-      "reason": "`pacer-dispatch-ops::enforcement_ops` owns the handlers with the TypeScript-identical replies. `dispatch.enforcement` (`enforcementDiagnostics`) reads with no caller gate: Zod param parity, `repo_needs_core`, `policy_repo`, then per-runner rows from the enforcement diagnostics parts (version, probe-support reason, the requested- and scheduled-repository certificates, the enforcement key) combined with the schedule fields Rust computes from `certification-schedule` (`scheduleFor`, `scheduleReason`, `decideProbe`, `attemptHold`, `isScheduledRunner`, `isListedForRouting`) and `state/certification-schedule.json`. `dispatch.enforcement.denied` authorizes the `pet_` enforcement identity itself (`authorizeEnforcementToken`: live, unrevoked, running strict task, current attempt), appends `native-child.denied`, reads the exclusion reason for the executor's repository, and when strict work is lost merges `enforcement.loss` into the attempt's `work_decisions` (`updateWorkDecision` merge; `conflict` when no decision) and appends `enforcement.lost`. `dispatch.enforcement.probe` owns the params validation and caller refusals; `dispatch_enforcement_probe_stays_forwarded` is true for a valid, resolvable probe, so the front door forwards it to Core (which starts the quota-using canary job), and the native handler answers `unavailable` (`core must start the probe job`, HTTP 503) only when it runs because the repository needs Core. Only the truly TypeScript-only state crosses the sealed `dispatch-parts` bridge: per runner the enforcement target resolution and `--version` (filling the in-process `checkedVersions`), probe support, the requested- and scheduled-repo certificates, the enforcement key (`dispatch.enforcement-diagnostics`) and the executor's exclusion reason for `denied` (`dispatch.enforcement-exclusions`, `cached: false`). Forwarded: `dispatch.enforcement` when the repository or policy needs Core; `dispatch.enforcement.probe` when the canary job must run; nothing for `denied`, which runs under the `pet_` identity and reaches the front door's native handler when `PACER_ENFORCEMENT_TOKEN` is set in process (a `pet_` bearer over HTTP classifies as a task and forwards, so the service bearer plus the token in process runs it natively). `PACER_FORWARD_OPS` remains the escape hatch. Parity: `test/native-dispatch-enforcement-parity.test.ts`."
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::enforcement_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.enforcement.consent",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 dispatch planning",
-      "reason": "`pacer-dispatch-ops::planning_ops` owns `recordConsent`: Zod issue text, the executor and enforcement-identity refusals, then the read-modify-write of `state/certification-schedule.json` under the shared `certification-schedule` lock (10 s timeout, 30 s stale) and the private atomic writer. `readScheduleState` semantics carry over: a missing file or a non-object document is an empty schedule, `consent`/`attempts` default to `{}`, other keys are dropped, and the file is rewritten as `JSON.stringify` writes it (ECMAScript number spelling, integer-index keys first). A file Rust cannot rewrite byte for byte selectively forwards: unreadable, text `serde_json` rejects (lone surrogates, numbers beyond binary64), or a non-object `consent` that the object spread would coerce. Parity: `test/native-dispatch-planning-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::planning_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.enforcement.denied",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 wave 4",
-      "reason": "`pacer-dispatch-ops::enforcement_ops` owns the handlers with the TypeScript-identical replies. `dispatch.enforcement` (`enforcementDiagnostics`) reads with no caller gate: Zod param parity, `repo_needs_core`, `policy_repo`, then per-runner rows from the enforcement diagnostics parts (version, probe-support reason, the requested- and scheduled-repository certificates, the enforcement key) combined with the schedule fields Rust computes from `certification-schedule` (`scheduleFor`, `scheduleReason`, `decideProbe`, `attemptHold`, `isScheduledRunner`, `isListedForRouting`) and `state/certification-schedule.json`. `dispatch.enforcement.denied` authorizes the `pet_` enforcement identity itself (`authorizeEnforcementToken`: live, unrevoked, running strict task, current attempt), appends `native-child.denied`, reads the exclusion reason for the executor's repository, and when strict work is lost merges `enforcement.loss` into the attempt's `work_decisions` (`updateWorkDecision` merge; `conflict` when no decision) and appends `enforcement.lost`. `dispatch.enforcement.probe` owns the params validation and caller refusals; `dispatch_enforcement_probe_stays_forwarded` is true for a valid, resolvable probe, so the front door forwards it to Core (which starts the quota-using canary job), and the native handler answers `unavailable` (`core must start the probe job`, HTTP 503) only when it runs because the repository needs Core. Only the truly TypeScript-only state crosses the sealed `dispatch-parts` bridge: per runner the enforcement target resolution and `--version` (filling the in-process `checkedVersions`), probe support, the requested- and scheduled-repo certificates, the enforcement key (`dispatch.enforcement-diagnostics`) and the executor's exclusion reason for `denied` (`dispatch.enforcement-exclusions`, `cached: false`). Forwarded: `dispatch.enforcement` when the repository or policy needs Core; `dispatch.enforcement.probe` when the canary job must run; nothing for `denied`, which runs under the `pet_` identity and reaches the front door's native handler when `PACER_ENFORCEMENT_TOKEN` is set in process (a `pet_` bearer over HTTP classifies as a task and forwards, so the service bearer plus the token in process runs it natively). `PACER_FORWARD_OPS` remains the escape hatch. Parity: `test/native-dispatch-enforcement-parity.test.ts`."
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::enforcement_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.enforcement.probe",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 wave 4",
-      "reason": "`pacer-dispatch-ops::enforcement_ops` owns the handlers with the TypeScript-identical replies. `dispatch.enforcement` (`enforcementDiagnostics`) reads with no caller gate: Zod param parity, `repo_needs_core`, `policy_repo`, then per-runner rows from the enforcement diagnostics parts (version, probe-support reason, the requested- and scheduled-repository certificates, the enforcement key) combined with the schedule fields Rust computes from `certification-schedule` (`scheduleFor`, `scheduleReason`, `decideProbe`, `attemptHold`, `isScheduledRunner`, `isListedForRouting`) and `state/certification-schedule.json`. `dispatch.enforcement.denied` authorizes the `pet_` enforcement identity itself (`authorizeEnforcementToken`: live, unrevoked, running strict task, current attempt), appends `native-child.denied`, reads the exclusion reason for the executor's repository, and when strict work is lost merges `enforcement.loss` into the attempt's `work_decisions` (`updateWorkDecision` merge; `conflict` when no decision) and appends `enforcement.lost`. `dispatch.enforcement.probe` owns the params validation and caller refusals; `dispatch_enforcement_probe_stays_forwarded` is true for a valid, resolvable probe, so the front door forwards it to Core (which starts the quota-using canary job), and the native handler answers `unavailable` (`core must start the probe job`, HTTP 503) only when it runs because the repository needs Core. Only the truly TypeScript-only state crosses the sealed `dispatch-parts` bridge: per runner the enforcement target resolution and `--version` (filling the in-process `checkedVersions`), probe support, the requested- and scheduled-repo certificates, the enforcement key (`dispatch.enforcement-diagnostics`) and the executor's exclusion reason for `denied` (`dispatch.enforcement-exclusions`, `cached: false`). Forwarded: `dispatch.enforcement` when the repository or policy needs Core; `dispatch.enforcement.probe` when the canary job must run; nothing for `denied`, which runs under the `pet_` identity and reaches the front door's native handler when `PACER_ENFORCEMENT_TOKEN` is set in process (a `pet_` bearer over HTTP classifies as a task and forwards, so the service bearer plus the token in process runs it natively). `PACER_FORWARD_OPS` remains the escape hatch. Parity: `test/native-dispatch-enforcement-parity.test.ts`."
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::enforcement_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.events",
@@ -71,9 +69,10 @@
     },
     {
       "name": "dispatch.explain",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 wave 4",
-      "reason": "`pacer-dispatch-ops::preview_ops` runs `previewDispatch` and the ladder paths of `explainDispatch` and `explainRankedDispatch` with the `pacer-dispatch` library: ranking, slot accounting, model inventory, observations, candidates, decision hashes, learned fit and the ladder decision (`run_ladder`, with `runDecision`'s refusals and deadline). Core keeps three reads. Status comes from status parts from `pacer-status` (native `computeStatus`) with `cacheOnly: true` (and `draft` for an explain's `strategyDraft`), the cache-only read-only computation. The sealed dispatch parts route (`/_internal/dispatch-parts`, stdio `_internal.dispatch.parts`) carries two kinds: `dispatch.executor-guards` (`executorExclusion` for each runner and whether the classifier is configured) and `dispatch.enforcement-exclusions` (strict enforcement for each ranked runner; `cached: false` is preview's `enforcementExclusion`, which may run `--version` and fills Core's `checkedVersions` and certificate fingerprints, and `cached: true` is explain's read-only `enforcementExclusionCached`; a `draft` requires `cached: true`). Both routes refuse a request over 256 KiB. Preview registers an absolute `repo` as TypeScript does; explain writes no file or database row (read-only repository resolution and the read-only store view, which fails at once on a locked store like Bun, #978). Learned fit reads `work_reviews` through the read-only view in both operations. Forwarded: a `plugin:<id>` engine (except the ranked delegate explain, which does not run the engine), an explain without `kind` (the rules classifier), a conversation's ranked explain, an explain from an executor session or with `PACER_WORK_GRANT`, any runner with a `host` (remote eligibility), a relative `repo` that names no registered repository, a project policy or registry only TypeScript reads, an agent session record that has not ended (Core probes its run for slot use), a task store the read-only view cannot open (for example, locked), a strategy or draft source Rust does not load as Bun does, and input Rust does not validate exactly as zod (unknown keys, drafts near the 64 KiB limit). Parity: `test/native-dispatch-preview-parity.test.ts` (driver, stdio, HTTP and MCP `dispatch_preview`), `test/dispatch-explain-parity.test.ts`, `test/dispatch-decision-parity.test.ts`, `test/dispatch-parts-bridge.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::preview_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "a `via: dispatch` explain under a `dispatch.engine: plugin:*` strategy forwards while the core is on, because only the core's plugin host runs a decision engine; core off it ranks by the ladder. Tracked as S1-X1 in docs/testing/s1-divergences.md; it must close before S8.1."
     },
     {
       "name": "dispatch.learning.reset",
@@ -95,43 +94,40 @@
     },
     {
       "name": "dispatch.preview",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 wave 4",
-      "reason": "`pacer-dispatch-ops::preview_ops` runs `previewDispatch` and the ladder paths of `explainDispatch` and `explainRankedDispatch` with the `pacer-dispatch` library: ranking, slot accounting, model inventory, observations, candidates, decision hashes, learned fit and the ladder decision (`run_ladder`, with `runDecision`'s refusals and deadline). Core keeps three reads. Status comes from status parts from `pacer-status` (native `computeStatus`) with `cacheOnly: true` (and `draft` for an explain's `strategyDraft`), the cache-only read-only computation. The sealed dispatch parts route (`/_internal/dispatch-parts`, stdio `_internal.dispatch.parts`) carries two kinds: `dispatch.executor-guards` (`executorExclusion` for each runner and whether the classifier is configured) and `dispatch.enforcement-exclusions` (strict enforcement for each ranked runner; `cached: false` is preview's `enforcementExclusion`, which may run `--version` and fills Core's `checkedVersions` and certificate fingerprints, and `cached: true` is explain's read-only `enforcementExclusionCached`; a `draft` requires `cached: true`). Both routes refuse a request over 256 KiB. Preview registers an absolute `repo` as TypeScript does; explain writes no file or database row (read-only repository resolution and the read-only store view, which fails at once on a locked store like Bun, #978). Learned fit reads `work_reviews` through the read-only view in both operations. Forwarded: a `plugin:<id>` engine (except the ranked delegate explain, which does not run the engine), an explain without `kind` (the rules classifier), a conversation's ranked explain, an explain from an executor session or with `PACER_WORK_GRANT`, any runner with a `host` (remote eligibility), a relative `repo` that names no registered repository, a project policy or registry only TypeScript reads, an agent session record that has not ended (Core probes its run for slot use), a task store the read-only view cannot open (for example, locked), a strategy or draft source Rust does not load as Bun does, and input Rust does not validate exactly as zod (unknown keys, drafts near the 64 KiB limit). Parity: `test/native-dispatch-preview-parity.test.ts` (driver, stdio, HTTP and MCP `dispatch_preview`), `test/dispatch-explain-parity.test.ts`, `test/dispatch-decision-parity.test.ts`, `test/dispatch-parts-bridge.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::preview_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
+      "exception": "a preview under a `dispatch.engine: plugin:*` strategy forwards while the core is on, because only the core's plugin host runs a decision engine; core off it answers unavailable. Tracked as S1-X1 in docs/testing/s1-divergences.md; it must close before S8.1."
     },
     {
       "name": "dispatch.refresh",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 dispatch planning",
-      "reason": "Rust owns the caller refusals, Zod issue text, the `Unknown runner` error and the backoff reply (`work_refresh.retry_at` for the runner or `all` scope still in the future and no `force`). A refresh that would run selectively forwards to TypeScript: it calls `computeStatus` and the enabled observation plugins (`collectObservations`), then writes observations and the new backoff. An unloadable strategy also forwards. Parity: `test/native-dispatch-planning-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::planning_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.retry",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "Refusals only are native; every request that passes them is Forwarded (P6) unchanged to TypeScript, and no lifecycle effect runs in Rust. Rust (`pacer-dispatch-ops::lifecycle_ops`) refuses natively with `authorizeWorkOperation`'s caller refusals (the enforcement identity and executors without a work grant) and the Zod issue text, in schema key order with code-point string bounds; work-grant callers never reach the native registry. `crates/server-ops/src/native/dispatch_lifecycle_sync.rs` forwards the original request, so Core sees the caller's own body and auth, including HTTP bodies serde_json rejects (unpaired surrogate escapes, invalid UTF-8, a BOM, numbers past the f64 range) and schema fields holding a fractional, exponent or out-of-range number. Forwarded: the managed-work transactions at `expect_rev` (review acceptance, lineage retry, executor Q&A resume and subtree stop in `reviewWork`, `retryWork`, `answerWork` and `stopWork`, with their messaging turns and runner spawn) stay on Core. Parity: `test/native-dispatch-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native refusals (M2 dispatch lifecycle, selective)"
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.review",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "Refusals only are native; every request that passes them is Forwarded (P6) unchanged to TypeScript, and no lifecycle effect runs in Rust. Rust (`pacer-dispatch-ops::lifecycle_ops`) refuses natively with `authorizeWorkOperation`'s caller refusals (the enforcement identity and executors without a work grant) and the Zod issue text, in schema key order with code-point string bounds; work-grant callers never reach the native registry. `crates/server-ops/src/native/dispatch_lifecycle_sync.rs` forwards the original request, so Core sees the caller's own body and auth, including HTTP bodies serde_json rejects (unpaired surrogate escapes, invalid UTF-8, a BOM, numbers past the f64 range) and schema fields holding a fractional, exponent or out-of-range number. Forwarded: the managed-work transactions at `expect_rev` (review acceptance, lineage retry, executor Q&A resume and subtree stop in `reviewWork`, `retryWork`, `answerWork` and `stopWork`, with their messaging turns and runner spawn) stay on Core. Parity: `test/native-dispatch-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native refusals (M2 dispatch lifecycle, selective)"
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.stop",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "Refusals only are native; every request that passes them is Forwarded (P6) unchanged to TypeScript, and no lifecycle effect runs in Rust. Rust (`pacer-dispatch-ops::lifecycle_ops`) refuses natively with `authorizeWorkOperation`'s caller refusals (the enforcement identity and executors without a work grant) and the Zod issue text, in schema key order with code-point string bounds; work-grant callers never reach the native registry. `crates/server-ops/src/native/dispatch_lifecycle_sync.rs` forwards the original request, so Core sees the caller's own body and auth, including HTTP bodies serde_json rejects (unpaired surrogate escapes, invalid UTF-8, a BOM, numbers past the f64 range) and schema fields holding a fractional, exponent or out-of-range number. Forwarded: the managed-work transactions at `expect_rev` (review acceptance, lineage retry, executor Q&A resume and subtree stop in `reviewWork`, `retryWork`, `answerWork` and `stopWork`, with their messaging turns and runner spawn) stay on Core. Parity: `test/native-dispatch-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native refusals (M2 dispatch lifecycle, selective)"
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.submit",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "Refusals only are native; every request that passes them is Forwarded (P6) unchanged to TypeScript, and no lifecycle effect runs in Rust. Rust (`pacer-dispatch-ops::lifecycle_ops`) refuses natively with `authorizeWorkOperation`'s caller refusals (the enforcement identity and executors without a work grant) and the Zod issue text, in schema key order with code-point string bounds; work-grant callers never reach the native registry. `crates/server-ops/src/native/dispatch_lifecycle_sync.rs` forwards the original request, so Core sees the caller's own body and auth, including HTTP bodies serde_json rejects (unpaired surrogate escapes, invalid UTF-8, a BOM, numbers past the f64 range) and schema fields holding a fractional, exponent or out-of-range number. Forwarded: root and scoped child admission (work grants, queue mutation, delegation policy, prepared admission and `launchTaskRunner` spawn in `submitWork` and `delegateChild`) stays on Core. Any `options` forwards, because `workOptionsSchema` issues interleave with the other fields' issues; `dispatch.child` requests containing `difficulty` or `model` also forward so Core validates the complete updated schema. Parity: `test/native-dispatch-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native refusals (M2 dispatch lifecycle, selective)"
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     },
     {
       "name": "dispatch.tierTargets.get",
@@ -153,10 +149,9 @@
     },
     {
       "name": "dispatch.wait",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 dispatch lifecycle",
-      "reason": "Refusals only are native; every request that passes them is Forwarded (P6) unchanged to TypeScript, and no lifecycle effect runs in Rust. Rust (`pacer-dispatch-ops::lifecycle_ops`) refuses natively with `authorizeWorkOperation`'s caller refusals (the enforcement identity and executors without a work grant) and the Zod issue text, in schema key order with code-point string bounds; work-grant callers never reach the native registry. `crates/server-ops/src/native/dispatch_lifecycle_sync.rs` forwards the original request, so Core sees the caller's own body and auth, including HTTP bodies serde_json rejects (unpaired surrogate escapes, invalid UTF-8, a BOM, numbers past the f64 range) and schema fields holding a fractional, exponent or out-of-range number. Forwarded: `waitWork` polls until the work item settles with queue drain and runner supervision, and may block up to 3000 s, past the 120 s internal bridge timeout. Parity: `test/native-dispatch-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native refusals (M2 dispatch lifecycle, selective)"
+      "reason": "S1.15.7: native on both doors with the core on or off; no forward predicate remains. Owner: pacer-dispatch-ops::lifecycle_ops. Residual differences are recorded in docs/testing/s1-divergences.md."
     }
   ]
 }
