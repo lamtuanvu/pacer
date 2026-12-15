@@ -36,7 +36,11 @@ const KNOWN_UNAVAILABLE: &[(&str, &str)] = &[];
 const STRATEGY: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\nrunners:\n  claude-code: {}\n  codex: {}\nrouting:\n  - default: [codex]\n";
 
 fn setup() -> Sandbox {
-    let sb = Sandbox::new(Opts::core_off());
+    setup_with(Opts::core_off())
+}
+
+fn setup_with(opts: Opts) -> Sandbox {
+    let sb = Sandbox::new(opts);
     fs::create_dir_all(sb.pacer_home()).unwrap();
     fs::write(sb.pacer_home().join("strategy.yaml"), STRATEGY).unwrap();
     for agent in ["claude", "codex", "grok", "cursor", "agy", "opencode"] {
@@ -243,6 +247,113 @@ fn every_s1_operation_answers_with_the_core_off() {
         assert!(!schema_refused(&reply.to_string()), "{op} {edge}: {reply}");
     }
     assert_eq!(rpc.finish(), Some(0));
+}
+
+/// Core-on operations that still reach the core, with the reason (the exceptions of S1.15 step 7,
+/// listed in `docs/testing/s1-divergences.md`). The catalog sweep skips them; a dedicated test
+/// below proves each one forwards.
+const CORE_ON_EXCEPTIONS: &[(&str, &str)] = &[(
+    "snapshot.get",
+    "composes over the core's workflow parts while a workflow run is live",
+)];
+
+fn forwarded_to_fake_core(body: &str) -> bool {
+    body.contains("\"core\":\"fake\"") || body.contains("\"core\": \"fake\"")
+}
+
+/// Step 15.7: with the core on, no S1 operation reaches the core either (Q3). The same minimal
+/// and edge requests as the core-off sweep, over HTTP and stdio, against the fake core: none
+/// answers with the fake core's `"core":"fake"` marker.
+#[test]
+fn every_s1_operation_answers_natively_with_the_core_on() {
+    let sb = setup_with(Opts::core_on());
+    let service = sb.serve_ready();
+    let catalog: Value = serde_json::from_str(CATALOG).unwrap();
+    let exceptions: BTreeSet<&str> = CORE_ON_EXCEPTIONS.iter().map(|(op, _)| *op).collect();
+    let mut failures = Vec::new();
+    let mut edges: Vec<(String, Value)> = Vec::new();
+    for op in s1_ops() {
+        if exceptions.contains(op.as_str()) {
+            continue;
+        }
+        let schema = &catalog[&op]["params"];
+        let mut edge = edge_sample(schema);
+        let mut minimal = sample(schema);
+        if op.starts_with("attention.") {
+            // An id no task derives is the core's (exception below); a task item is native.
+            edge["id"] = json!("failed:t-20261102-101125-16a9");
+            minimal["id"] = json!("failed:t-20261102-101125-16a9");
+        }
+        for (params, what) in [(minimal, "minimal"), (edge.clone(), "edge")] {
+            let reply = sb.http(&service, &op, params.clone());
+            if forwarded_to_fake_core(&reply.body) {
+                failures.push(format!(
+                    "{op} ({what}) {params} reached the core: {}",
+                    reply.body
+                ));
+            }
+        }
+        edges.push((op, edge));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        edges.len() >= 70,
+        "only {} operations were exercised",
+        edges.len()
+    );
+
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    for (op, edge) in &edges {
+        let reply = rpc.call(op, edge.clone());
+        assert!(
+            !forwarded_to_fake_core(&reply.to_string()),
+            "{op} {edge} reached the core over stdio: {reply}"
+        );
+    }
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// The operations that stay with the core while it is on really do (so the exception list cannot
+/// outlive its reason): a plugin decision engine's preview and explain, and a workflow-kind
+/// attention item.
+#[test]
+fn the_core_on_exceptions_still_forward() {
+    let sb = setup_with(Opts::core_on());
+    let plugin = format!("{STRATEGY}dispatch: {{engine: 'plugin:demo'}}\n");
+    fs::write(sb.pacer_home().join("strategy.yaml"), plugin).unwrap();
+    let service = sb.serve_ready();
+    let repo = sb.repo().display().to_string();
+    for (op, params) in [
+        (
+            "dispatch.preview",
+            json!({"repo": repo, "goal": "g", "kind": "tests"}),
+        ),
+        (
+            "dispatch.explain",
+            json!({"repo": repo, "goal": "g", "kind": "tests", "via": "dispatch"}),
+        ),
+        ("attention.dismiss", json!({"id": "step_failed:run-1:s1"})),
+        (
+            "attention.snooze",
+            json!({"id": "run_review:run-1", "until": 4_102_444_800_u64}),
+        ),
+    ] {
+        let reply = sb.http(&service, op, params.clone());
+        assert!(
+            forwarded_to_fake_core(&reply.body),
+            "{op} {params} did not forward: {}",
+            reply.body
+        );
+    }
+    // The same plugin strategy with the core-off door never forwards (covered by the sweep); an
+    // ordinary attention id answers natively with the core on.
+    let reply = sb.http(
+        &service,
+        "attention.dismiss",
+        json!({"id": "task_failed:t-1"}),
+    );
+    assert!(!forwarded_to_fake_core(&reply.body), "{}", reply.body);
 }
 
 /// Every operation still listed as not yet native really still forwards; the list shrinks only
