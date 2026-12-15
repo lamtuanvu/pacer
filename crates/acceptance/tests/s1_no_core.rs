@@ -429,8 +429,7 @@ fn the_sweep_b_previews_answer_natively() {
 /// Step 15.3 inputs of the enforcement consent, the attention actions and the doctor fix.
 #[test]
 fn the_sweep_b_state_edge_inputs_answer_natively() {
-    let mut sb = setup();
-    sb.allow_core_reach("snapshot (core parts)");
+    let sb = setup();
     let service = sb.serve_ready();
 
     // A schedule file TypeScript reads as empty (bad JSON, or a consent it spreads) is rewritten.
