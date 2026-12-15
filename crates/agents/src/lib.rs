@@ -10,6 +10,7 @@ pub mod ask_profile;
 pub mod claude;
 pub mod codex;
 pub mod program;
+pub mod render;
 
 use pacer_exec::driver::Drivers;
 use std::sync::Arc;
