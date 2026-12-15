@@ -49,9 +49,13 @@ pub(crate) fn snapshot_build(
         let (core, status, ctx) = (core.clone(), status.clone(), ctx.at_now());
         Box::pin(async move {
             let mut body = if pacer_foundation::core_off::is_off() {
-                crate::native::snapshot_parts::snapshot_wire(&ctx, json!({}))
-                    .await
-                    .ok()?
+                match crate::native::snapshot_parts::snapshot_wire(&ctx, json!({})).await {
+                    Ok(body) => body,
+                    Err(error) => {
+                        eprintln!("pacer: native snapshot failed: {}", error.message);
+                        return None;
+                    }
+                }
             } else {
                 fetch_core_snapshot(&core).await?
             };

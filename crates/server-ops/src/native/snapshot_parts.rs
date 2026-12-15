@@ -39,21 +39,57 @@ fn degraded() -> Vec<Value> {
         .collect()
 }
 
+/// `sw_vers -productVersion`, abandoned after a second (as the TypeScript owner does).
+fn macos_version() -> Option<String> {
+    let mut child = std::process::Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(Some(_)) | Err(_) => return None,
+        }
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut text).ok()?;
+    Some(text.trim().to_owned())
+}
+
 fn machine_os() -> &'static str {
     static OS: OnceLock<String> = OnceLock::new();
     OS.get_or_init(|| match std::env::consts::OS {
-        "macos" => std::process::Command::new("/usr/bin/sw_vers")
-            .arg("-productVersion")
-            .output()
-            .ok()
-            .filter(|out| out.status.success())
-            .map_or_else(
-                || "macOS (version unavailable)".to_owned(),
-                |out| format!("macOS {}", String::from_utf8_lossy(&out.stdout).trim()),
-            ),
+        "macos" => macos_version().map_or_else(
+            || "macOS (version unavailable)".to_owned(),
+            |version| format!("macOS {version}"),
+        ),
         "windows" => "win32".to_owned(),
         other => other.to_owned(),
     })
+}
+
+/// Node's `os.arch()` name for the Rust target architecture.
+fn node_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        "x86" => "ia32",
+        "powerpc64" => "ppc64",
+        "loongarch64" => "loong64",
+        other => other,
+    }
 }
 
 /// `machineGuardState`: the host's signals against the strategy's local limits.
@@ -62,7 +98,7 @@ fn machine(strategy: &Value) -> Value {
     let limit = limits.pressure.map_or("off", Pressure::name);
     let mut out = json!({
         "os": machine_os(),
-        "arch": if std::env::consts::ARCH == "aarch64" { "arm64" } else { "x64" },
+        "arch": node_arch(),
         "memoryPressure": signals.memory_pressure.map(Pressure::name),
         "memoryPressureLimit": limit,
         "loadPerCore": signals.load_per_core.map(number),
@@ -108,9 +144,15 @@ pub fn probes(ctx: &Ctx, status: &Value) -> (Probes, Vec<Value>) {
             executor: s.executor,
         })
         .collect();
+    // The status carries the policy when it was just computed; a cached or failed status does not,
+    // and `snapshot.get` always answers it (the TypeScript owner reads it on every call).
+    let policy = match &status["policy"] {
+        Value::Null => pacer_status::policy::policy_summary(ctx, &[]).unwrap_or(Value::Null),
+        given => given.clone(),
+    };
     let probes = Probes {
         setup: json!({"open": 0, "items": []}),
-        policy: status["policy"].clone(),
+        policy,
         machine: machine(&strategy),
         service: service(ctx),
         desktop_updates: pacer_desktop_update::ops::runtime(&ctx.pacer_home)
@@ -234,18 +276,23 @@ mod tests {
         assert!(degraded.contains(&json!({"section": "service", "slice": "S5"})));
     }
 
+    /// A cached or failed status carries no policy; the snapshot still answers the real one.
     #[test]
-    fn a_status_without_a_policy_is_degraded_and_the_rest_stays_listed() {
+    fn a_status_without_a_policy_still_answers_the_policy_and_lists_the_rest() {
         let (_dir, ctx) = home("");
-        let (_, degraded) = probes(&ctx, &Value::Null);
+        let (probes, degraded) = probes(&ctx, &Value::Null);
+        assert!(probes.policy.is_object(), "{}", probes.policy);
         let sections: Vec<_> = degraded
             .iter()
             .map(|d| d["section"].as_str().unwrap())
             .collect();
-        assert_eq!(
-            sections,
-            ["setup", "service", "service", "attention", "policy"]
-        );
+        assert_eq!(sections, ["setup", "service", "service", "attention"]);
         assert!(degraded.iter().all(|d| d["slice"].is_string()));
+    }
+
+    #[test]
+    fn node_arch_names_follow_process_arch() {
+        assert!(["arm64", "x64", "ia32"].contains(&node_arch()) || cfg!(not(target_arch = "x86")));
+        assert_eq!(node_arch() == "x64", cfg!(target_arch = "x86_64"));
     }
 }

@@ -101,6 +101,37 @@ fn assert_s1_sections(snapshot: &Value, id: &str) {
     assert_eq!(snapshot["policy"]["mode"], "open", "{}", snapshot["policy"]);
 }
 
+/// Keys whose values differ between two reads of one service (clocks, pids, host load).
+const VOLATILE: [&str; 13] = [
+    "seq",
+    "evaluatedAt",
+    "pid",
+    "startedAt",
+    "loadPerCore",
+    "memoryPressure",
+    "updatedAt",
+    "since",
+    "at",
+    "now",
+    "checkedAt",
+    "generatedAt",
+    "age_s",
+];
+
+/// The snapshot with the volatile keys removed, for whole-snapshot comparison.
+fn steady(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(key, _)| !VOLATILE.contains(&key.as_str()))
+                .map(|(key, value)| (key.clone(), steady(value)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(steady).collect()),
+        other => other.clone(),
+    }
+}
+
 fn http_snapshot(sb: &Sandbox, service: &Service) -> Value {
     let reply = sb.http_raw(service, "GET", "/v3/snapshot");
     assert_eq!(reply.status, 200, "{}", reply.body);
@@ -158,7 +189,29 @@ fn the_cold_snapshot_is_full_and_names_what_is_degraded() {
     assert!(stdio.is_object(), "{reply}");
     assert_s1_sections(stdio, &id);
     assert_degraded(stdio);
-    assert_eq!(stdio["counts"], op["snapshot"]["counts"]);
+    // Every section agrees across the three reads, apart from the volatile values. The route
+    // alone overlays the service's `status`, so that key is left out.
+    let http_after = http_snapshot(&sb, &service);
+    let keys = |snap: &Value| -> Vec<String> {
+        snap.as_object()
+            .unwrap()
+            .keys()
+            .filter(|key| *key != "status")
+            .cloned()
+            .collect()
+    };
+    assert_eq!(keys(stdio), keys(&op["snapshot"]));
+    assert_eq!(keys(stdio), keys(&http_after));
+    for key in keys(stdio) {
+        assert_eq!(steady(&stdio[&key]), steady(&op["snapshot"][&key]), "{key}");
+        assert_eq!(steady(&stdio[&key]), steady(&http_after[&key]), "{key}");
+    }
+    // With the status ready the snapshot is not the starting stub.
+    assert!(
+        !http_after["service"]["starting"].as_bool().unwrap_or(false),
+        "{}",
+        http_after["service"]
+    );
     assert_eq!(rpc.finish(), Some(0));
     assert!(!sb.marker_present());
 }
@@ -205,11 +258,11 @@ fn the_repo_param_scopes_status_to_the_project_policy() {
         "{left_out}"
     );
 
-    // `snapshot.get` takes the same param and answers a full snapshot.
+    // `snapshot.get` takes the same param and answers a full snapshot (the wire carries no
+    // status, so the excluded runners are only observable through `routing.status` above).
     let snapshot = ok(&sb, &service, "snapshot.get", json!({"repo": repo}));
     assert!(snapshot["snapshot"]["tasks"].is_array(), "{snapshot}");
     assert_degraded(&snapshot["snapshot"]);
-
     for (op, params) in [
         ("routing.status", json!({"repo": "no-such-repo"})),
         ("snapshot.get", json!({"repo": "no-such-repo"})),
@@ -224,4 +277,24 @@ fn the_repo_param_scopes_status_to_the_project_policy() {
             "{op} {params}"
         );
     }
+}
+
+/// Over one `pacer api --stdio` session the policy is the real one on every `snapshot.get`, not
+/// only the first (a later read finds the read model's status cache fresh and carries none).
+#[test]
+fn repeated_stdio_snapshots_keep_the_same_policy() {
+    let sb = setup();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let mut policies = Vec::new();
+    for _ in 0..3 {
+        let reply = rpc.call("snapshot.get", json!({}));
+        let snapshot = &reply["result"]["snapshot"];
+        assert_eq!(snapshot["policy"]["mode"], "open", "{reply}");
+        assert_degraded(snapshot);
+        policies.push(snapshot["policy"].clone());
+    }
+    assert_eq!(policies[0], policies[1]);
+    assert_eq!(policies[1], policies[2]);
+    assert_eq!(rpc.finish(), Some(0));
 }

@@ -314,7 +314,26 @@ pub fn compose(
         .map_err(|_| CoreError::new(Code::Internal, "read model lock poisoned"))?
         .snapshot(ctx, input, local_zone(ctx), alive)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-    with_workflow_attention(ctx, result.wire())
+    let mut wire = with_workflow_attention(ctx, result.wire())?;
+    mark_unreachable_repos(&mut wire);
+    Ok(wire)
+}
+
+/// `repos[].unreachable` (`src/api/read-model/index.ts`): the path probe's cached verdict, then a
+/// background refresh, so a read never touches a repo path that may hang.
+fn mark_unreachable_repos(wire: &mut Value) {
+    let Some(repos) = wire["snapshot"]["repos"].as_array_mut() else {
+        return;
+    };
+    for repo in repos {
+        let Some(path) = repo["path"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        if pacer_repos::cached_path(&path).unreachable {
+            repo["unreachable"] = Value::Bool(true);
+        }
+        pacer_repos::schedule_refresh(&path);
+    }
 }
 
 #[cfg(test)]
@@ -322,6 +341,19 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_repo_the_path_probe_marked_unreachable_says_so() {
+        pacer_repos::mark_unreachable("/pacer-s155-unreachable/a");
+        let mut wire = json!({"snapshot": {"repos": [
+            {"key": "a", "path": "/pacer-s155-unreachable/a", "label": "a"},
+            {"key": "b", "path": "/pacer-s155-reachable/b", "label": "b"},
+        ]}});
+        mark_unreachable_repos(&mut wire);
+        let repos = &wire["snapshot"]["repos"];
+        assert_eq!(repos[0]["unreachable"], true);
+        assert!(repos[1].get("unreachable").is_none());
+    }
 
     #[test]
     fn resolved_budget_dismissal_does_not_hide_the_next_episode() {
