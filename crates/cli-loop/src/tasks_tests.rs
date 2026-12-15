@@ -103,3 +103,105 @@ fn acceptance_details_and_viewer_names() {
     assert_eq!(viewer("cli:"), "another viewer");
     assert_eq!(viewer("we\u{7}b"), "web");
 }
+
+fn page(ids: &[&str], next: Option<&str>) -> Value {
+    json!({"tasks": ids.iter().map(|i| json!({"id": i})).collect::<Vec<_>>(), "next": next})
+}
+
+#[test]
+fn all_follows_cursors_and_stops_when_one_repeats_or_a_page_is_empty() {
+    // A cursor that never advances ends the walk.
+    let mut calls = 0;
+    let mut rows = Vec::new();
+    list_pages(
+        |_| {
+            calls += 1;
+            Ok(page(&["t-1"], Some("c1")))
+        },
+        json!({}),
+        true,
+        &mut rows,
+    )
+    .unwrap();
+    assert_eq!(calls, 2, "the second page repeats cursor c1");
+    // An empty page ends it even with a fresh cursor.
+    let mut n = 0;
+    let mut rows = Vec::new();
+    list_pages(
+        |_| {
+            n += 1;
+            Ok(if n == 1 {
+                page(&["t-1"], Some("c1"))
+            } else {
+                page(&[], Some("c2"))
+            })
+        },
+        json!({}),
+        true,
+        &mut rows,
+    )
+    .unwrap();
+    assert_eq!((n, rows.len()), (2, 1));
+    // Without --all a cursor is not followed; a normal chain is read to its end.
+    let mut calls = 0;
+    list_pages(
+        |_| {
+            calls += 1;
+            Ok(page(&["t-1"], Some("c1")))
+        },
+        json!({}),
+        false,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(calls, 1);
+    let mut seen = Vec::new();
+    let mut rows = Vec::new();
+    list_pages(
+        |p| {
+            seen.push(p["before"].clone());
+            Ok(match p["before"].as_str() {
+                None => page(&["a"], Some("c1")),
+                Some("c1") => page(&["b"], Some("c2")),
+                _ => page(&["c"], None),
+            })
+        },
+        json!({}),
+        true,
+        &mut rows,
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(seen, [Value::Null, json!("c1"), json!("c2")]);
+}
+
+#[test]
+fn json_details_abort_on_service_errors_and_tolerate_a_vanished_task() {
+    let rows = vec![
+        json!({"id": "t-1", "state": "done"}),
+        json!({"id": "t-2"}),
+        json!({"id": "t-3"}),
+    ];
+    // A transport or service error aborts at the first failing row.
+    let mut calls = 0;
+    let err = detail_rows(&rows, Duration::from_secs(60), |_| {
+        calls += 1;
+        Err(CliError::new(Code::Unavailable, "service down"))
+    })
+    .unwrap_err();
+    assert_eq!((calls, err.code), (1, Code::Unavailable));
+    // A task deleted between list and get keeps its list row.
+    let out = detail_rows(&rows, Duration::from_secs(60), |id| {
+        if id == "t-2" {
+            Err(CliError::new(Code::NotFound, "gone"))
+        } else {
+            Ok(json!({"id": id, "state": "done", "attempts": []}))
+        }
+    })
+    .unwrap();
+    assert_eq!(out.len(), 3);
+    assert_eq!(out[1]["task_id"], "t-2");
+    // Past the time budget the command fails rather than printing a partial list.
+    let err = detail_rows(&rows, Duration::ZERO, |_| Ok(json!({}))).unwrap_err();
+    assert_eq!(err.code, Code::Unavailable);
+}

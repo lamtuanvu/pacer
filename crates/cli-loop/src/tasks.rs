@@ -9,7 +9,9 @@ use crate::{
     invocation::Invocation,
     table::{Arg, Flag},
 };
+use pacer_foundation::api::Code;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 pub const ARGS: &[Arg] = &[Arg::optional("task-id", "show one task")];
 pub const FLAGS: &[Flag] = &[
@@ -20,6 +22,66 @@ pub const FLAGS: &[Flag] = &[
 
 /// The widest page `task.list` returns.
 const PAGE: u64 = 200;
+
+/// The most time `tasks --json` spends reading task details. The list view has no attempts or
+/// result, so TypeScript's `summarizeTask` rows need one `task.get` per row (the default list is
+/// the service limit, 20 rows; `--all` has no limit). Reads are sequential and the first
+/// transport, auth or service error aborts the command (a dead service costs one client
+/// timeout, never rows x timeout); only a task that vanished between the list and the get
+/// (`not_found`) falls back to its list row. Past this budget the command fails instead of
+/// printing a partial list.
+const DETAIL_BUDGET: Duration = Duration::from_secs(60);
+
+/// Reads every page when `all`, else one: stops when the list ends, a page is empty or the
+/// cursor does not advance (a service repeating a cursor would otherwise loop forever).
+fn list_pages(
+    mut call: impl FnMut(Value) -> Result<Value, CliError>,
+    mut params: Value,
+    all: bool,
+    rows: &mut Vec<Value>,
+) -> Result<(), CliError> {
+    let mut seen: Vec<String> = Vec::new();
+    loop {
+        let page = call(params.clone())?;
+        let batch = page["tasks"].as_array().cloned().unwrap_or_default();
+        let empty = batch.is_empty();
+        rows.extend(batch);
+        let Some(next) = page["next"].as_str().map(str::to_owned) else {
+            return Ok(());
+        };
+        if !all || empty || seen.contains(&next) {
+            return Ok(());
+        }
+        params["before"] = json!(next);
+        seen.push(next);
+    }
+}
+
+/// `summarizeTask` for each list row, with its detail read through `get`.
+fn detail_rows(
+    rows: &[Value],
+    budget: Duration,
+    mut get: impl FnMut(&Value) -> Result<Value, CliError>,
+) -> Result<Vec<Value>, CliError> {
+    let start = Instant::now();
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        if start.elapsed() >= budget {
+            return Err(
+                CliError::new(Code::Unavailable, "reading task details took too long").hint(
+                    "Narrow the list (drop --all) or read one task: pacer tasks <id> --json.",
+                ),
+            );
+        }
+        let detail = match get(&row["id"]) {
+            Ok(detail) => detail,
+            Err(e) if matches!(e.code, Code::NotFound | Code::UnknownTask) => row.clone(),
+            Err(e) => return Err(e),
+        };
+        out.push(summarize(row, &detail));
+    }
+    Ok(out)
+}
 
 pub fn tasks(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     let json = inv.args.has("json");
@@ -42,27 +104,18 @@ pub fn tasks(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         params["all"] = json!(true);
         params["limit"] = json!(PAGE);
     }
-    let mut page = inv
-        .call("task.list", params.clone())
-        .map_err(service_hint)?;
-    // `--all` has no limit: follow the cursor until the list ends.
-    while all && let Some(next) = page["next"].as_str().map(str::to_owned) {
-        params["before"] = json!(next);
-        let more = inv.call("task.list", params.clone())?;
-        let mut rows = page["tasks"].as_array().cloned().unwrap_or_default();
-        rows.extend(more["tasks"].as_array().cloned().unwrap_or_default());
-        page = json!({"tasks": rows, "next": more["next"]});
-    }
-    let rows = page["tasks"].as_array().cloned().unwrap_or_default();
+    let mut rows = Vec::new();
+    list_pages(
+        |p| inv.call("task.list", p).map_err(service_hint),
+        params,
+        all,
+        &mut rows,
+    )?;
     if json {
-        // The list view has no attempts or result: each row also reads its task detail.
-        let summaries: Vec<Value> = rows
-            .iter()
-            .map(|row| {
-                let detail = inv.call("task.get", json!({"id": row["id"]})).ok();
-                summarize(row, detail.as_ref().unwrap_or(row))
-            })
-            .collect();
+        let summaries = detail_rows(&rows, DETAIL_BUDGET, |id| {
+            inv.call("task.get", json!({"id": id}))
+                .map_err(service_hint)
+        })?;
         inv.io.line(&pretty(&Value::Array(summaries), 1));
         return Ok(0);
     }
