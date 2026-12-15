@@ -883,7 +883,11 @@ fn an_orchestrator_with_a_run_grant_reviews_its_own_run_and_nothing_else() {
     as_orchestrator(&mut sb, &service, &token);
     // Not the own run's task: the service refuses, whatever the CLI would have sent.
     let refused = sb.cli(&["review", ids[1], "--accept"]);
-    assert_ne!(refused.code, 0, "{}", refused.stdout);
+    assert_eq!(refused.code, 2, "{}", refused.stdout);
+    assert_eq!(
+        refused.stderr,
+        "pacer: Operation is outside this run grant\n"
+    );
     assert!(stored(&sb, ids[1])["review"].is_null());
     // The own run's task: reviewed, with no `expect_rev` sent (the grant cannot read the rev).
     let accepted = sb.cli(&["review", ids[0], "--accept", "--note", "by the grant"]);
@@ -975,7 +979,7 @@ fn accepting_a_doctor_fix_task_rechecks_its_diagnostic() {
         "{}",
         activity()
     );
-    // A rejected review and a task no check started rechecks nothing.
+    // An accepted review of a task no check started rechecks nothing.
     let plain = done_task(&sb, "an ordinary task");
     let out = sb.cli(&["review", &plain, "--accept"]);
     assert_eq!(out.code, 0, "{}", out.stderr);

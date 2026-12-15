@@ -56,6 +56,7 @@ pub use pacer_task_ops::task_delegation_ops;
 pub(crate) use pacer_task_ops::task_dismiss_ops;
 pub use pacer_task_ops::task_send_ops;
 pub mod assistant_turn_sync;
+pub mod task_clean;
 
 pub(crate) use host_check_clean_setup_ops::host_stays_forwarded;
 #[doc(hidden)]

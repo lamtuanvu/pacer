@@ -51,6 +51,11 @@ static AREAS: &[(&str, AreaFn)] = &[
     ("core_on", core_on::stays_forwarded),
 ];
 
+/// Operations whose predicate in another area only matters while a core exists to take them (the
+/// planner-install forward of `config.set` and the remote-worktree forward of `task.clean`): they
+/// never forward with the core off.
+const CORE_OFF_NATIVE: &[&str] = &["config.set", "task.clean"];
+
 /// Whether `op` with `params` stays forwarded to the TypeScript core. Both the
 /// HTTP (serve) and stdio doors call this; `ctx` must be current (at `now`).
 ///
@@ -60,9 +65,12 @@ static AREAS: &[(&str, AreaFn)] = &[
 /// `snapshot.get` while a workflow run is live (X3), delegation and review with policy plugins
 /// in play (X4), `task.stop` of a task that is not queued (X5), the Claude usage probe of
 /// `account.usage.check` (X6) and a runner on a remote host, an executor plugin or an Orca
-/// account (X7; `core_on`), an attention item the native raise cannot find (X8, after the
+/// account (X7; `core_on`), a remote-worktree `task.clean` (X12) and the planner install of `config.set` (X13), an attention item the native raise cannot find (X8, after the
 /// native call), a body only `JSON.parse` reads (X9, at the HTTP door) and a `messaging`
 /// override on `task.delegate` (X10; `core_on`).
 pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    if pacer_foundation::core_off::is_off() && CORE_OFF_NATIVE.contains(&op) {
+        return false;
+    }
     AREAS.iter().any(|(_, area)| area(ctx, op, params))
 }

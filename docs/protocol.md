@@ -10728,6 +10728,28 @@ Params JSON Schema:
 }
 ```
 
+### `task.clean`
+
+Remove the worktrees of settled, reviewed, dismissed or resolved tasks (branches stay); dry_run reports what would go and the bytes each worktree holds, force ignores uncommitted changes and message retention.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "dry_run": {
+      "type": "boolean"
+    },
+    "force": {
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false
+}
+```
+
 ### `task.delegate`
 
 Hand a brief to an executor chosen by budget and priority (or `executor`).

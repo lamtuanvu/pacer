@@ -24,6 +24,10 @@ pub(crate) fn ops() -> &'static [NativeOp] {
             call: task_reads::task_restore,
         },
         NativeOp {
+            name: "task.clean",
+            call: crate::native::task_clean::task_clean,
+        },
+        NativeOp {
             name: "task.list",
             call: session_ops::task_list_stub,
         },

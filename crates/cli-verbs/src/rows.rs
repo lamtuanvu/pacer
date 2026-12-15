@@ -67,11 +67,9 @@ pub static VERBS: &[Verb] = &[
     pacer_cli_loop::rows::ANSWER,
     pacer_cli_loop::rows::SEND,
     pacer_cli_loop::rows::RETRY,
-    Verb::new(&["clean"], CoreLoop, "remove worktrees of reviewed or dismissed tasks (branches stay)", P)
-        .text("[--dry-run] [--force] [--json]"),
-    Verb::new(&["report"], CoreLoop, "report a delegated task's outcome", P)
-        .text("--task <task-id> --outcome done|failed|needs-input|running --summary <text>"),
-    Verb::new(&["report-limit"], CoreLoop, "record an executor limit", P).text("<provider> [--until <unix-seconds>]"),
+    pacer_cli_loop::rows::CLEAN,
+    pacer_cli_loop::rows::REPORT,
+    pacer_cli_loop::rows::REPORT_LIMIT,
     pacer_cli_loop::rows::LIMITS,
     Verb::new(&["use"], CoreLoop, "switch strategy (\"default\" is strategy.yaml)", P)
         .args(verbs::strategy::USE_ARG)
@@ -114,9 +112,8 @@ pub static VERBS: &[Verb] = &[
         .hidden()
         .json_errors()
         .native(verbs::strategy::usage),
-    Verb::new(&["config"], CoreLoop, "read and change settings", P).text("get [key] [--json] | set <key> <value> | migrate"),
-    Verb::new(&["dispatch"], CoreLoop, "select models and manage scoped work", P.or(W))
-        .text("preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]"),
+    pacer_cli_loop::rows::CONFIG,
+    pacer_cli_loop::rows::DISPATCH,
     Verb::new(&["attachment"], CoreLoop, "draft attachments", P)
         .text("list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]")
         .args(verbs::attachment::ARGS).flags(verbs::attachment::FLAGS).native(verbs::attachment::attachment),

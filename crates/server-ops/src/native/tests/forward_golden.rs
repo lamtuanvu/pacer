@@ -46,7 +46,7 @@ const CONTEXTS: &[ContextRow] = &[
 /// anything else uses `{}`.
 fn representative_params(op: &str) -> Value {
     match op {
-        "config.set" => json!({"planner": "typed"}),
+        "config.set" => json!({"key": "planner", "value": {"agent": "claude", "account": "a"}}),
         "repo.remove" => json!({"ids": ["r"]}),
         "task.dismiss" => json!({"ids": ["t"]}),
         "msg.send" => json!({"kind": "answer", "reply_to": "m"}),

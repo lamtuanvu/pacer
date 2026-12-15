@@ -11,7 +11,8 @@
       "name": "config.set",
       "status": "native",
       "slice": "P2-E",
-      "reason": "S1.2: native on both doors; writes the strategy and publishes `config`. Planner installs are `unavailable` until S2. `execution.backend orca` is saved with the warning \"orca backend not available in this build\" (Orca-backed runners are excluded, never run directly). A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
+      "reason": "S1.2: native on both doors; writes the strategy and publishes `config`. A planner change without `integrations: skip` stays forwarded to the TypeScript core while it runs (it installs the agent integrations); with the core off the answer is `unavailable` until S2. `execution.backend orca` is saved with the warning \"orca backend not available in this build\" (Orca-backed runners are excluded, never run directly). A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed.",
+      "exception": "with the core on, a planner change without integrations: skip forwards, because only the TypeScript core installs the agent integrations (the Rust installer is S2); with the core off it answers unavailable. Tracked as S1-X13 in docs/testing/s1-divergences.md."
     }
   ]
 }

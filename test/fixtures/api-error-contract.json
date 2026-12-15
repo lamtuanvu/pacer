@@ -279,6 +279,7 @@
     "task.answer",
     "task.ask",
     "task.attach",
+    "task.clean",
     "task.delegate",
     "task.diff",
     "task.dismiss",

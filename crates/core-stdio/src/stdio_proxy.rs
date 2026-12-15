@@ -1132,9 +1132,13 @@ pub async fn run_stdio(
     door: DoorCheck,
 ) -> i32 {
     let result = proxy(core, env, door).await;
-    // A recheck started by an accepted review records its verdict before the process exits.
-    pacer_server_ops::native::diagnostic_recheck::drain_pending(std::time::Duration::from_secs(30))
-        .await;
+    // A recheck started by an accepted review records its verdict before the process exits: up to
+    // 30 s after the input ends, and a few seconds when the process was told to stop (SIGTERM).
+    let stopped = matches!(&result, Ok(code) if *code == 128 + 15);
+    pacer_server_ops::native::diagnostic_recheck::drain_pending(std::time::Duration::from_secs(
+        if stopped { 5 } else { 30 },
+    ))
+    .await;
     // Turns still running end with the connection, stored as interrupted.
     pacer_assistant_ops::assistant_ops::engine::shutdown(std::time::Duration::from_secs(3)).await;
     match result {

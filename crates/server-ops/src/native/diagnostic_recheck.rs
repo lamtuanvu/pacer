@@ -144,3 +144,33 @@ pub(crate) async fn recheck(ctx: &Ctx, id: &str, steps: &dyn Steps) -> Result<()
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod drain_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn the_drain_waits_for_a_recheck_and_gives_up_on_a_hung_one() {
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = done.clone();
+        let quick = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        PENDING.lock().unwrap().push(quick);
+        drain_pending(Duration::from_secs(5)).await;
+        assert!(done.load(std::sync::atomic::Ordering::SeqCst));
+
+        let hung = tokio::spawn(std::future::pending::<()>());
+        PENDING.lock().unwrap().push(hung);
+        let started = Instant::now();
+        drain_pending(Duration::from_millis(100)).await;
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // Nothing is left to wait for.
+        let started = Instant::now();
+        drain_pending(Duration::from_secs(5)).await;
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+}

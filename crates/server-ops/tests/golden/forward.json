@@ -1674,23 +1674,23 @@
   "config.set": {
     "base": {
       "empty": false,
-      "representative": false
+      "representative": true
     },
     "work-grant": {
       "empty": false,
-      "representative": false
+      "representative": true
     },
     "enforcement": {
       "empty": false,
-      "representative": false
+      "representative": true
     },
     "executor": {
       "empty": false,
-      "representative": false
+      "representative": true
     },
     "late": {
       "empty": false,
-      "representative": false
+      "representative": true
     }
   },
   "delegation.pause": {
@@ -5764,6 +5764,28 @@
     }
   },
   "task.attach": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.clean": {
     "base": {
       "empty": false,
       "representative": false

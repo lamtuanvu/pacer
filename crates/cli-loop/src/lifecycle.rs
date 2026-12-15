@@ -161,7 +161,7 @@ pub(crate) fn parse_kind(value: &str) -> Result<String, CliError> {
 }
 
 /// `path.resolve`: absolute, with `.` and `..` folded away.
-fn resolve(path: &str) -> PathBuf {
+pub(crate) fn resolve(path: &str) -> PathBuf {
     let joined = std::env::current_dir().unwrap_or_default().join(path);
     let mut out = PathBuf::new();
     for part in joined.components() {
@@ -177,7 +177,7 @@ fn resolve(path: &str) -> PathBuf {
 }
 
 /// `Number(text)` for a flag, refused as the TypeScript schema refused NaN.
-fn number(key: &str, value: &str) -> Result<Value, CliError> {
+pub(crate) fn number(key: &str, value: &str) -> Result<Value, CliError> {
     let trimmed = value.trim();
     let parsed = if trimmed.is_empty() {
         Some(0.0)

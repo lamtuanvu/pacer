@@ -781,6 +781,52 @@ fn answering_a_workflow_step_task_keeps_with_the_core_on() {
     assert_eq!(rpc.finish(), Some(0));
 }
 
+/// S1-X12: with the core on, `task.clean` forwards while a settled task ran on a remote host
+/// (only the core cleans a remote worktree); with no such task it answers natively. S1-X13, the
+/// planner install of `config.set`, is covered by `cli_housekeeping`
+/// (`config_set_planner_is_forwarded_with_the_core_on`).
+#[test]
+fn cleaning_a_remote_worktree_keeps_with_the_core_on() {
+    let now = now_s();
+    // No remote work: native over both doors.
+    let sb = setup_with(Opts::core_on());
+    let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    assert_native(
+        &sb,
+        &service,
+        &mut rpc,
+        "task.clean",
+        json!({"dry_run": true}),
+    );
+    assert_eq!(rpc.finish(), Some(0));
+    drop(service);
+    // A settled task with `run.host`: forwarded over both doors.
+    let sb = setup_with(Opts::core_on());
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    store
+        .insert(
+            &json!({"id": "t-20261215-140000-aaaa", "rev": 1, "state": "done", "createdAt": now,
+                "settledAt": now, "brief": {"repo": sb.repo(), "goal": "remote"}, "attempts": [],
+                "run": {"host": "box", "remoteWorktree": "~/wt"}}),
+            now,
+        )
+        .unwrap();
+    drop(store);
+    let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    assert_forwards(
+        &sb,
+        &service,
+        &mut rpc,
+        "task.clean",
+        json!({"dry_run": true}),
+    );
+    assert_eq!(rpc.finish(), Some(0));
+}
+
 /// S1-X6: the Claude usage probe arrives with the agent harness (S2), so with the core on a
 /// quota-metered claude account's check goes to the core; other accounts answer natively.
 #[test]

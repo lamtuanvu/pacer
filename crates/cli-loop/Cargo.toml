@@ -19,6 +19,8 @@ pacer-cli-kit = { path = "../cli-kit", default-features = false }
 pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
 pacer-repos = { path = "../repos" }
+pacer-session-host = { path = "../session-host" }
+pacer-sessions = { path = "../sessions" }
 pacer-status = { path = "../status" }
 pacer-store = { path = "../store" }
 pacer-update = { path = "../update" }

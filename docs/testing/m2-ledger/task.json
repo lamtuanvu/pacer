@@ -20,6 +20,13 @@
       "route": "Native (Selective)"
     },
     {
+      "name": "task.clean",
+      "status": "native",
+      "slice": "S1",
+      "reason": "S1.16.4: the manual cleanup sweep behind `pacer clean`, via `pacer_cleanup::sweep::clean` with the FIX19 `worktree_bytes`. Native on both doors; the core-on exception below. Work and run grants are refused by the caller-role table (API-5).",
+      "exception": "with the core on a clean forwards while any settled task has run.host or run.remoteWorktree, because only the TypeScript core cleans a remote worktree (S5); every other clean, and every clean with the core off, answers natively. Tracked as S1-X12 in docs/testing/s1-divergences.md."
+    },
+    {
       "name": "task.delegate",
       "status": "native",
       "reason": "S1.15.7: native on both doors with the core on or off, except the named core-on exception. Owner: pacer-task-ops::task_delegation_ops. Residual differences are recorded in docs/testing/s1-divergences.md.",
