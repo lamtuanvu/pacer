@@ -127,8 +127,6 @@ pub(super) async fn handle(
     let params_id = params.get("id").and_then(Value::as_str).map(str::to_owned);
     let result = if crate::native::core_off_lifecycle(name) {
         crate::native::core_off_lifecycle_call(&scoped, name, params).await
-    } else if name == "task.stop" {
-        crate::native::task_stop_native(&scoped, params).await
     } else {
         (op.call)(&scoped, params).await
     };

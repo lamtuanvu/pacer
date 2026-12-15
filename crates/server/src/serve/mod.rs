@@ -43,9 +43,7 @@ mod log_sse;
 #[cfg(test)]
 #[path = "tests/log_sse.rs"]
 mod log_sse_tests;
-// The drain and the supervise loop run only in test-seams builds with the core off. S1.10 landed
-// recovery and stop; the release registration waits for answer and review (S1.11) and a live run.
-#[cfg(feature = "test-seams")]
+// The drain and the supervise loop (with startup recovery) run in every build with the core off.
 mod drain_loop;
 mod loops;
 pub(crate) mod meta_routes;
@@ -779,19 +777,6 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         } else {
             None
         };
-        // The core off: stop is native, with no probe or effects bridge (R52). Only where the
-        // supervise loop that carries a recorded stop out is registered (test-seams, until the
-        // release flip).
-        if op.name == "task.stop"
-            && cfg!(feature = "test-seams")
-            && pacer_foundation::core_off::is_off()
-        {
-            crate::native::msg_write_sync::trace(op.name, None);
-            return match crate::native::task_stop_native(&ctx, params).await {
-                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                Err(error) => native_error(error),
-            };
-        }
         let task_stop_probe_cache = if op.name == "task.stop" {
             let Some(id) = params
                 .get("id")
@@ -1598,7 +1583,6 @@ pub async fn run_serve(
         // The workflow engine: with the core running, the TypeScript service owns every run.
         service_loops.push(Arc::new(workflow_loop::WorkflowLoop::new(&ctx)));
     }
-    #[cfg(feature = "test-seams")]
     if core_off {
         let (drain, supervise) = drain_loop::loops(&ctx, status_parts.clone());
         service_loops.push(drain);

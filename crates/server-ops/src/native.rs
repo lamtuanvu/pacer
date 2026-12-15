@@ -112,12 +112,18 @@ pub(crate) use task_review_ops::needs_task_review_bridge;
 pub(crate) use task_stop_ops::needs_task_stop_bridge;
 pub use task_stop_ops::task_stop_native;
 
-/// Operations whose core-off answer is native on every door (S1.11): wait and review, and the
-/// attention actions (answer, dismiss and request-review take their own routes).
+/// Operations whose core-off answer is native on every door (S1.11, S1.15): wait, review and stop
+/// (R52: the stop is recorded and the supervise loop carries it out), and the attention actions
+/// (answer, dismiss and request-review take their own routes).
 pub fn core_off_lifecycle(op: &str) -> bool {
     matches!(
         op,
-        "task.wait" | "task.review" | "attention.dismiss" | "attention.snooze" | "snapshot.get"
+        "task.wait"
+            | "task.review"
+            | "task.stop"
+            | "attention.dismiss"
+            | "attention.snooze"
+            | "snapshot.get"
     )
 }
 
@@ -132,6 +138,7 @@ pub async fn core_off_lifecycle_call(
             snapshot_get_ops::snapshot_get(ctx, params, attention_ops::core_off_parts(ctx)).await
         }
         "task.wait" => pacer_task_ops::task_wait_ops::task_wait_native(ctx, params).await,
+        "task.stop" => task_stop_native(ctx, params).await,
         "task.review" => {
             pacer_task_ops::task_review_native::task_review_core_off(ctx, params).await
         }

@@ -2,12 +2,10 @@
 //! itself, its routing and its reservation are `pacer_runner::drain`; this file is the host it
 //! asks for configuration, status and local guards.
 //!
-//! Registered only in `test-seams` builds with the core off (the TypeScript worker drains while
-//! the core runs). S1.10 landed recovery (R45), supervision and native stop; the release
-//! registration still waits for the answer and review ops (S1.11) and a live run (see the S1.10
-//! report). A `test-seams` build launches through [`SeamLauncher`], which records the launch and
-//! starts nothing, unless the home has `.test-launch-real`, which selects the attempt runner
-//! (S1.9b); the attempt runner also gets the supervise loop and startup recovery.
+//! Registered for every `serve` with the core off (the TypeScript worker drains while the core
+//! runs). The launcher is the production attempt runner, which also gets the supervise loop and
+//! startup recovery (R45). A `test-seams` build records launches through [`SeamLauncher`] and
+//! starts nothing, unless the home has `.test-launch-real` (S1.9b).
 use super::status_loops::StatusParts;
 use pacer_config::strategy::load_strategy;
 use pacer_foundation::{Ctx, api::CoreError, lock::LockOptions};
@@ -74,7 +72,9 @@ impl DrainHost for ServeHost {
         pacer_dispatch_ops::guards::executor_guard(ctx, strategy, id).map(str::to_owned)
     }
     fn machine_signals(&self) -> Signals {
-        if let Some(signals) = seam_signals(&self.parts.ctx) {
+        if cfg!(feature = "test-seams")
+            && let Some(signals) = seam_signals(&self.parts.ctx)
+        {
             return signals;
         }
         system_signals()
@@ -97,7 +97,7 @@ fn seam_signals(ctx: &Ctx) -> Option<Signals> {
     })
 }
 
-/// The `test-seams` launcher: appends `{id, executor, lease, dir}` to
+/// The `test-seams` launcher (never built by a release build, which always selects the attempt runner): appends `{id, executor, lease, dir}` to
 /// `<pacer home>/.test-launches.jsonl` and starts nothing. `PACER_TEST_LAUNCH=fail` makes it
 /// refuse, so the requeue path can be seen.
 pub(super) struct SeamLauncher;
@@ -130,11 +130,16 @@ impl Launcher for SeamLauncher {
     }
 }
 
-/// A `test-seams` build records launches (`SeamLauncher`) unless `<pacer home>/.test-launch-real`
-/// exists, which selects the attempt runner over this service's own executable. The default
-/// fails closed: a scenario that forgets the marker never starts an agent.
+/// Release builds always run tasks through the attempt runner. A `test-seams` build records
+/// launches (`SeamLauncher`) unless `<pacer home>/.test-launch-real` exists, so a scenario that
+/// forgets the marker never starts an agent.
+fn selects_attempt_runner(seams: bool, marker: bool) -> bool {
+    !seams || marker
+}
+
 pub(super) fn runner_for(ctx: &Ctx, host: Arc<dyn DrainHost>) -> Option<AttemptRunner> {
-    if !ctx.pacer_home.join(".test-launch-real").exists() {
+    let marker = ctx.pacer_home.join(".test-launch-real").exists();
+    if !selects_attempt_runner(cfg!(feature = "test-seams"), marker) {
         return None;
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| "pacer".into());
@@ -250,3 +255,7 @@ impl Loop for SuperviseLoop {
         Ok(TickReport::done())
     }
 }
+
+#[cfg(test)]
+#[path = "tests/drain_loop.rs"]
+mod tests;
