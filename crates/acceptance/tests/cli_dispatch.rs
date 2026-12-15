@@ -136,8 +136,8 @@ fn normal(text: &str, ids: &mut Vec<String>) -> String {
     }
 }
 
-/// Cases the TypeScript CLI answered in process that the native operations answer only through the
-/// service; `a_service_answers_what_the_typescript_cli_answered_in_process` runs them.
+/// Cases that read what the status broker and the agents on the machine report; the second test
+/// runs them again against a service.
 const SERVICE_ONLY: [&str; 3] = ["preview", "preview json", "refresh"];
 
 /// Output the native operations order or count differently (see `s1-divergences.md`): the
@@ -186,16 +186,6 @@ fn text_and_exit_codes_match_the_typescript_cli() {
             sb.set_env(key, value);
         }
         let out = sb.cli(&args);
-        if SERVICE_ONLY.contains(&name) {
-            // Read from parts only the service holds (see `s1-divergences.md`).
-            if out.code != 2 || !out.stderr.contains("Start pacer serve") {
-                misses.push(format!("{name}: {} {}", out.code, out.stderr));
-            }
-            for (key, _) in &env {
-                sb.unset_env(key);
-            }
-            continue;
-        }
         for (key, _) in &env {
             sb.unset_env(key);
         }
@@ -226,6 +216,20 @@ fn text_and_exit_codes_match_the_typescript_cli() {
         } else {
             case["mode"].as_str().unwrap()
         };
+        if name == "probe" {
+            // The job's steps carry a detail here that the TypeScript job left out.
+            let got: Value = serde_json::from_str(&stdout).unwrap();
+            let want: Value = serde_json::from_str(want).unwrap();
+            for key in ["kind", "target", "state", "error", "cancellable"] {
+                if got["job"][key] != want["job"][key] {
+                    misses.push(format!(
+                        "{name} job.{key}: {} vs {}",
+                        got["job"][key], want["job"][key]
+                    ));
+                }
+            }
+            continue;
+        }
         if UNORDERED.contains(&name) {
             let got: Value = serde_json::from_str(&normal(&stdout, &mut ids.clone())).unwrap();
             let want: Value = serde_json::from_str(&normal(want, &mut ids.clone())).unwrap();
@@ -307,7 +311,7 @@ fn json_of(out: &Output) -> Value {
 
 /// What a person with a service gets: the parts only it holds, and work that runs to the end.
 #[test]
-fn a_service_answers_what_the_typescript_cli_answered_in_process() {
+fn a_service_answers_the_machine_reads_as_in_process() {
     let oracle: Value = serde_json::from_str(include_str!(
         "../../../test/fixtures/cli-dispatch/ts-output.json"
     ))
@@ -504,4 +508,56 @@ fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// With no service: a preview, a refresh, a route explanation and a usage refresh read through
+/// the status runtime the command builds, as the TypeScript commands did.
+#[test]
+fn reads_that_need_status_run_in_process_with_no_service() {
+    let mut sb = home();
+    sb.set_env("PACER_API", "inprocess");
+    let repo = sb.repo().to_string_lossy().into_owned();
+    let preview = sb.cli(&["dispatch", "preview", "--repo", &repo, "--goal", "x"]);
+    assert_eq!(preview.code, 0, "{}", preview.stderr);
+    assert!(
+        preview.stdout.starts_with("Engine: ladder@1 (valid)\n"),
+        "{}",
+        preview.stdout
+    );
+    let refreshed = sb.cli(&["dispatch", "refresh"]);
+    assert_eq!(refreshed.code, 0, "{}", refreshed.stderr);
+    assert!(
+        refreshed.stdout.contains("\"observations\""),
+        "{}",
+        refreshed.stdout
+    );
+    let explained = sb.cli(&[
+        "route",
+        "--explain",
+        "--repo",
+        &repo,
+        "--goal",
+        "x",
+        "--json",
+    ]);
+    assert_eq!(explained.code, 0, "{}", explained.stderr);
+    assert!(
+        explained.stdout.contains("\"schemaVersion\""),
+        "{}",
+        explained.stdout
+    );
+    let via = sb.cli(&[
+        "route",
+        "--explain",
+        "--repo",
+        &repo,
+        "--goal",
+        "x",
+        "--via",
+        "dispatch",
+    ]);
+    assert_eq!(via.code, 0, "{}", via.stderr);
+    let usage = sb.cli(&["limits", "refresh"]);
+    assert_eq!(usage.code, 0, "{} {}", usage.stdout, usage.stderr);
+    quiet(&sb);
 }

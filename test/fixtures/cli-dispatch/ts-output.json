@@ -126,7 +126,7 @@
       "env": {},
       "mode": "exact",
       "code": 0,
-      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I2\",\n      \"parentId\": null,\n      \"rootId\": \"$I2\",\n      \"depth\": 0,\n      \"title\": \"tt\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365938.371794,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    },\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365937.770744,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
+      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I2\",\n      \"parentId\": null,\n      \"rootId\": \"$I2\",\n      \"depth\": 0,\n      \"title\": \"tt\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797368404.4135125,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    },\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797368403.6321082,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
       "stderr": ""
     },
     {
@@ -139,7 +139,7 @@
       "env": {},
       "mode": "exact",
       "code": 0,
-      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I2\",\n      \"parentId\": null,\n      \"rootId\": \"$I2\",\n      \"depth\": 0,\n      \"title\": \"tt\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365938.371794,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    },\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365937.770744,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
+      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I2\",\n      \"parentId\": null,\n      \"rootId\": \"$I2\",\n      \"depth\": 0,\n      \"title\": \"tt\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797368404.4135125,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    },\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797368403.6321082,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
       "stderr": ""
     },
     {
@@ -155,7 +155,7 @@
       "env": {},
       "mode": "exact",
       "code": 0,
-      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I2\",\n      \"parentId\": null,\n      \"rootId\": \"$I2\",\n      \"depth\": 0,\n      \"title\": \"tt\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365938.371794,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    },\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365937.770744,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
+      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I2\",\n      \"parentId\": null,\n      \"rootId\": \"$I2\",\n      \"depth\": 0,\n      \"title\": \"tt\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797368404.4135125,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    },\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797368403.6321082,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
       "stderr": ""
     },
     {
@@ -292,7 +292,7 @@
       "env": {},
       "mode": "exact",
       "code": 0,
-      "stdout": "{\n  \"rootId\": \"$I1\",\n  \"nodes\": [\n    {\n      \"taskId\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"options\": {\n        \"requirements\": {},\n        \"preferences\": {\n          \"models\": [],\n          \"strengths\": []\n        },\n        \"difficulty\": \"standard\",\n        \"delegationEnforcement\": \"strict\",\n        \"allowDelegation\": false,\n        \"maxDepth\": 3,\n        \"maxDescendants\": 20,\n        \"maxConcurrent\": 4,\n        \"maxAttempts\": 3,\n        \"priority\": 0,\n        \"estimatePct\": 0\n      },\n      \"dependencies\": [],\n      \"waivedChildren\": [],\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"review\": null,\n      \"question\": null,\n      \"retryEligibility\": {\n        \"allowed\": false,\n        \"reason\": \"Work is not eligible for another attempt\"\n      },\n      \"executor\": null,\n      \"model\": null,\n      \"actualModel\": null,\n      \"decisions\": [],\n      \"attempts\": [],\n      \"createdAt\": 1797365937.770744,\n      \"settledAt\": null\n    }\n  ],\n  \"totals\": {\n    \"tasks\": 1,\n    \"running\": 0,\n    \"queued\": 1,\n    \"executionSeconds\": 0,\n    \"queueWaitSeconds\": 6.6622560024261475,\n    \"dependencyWaitSeconds\": 0,\n    \"childWaitSeconds\": 0,\n    \"capacityWaitSeconds\": null,\n    \"provisionalWaits\": 1,\n    \"waitAsOf\": 1797365944.433,\n    \"tokens\": {\n      \"total\": 0,\n      \"input\": 0,\n      \"cacheRead\": 0,\n      \"cacheWrite\": 0,\n      \"output\": 0,\n      \"reported\": {\n        \"input\": false,\n        \"output\": false,\n        \"cacheRead\": false,\n        \"cacheWrite\": false\n      },\n      \"complete\": {\n        \"input\": false,\n        \"output\": false,\n        \"cacheRead\": false,\n        \"cacheWrite\": false\n      },\n      \"measuredAttempts\": 0,\n      \"partialAttempts\": 0,\n      \"unknownAttempts\": 0,\n      \"lowerBound\": false,\n      \"byExecutor\": [],\n      \"planner\": {\n        \"coverage\": \"unknown\"\n      },\n      \"decision\": {\n        \"coverage\": \"unknown\"\n      }\n    },\n    \"usagePools\": [],\n    \"usageMeasuredAttempts\": 0,\n    \"usageUnknownAttempts\": 0\n  }\n}\n",
+      "stdout": "{\n  \"rootId\": \"$I1\",\n  \"nodes\": [\n    {\n      \"taskId\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"options\": {\n        \"requirements\": {},\n        \"preferences\": {\n          \"models\": [],\n          \"strengths\": []\n        },\n        \"difficulty\": \"standard\",\n        \"delegationEnforcement\": \"strict\",\n        \"allowDelegation\": false,\n        \"maxDepth\": 3,\n        \"maxDescendants\": 20,\n        \"maxConcurrent\": 4,\n        \"maxAttempts\": 3,\n        \"priority\": 0,\n        \"estimatePct\": 0\n      },\n      \"dependencies\": [],\n      \"waivedChildren\": [],\n      \"title\": \"do x\",\n      \"state\": \"queued\",\n      \"rev\": 5,\n      \"review\": null,\n      \"question\": null,\n      \"retryEligibility\": {\n        \"allowed\": false,\n        \"reason\": \"Work is not eligible for another attempt\"\n      },\n      \"executor\": null,\n      \"model\": null,\n      \"actualModel\": null,\n      \"decisions\": [],\n      \"attempts\": [],\n      \"createdAt\": 1797368403.6321082,\n      \"settledAt\": null\n    }\n  ],\n  \"totals\": {\n    \"tasks\": 1,\n    \"running\": 0,\n    \"queued\": 1,\n    \"executionSeconds\": 0,\n    \"queueWaitSeconds\": 8.31689167022705,\n    \"dependencyWaitSeconds\": 0,\n    \"childWaitSeconds\": 0,\n    \"capacityWaitSeconds\": null,\n    \"provisionalWaits\": 1,\n    \"waitAsOf\": 1797368411.949,\n    \"tokens\": {\n      \"total\": 0,\n      \"input\": 0,\n      \"cacheRead\": 0,\n      \"cacheWrite\": 0,\n      \"output\": 0,\n      \"reported\": {\n        \"input\": false,\n        \"output\": false,\n        \"cacheRead\": false,\n        \"cacheWrite\": false\n      },\n      \"complete\": {\n        \"input\": false,\n        \"output\": false,\n        \"cacheRead\": false,\n        \"cacheWrite\": false\n      },\n      \"measuredAttempts\": 0,\n      \"partialAttempts\": 0,\n      \"unknownAttempts\": 0,\n      \"lowerBound\": false,\n      \"byExecutor\": [],\n      \"planner\": {\n        \"coverage\": \"unknown\"\n      },\n      \"decision\": {\n        \"coverage\": \"unknown\"\n      }\n    },\n    \"usagePools\": [],\n    \"usageMeasuredAttempts\": 0,\n    \"usageUnknownAttempts\": 0\n  }\n}\n",
       "stderr": ""
     },
     {
@@ -332,7 +332,7 @@
       "env": {},
       "mode": "exact",
       "code": 0,
-      "stdout": "{\n  \"events\": [\n    {\n      \"seq\": 1,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"work.created\",\n      \"data\": {\n        \"parentId\": null,\n        \"depth\": 0\n      }\n    },\n    {\n      \"seq\": 2,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 1\n      }\n    },\n    {\n      \"seq\": 3,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 2\n      }\n    },\n    {\n      \"seq\": 4,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 3\n      }\n    },\n    {\n      \"seq\": 5,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365938.316,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 4\n      }\n    },\n    {\n      \"seq\": 11,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365938.316,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 5\n      }\n    }\n  ],\n  \"next\": 11,\n  \"hasMore\": false\n}\n",
+      "stdout": "{\n  \"events\": [\n    {\n      \"seq\": 1,\n      \"task_id\": \"$I1\",\n      \"at\": 1797368403.6321082,\n      \"kind\": \"work.created\",\n      \"data\": {\n        \"parentId\": null,\n        \"depth\": 0\n      }\n    },\n    {\n      \"seq\": 2,\n      \"task_id\": \"$I1\",\n      \"at\": 1797368403.6321082,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 1\n      }\n    },\n    {\n      \"seq\": 3,\n      \"task_id\": \"$I1\",\n      \"at\": 1797368403.6321082,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 2\n      }\n    },\n    {\n      \"seq\": 4,\n      \"task_id\": \"$I1\",\n      \"at\": 1797368403.6321082,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 3\n      }\n    },\n    {\n      \"seq\": 5,\n      \"task_id\": \"$I1\",\n      \"at\": 1797368404.329,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 4\n      }\n    },\n    {\n      \"seq\": 10,\n      \"task_id\": \"$I1\",\n      \"at\": 1797368404.329,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 5\n      }\n    }\n  ],\n  \"next\": 10,\n  \"hasMore\": false\n}\n",
       "stderr": ""
     },
     {
@@ -348,7 +348,7 @@
       "env": {},
       "mode": "exact",
       "code": 0,
-      "stdout": "{\n  \"events\": [\n    {\n      \"seq\": 3,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 2\n      }\n    },\n    {\n      \"seq\": 4,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365937.770744,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 3\n      }\n    },\n    {\n      \"seq\": 5,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365938.316,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 4\n      }\n    },\n    {\n      \"seq\": 11,\n      \"task_id\": \"$I1\",\n      \"at\": 1797365938.316,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 5\n      }\n    }\n  ],\n  \"next\": 11,\n  \"hasMore\": false\n}\n",
+      "stdout": "{\n  \"events\": [\n    {\n      \"seq\": 3,\n      \"task_id\": \"$I1\",\n      \"at\": 1797368403.6321082,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 2\n      }\n    },\n    {\n      \"seq\": 4,\n      \"task_id\": \"$I1\",\n      \"at\": 1797368403.6321082,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 3\n      }\n    },\n    {\n      \"seq\": 5,\n      \"task_id\": \"$I1\",\n      \"at\": 1797368404.329,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 4\n      }\n    },\n    {\n      \"seq\": 10,\n      \"task_id\": \"$I1\",\n      \"at\": 1797368404.329,\n      \"kind\": \"task.changed\",\n      \"data\": {\n        \"state\": \"queued\",\n        \"rev\": 5\n      }\n    }\n  ],\n  \"next\": 10,\n  \"hasMore\": false\n}\n",
       "stderr": ""
     },
     {
@@ -503,7 +503,7 @@
       "env": {},
       "mode": "shape",
       "code": 0,
-      "stdout": "{\n  \"schemaVersion\": 1,\n  \"engine\": {\n    \"id\": \"ladder\",\n    \"version\": \"1\"\n  },\n  \"request\": {\n    \"schemaVersion\": 1,\n    \"requestId\": \"5a403a74704a10a237e331c6df2ec84c0664c4a6898bb12f6fcfbf615a1cea87\",\n    \"now\": 1797365949.855,\n    \"deadline\": 1797365950.855,\n    \"task\": {\n      \"kind\": null,\n      \"difficulty\": \"standard\",\n      \"requirements\": {},\n      \"preferences\": {\n        \"models\": [],\n        \"strengths\": []\n      },\n      \"provenance\": \"request\"\n    },\n    \"candidates\": [],\n    \"observations\": [],\n    \"observationRevision\": \"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\n    \"strategyHash\": \"60c4a1a0cf4df883c2a5837b419e001c4187ec57c92c45fa31660733bc5f20d6\",\n    \"config\": {\n      \"tierTargets\": {\n        \"simple\": \"small\",\n        \"standard\": \"medium\",\n        \"complex\": \"frontier\"\n      },\n      \"engine\": \"ladder\",\n      \"engineFallback\": \"queue\",\n      \"timeoutMs\": 1000,\n      \"learning\": {\n        \"enabled\": false,\n        \"minSamples\": 20,\n        \"maxAgeDays\": 90\n      },\n      \"discovery\": {\n        \"enabled\": false,\n        \"runners\": [],\n        \"models\": []\n      },\n      \"reservePct\": 0,\n      \"comfortablePct\": 20,\n      \"steps\": [\n        {\n          \"id\": \"capable-with-headroom\",\n          \"match\": {},\n          \"require\": {},\n          \"prefer\": {\n            \"models\": [],\n            \"strengths\": []\n          },\n          \"candidates\": {},\n          \"capacity\": \"comfortable\",\n          \"rank\": [\n            \"task-fit\",\n            \"spare-capacity\"\n          ]\n        },\n        {\n          \"id\": \"usable-fallback\",\n          \"match\": {},\n          \"require\": {},\n          \"prefer\": {\n            \"models\": [],\n            \"strengths\": []\n          },\n          \"candidates\": {},\n          \"capacity\": \"usable\",\n          \"rank\": [\n            \"task-fit\",\n            \"spare-capacity\"\n          ]\n        }\n      ],\n      \"onNoMatch\": \"queue\"\n    }\n  },\n  \"inputHash\": \"f8a853e4f26e1342ae07817f0ee932fd7f9299b5258d3eb0dfd4ab1c978df039\",\n  \"proposal\": {\n    \"state\": \"no-match\",\n    \"reason\": \"No strategy step has qualifying candidates\",\n    \"skipped\": []\n  },\n  \"outputHash\": \"086f7a4fa25ae5cf4bf462fa76c610f7b257e3009c31ed3a8760ae6f88e751f4\",\n  \"validation\": \"valid\",\n  \"recommendedAction\": \"queue\",\n  \"excluded\": [\n    {\n      \"id\": \"claude-code\",\n      \"reason\": \"not installed\"\n    }\n  ],\n  \"uncertainty\": [\n    \"Preview uses cached observations and makes no reservation; dispatch may differ.\"\n  ]\n}\n",
+      "stdout": "{\n  \"schemaVersion\": 1,\n  \"engine\": {\n    \"id\": \"ladder\",\n    \"version\": \"1\"\n  },\n  \"request\": {\n    \"schemaVersion\": 1,\n    \"requestId\": \"161768127746c1238493097041990e7bac3f6a9f3c1d9ef58c1000ac17dbcb8f\",\n    \"now\": 1797368429.294,\n    \"deadline\": 1797368430.294,\n    \"task\": {\n      \"kind\": null,\n      \"difficulty\": \"standard\",\n      \"requirements\": {},\n      \"preferences\": {\n        \"models\": [],\n        \"strengths\": []\n      },\n      \"provenance\": \"request\"\n    },\n    \"candidates\": [],\n    \"observations\": [],\n    \"observationRevision\": \"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\n    \"strategyHash\": \"60c4a1a0cf4df883c2a5837b419e001c4187ec57c92c45fa31660733bc5f20d6\",\n    \"config\": {\n      \"tierTargets\": {\n        \"simple\": \"small\",\n        \"standard\": \"medium\",\n        \"complex\": \"frontier\"\n      },\n      \"engine\": \"ladder\",\n      \"engineFallback\": \"queue\",\n      \"timeoutMs\": 1000,\n      \"learning\": {\n        \"enabled\": false,\n        \"minSamples\": 20,\n        \"maxAgeDays\": 90\n      },\n      \"discovery\": {\n        \"enabled\": false,\n        \"runners\": [],\n        \"models\": []\n      },\n      \"reservePct\": 0,\n      \"comfortablePct\": 20,\n      \"steps\": [\n        {\n          \"id\": \"capable-with-headroom\",\n          \"match\": {},\n          \"require\": {},\n          \"prefer\": {\n            \"models\": [],\n            \"strengths\": []\n          },\n          \"candidates\": {},\n          \"capacity\": \"comfortable\",\n          \"rank\": [\n            \"task-fit\",\n            \"spare-capacity\"\n          ]\n        },\n        {\n          \"id\": \"usable-fallback\",\n          \"match\": {},\n          \"require\": {},\n          \"prefer\": {\n            \"models\": [],\n            \"strengths\": []\n          },\n          \"candidates\": {},\n          \"capacity\": \"usable\",\n          \"rank\": [\n            \"task-fit\",\n            \"spare-capacity\"\n          ]\n        }\n      ],\n      \"onNoMatch\": \"queue\"\n    }\n  },\n  \"inputHash\": \"2bd5f085e38fc9a6b87f8214708b00cef6955243835759f974b529b860e8b13c\",\n  \"proposal\": {\n    \"state\": \"no-match\",\n    \"reason\": \"No strategy step has qualifying candidates\",\n    \"skipped\": []\n  },\n  \"outputHash\": \"086f7a4fa25ae5cf4bf462fa76c610f7b257e3009c31ed3a8760ae6f88e751f4\",\n  \"validation\": \"valid\",\n  \"recommendedAction\": \"queue\",\n  \"excluded\": [\n    {\n      \"id\": \"claude-code\",\n      \"reason\": \"not installed\"\n    }\n  ],\n  \"uncertainty\": [\n    \"Preview uses cached observations and makes no reservation; dispatch may differ.\"\n  ]\n}\n",
       "stderr": ""
     },
     {
@@ -581,7 +581,7 @@
       "env": {},
       "mode": "shape",
       "code": 0,
-      "stdout": "{\n  \"state\": \"ok\",\n  \"observations\": 16,\n  \"known\": 4,\n  \"errors\": 0,\n  \"retryAt\": 1797366011.688\n}\n",
+      "stdout": "{\n  \"state\": \"ok\",\n  \"observations\": 16,\n  \"known\": 4,\n  \"errors\": 0,\n  \"retryAt\": 1797368496.473\n}\n",
       "stderr": ""
     },
     {
@@ -597,7 +597,7 @@
       "env": {},
       "mode": "shape",
       "code": 0,
-      "stdout": "{\n  \"difficulty\": \"standard\",\n  \"difficultySource\": \"brief\",\n  \"task_id\": \"$I1\",\n  \"title\": \"do x\",\n  \"goal\": \"do x\",\n  \"state\": \"queued\",\n  \"kind\": null,\n  \"requested_executor\": null,\n  \"placement\": {\n    \"requested\": \"auto\"\n  },\n  \"queue\": {\n    \"reason\": \"waiting_retry\",\n    \"detail\": \"claude-code: not installed\",\n    \"since\": 1797365938.765,\n    \"position\": 1,\n    \"nextAt\": 1797365968.765\n  },\n  \"attempts\": [],\n  \"result\": null,\n  \"review\": null,\n  \"resolved\": null\n}\n",
+      "stdout": "{\n  \"difficulty\": \"standard\",\n  \"difficultySource\": \"brief\",\n  \"task_id\": \"$I1\",\n  \"title\": \"do x\",\n  \"goal\": \"do x\",\n  \"state\": \"queued\",\n  \"kind\": null,\n  \"requested_executor\": null,\n  \"placement\": {\n    \"requested\": \"auto\"\n  },\n  \"queue\": {\n    \"reason\": \"waiting_retry\",\n    \"detail\": \"claude-code: not installed\",\n    \"since\": 1797368404.883,\n    \"position\": 1,\n    \"nextAt\": 1797368434.883\n  },\n  \"attempts\": [],\n  \"result\": null,\n  \"review\": null,\n  \"resolved\": null\n}\n",
       "stderr": ""
     },
     {
@@ -916,7 +916,7 @@
       "env": {},
       "mode": "shape",
       "code": 0,
-      "stdout": "{\n  \"difficulty\": \"standard\",\n  \"difficultySource\": \"brief\",\n  \"task_id\": \"$I1\",\n  \"title\": \"do x\",\n  \"goal\": \"do x\",\n  \"state\": \"stopped\",\n  \"kind\": null,\n  \"requested_executor\": null,\n  \"placement\": {\n    \"requested\": \"auto\"\n  },\n  \"queue\": {\n    \"reason\": \"waiting_retry\",\n    \"detail\": \"claude-code: not installed\",\n    \"since\": 1797365938.765,\n    \"position\": 1,\n    \"nextAt\": 1797365968.765\n  },\n  \"attempts\": [],\n  \"result\": {\n    \"status\": \"stopped\",\n    \"executor\": null,\n    \"model\": null,\n    \"files\": \"\",\n    \"report\": \"stopped before an executor ran\",\n    \"backend\": \"direct\"\n  },\n  \"review\": null,\n  \"resolved\": null\n}\n",
+      "stdout": "{\n  \"difficulty\": \"standard\",\n  \"difficultySource\": \"brief\",\n  \"task_id\": \"$I1\",\n  \"title\": \"do x\",\n  \"goal\": \"do x\",\n  \"state\": \"stopped\",\n  \"kind\": null,\n  \"requested_executor\": null,\n  \"placement\": {\n    \"requested\": \"auto\"\n  },\n  \"queue\": {\n    \"reason\": \"waiting_retry\",\n    \"detail\": \"claude-code: not installed\",\n    \"since\": 1797368404.883,\n    \"position\": 1,\n    \"nextAt\": 1797368434.883\n  },\n  \"attempts\": [],\n  \"result\": {\n    \"status\": \"stopped\",\n    \"executor\": null,\n    \"model\": null,\n    \"files\": \"\",\n    \"report\": \"stopped before an executor ran\",\n    \"backend\": \"direct\"\n  },\n  \"review\": null,\n  \"resolved\": null\n}\n",
       "stderr": ""
     },
     {
@@ -930,7 +930,7 @@
       "env": {},
       "mode": "exact",
       "code": 0,
-      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"stopped\",\n      \"rev\": 6,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797365937.770744,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
+      "stdout": "{\n  \"tasks\": [\n    {\n      \"id\": \"$I1\",\n      \"parentId\": null,\n      \"rootId\": \"$I1\",\n      \"depth\": 0,\n      \"title\": \"do x\",\n      \"state\": \"stopped\",\n      \"rev\": 6,\n      \"executor\": null,\n      \"account\": null,\n      \"model\": null,\n      \"createdAt\": 1797368403.6321082,\n      \"review\": null,\n      \"branch\": null,\n      \"tokens\": null\n    }\n  ],\n  \"next\": null\n}\n",
       "stderr": ""
     },
     {
@@ -948,6 +948,52 @@
       "stderr": ""
     },
     {
+      "name": "retry stopped",
+      "args": [
+        "dispatch",
+        "retry",
+        "--id",
+        "$I1",
+        "--request-id",
+        "r2"
+      ],
+      "env": {},
+      "mode": "shape",
+      "code": 0,
+      "stdout": "{\n  \"difficulty\": \"standard\",\n  \"difficultySource\": \"brief\",\n  \"task_id\": \"$I1\",\n  \"title\": \"do x\",\n  \"goal\": \"do x\",\n  \"state\": \"queued\",\n  \"kind\": null,\n  \"requested_executor\": null,\n  \"placement\": {\n    \"requested\": \"auto\"\n  },\n  \"queue\": {\n    \"reason\": \"waiting_retry\",\n    \"detail\": \"Restart requested\",\n    \"since\": 1797368467.5317845,\n    \"position\": 1,\n    \"nextAt\": 1797368467.5317845\n  },\n  \"attempts\": [],\n  \"result\": null,\n  \"review\": null,\n  \"resolved\": null\n}\n",
+      "stderr": ""
+    },
+    {
+      "name": "tree after retry",
+      "args": [
+        "dispatch",
+        "tree",
+        "--id",
+        "$I1"
+      ],
+      "env": {},
+      "mode": "exact",
+      "code": 0,
+      "stdout": "$I1 queued do x\nTotal 1, running 0, queued 1\n",
+      "stderr": ""
+    },
+    {
+      "name": "probe",
+      "args": [
+        "dispatch",
+        "probe",
+        "--repo",
+        "$REPO",
+        "--executor",
+        "claude-code"
+      ],
+      "env": {},
+      "mode": "shape",
+      "code": 0,
+      "stdout": "{\n  \"job\": {\n    \"id\": \"2c66542a-636c-461d-b545-853ebffe570d\",\n    \"kind\": \"enforcement.probe\",\n    \"target\": \"claude-code:$REPO\",\n    \"state\": \"failed\",\n    \"steps\": [\n      {\n        \"name\": \"Probe native child control\",\n        \"state\": \"failed\"\n      }\n    ],\n    \"startedAt\": 1797368468.408,\n    \"pid\": 82250,\n    \"cancellable\": false,\n    \"error\": {\n      \"code\": \"not_allowed\",\n      \"message\": \"Executor claude-code is not installed\"\n    },\n    \"endedAt\": 1797368468.411\n  }\n}\n",
+      "stderr": ""
+    },
+    {
       "name": "learning reset",
       "args": [
         "dispatch",
@@ -958,7 +1004,7 @@
       "env": {},
       "mode": "exact",
       "code": 0,
-      "stdout": "{\n  \"reset\": true,\n  \"excluded\": false,\n  \"revision\": 1797365961.235\n}\n",
+      "stdout": "{\n  \"reset\": true,\n  \"excluded\": false,\n  \"revision\": 1797368468.841\n}\n",
       "stderr": ""
     },
     {
@@ -973,7 +1019,7 @@
       "env": {},
       "mode": "exact",
       "code": 0,
-      "stdout": "{\n  \"reset\": true,\n  \"excluded\": true,\n  \"revision\": 1797365961.634\n}\n",
+      "stdout": "{\n  \"reset\": true,\n  \"excluded\": true,\n  \"revision\": 1797368469.187\n}\n",
       "stderr": ""
     },
     {
@@ -999,7 +1045,7 @@
       "env": {},
       "mode": "exact",
       "code": 0,
-      "stdout": "{\n  \"groups\": [],\n  \"totalReviews\": 0,\n  \"minimumSamples\": 20,\n  \"learningRevision\": 1797365961.634\n}\n",
+      "stdout": "{\n  \"groups\": [],\n  \"totalReviews\": 0,\n  \"minimumSamples\": 20,\n  \"learningRevision\": 1797368469.187\n}\n",
       "stderr": ""
     },
     {

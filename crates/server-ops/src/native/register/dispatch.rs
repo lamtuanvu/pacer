@@ -1,6 +1,5 @@
 use pacer_dispatch_ops::{
-    dependency_writes, dispatch_ops, enforcement_ops, learning_ops, planning_ops, preview_ops,
-    tier_targets_ops,
+    dependency_writes, dispatch_ops, enforcement_ops, learning_ops, planning_ops, tier_targets_ops,
 };
 use pacer_foundation::api::NativeOp;
 use pacer_task_ops::dispatch_work_ops;
@@ -101,11 +100,11 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "dispatch.preview",
-            call: preview_ops::preview_stub,
+            call: crate::native::local_lists::dispatch_preview_op,
         },
         NativeOp {
             name: "dispatch.explain",
-            call: preview_ops::preview_stub,
+            call: crate::native::local_lists::dispatch_explain_op,
         },
     ]
 }

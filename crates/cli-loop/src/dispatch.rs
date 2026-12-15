@@ -9,18 +9,23 @@
 //! usage error included, was `pacer: <message>` with exit 2.
 use crate::common::{stringify, text};
 use crate::dispatch_text::{preview_text, tree_text};
-use crate::lifecycle::{gate, number, resolve};
+use crate::lifecycle::{gate, needs_front_door, not_running, number, resolve};
 use crate::{error::CliError, invocation::Invocation, table::Arg};
 use pacer_foundation::api::Code;
 use serde_json::{Map, Value, json};
 
-/// An operation that reads what only the running service holds (the dispatch parts, the usage
-/// reader) answers `unavailable` in process; say how to get an answer.
-fn service_hint(mut error: CliError) -> CliError {
-    if error.hint.is_none() && error.code == Code::Unavailable {
-        error.hint = Some("Start pacer serve; this command reads the running service.".into());
+/// What a command says when the operation needs the running service (a bridge or a front door
+/// only it holds): `service_not_running`, as the other lifecycle verbs do.
+fn map(what: String) -> impl Fn(CliError) -> CliError {
+    move |error| {
+        if needs_front_door(&error)
+            || (error.code == Code::Unavailable && error.message.contains("bridge"))
+        {
+            not_running(&what)
+        } else {
+            error
+        }
     }
-    error
 }
 
 const USAGE: &str = "usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]";
@@ -399,7 +404,7 @@ fn preview(inv: &mut Invocation<'_>, args: &[String]) -> Result<i32, CliError> {
     gate(inv, "dispatch.preview", &params)?;
     let result = inv
         .call("dispatch.preview", Value::Object(params))
-        .map_err(service_hint)?;
+        .map_err(map("dispatch preview".into()))?;
     if words.has("json") {
         inv.io.line(&stringify(&result, Some(2)));
     } else {
@@ -412,7 +417,7 @@ fn preview(inv: &mut Invocation<'_>, args: &[String]) -> Result<i32, CliError> {
 fn visible_rev(inv: &mut Invocation<'_>, id: &str) -> Result<Value, CliError> {
     let tree = inv
         .call("dispatch.tree", json!({"id": id}))
-        .map_err(service_hint)?;
+        .map_err(map("dispatch".into()))?;
     tree["nodes"]
         .as_array()
         .into_iter()
@@ -442,10 +447,12 @@ pub fn dispatch(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     if sub == "learning-reset" {
         let analytics = inv
             .call("dispatch.analytics", json!({"repo": params["repo"]}))
-            .map_err(service_hint)?;
+            .map_err(map("dispatch learning-reset".into()))?;
         params.insert("expect_rev".into(), analytics["learningRevision"].clone());
     }
-    let result = inv.call(op, Value::Object(params)).map_err(service_hint)?;
+    let result = inv
+        .call(op, Value::Object(params))
+        .map_err(map(format!("dispatch {sub}")))?;
     if sub == "tree" && !words.has("json") {
         inv.io.line(&tree_text(&result));
     } else {

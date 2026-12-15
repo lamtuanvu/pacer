@@ -20,12 +20,11 @@ pub(crate) fn set_status(rt: &Arc<StatusRuntime>) {
     *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(rt));
 }
 
+/// The serving runtime; a process with no service (the CLI's in-process registry) reads through
+/// a local one, as the TypeScript command did.
 pub(crate) fn status() -> Result<Arc<StatusRuntime>, CoreError> {
-    STATUS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .ok_or_else(|| CoreError::new(Code::Unavailable, "the usage reader is not running"))
+    let serving = STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    Ok(serving.unwrap_or_else(super::local_lists::shared_runtime))
 }
 
 const STEP: &str = "Check usage";
