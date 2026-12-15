@@ -5,7 +5,7 @@
 //!
 //! The wait verbs need the service: it is the one that runs the task. With none running,
 //! `delegate --wait` fails at once with `service_not_running`, before it creates a task (D11).
-use crate::common::{pretty, service_hint, text};
+use crate::common::{pretty, service_hint, text, whole_numbers};
 use crate::tasks::render_task;
 use crate::{
     error::CliError,
@@ -270,7 +270,7 @@ fn brief(inv: &Invocation<'_>) -> Result<Map<String, Value>, CliError> {
     Ok(raw)
 }
 
-fn not_running(what: &str) -> CliError {
+pub(crate) fn not_running(what: &str) -> CliError {
     let mut error = CliError::new(
         Code::Unavailable,
         format!("service_not_running: {what} needs the pacer service, which is not running"),
@@ -281,12 +281,12 @@ fn not_running(what: &str) -> CliError {
 }
 
 /// What the delegation operations answer in process: they are carried out by a front door.
-fn needs_front_door(error: &CliError) -> bool {
+pub(crate) fn needs_front_door(error: &CliError) -> bool {
     error.code == Code::Unavailable && error.message.contains("requires a front door")
 }
 
 /// Whether the command reaches the running service. An `Err` is a refusal that stands.
-fn reaches_service(inv: &mut Invocation<'_>, op: &str) -> Result<bool, CliError> {
+pub(crate) fn reaches_service(inv: &mut Invocation<'_>, op: &str) -> Result<bool, CliError> {
     match inv.client_for(op) {
         Ok(client) => Ok(client.kind() == Kind::Http),
         Err(e) if e.code == Code::NotAllowed && e.message == SERVICE_UNAVAILABLE => Ok(false),
@@ -295,7 +295,7 @@ fn reaches_service(inv: &mut Invocation<'_>, op: &str) -> Result<bool, CliError>
 }
 
 /// An in-process answer only records the change; say who carries it out.
-fn note_no_service(inv: &mut Invocation<'_>, op: &str, what: &str) {
+pub(crate) fn note_no_service(inv: &mut Invocation<'_>, op: &str, what: &str) {
     if matches!(reaches_service(inv, op), Ok(false)) {
         inv.io.error_line(&format!(
             "pacer: no service is running; {what} when pacer serve runs"
@@ -304,7 +304,11 @@ fn note_no_service(inv: &mut Invocation<'_>, op: &str, what: &str) {
 }
 
 /// The refusals an executor or orchestrator session gets before any connection.
-fn gate(inv: &Invocation<'_>, op: &str, params: &Map<String, Value>) -> Result<(), CliError> {
+pub(crate) fn gate(
+    inv: &Invocation<'_>,
+    op: &str,
+    params: &Map<String, Value>,
+) -> Result<(), CliError> {
     let cwd = std::env::current_dir().ok();
     caller_policy::check(inv.env, op, params, cwd.as_deref()).map(|_| ())
 }
@@ -322,23 +326,6 @@ fn placement_note(task: &Value) -> Option<String> {
     let p = &task["placement"];
     (p["requested"] == "current" && p["mode"] == "new")
         .then(|| format!("placement: current overridden to new ({})", text(&p["why"])))
-}
-
-/// A float that holds a whole number prints as the integer, as JavaScript spells it.
-fn whole_numbers(value: &mut Value) {
-    match value {
-        Value::Number(n) => {
-            if let Some(f) = n
-                .as_f64()
-                .filter(|f| n.is_f64() && f.fract() == 0.0 && f.abs() < 9e15)
-            {
-                *value = Value::from(f as i64);
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(whole_numbers),
-        Value::Object(map) => map.values_mut().for_each(whole_numbers),
-        _ => {}
-    }
 }
 
 /// An operation's task summary as the TypeScript CLI printed it: `kind` and

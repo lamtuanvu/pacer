@@ -1,7 +1,7 @@
 //! The table rows of the core-loop read verbs. `pacer-cli-verbs` lists them in help order.
 //! The usage text stays the one the TypeScript CLI printed; the flags and arguments drive the
 //! parser.
-use crate::{lifecycle, limits, route, status, tasks};
+use crate::{lifecycle, limits, prune, review, route, status, tasks};
 use pacer_cli_kit::{
     roles::RoleSet,
     table::{Group, Op, Verb, exit},
@@ -12,6 +12,9 @@ const STATUS_JSON: &str =
 const LINE_JSON: &str = "status --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.";
 const ROUTE_JSON: &str = "route: kind, ranked, excluded.";
 const DELEGATE_JSON: &str = "delegate: task_id, title, goal, state, kind, placement, queue, attempts, result (the task summary; warnings when the brief drew any).";
+const REVIEW_JSON: &str = "review: the result of the verdict (task, retry when the verdict started one; merge and resolution_task on a merge conflict).";
+const REQUEST_JSON: &str = "task request-review: task.";
+const PRUNE_JSON: &str = "tasks prune: dryRun, bytesSaved, workingSetBytes, tasks (id, archivePath, files, bytes, bytesSaved).";
 const TASK_JSON: &str = "tasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.";
 
 pub const STATUS: Verb = Verb::new(
@@ -115,3 +118,95 @@ pub const RETRY: Verb = Verb::new(
 .flags(lifecycle::RETRY_FLAGS)
 .op(Op::Call("task.retry"))
 .native(lifecycle::retry);
+
+pub const REVIEW: Verb = Verb::new(
+    &["review"],
+    Group::CoreLoop,
+    "record a review",
+    RoleSet::PERSON.or(RoleSet::WORK).or(RoleSet::RUN_GRANT),
+)
+.text("<task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json]")
+.args(review::REVIEW_ARGS)
+.flags(review::REVIEW_FLAGS)
+.op(Op::Call("task.review"))
+.native(review::review)
+.exit(&[exit("merge conflict", 1), exit("service_not_running", 1)])
+.json_fields(&[REVIEW_JSON]);
+
+pub const REQUEST_REVIEW: Verb = Verb::new(
+    &["task", "request-review"],
+    Group::CoreLoop,
+    "request a human decision",
+    RoleSet::PERSON,
+)
+.text("<task-id> --note <text> [--expect-rev <n>] [--json]")
+.args(review::REQUEST_ARGS)
+.flags(review::REQUEST_FLAGS)
+.op(Op::Call("task.request_review"))
+.native(review::request_review)
+.json_fields(&[REQUEST_JSON]);
+
+pub const DISMISS: Verb = Verb::new(
+    &["dismiss"],
+    Group::CoreLoop,
+    "hide settled tasks",
+    RoleSet::PERSON,
+)
+.text("<task-id...>")
+.args(review::DISMISS_ARGS)
+.flags(review::DISMISS_FLAGS)
+.op(Op::Call("task.dismiss"))
+.native(review::dismiss)
+.exit(&[exit("a task id is unknown", 2)]);
+
+pub const ANSWER: Verb = Verb::new(
+    &["answer"],
+    Group::CoreLoop,
+    "answer a question; resumes the session or retries",
+    RoleSet::PERSON.or(RoleSet::RUN_GRANT),
+)
+.text("<task|question> \"<text>\" [--note <text>] [--expect-rev <n>] [--json] [--]")
+.args(review::ANSWER_ARGS)
+.flags(review::ANSWER_FLAGS)
+.op(Op::Call("task.answer"))
+.native(review::answer)
+.exit(&[exit("service_not_running", 1)]);
+
+pub const SEND: Verb = Verb::new(
+    &["send"],
+    Group::CoreLoop,
+    "deliver a message into a running interactive lane's live terminal",
+    RoleSet::PERSON,
+)
+.text("<task> \"<message>\" [--force] [--json]")
+.args(review::SEND_ARGS)
+.flags(review::SEND_FLAGS)
+.op(Op::Call("task.send"))
+.native(review::send)
+.exit(&[exit("service_not_running", 1)]);
+
+pub const PRUNE: Verb = Verb::new(
+    &["tasks", "prune"],
+    Group::CoreLoop,
+    "archive old settled tasks",
+    RoleSet::PERSON,
+)
+.text("[--dry-run] [--json]")
+.args(&[])
+.flags(prune::PRUNE_FLAGS)
+.op(Op::Call("task.prune"))
+.native(prune::prune)
+.json_fields(&[PRUNE_JSON]);
+
+pub const RESTORE: Verb = Verb::new(
+    &["tasks", "restore"],
+    Group::CoreLoop,
+    "restore archived artifacts",
+    RoleSet::PERSON,
+)
+.text("<task-id> [--json]")
+.args(prune::RESTORE_ARGS)
+.flags(prune::RESTORE_FLAGS)
+.op(Op::Call("task.restore"))
+.native(prune::restore)
+.json_fields(&[TASK_JSON]);

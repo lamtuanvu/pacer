@@ -57,19 +57,15 @@ pub static VERBS: &[Verb] = &[
         .native(verbs::strategy::usage),
     pacer_cli_loop::rows::DELEGATE,
     pacer_cli_loop::rows::WAIT,
-    Verb::new(&["review"], CoreLoop, "record a review", P.or(W).or(RUN))
-        .text("<task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json]"),
-    Verb::new(&["task", "request-review"], CoreLoop, "request a human decision", P)
-        .text("<task-id> --note <text> [--expect-rev <n>] [--json]"),
-    Verb::new(&["dismiss"], CoreLoop, "hide settled tasks", P).text("<task-id...>"),
-    Verb::new(&["tasks", "prune"], CoreLoop, "archive old settled tasks", P).text("[--dry-run] [--json]"),
-    Verb::new(&["tasks", "restore"], CoreLoop, "restore archived artifacts", P).text("<task-id> [--json]"),
+    pacer_cli_loop::rows::REVIEW,
+    pacer_cli_loop::rows::REQUEST_REVIEW,
+    pacer_cli_loop::rows::DISMISS,
+    pacer_cli_loop::rows::PRUNE,
+    pacer_cli_loop::rows::RESTORE,
     pacer_cli_loop::rows::TASKS,
     pacer_cli_loop::rows::STOP,
-    Verb::new(&["answer"], CoreLoop, "answer a question; resumes the session or retries", P.or(RUN))
-        .text("<task|question> \"<text>\" [--note <text>] [--expect-rev <n>] [--json] [--]"),
-    Verb::new(&["send"], CoreLoop, "deliver a message into a running interactive lane's live terminal", P)
-        .text("<task> \"<message>\" [--force] [--json]"),
+    pacer_cli_loop::rows::ANSWER,
+    pacer_cli_loop::rows::SEND,
     pacer_cli_loop::rows::RETRY,
     Verb::new(&["clean"], CoreLoop, "remove worktrees of reviewed or dismissed tasks (branches stay)", P)
         .text("[--dry-run] [--force] [--json]"),
