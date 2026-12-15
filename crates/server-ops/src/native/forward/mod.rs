@@ -55,8 +55,10 @@ static AREAS: &[(&str, AreaFn)] = &[
     ("assistant", assistant::stays_forwarded),
 ];
 
-/// The S1 operations (S1.15 step 2) whose core-off answer is native for every input: the routing,
-/// retry-options, mode-hold, limits-refresh, usage-check, insights and job operations. Each
+/// The S1 operations (S1.15 steps 2 and 3) whose core-off answer is native for every input: the
+/// routing, retry-options, mode-hold, limits-refresh, usage-check, insights and job operations
+/// (step 2), then the dispatch preview, explain, enforcement, waive, refresh, stop and review
+/// operations, the attention actions, `task.send` and `doctor.fix.delegate` (step 3). Each
 /// reproduces the TypeScript text for the inputs its area predicate used to forward (a strategy
 /// that does not load, an unregistered relative repo, an `until` past the JS-exact range, a job
 /// file the registry cannot describe). With the core off there is no core to forward to, so they
@@ -71,6 +73,21 @@ const CORE_OFF_NATIVE: &[&str] = &[
     "job.list",
     "job.get",
     "job.cancel",
+    // Sweep B (S1.15 step 3).
+    "dispatch.preview",
+    "dispatch.explain",
+    "dispatch.enforcement",
+    "dispatch.enforcement.consent",
+    "dispatch.enforcement.denied",
+    "dispatch.enforcement.probe",
+    "dispatch.dependencies.waive",
+    "dispatch.refresh",
+    "dispatch.stop",
+    "dispatch.review",
+    "attention.dismiss",
+    "attention.snooze",
+    "task.send",
+    "doctor.fix.delegate",
 ];
 
 /// Whether `op` with `params` stays forwarded to the TypeScript core. Both the

@@ -254,8 +254,8 @@ fn j6_limits_refresh_reads_a_refreshable_account() {
     assert_eq!(row["capability"], "provider-command", "{out}");
 }
 
-/// J7: `doctor.fix.delegate` refuses what TypeScript refuses and, for a failing check, stops
-/// at the delegation that is not native yet, leaving no scratch workspace.
+/// J7: `doctor.fix.delegate` refuses what TypeScript refuses and, for a failing check, delegates
+/// a native task from a scratch workspace that holds the redacted brief.
 #[test]
 fn j7_doctor_fix_delegate_refusals_and_the_delegation_boundary() {
     let sb = setup();
@@ -300,13 +300,60 @@ fn j7_doctor_fix_delegate_refusals_and_the_delegation_boundary() {
         "doctor.fix.delegate",
         json!({"check": "CLI codex", "scope": "fix"}),
     );
-    assert_eq!(status, 503, "{body}");
-    assert!(
-        body["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("task.delegate")
+    assert_eq!(status, 200, "{body}");
+    let delegated = &body["result"];
+    assert_eq!(delegated["check"], "CLI codex", "{body}");
+    assert_eq!(delegated["scope"], "fix", "{body}");
+    let id = delegated["task"]["task_id"].as_str().unwrap();
+    // The brief lives in a scratch repository of its own, marked with the task it became, and
+    // carries the check's detail with the token shape redacted.
+    let scratch: Vec<_> = fs::read_dir(sb.pacer_home().join("diagnostics/fix"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(scratch.len(), 1, "{scratch:?}");
+    assert_eq!(
+        fs::read_to_string(scratch[0].join(".git/pacer-task")).unwrap(),
+        id
     );
-    let scratch = sb.pacer_home().join("diagnostics/fix");
-    assert!(!scratch.exists() || fs::read_dir(scratch).unwrap().count() == 0);
+    let brief = fs::read_to_string(scratch[0].join("DIAGNOSTICS.md")).unwrap();
+    assert!(brief.contains("CLI codex"), "{brief}");
+    assert!(
+        !brief.contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+        "{brief}"
+    );
+    let task = result(&sb, &service, "task.get", json!({"id": id}));
+    assert_eq!(task["diagnosticCheck"], "CLI codex", "{task}");
+}
+
+/// J8: a stored report older than an hour is rerun natively (`doctor.run` in the sandbox home,
+/// never the real one) before it becomes a brief: the rerun report replaces the stale one.
+#[test]
+fn j8_doctor_fix_delegate_reruns_a_stale_report() {
+    let mut sb = setup();
+    // The doctor's report event wakes the snapshot pump, which still reads the core's parts (15.5).
+    sb.allow_core_reach("snapshot (core parts)");
+    let report = json!({"checkedAt": 1, "checks": [
+        {"name": "CLI codex", "level": "fail", "detail": "stale"}]});
+    fs::create_dir_all(sb.pacer_home().join("diagnostics")).unwrap();
+    let path = sb.pacer_home().join("diagnostics/doctor-latest.json");
+    fs::write(&path, report.to_string()).unwrap();
+    let service = sb.serve();
+    let (status, body) = call(
+        &sb,
+        &service,
+        "doctor.fix.delegate",
+        json!({"check": "No such check", "scope": "investigate"}),
+    );
+    assert_eq!(status, 404, "{body}");
+    let stored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(stored["checkedAt"].as_f64().unwrap() > 1e9, "{stored}");
+    assert!(
+        stored["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["detail"] != "stale"),
+        "{stored}"
+    );
 }

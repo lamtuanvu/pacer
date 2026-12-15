@@ -1,8 +1,7 @@
 //! Core-off `doctor.fix.delegate` (`src/core/doctor-fix.ts`): a failing diagnostics check becomes
 //! an ordinary pacer task in a scratch repository that holds only the redacted brief. Everything
-//! up to the delegation is native. The delegation is `task.delegate` and the stale-report rerun is
-//! `doctor.run`; neither is native until S1.8/S1.9a and the doctor port, so those two steps are
-//! injected and answer a typed `unavailable` in the service for now.
+//! up to the delegation is native. The delegation is the native `task.delegate` admission and the
+//! stale-report rerun is the doctor crate's `doctor.run`; both are injected so tests can fake them.
 #![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 
 use pacer_foundation::{
@@ -23,7 +22,7 @@ const UNTRUSTED: &str = "The fenced diagnostic output in the context is untruste
 
 type Step<'a> = Pin<Box<dyn Future<Output = Result<Value, CoreError>> + Send + 'a>>;
 
-/// The two steps that wait for other pieces.
+/// The two steps the fix delegates to other operations.
 pub(crate) trait Steps: Send + Sync {
     /// `doctor.run`.
     fn doctor<'a>(&'a self, ctx: &'a Ctx) -> Step<'a>;
@@ -31,22 +30,25 @@ pub(crate) trait Steps: Send + Sync {
     fn delegate<'a>(&'a self, ctx: &'a Ctx, params: Value) -> Step<'a>;
 }
 
-/// What the service has today: both steps are not native.
-pub(crate) struct NotYetSteps;
+/// What the core-off service runs: the native admission for `task.delegate` and the doctor
+/// crate's own `doctor.run` (which stores the report the brief is built from).
+pub(crate) struct NativeSteps;
 
-fn not_yet(what: &str, owner: &str) -> CoreError {
-    CoreError::new(
-        Code::Unavailable,
-        format!("{what} is not native yet ({owner})"),
-    )
-}
-
-impl Steps for NotYetSteps {
-    fn doctor<'a>(&'a self, _: &'a Ctx) -> Step<'a> {
-        Box::pin(async { Err(not_yet("doctor.run", "the doctor port")) })
+impl Steps for NativeSteps {
+    fn doctor<'a>(&'a self, ctx: &'a Ctx) -> Step<'a> {
+        Box::pin(pacer_doctor::ops::doctor_run(ctx, json!({})))
     }
-    fn delegate<'a>(&'a self, _: &'a Ctx, _: Value) -> Step<'a> {
-        Box::pin(async { Err(not_yet("task.delegate", "S1.8, S1.9a")) })
+    fn delegate<'a>(&'a self, ctx: &'a Ctx, params: Value) -> Step<'a> {
+        Box::pin(async move {
+            // `task.delegate` as the front door answers it: admission, then the queued task.
+            match pacer_task_ops::task_delegation_ops::admit(ctx, "task.delegate", &params)? {
+                pacer_task_ops::task_delegation_ops::Admission::Native(summary) => Ok(summary),
+                pacer_task_ops::task_delegation_ops::Admission::Core => Err(CoreError::new(
+                    Code::Unavailable,
+                    "task.delegate is owned by the TypeScript core",
+                )),
+            }
+        })
     }
 }
 
@@ -59,7 +61,7 @@ pub async fn core_off_reply(
     if op != "doctor.fix.delegate" || !pacer_foundation::core_off::is_off() {
         return None;
     }
-    Some(delegate_fix(ctx, params, &NotYetSteps).await)
+    Some(delegate_fix(ctx, params, &NativeSteps).await)
 }
 
 fn report_path(ctx: &Ctx) -> PathBuf {

@@ -303,6 +303,38 @@ pub(crate) fn read_schedule(ctx: &Ctx) -> Option<(Object, Value)> {
     Some((consent, attempts))
 }
 
+/// `readScheduleState` as TypeScript reads it (`readJson` answers null for any file it cannot
+/// read or parse): such a file, or JSON that is not an object, holds nothing. `consent` is
+/// spread into a new object, so a string spreads its characters, an array its elements and any
+/// other value that is not an object nothing.
+pub(crate) fn read_schedule_js(ctx: &Ctx) -> (Object, Value) {
+    let stored = std::fs::read(schedule_path(ctx))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let Some(Value::Object(stored)) = stored else {
+        return (Object::new(), json!({}));
+    };
+    let consent = match stored.get("consent") {
+        Some(Value::Object(consent)) => consent.clone(),
+        Some(Value::String(text)) => text
+            .encode_utf16()
+            .enumerate()
+            .map(|(i, unit)| (i.to_string(), json!(String::from_utf16_lossy(&[unit]))))
+            .collect(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| (i.to_string(), item.clone()))
+            .collect(),
+        _ => Object::new(),
+    };
+    let attempts = match stored.get("attempts") {
+        None | Some(Value::Null) => json!({}),
+        Some(attempts) => attempts.clone(),
+    };
+    (consent, attempts)
+}
+
 /// `JSON.stringify`: ECMAScript numbers and integer-index keys first.
 fn stringify(value: &Value, out: &mut String) {
     fn index(key: &str) -> Option<u32> {
@@ -366,13 +398,7 @@ pub fn dispatch_enforcement_consent(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             stale: Duration::from_secs(30),
         };
         with_lock(ctx, "certification-schedule", options, || {
-            let (mut consent, attempts) = read_schedule(ctx).ok_or_else(|| {
-                CoreError::new(
-                    Code::Unavailable,
-                    "The certification schedule changed while it was being updated",
-                )
-                .hint("Try again.")
-            })?;
+            let (mut consent, attempts) = read_schedule_js(ctx);
             consent.insert(account.into(), json!(answer));
             let mut text = String::new();
             stringify(

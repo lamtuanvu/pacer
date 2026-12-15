@@ -230,30 +230,32 @@ fn js_trim(text: &str) -> &str {
     })
 }
 
-/// `reason.trim().slice(0, 2000)` in UTF-16 units; `None` when the cut would
-/// leave a lone surrogate, which a Rust string cannot hold.
-fn reason_text(reason: &str) -> Option<&str> {
+/// `reason.trim().slice(0, 2000)` in UTF-16 units, and whether the cut fell inside a surrogate
+/// pair. A Rust string cannot hold the lone surrogate TypeScript keeps there; the text stored
+/// takes U+FFFD in its place, which is what SQLite writes for it.
+fn reason_cut(reason: &str) -> (String, bool) {
     let reason = js_trim(reason);
     let mut units = 0;
     for (index, c) in reason.char_indices() {
         if units == REASON_MAX {
-            return Some(&reason[..index]);
+            return (reason[..index].to_owned(), false);
         }
         units += c.len_utf16();
         if units > REASON_MAX {
-            return None;
+            return (format!("{}\u{FFFD}", &reason[..index]), true);
         }
     }
-    Some(reason)
+    (reason.to_owned(), false)
 }
 
-/// A valid waiver reason whose stored text would end in half a surrogate pair.
+/// A valid waiver reason whose stored text would end in half a surrogate pair (core-on only: a
+/// core-off service stores [`reason_cut`]'s replacement character).
 pub fn dependencies_waive_stays_forwarded(op: &str, params: &Value) -> bool {
     op == "dispatch.dependencies.waive"
         && params
             .get("reason")
             .and_then(Value::as_str)
-            .is_some_and(|r| js_trim(r).chars().count() <= REASON_MAX && reason_text(r).is_none())
+            .is_some_and(|r| js_trim(r).chars().count() <= REASON_MAX && reason_cut(r).1)
 }
 
 fn text<'a>(p: &'a Map<String, Value>, key: &str) -> &'a str {
@@ -354,8 +356,8 @@ pub fn dispatch_dependencies_waive(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         positive_int_issues("expect_rev", p.get("expect_rev"), &mut issues);
         finish(issues)?;
         let (id, dependency) = (text(&p, "id"), text(&p, "dependency"));
-        let reason = reason_text(text(&p, "reason"))
-            .ok_or_else(|| internal("waiver reason requires the TypeScript path"))?;
+        let reason = reason_cut(text(&p, "reason")).0;
+        let reason = reason.as_str();
         let now = clock(ctx);
         let change = |db: &Connection, work: &Node| {
             if !work.dependencies.iter().any(|d| d == dependency)

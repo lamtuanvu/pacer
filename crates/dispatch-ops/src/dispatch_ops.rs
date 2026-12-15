@@ -170,7 +170,7 @@ pub(crate) fn positive_int_issues(name: &str, value: Option<&Value>, issues: &mu
     }
 }
 
-fn enum_issues(name: &str, value: &Value, options: &[&str], issues: &mut Vec<String>) {
+pub(crate) fn enum_issues(name: &str, value: &Value, options: &[&str], issues: &mut Vec<String>) {
     if !value.as_str().is_some_and(|v| options.contains(&v)) {
         let expected = options
             .iter()

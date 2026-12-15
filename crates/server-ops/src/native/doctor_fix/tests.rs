@@ -2,6 +2,24 @@
 use super::*;
 use std::collections::HashMap;
 
+fn not_yet(what: &str, owner: &str) -> CoreError {
+    CoreError::new(
+        Code::Unavailable,
+        format!("{what} is not native yet ({owner})"),
+    )
+}
+
+/// Both steps answer `unavailable`.
+struct NotYetSteps;
+impl Steps for NotYetSteps {
+    fn doctor<'a>(&'a self, _: &'a Ctx) -> Step<'a> {
+        Box::pin(async { Err(not_yet("doctor.run", "the doctor port")) })
+    }
+    fn delegate<'a>(&'a self, _: &'a Ctx, _: Value) -> Step<'a> {
+        Box::pin(async { Err(not_yet("task.delegate", "S1.8, S1.9a")) })
+    }
+}
+
 struct Fake;
 impl Steps for Fake {
     fn doctor<'a>(&'a self, _: &'a Ctx) -> Step<'a> {

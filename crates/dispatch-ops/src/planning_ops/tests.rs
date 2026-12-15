@@ -189,3 +189,32 @@ fn the_observations_loop_writes_known_rows_and_backs_off() {
         "Unknown runner"
     );
 }
+
+#[test]
+fn the_schedule_reads_as_typescript_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path(), &[]);
+    std::fs::create_dir_all(ctx.pacer_home.join("state")).unwrap();
+    let path = schedule_path(&ctx);
+    let read = |text: &str| {
+        std::fs::write(&path, text).unwrap();
+        let (consent, attempts) = read_schedule_js(&ctx);
+        (Value::Object(consent), attempts)
+    };
+    assert_eq!(read("{not json"), (json!({}), json!({})));
+    assert_eq!(read("[1]"), (json!({}), json!({})));
+    assert_eq!(
+        read(r#"{"consent":7,"attempts":null}"#),
+        (json!({}), json!({}))
+    );
+    assert_eq!(
+        read(r#"{"consent":"ab"}"#),
+        (json!({"0": "a", "1": "b"}), json!({}))
+    );
+    assert_eq!(
+        read(r#"{"consent":["x"],"attempts":{"k":1}}"#),
+        (json!({"0": "x"}), json!({"k": 1}))
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(read_schedule_js(&ctx).1, json!({}));
+}

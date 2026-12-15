@@ -15,7 +15,10 @@ use pacer_dispatch::{
     build_explanation, decision_hash, exclusion_reason, explain_ranked, model_inventory, reason,
     run_ladder, status_observations, stored_observations, target_tier,
 };
-use pacer_engine::{balance::balance_by_load, pause::read_pause, rank_executors, usage_broker};
+use pacer_engine::{
+    balance::balance_by_load, conversation_fallback, pause::read_pause, rank_executors,
+    usage_broker,
+};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
@@ -35,6 +38,7 @@ use crate::policy::{
     agent_sessions_may_hold_slots, internal, policy_error, policy_repo, policy_repo_read_only,
     repo_needs_core,
 };
+use crate::preview_input::validate;
 
 type Object = Map<String, Value>;
 
@@ -78,7 +82,7 @@ fn names(value: &Value, max: usize) -> bool {
 }
 
 /// `requirementsSchema`, in its key order.
-fn requirements(value: &Value) -> Option<Value> {
+pub(crate) fn requirements(value: &Value) -> Option<Value> {
     let given = value.as_object()?;
     let out: Object = ["minTier", "tools", "context"]
         .iter()
@@ -96,7 +100,7 @@ fn requirements(value: &Value) -> Option<Value> {
 }
 
 /// `preferencesSchema` with its defaults.
-fn preferences(value: &Value) -> Option<Value> {
+pub(crate) fn preferences(value: &Value) -> Option<Value> {
     let given = value.as_object()?;
     let models = given.get("models").cloned().unwrap_or(json!([]));
     let strengths = given.get("strengths").cloned().unwrap_or(json!([]));
@@ -366,6 +370,34 @@ impl Request<'_> {
         include_planner: bool,
         target_tier: Option<&str>,
     ) -> Value {
+        rank_executors(&self.rank_input(status, selection, include_planner, target_tier))
+    }
+
+    /// `rankExecutors` then, for a conversation without a project selection,
+    /// `conversationFallback` for the executor the caller asked for.
+    fn rank_conversation(
+        &self,
+        status: &Value,
+        selection: Option<&Value>,
+        target_tier: Option<&str>,
+        requested: Option<&str>,
+    ) -> Value {
+        let mut input = self.rank_input(status, selection, true, target_tier);
+        let mut ranking = rank_executors(&input);
+        if selection.is_none() {
+            input["requested"] = requested.map_or(Value::Null, Value::from);
+            conversation_fallback(&mut ranking, &input);
+        }
+        ranking
+    }
+
+    fn rank_input(
+        &self,
+        status: &Value,
+        selection: Option<&Value>,
+        include_planner: bool,
+        target_tier: Option<&str>,
+    ) -> Value {
         let mut input = json!({
             "strategy": self.strategy,
             "statuses": by_id(status),
@@ -378,7 +410,7 @@ impl Request<'_> {
         if let Some(tier) = target_tier {
             input["targetTier"] = json!(tier);
         }
-        rank_executors(&input)
+        input
     }
 }
 
@@ -423,6 +455,8 @@ struct ReadOnly {
     exclusions: Vec<(String, Value)>,
     uncertainty: Vec<Value>,
     admission_hooks: bool,
+    /// The plugin engine the strategy names: a read-only preview never starts it, so the ladder runs.
+    engine_not_running: Option<String>,
 }
 
 /// `previewDispatch(ctx, input, deps)` for the ladder engine; with `ro`, its read-only form.
@@ -635,7 +669,27 @@ async fn preview(
     Ok((result, status))
 }
 
-/// `dispatch.preview` and `dispatch.explain` once [`stays_forwarded`] keeps them native.
+/// The strategy a request reads, with the loader's own error for one that does not load and
+/// the draft refusals of `strategy.preview`.
+fn strategy_or_error(ctx: &Ctx, input: &Object) -> Result<Value, CoreError> {
+    match strategy_of(ctx, input) {
+        Some(strategy) => strategy,
+        None if input.contains_key("strategyDraft") => {
+            Err(CoreError::new(Code::InvalidInput, "Invalid strategy draft")
+                .hint("The base strategy could not be read."))
+        }
+        None => Err(load_strategy(&ctx.pacer_home).err().map_or_else(
+            || internal("the strategy changed while it was being read"),
+            CoreError::from,
+        )),
+    }
+}
+
+/// `dispatch.preview` and `dispatch.explain`: native for every input, so a core-off service never
+/// forwards them. A request the schema refuses answers its issues; an explain without a `kind`
+/// reports the classifier as unavailable (no classifier plugin is called here) and leaves the kind
+/// unknown; a strategy whose engine is a plugin runs the ladder, as for a plugin that is not
+/// running.
 pub async fn dispatch_preview(
     ctx: &Ctx,
     op: &str,
@@ -647,14 +701,29 @@ pub async fn dispatch_preview(
         now: now(ctx),
         ..ctx.clone()
     };
-    let unavailable = || {
-        CoreError::new(
-            Code::Unavailable,
-            "dispatch preview input needs the forwarded operation",
-        )
-    };
-    let input = parse(op, &params).ok_or_else(unavailable)?;
     let explain = op == "dispatch.explain";
+    let input = validate(explain, &params)
+        .map_err(|issues| CoreError::new(Code::InvalidInput, issues.join("; ")))?;
+    if explain {
+        let providers = || {
+            load_strategy(&ctx.pacer_home)
+                .ok()
+                .and_then(|s| {
+                    s["providers"]
+                        .as_object()
+                        .map(|p| p.keys().cloned().collect())
+                })
+                .unwrap_or_default()
+        };
+        if ctx.env.contains_key("PACER_WORK_GRANT")
+            || std::env::current_dir().map_or(true, |cwd| executor_session(ctx, &cwd, providers))
+        {
+            return Err(CoreError::new(
+                Code::NotAllowed,
+                "Route explanations are not available to executor sessions",
+            ));
+        }
+    }
     let kind = text(&input, "kind");
     if explain && let Some(kind) = kind.filter(|k| !TASK_KINDS.contains(k)) {
         return Err(
@@ -662,16 +731,23 @@ pub async fn dispatch_preview(
                 .hint(format!("Allowed kinds: {}", TASK_KINDS.join(", "))),
         );
     }
-    let strategy = strategy_of(ctx, &input).ok_or_else(unavailable)??;
+    let strategy = strategy_or_error(ctx, &input)?;
     let r = Request {
         input: &input,
         strategy: &strategy,
         draft: input.get("strategyDraft"),
         now: ctx.now,
     };
+    let engine = strategy["dispatch"]["engine"]
+        .as_str()
+        .filter(|engine| engine.starts_with("plugin:"));
     if !explain {
         let difficulty = "standard";
-        return Ok(preview(ctx, &r, bridge, None, difficulty, false).await?.0);
+        let (mut result, _) = preview(ctx, &r, bridge, None, difficulty, false).await?;
+        if let Some(engine) = engine {
+            plugin_engine_unavailable(&mut result, &strategy, engine);
+        }
+        return Ok(result);
     }
     let requested = match text(&input, "executor") {
         None => None,
@@ -691,7 +767,24 @@ pub async fn dispatch_preview(
                 .to_owned(),
         ),
     };
-    let kind = json!({"value": kind, "source": "given"});
+    // With no kind, TypeScript asks the rules classifier plugin; none is called here.
+    let (kind, issue) = match kind {
+        Some(kind) => (json!({"value": kind, "source": "given"}), None),
+        None => (
+            json!({"value": null, "source": "unknown"}),
+            Some(info(
+                "classifier_unavailable",
+                json!({"error": "plugin_unavailable"}),
+                None,
+            )),
+        ),
+    };
+    let with_issue = |mut explanation: Value| {
+        if let (Some(issue), Some(list)) = (issue, explanation["uncertainty"].as_array_mut()) {
+            list.push(issue);
+        }
+        explanation
+    };
     let store = ReadOnlyStore::open(&ctx.pacer_home, false)?;
     let pause = read_pause(ctx);
     let mut ro = ReadOnly {
@@ -699,9 +792,10 @@ pub async fn dispatch_preview(
         exclusions: Vec::new(),
         uncertainty: Vec::new(),
         admission_hooks: false,
+        engine_not_running: engine.map(str::to_owned),
     };
     if text(&input, "via") == Some("delegate") {
-        return explain_delegate(
+        let ranked = explain_delegate(
             ctx,
             &r,
             bridge,
@@ -710,7 +804,8 @@ pub async fn dispatch_preview(
             requested.as_deref(),
             pause.as_ref(),
         )
-        .await;
+        .await?;
+        return Ok(with_issue(ranked));
     }
     let difficulty = text(&input, "difficulty").unwrap_or("standard");
     let planner = input.get("allowDelegation") == Some(&json!(true));
@@ -730,9 +825,24 @@ pub async fn dispatch_preview(
         preview: &preview,
         exclusions: &ro.exclusions,
         uncertainty: &ro.uncertainty,
-        engine_not_running: None,
+        engine_not_running: ro.engine_not_running.as_deref(),
     };
-    build_explanation(&explain, &ladder)
+    build_explanation(&explain, &ladder).map(with_issue)
+}
+
+/// A decision engine that is a plugin cannot answer in a service with no core: the preview takes
+/// the ladder's proposal, recorded as the fallback `engineFallback: ladder` asks for, or, when the
+/// strategy asks for none, the plugin's failed (invalid) outcome.
+fn plugin_engine_unavailable(preview: &mut Value, strategy: &Value, engine: &str) {
+    if strategy["dispatch"]["engineFallback"] == "ladder" {
+        preview["fallback"] = json!({"from": engine, "reason": "invalid"});
+        return;
+    }
+    preview["engine"] = json!({"id": engine, "version": "1"});
+    preview["proposal"] = Value::Null;
+    preview["outputHash"] = Value::Null;
+    preview["validation"] = json!("invalid");
+    preview["recommendedAction"] = strategy["dispatch"]["onNoMatch"].clone();
 }
 
 /// `explainRankedDispatch` for a delegated (not conversation) request.
@@ -760,7 +870,11 @@ async fn explain_delegate(
         config => config.clone(),
     };
     let tier = fallback_tier(difficulty, &config["tierTargets"], None);
-    let ranking = r.rank(&status, selection.as_ref(), false, tier);
+    let ranking = if text(r.input, "interactionMode") == Some("conversation") {
+        r.rank_conversation(&status, selection.as_ref(), tier, requested)
+    } else {
+        r.rank(&status, selection.as_ref(), false, tier)
+    };
     let use_ = slot_use(&ro.store.slot_tasks()?);
     let ranked: Vec<Value> = ranking["ranked"].as_array().cloned().unwrap_or_default();
     let (guards, hooks) = r.guards(&ids(&ranking["ranked"]), bridge).await?;
