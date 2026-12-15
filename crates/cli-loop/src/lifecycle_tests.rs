@@ -31,10 +31,17 @@ fn a_kind_is_taken_as_an_alias_or_refused_with_the_closest() {
 }
 
 #[test]
-fn numbers_keep_integers_and_pass_other_text_through() {
-    assert_eq!(number("5"), json!(5));
-    assert_eq!(number("2.5"), json!(2.5));
-    assert_eq!(number("soon"), json!("soon"));
+fn numbers_keep_integers_and_other_text_is_nan() {
+    assert_eq!(number("timeout_min", "5").unwrap(), json!(5));
+    assert_eq!(number("timeout_min", " 2.5 ").unwrap(), json!(2.5));
+    assert_eq!(number("timeout_min", "").unwrap(), json!(0));
+    let error = number("acceptance_timeout_min", "soon").unwrap_err();
+    assert_eq!(error.code, Code::InvalidInput);
+    assert_eq!(
+        error.message,
+        "acceptance_timeout_min: Invalid input: expected number, received NaN"
+    );
+    assert!(number("timeout_min", "inf").is_err());
 }
 
 #[test]

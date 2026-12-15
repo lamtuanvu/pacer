@@ -176,13 +176,20 @@ fn resolve(path: &str) -> PathBuf {
     out
 }
 
-/// `Number(text)` for a flag: an integer stays an integer, anything else is passed on as typed
-/// and left to the operation to refuse.
-fn number(value: &str) -> Value {
-    match value.trim().parse::<f64>() {
-        Ok(n) if n.is_finite() && n.fract() == 0.0 && n.abs() < 9.0e15 => json!(n as i64),
-        Ok(n) if n.is_finite() => json!(n),
-        _ => json!(value),
+/// `Number(text)` for a flag, refused as the TypeScript schema refused NaN.
+fn number(key: &str, value: &str) -> Result<Value, CliError> {
+    let trimmed = value.trim();
+    let parsed = if trimmed.is_empty() {
+        Some(0.0)
+    } else {
+        trimmed.parse::<f64>().ok().filter(|n| n.is_finite())
+    };
+    match parsed {
+        Some(n) if n.fract() == 0.0 && n.abs() < 9.0e15 => Ok(json!(n as i64)),
+        Some(n) => Ok(json!(n)),
+        None => Err(CliError::invalid(format!(
+            "{key}: Invalid input: expected number, received NaN"
+        ))),
     }
 }
 
@@ -235,7 +242,7 @@ fn brief(inv: &Invocation<'_>) -> Result<Map<String, Value>, CliError> {
         ("timeout-min", "timeout_min"),
     ] {
         if let Some(value) = inv.args.flag(flag) {
-            raw.insert(key.into(), number(value));
+            raw.insert(key.into(), number(key, value)?);
         }
     }
     for (flag, key) in [
@@ -317,6 +324,23 @@ fn placement_note(task: &Value) -> Option<String> {
         .then(|| format!("placement: current overridden to new ({})", text(&p["why"])))
 }
 
+/// The stored task record as the TypeScript CLI printed it (`--json` of `delegate`): the record
+/// the store holds, without the caller's delivery hint. The operations return views of it, so
+/// the record is read from the store the service writes; when it cannot be read the operation's
+/// own result stands in.
+fn record(inv: &Invocation<'_>, id: &str, fallback: &Value) -> Value {
+    let read = pacer_store::TaskStore::open(&inv.env.pacer_home)
+        .ok()
+        .and_then(|mut store| store.read(id).ok().flatten());
+    match read {
+        Some(Value::Object(mut map)) => {
+            map.remove("callerReach");
+            Value::Object(map)
+        }
+        _ => fallback.clone(),
+    }
+}
+
 /// The task as `task.get` shows it, for the text report.
 fn show(inv: &mut Invocation<'_>, id: &str) -> Result<String, CliError> {
     let task = inv
@@ -371,7 +395,8 @@ pub fn delegate(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     let id = text(&created["task_id"]).to_owned();
     if !wait {
         if json_out {
-            inv.io.line(&pretty(&created, 1));
+            let shown = record(inv, &id, &created);
+            inv.io.line(&pretty(&shown, 1));
         } else {
             let mut out = format!("{id} queued");
             if let Some(note) = placement_note(&created) {
@@ -388,7 +413,8 @@ pub fn delegate(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         service_hint(e)
     })?;
     if json_out {
-        inv.io.line(&pretty(&done, 1));
+        let shown = record(inv, &id, &done);
+        inv.io.line(&pretty(&shown, 1));
     } else {
         let report = show(inv, &id).map_err(|mut e| {
             e.exit = Some(1);

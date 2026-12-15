@@ -137,7 +137,13 @@ fn delegate_wait_prints_the_finished_task_and_exits_by_its_state() {
     assert_eq!(json.code, 0, "{}", json.stderr);
     let task = json_of(&json);
     assert_eq!(task["state"], "done");
-    assert_eq!(task["goal"], "write another note");
+    assert_eq!(task["brief"]["goal"], "write another note");
+    // The stored record, as the TypeScript CLI printed it.
+    assert!(
+        task["id"].is_string()
+            && task["createdAt"].is_number()
+            && task.get("callerReach").is_none()
+    );
     drop(service);
     quiet(&sb);
 }
@@ -227,6 +233,14 @@ fn lifecycle_verbs_report_unknown_tasks_and_bad_arguments() {
         assert_eq!(out.code, 2, "{bad}");
         assert!(out.stderr.contains("usage: pacer wait"), "{}", out.stderr);
     }
+    let nan = sb.cli(&delegate_args("x", &["--timeout-min", "soon"]));
+    assert_eq!(nan.code, 2);
+    assert!(
+        nan.stderr
+            .contains("timeout_min: Invalid input: expected number, received NaN"),
+        "{}",
+        nan.stderr
+    );
     let kind = sb.cli(&delegate_args("x", &["--kind", "featur"]));
     assert_eq!(kind.code, 2);
     assert!(
@@ -260,7 +274,7 @@ fn delegate_reads_a_brief_file_and_stdin_and_applies_the_flags() {
     ]);
     assert_eq!(from_file.code, 0, "{}", from_file.stderr);
     let task = json_of(&from_file);
-    assert_eq!(task["goal"], "from the file");
+    assert_eq!(task["brief"]["goal"], "from the file");
     assert_eq!(task["kind"], "docs");
     // A flag overrides the file, and an alias names its kind.
     let over = sb.cli(&[
@@ -276,7 +290,7 @@ fn delegate_reads_a_brief_file_and_stdin_and_applies_the_flags() {
     assert_eq!(over.code, 0, "{}", over.stderr);
     let over = json_of(&over);
     assert_eq!(
-        (over["goal"].as_str(), over["kind"].as_str()),
+        (over["brief"]["goal"].as_str(), over["kind"].as_str()),
         (Some("flag wins"), Some("debug"))
     );
     let piped = sb.cli_with_input(
