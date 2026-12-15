@@ -1,10 +1,10 @@
 // test/live-upgrade.test.ts
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { userInfo } from "node:os";
-import { assertUpgradeFixtureLease, fixturePlist, guardPacerArgs, stageUpgradeRuntime, UPGRADE_BUILDS, upgradePolicy, upgradeRoot, upgradeRuntimeDir, upgradeLoginArgs, handoverFailureMarker, writeFeed } from "../scripts/live/upgrade";
+import { assertFixtureLocation, assertUpgradeFixtureLease, fixturePlist, guardPacerArgs, stageUpgradeRuntime, UPGRADE_BUILDS, upgradePolicy, upgradeRoot, upgradeRuntimeDir, upgradeLoginArgs, handoverFailureMarker, writeFeed } from "../scripts/live/upgrade";
 import { liveRoot, type Session } from "../scripts/live/core";
 import { LABEL } from "../src/service";
 import { consumeFixtureHandoverFailure, recoverFixtureHandover } from "../src/service/upgrade";
@@ -76,6 +76,18 @@ test("fixture plist generation still refuses the real pacer home and descendants
   for (const home of [realHome, join(realHome, "worktrees", "fixture", "home")]) {
     expect(() => fixturePlist({ ...policy, home }, "/fixture/bin/pacer")).toThrow("bun test refuses real user PACER_HOME");
   }
+});
+
+test("the explicit fixture guard refuses the real home without the test preload, via symlinks and dotdot", () => {
+  const root = join(tmpDir(), ".work", "live", "upgrade-test");
+  const policy = upgradePolicy(session({ root }), nonce, 501);
+  const realHome = join(userInfo().homedir, ".pacer");
+  const alias = join(tmpDir(), "alias");
+  symlinkSync(realHome, alias); // a dangling or real link into the install; only the path string is used
+  for (const home of [realHome, join(realHome, "x", "home"), join(alias, "home"), `${join(userInfo().homedir, "nowhere")}/../.pacer/home`, `${tmpDir()}/../../../../../../..${realHome}/home`]) {
+    expect(() => assertFixtureLocation({ ...policy, home }, "test")).toThrow("real pacer install path");
+  }
+  expect(() => assertFixtureLocation(policy, "test")).not.toThrow();
 });
 
 test("the release feed matches the updater's manifest and checksum layout", () => {
