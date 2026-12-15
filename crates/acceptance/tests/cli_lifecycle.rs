@@ -144,6 +144,13 @@ fn delegate_wait_prints_the_finished_task_and_exits_by_its_state() {
             && task["createdAt"].is_number()
             && task.get("callerReach").is_none()
     );
+    // Absent fields are left out and whole numbers print as integers, as JSON.stringify did.
+    assert!(task.get("kind").is_none() && task.get("requestedExecutor").is_none());
+    assert!(
+        !json.stdout.contains(".0,") && task.as_object().unwrap().values().all(|v| !v.is_null()),
+        "{}",
+        json.stdout
+    );
     drop(service);
     quiet(&sb);
 }

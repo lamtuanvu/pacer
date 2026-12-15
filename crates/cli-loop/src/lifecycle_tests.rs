@@ -163,3 +163,33 @@ fn a_missing_service_is_a_fast_exit_one() {
         error.message
     );
 }
+
+#[test]
+fn json_output_leaves_out_what_the_typescript_cli_left_out() {
+    let summary = ts_summary(
+        json!({"task_id": "t-1", "kind": null, "requested_executor": null, "placement": null}),
+    );
+    assert_eq!(summary, json!({"task_id": "t-1", "placement": null}));
+    let kept = ts_summary(json!({"kind": "debug", "requested_executor": "codex"}));
+    assert_eq!(
+        kept,
+        json!({"kind": "debug", "requested_executor": "codex"})
+    );
+    let mut record =
+        json!({"timeoutS": 1800.0, "brief": {"timeout_min": 30.0, "ratio": 0.5}, "rows": [2.0]});
+    whole_numbers(&mut record);
+    assert_eq!(
+        record,
+        json!({"timeoutS": 1800, "brief": {"timeout_min": 30, "ratio": 0.5}, "rows": [2]})
+    );
+    assert_eq!(record["timeoutS"].to_string(), "1800");
+}
+
+#[test]
+fn a_record_is_read_without_creating_the_store() {
+    let home = std::env::temp_dir().join(format!("pacer-lifecycle-ro-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    assert!(stored(&home, "t-20261214-000000-aaaa").is_none());
+    assert!(!home.join("state").exists(), "the read created the store");
+    std::fs::remove_dir_all(&home).unwrap();
+}

@@ -20,7 +20,7 @@ use pacer_foundation::api::Code;
 use serde_json::{Map, Value, json};
 use std::{
     io::Read,
-    path::{Component, PathBuf},
+    path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -324,21 +324,73 @@ fn placement_note(task: &Value) -> Option<String> {
         .then(|| format!("placement: current overridden to new ({})", text(&p["why"])))
 }
 
-/// The stored task record as the TypeScript CLI printed it (`--json` of `delegate`): the record
-/// the store holds, without the caller's delivery hint. The operations return views of it, so
-/// the record is read from the store the service writes; when it cannot be read the operation's
-/// own result stands in.
-fn record(inv: &Invocation<'_>, id: &str, fallback: &Value) -> Value {
-    let read = pacer_store::TaskStore::open(&inv.env.pacer_home)
-        .ok()
-        .and_then(|mut store| store.read(id).ok().flatten());
-    match read {
-        Some(Value::Object(mut map)) => {
-            map.remove("callerReach");
-            Value::Object(map)
+/// A float that holds a whole number prints as the integer, as JavaScript spells it.
+fn whole_numbers(value: &mut Value) {
+    match value {
+        Value::Number(n) => {
+            if let Some(f) = n
+                .as_f64()
+                .filter(|f| n.is_f64() && f.fract() == 0.0 && f.abs() < 9e15)
+            {
+                *value = Value::from(f as i64);
+            }
         }
-        _ => fallback.clone(),
+        Value::Array(items) => items.iter_mut().for_each(whole_numbers),
+        Value::Object(map) => map.values_mut().for_each(whole_numbers),
+        _ => {}
     }
+}
+
+/// An operation's task summary as the TypeScript CLI printed it: `kind` and
+/// `requested_executor` are left out when the task has none, not printed as null.
+fn ts_summary(mut summary: Value) -> Value {
+    if let Some(map) = summary.as_object_mut() {
+        // Rebuilt rather than `remove`d from: removing from an ordered map moves the last key
+        // into the gap, and the key order is the contract with the TypeScript output.
+        *map = std::mem::take(map)
+            .into_iter()
+            .filter(|(key, value)| {
+                !(value.is_null() && matches!(key.as_str(), "kind" | "requested_executor"))
+            })
+            .collect();
+    }
+    summary
+}
+
+/// The stored task record as the TypeScript CLI printed it (`--json` of `delegate`): the record
+/// the store holds, without the caller's delivery hint, absent fields left out and whole numbers
+/// printed as integers. The operations return views of it, so the record is read, without
+/// touching the store, from this CLI's own `PACER_HOME`. The call that created the task was
+/// in process, or authenticated with this home's token file, which only a service of this home
+/// accepts; so the task is in this home. A record that cannot be read there is the operation's
+/// own summary.
+fn record(inv: &Invocation<'_>, id: &str, fallback: &Value) -> Value {
+    match stored(&inv.env.pacer_home, id) {
+        Some(mut record) => {
+            if let Some(map) = record.as_object_mut() {
+                // Rebuilt, not `remove`d from, to keep the store's key order.
+                *map = std::mem::take(map)
+                    .into_iter()
+                    .filter(|(key, value)| key != "callerReach" && !value.is_null())
+                    .collect();
+            }
+            whole_numbers(&mut record);
+            record
+        }
+        None => ts_summary(fallback.clone()),
+    }
+}
+
+/// The task record in `home`, read without creating, migrating or locking anything.
+fn stored(home: &Path, id: &str) -> Option<Value> {
+    let store = pacer_store::read_only::open_read_only(&home.join("state/tasks.db"))
+        .ok()
+        .flatten()?;
+    let text: String = store
+        .db
+        .query_row("SELECT record FROM tasks WHERE id=?", [id], |r| r.get(0))
+        .ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// The task as `task.get` shows it, for the text report.
@@ -447,7 +499,7 @@ pub fn wait(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         return Err(not_running("waiting for an unfinished task"));
     }
     if inv.args.has("json") {
-        inv.io.line(&pretty(&result, 1));
+        inv.io.line(&pretty(&ts_summary(result.clone()), 1));
     } else {
         let report = show(inv, &id)?;
         inv.io.line(&report);
@@ -468,7 +520,7 @@ pub fn stop(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     })?;
     note_no_service(inv, "task.stop", "the stop takes effect");
     if inv.args.has("json") {
-        inv.io.line(&pretty(&result, 1));
+        inv.io.line(&pretty(&ts_summary(result), 1));
     } else {
         let shown = result["task_id"].as_str().unwrap_or(&id);
         let state = result["state"].as_str().unwrap_or("stopped");
@@ -495,7 +547,7 @@ pub fn retry(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     })?;
     let retried = &result["retry"];
     if inv.args.has("json") {
-        inv.io.line(&pretty(retried, 1));
+        inv.io.line(&pretty(&ts_summary(retried.clone()), 1));
         return Ok(0);
     }
     let new = text(&retried["task_id"]);
