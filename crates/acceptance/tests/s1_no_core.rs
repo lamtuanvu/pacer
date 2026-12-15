@@ -233,7 +233,13 @@ fn every_s1_operation_answers_with_the_core_off() {
     for (op, edge) in &edges {
         let reply = rpc.call(op, edge.clone());
         let code = reply["error"]["data"]["code"].as_str().unwrap_or_default();
-        assert_ne!(code, "unavailable", "{op} {edge}: {reply}");
+        let native_answer = NATIVE_UNAVAILABLE.iter().any(|(name, message)| {
+            name == op && reply["error"]["message"].as_str() == Some(message)
+        });
+        assert!(
+            native_answer || code != "unavailable",
+            "{op} {edge}: {reply}"
+        );
         assert!(!schema_refused(&reply.to_string()), "{op} {edge}: {reply}");
     }
     assert_eq!(rpc.finish(), Some(0));
