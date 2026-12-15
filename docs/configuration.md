@@ -17,7 +17,7 @@ routing:
   - default: [codex]
 ```
 
-Legacy `providers:` settings are automatically migrated to the current `accounts:` format the first time you edit an account, runner or endpoint. Pacer saves the original file beside it as `<strategy>.pre-accounts.bak` and then applies your edit. No separate migration command is needed.
+The legacy `providers:` schema is no longer converted. A strategy that still uses it is refused (`invalid strategy ...: the legacy providers: schema is no longer supported`) with a hint to run `pacer config migrate` from the last TypeScript release, which converts it to `accounts:` and `runners:` and saves the original beside it as `<strategy>.pre-accounts.bak`. The Rust `pacer config migrate` verb only reports that a current strategy needs no change; it is retired with the TypeScript CLI.
 
 ## Providers
 

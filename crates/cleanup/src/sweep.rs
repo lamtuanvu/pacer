@@ -267,6 +267,34 @@ pub fn clean(ctx: &Ctx, o: CleanOpts) -> CleanResult {
     clean_until(ctx, o, &|| false)
 }
 
+/// Whether any terminal task ran on a remote host (`run.host` or `run.remoteWorktree`), which the
+/// sweep keeps ([`REMOTE`]). Reads the store read-only; `Ok(false)` when there is no store.
+pub fn remote_work_present(home: &Path) -> Result<bool, String> {
+    let store = match pacer_store::read_only::open_read_only(&home.join("state/tasks.db")) {
+        Ok(Some(store)) => store,
+        Ok(None) => return Ok(false),
+        Err(error) => return Err(error.to_string()),
+    };
+    if !store.tables.contains("tasks") {
+        return Ok(false);
+    }
+    let mut stmt = store
+        .db
+        .prepare("SELECT record FROM tasks WHERE state IN ('done','partial','failed','limit','stopped','needs_input')")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        let task: Value =
+            serde_json::from_str(&row.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        if truthy(task.pointer("/run/host")) || truthy(task.pointer("/run/remoteWorktree")) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// [`clean`] that stops between tasks once `stop` says so (the service is shutting down).
 pub fn clean_until(ctx: &Ctx, o: CleanOpts, stop: &dyn Fn() -> bool) -> CleanResult {
     let mut result = CleanResult::default();

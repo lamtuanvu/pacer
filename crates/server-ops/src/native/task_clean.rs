@@ -34,6 +34,12 @@ pub(crate) fn result_json(result: &CleanResult) -> Value {
     })
 }
 
+/// `task.clean` stays forwarded while a settled task ran on a remote host: this service does not
+/// clean a remote worktree yet (S5), the TypeScript core does. An unreadable store forwards too.
+pub fn task_clean_stays_forwarded(ctx: &Ctx, op: &str) -> bool {
+    op == "task.clean" && pacer_cleanup::remote_work_present(&ctx.pacer_home).unwrap_or(true)
+}
+
 pub fn task_clean(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let params = if params.is_null() { json!({}) } else { params };

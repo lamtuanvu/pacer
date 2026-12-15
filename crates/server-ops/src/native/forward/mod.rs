@@ -88,6 +88,10 @@ const CORE_OFF_NATIVE: &[&str] = &[
     "attention.snooze",
     "task.send",
     "doctor.fix.delegate",
+    // S1.16.4 fix round 1: the planner-install forward and the remote-worktree forward only
+    // matter while a core exists to take them.
+    "config.set",
+    "task.clean",
 ];
 
 /// Whether `op` with `params` stays forwarded to the TypeScript core. Both the
