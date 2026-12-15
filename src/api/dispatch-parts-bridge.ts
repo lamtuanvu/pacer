@@ -13,9 +13,11 @@ import { isWorkflowExecutorTask } from "../workflow/step-task";
 
 const runners = z.array(z.string().min(1).max(256)).max(512);
 /**
- * Params of the sealed dispatch parts route: the HTTP `/_internal/dispatch-parts` body and the stdio
- * `_internal.dispatch.parts` params beside `key`. Each kind reads what native `dispatch.preview` and
- * `dispatch.explain` cannot compute, for the active strategy or an explain's `draft`.
+ * Params of the dispatch parts reads. The HTTP `/_internal/dispatch-parts` and stdio `_internal.dispatch.parts`
+ * routes are gone (S1.15.8): native `dispatch.preview`, `dispatch.explain` and `dispatch.enforcement*` compute
+ * these parts in Rust. This module stays only as the TypeScript oracle that
+ * `test/native-dispatch-preview-parity.test.ts` compares the native parts against. Each kind reads what an explain
+ * or preview needs, for the active strategy or an explain's `draft`.
  * - `dispatch.executor-guards`: `executorExclusion` for each runner and whether the classifier is configured,
  *   read-only.
  * - `dispatch.enforcement-exclusions`: native-control enforcement for each runner in `repo`. `cached: true` is
@@ -32,9 +34,6 @@ const params = z.discriminatedUnion("kind", [
     .refine(p => !p.draft || p.cached, { path: ["draft"], message: "requires cached: true" }),
   z.object({ kind: z.literal("dispatch.enforcement-diagnostics"), repo: z.string().min(1).max(4096), runners }).strict(),
 ]);
-
-/** The largest request either route accepts: an explain's draft (64 KiB) and the strategy's runner ids. */
-export const DISPATCH_PARTS_MAX = 256 * 1024;
 
 function draft(ctx: Ctx, input: z.output<typeof draftSchema>) {
   try { return draftStrategy(ctx, input); }

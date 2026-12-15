@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
 import { eventsSince } from "../src/api/events";
-import { taskStopProbe } from "../src/api/task-stop-bridge";
 import { tasksScreenTree } from "../src/view-model/task-tree";
 import { reduceStore, initialState } from "../app/src/data/store";
 import { fakeCtx } from "./helpers";
@@ -47,12 +46,6 @@ async function stopExchange(home: string, taskId: string, rev: number, forward: 
     }
   }
 }
-
-test("taskStopProbe allows native stop for a simple queued task", () => {
-  const ctx = fakeCtx();
-  const task = createTask(ctx, { brief: { goal: "g", repo: ctx.home }, kind: null, requestedExecutor: null, timeoutS: 60 });
-  expect(taskStopProbe(ctx, task.id)).toEqual({ forward: false, runnerAlive: false, beforeState: "queued" });
-});
 
 test.skipIf(!front)("native task.stop matches TypeScript for a non-managed task", async () => {
   const ctx = fakeCtx();

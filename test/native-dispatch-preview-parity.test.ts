@@ -18,7 +18,7 @@ import { closedPort, spawnPinned } from "./port-isolation";
 import { coreReady } from "./core-ready";
 
 // Parity for the native `dispatch.preview` and `dispatch.explain` with the ladder engine. The driver
-// receives the usage-broker parts and the dispatch parts (`_internal.dispatch.parts`) TypeScript computes
+// receives the usage-broker parts and the dispatch parts (`dispatchPartsFor`, the TypeScript oracle) TypeScript computes
 // for the same home and must answer with the same bytes; the front door is compared with forced
 // forwarding on twin homes over stdio, HTTP and MCP.
 
