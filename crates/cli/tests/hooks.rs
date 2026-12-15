@@ -7,7 +7,7 @@ use pacer_cli::{
     env::CliEnv,
     error::CliError,
     roles::RoleSet,
-    router::{Invocation, Outcome, Unknown, route},
+    router::{Invocation, Outcome, route},
     table::{Arg, Group, HookKind, Verb},
 };
 use serde_json::json;
@@ -99,7 +99,7 @@ fn hook_child() {
     };
     let args: Vec<String> = serde_json::from_str(&raw).unwrap();
     let env = CliEnv::from_process();
-    let code = match route(TABLE, &args, &env, Unknown::Refuse) {
+    let code = match route(TABLE, &args, &env) {
         Outcome::Done(code) => code,
         Outcome::Pass => 99,
     };

@@ -1,7 +1,8 @@
 usage: pacer <command>
 
 Core loop
-  status [--line | --json | --hook <planner>]               budget status (default: text report)
+  status [--line [--width N] [--no-color] [--json] | --json | --hook <planner>]
+                                                            budget status (default: text report)
   pause <for>                                               pause delegation
   resume                                                    resume delegation
   route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json] | --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]
@@ -160,5 +161,9 @@ JSON:
   status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.
   status --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.
   route: kind, ranked, excluded.
-  delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).
+  delegate: task_id, title, goal, state, kind, placement, queue, attempts, result (the task summary; warnings when the brief drew any).
+  review: the result of the verdict (task, retry when the verdict started one; merge and resolution_task on a merge conflict).
+  task request-review: task.
+  tasks prune: dryRun, bytesSaved, workingSetBytes, tasks (id, archivePath, files, bytes, bytesSaved).
   tasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.
+  clean: removed, kept (id, reason), worktree_bytes (id, bytes).

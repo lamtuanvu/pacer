@@ -430,3 +430,38 @@ fn exclude_run_steps_drops_the_engine_root_before_the_page() {
         .find(|row| row["id"] == step);
     assert_eq!(step_row.unwrap()["runStep"], json!(true));
 }
+
+#[test]
+fn node_options_print_in_schema_order() {
+    let stored = json!({"allowDelegation": false, "difficulty": "standard", "estimatePct": 0,
+        "maxAttempts": 3, "preferences": {"models": [], "strengths": []},
+        "requirements": {"context": 5, "minTier": "small", "tools": true}, "zz": 1});
+    let row = NodeRow {
+        task_id: "t".into(),
+        parent_id: Value::Null,
+        root_id: "t".into(),
+        depth: json!(0),
+        options: stored.to_string(),
+        dependencies: "[]".into(),
+    };
+    let node = node_json(&row).unwrap();
+    let options = node["options"].as_object().unwrap();
+    assert_eq!(
+        options.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "requirements",
+            "preferences",
+            "difficulty",
+            "delegationEnforcement",
+            "allowDelegation",
+            "maxAttempts",
+            "estimatePct",
+            "zz"
+        ]
+    );
+    let requirements = options["requirements"].as_object().unwrap();
+    assert_eq!(
+        requirements.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["minTier", "tools", "context"]
+    );
+}

@@ -140,9 +140,8 @@ fn normal(text: &str, ids: &mut Vec<String>) -> String {
 /// runs them again against a service.
 const SERVICE_ONLY: [&str; 3] = ["preview", "preview json", "refresh"];
 
-/// Output the native operations order or count differently (see `s1-divergences.md`): the
-/// keys of `options` in a tree node are sorted, and the TypeScript command's own scheduling pass
-/// wrote more events.
+/// Output compared as JSON values, not text (the queue and the clocks of the TypeScript
+/// command's own scheduling pass differ). The key order of a node's `options` is still compared.
 const UNORDERED: [&str; 1] = ["tree json"];
 const SHAPE_ONLY: [&str; 2] = ["events", "events after"];
 /// Operation errors worded differently: what the native operation says instead.
@@ -235,6 +234,14 @@ fn text_and_exit_codes_match_the_typescript_cli() {
             let want: Value = serde_json::from_str(&normal(want, &mut ids.clone())).unwrap();
             if got != want {
                 misses.push(format!("{name} stdout:\n  got:  {got}\n  want: {want}"));
+            }
+            let order = |v: &Value| v["nodes"][0]["options"].to_string();
+            if order(&got) != order(&want) {
+                misses.push(format!(
+                    "{name} options key order:\n  got:  {}\n  want: {}",
+                    order(&got),
+                    order(&want)
+                ));
             }
             continue;
         }
@@ -526,11 +533,13 @@ fn reads_that_need_status_run_in_process_with_no_service() {
     );
     let refreshed = sb.cli(&["dispatch", "refresh"]);
     assert_eq!(refreshed.code, 0, "{}", refreshed.stderr);
-    assert!(
-        refreshed.stdout.contains("\"observations\""),
-        "{}",
-        refreshed.stdout
-    );
+    // Unmetered accounts with no agent report known health and usage, as TypeScript does: `ok`,
+    // no error (`state: partial` came from a status stamped after the refresh's own clock).
+    let refresh: Value = serde_json::from_str(&refreshed.stdout).unwrap();
+    assert_eq!(refresh["state"], "ok", "{}", refreshed.stdout);
+    assert_eq!(refresh["errors"], 0, "{}", refreshed.stdout);
+    assert_eq!(refresh["known"], 4, "{}", refreshed.stdout);
+    assert_eq!(refresh["observations"], 16, "{}", refreshed.stdout);
     let explained = sb.cli(&[
         "route",
         "--explain",

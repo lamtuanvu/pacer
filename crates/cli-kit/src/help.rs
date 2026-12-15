@@ -129,10 +129,13 @@ pub fn top_level(table: &[Verb]) -> String {
             }
         }
     }
-    let fields: Vec<&str> = table
-        .iter()
-        .flat_map(|v| v.json_fields.iter().copied())
-        .collect();
+    // Several rows (`tasks`, `wait`, `stop`, `retry`) carry the same line: print it once.
+    let mut fields: Vec<&str> = Vec::new();
+    for line in table.iter().flat_map(|v| v.json_fields.iter().copied()) {
+        if !fields.contains(&line) {
+            fields.push(line);
+        }
+    }
     if !fields.is_empty() {
         out.push_str("\nJSON:\n");
         for line in fields {

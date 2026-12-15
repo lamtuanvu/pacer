@@ -4,7 +4,7 @@ use pacer_cli::{
     env::CliEnv,
     roles::{Gate, RoleSet, gate},
     router::find,
-    table::{Op, Stage, VERBS},
+    table::{Group, Op, Stage, VERBS},
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -370,4 +370,28 @@ fn an_orchestrator_write_subcommand_must_come_first() {
         gate_of(&person, &["run", "--json", "decide", "r1"]),
         Gate::Allow
     );
+}
+
+/// S1.16 exit: every core-loop row has a Rust handler, except the two whose owners come later.
+/// `strategy build` opens a planning terminal (S5) and `dashboard` is the terminal dashboard
+/// (command-line design, A1: retired when the TypeScript core goes). They still hand over to the
+/// core with it on and exit 69 with it off.
+#[test]
+fn every_core_loop_row_is_native_but_two() {
+    let still_core: Vec<String> = VERBS
+        .iter()
+        .filter(|v| v.group == Group::CoreLoop && v.stage == Stage::Core)
+        .map(|v| v.name())
+        .collect();
+    assert_eq!(still_core, ["strategy build", "dashboard"]);
+    // A native row either has a handler or is answered before the router (`status --line`).
+    for verb in VERBS.iter().filter(|v| v.group == Group::CoreLoop) {
+        if verb.stage == Stage::Native {
+            assert!(
+                verb.run.is_some() || matches!(verb.path, ["status"]),
+                "{:?} is native with no handler",
+                verb.path
+            );
+        }
+    }
 }

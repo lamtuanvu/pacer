@@ -26,7 +26,7 @@ pub const STATUS: Verb = Verb::new(
     "budget status (default: text report)",
     RoleSet::PERSON,
 )
-.text("[--line | --json | --hook <planner>]")
+.text("[--line [--width N] [--no-color] [--json] | --json | --hook <planner>]")
 .hook(pacer_cli_kit::table::HookKind::UserPlanner)
 .flags(status::FLAGS)
 .op(Op::Call("routing.status"))

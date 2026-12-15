@@ -163,6 +163,40 @@ fn the_observations_loop_writes_known_rows_and_backs_off() {
     );
 }
 
+/// `refreshObservations` hands one `now` to the status and to the collector. A status stamped
+/// later than the collector's millisecond clock reads as a clock error, turning every known
+/// observation of an account with no usage capture into an error (state `partial`).
+#[test]
+fn a_status_computed_under_the_refresh_clock_gives_known_observations() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path(), &[]);
+    seed(
+        &ctx,
+        "planner: codex\naccounts: {codex: {kind: codex, usage: unmetered}}\nrunners: {codex: {}}\n",
+        &[],
+    );
+    let at = refresh_ctx(&ctx);
+    assert_eq!(at.now, 1_700_000_000.123);
+    let stamped = |generated: f64| {
+        json!({"generatedAt": generated,
+            "providers": [{"id": "codex", "account": "codex", "installed": true, "stale": false,
+                "usage": "unmetered", "windows": []}],
+            "accounts": [{"name": "codex", "capturedAt": null}]})
+    };
+    // The microseconds the context carries are after the collector's clock.
+    let late = refresh_observations(&ctx, &stamped(ctx.now), None, true).unwrap();
+    assert_eq!(
+        (late["state"].as_str(), late["errors"].as_u64()),
+        (Some("partial"), Some(2))
+    );
+    let out = refresh_observations(&ctx, &stamped(at.now), None, true).unwrap();
+    assert_eq!(out["state"], "ok", "{out}");
+    assert_eq!(
+        (out["errors"].as_u64(), out["known"].as_u64()),
+        (Some(0), Some(2))
+    );
+}
+
 #[test]
 fn the_schedule_reads_as_typescript_reads_it() {
     let dir = tempfile::tempdir().unwrap();
