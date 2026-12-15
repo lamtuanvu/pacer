@@ -144,7 +144,7 @@ fn core_on_v2_is_gone_and_stdio_serves_protocol_3_only() {
 #[test]
 fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     let mut sb = off();
-    sb.allow_core_reach("notifications.test");
+    sb.allow_core_reach("question.convert_prompt");
     std::fs::create_dir_all(sb.pacer_home()).unwrap_or_else(|e| panic!("{e}"));
     std::fs::write(
         sb.pacer_home().join("strategy.yaml"),
@@ -152,20 +152,20 @@ fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let service = sb.serve();
-    let reply = sb.http(&service, "notifications.test", json!({}));
+    let reply = sb.http(&service, "question.convert_prompt", json!({}));
     assert_eq!(reply.status, 503, "{}", reply.body);
     let error = &reply.json()["error"];
     assert_eq!(error["code"], "unavailable");
     assert_eq!(
         error["message"],
-        "notifications.test is not available in this build yet"
+        "question.convert_prompt is not available in this build yet"
     );
-    assert_eq!(error["data"]["slice"], "S1");
+    assert_eq!(error["data"]["slice"], "S5");
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));
-    let reply = rpc.call("notifications.test", json!({}));
+    let reply = rpc.call("question.convert_prompt", json!({}));
     assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
-    assert_eq!(reply["error"]["data"]["slice"], "S1", "{reply}");
+    assert_eq!(reply["error"]["data"]["slice"], "S5", "{reply}");
     // Host reads no longer need a bridge (S5.10): both doors answer them natively.
     let reply = rpc.call("host.list", json!({}));
     assert_eq!(reply["result"], json!([]), "{reply}");
@@ -306,9 +306,9 @@ fn core_off_msg_send_uses_native_delivery_without_a_core_effect() {
 #[test]
 fn an_unallowed_core_reach_fails_the_sandbox_on_drop() {
     let sb = off();
-    // `notifications.test` has no native handler yet (step 15.4), so it still forwards.
+    // `question.convert_prompt` has no native handler yet (S5), so it still forwards.
     let service = sb.serve();
-    let reply = sb.http(&service, "notifications.test", json!({}));
+    let reply = sb.http(&service, "question.convert_prompt", json!({}));
     assert_eq!(reply.status, 503, "{}", reply.body);
     assert!(sb.wait_until(Duration::from_secs(5), || !sb.core_skips().is_empty()));
     drop(service);
@@ -334,9 +334,9 @@ fn core_off_stdio_msg_send_uses_native_delivery_too() {
 #[test]
 fn an_allowance_is_the_whole_skip_text_not_a_substring() {
     let mut sb = off();
-    sb.allow_core_reach("notifications"); // a prefix of `notifications.test`: must not match it
+    sb.allow_core_reach("question"); // a prefix of `question.convert_prompt`: must not match it
     let service = sb.serve();
-    let reply = sb.http(&service, "notifications.test", json!({}));
+    let reply = sb.http(&service, "question.convert_prompt", json!({}));
     assert_eq!(reply.status, 503, "{}", reply.body);
     drop(service);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
@@ -348,7 +348,7 @@ fn a_dot_allowance_does_not_allow_everything() {
     let mut sb = off();
     sb.allow_core_reach(".");
     let service = sb.serve();
-    sb.http(&service, "notifications.test", json!({}));
+    sb.http(&service, "question.convert_prompt", json!({}));
     drop(service);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
     assert!(dropped.is_err(), "`.` allowed an unrelated skip");

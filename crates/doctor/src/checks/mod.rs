@@ -5,7 +5,7 @@ mod activity;
 mod hooks;
 mod install;
 mod link;
-mod notifications;
+pub(crate) mod notifications;
 mod service;
 mod strategy;
 mod update;

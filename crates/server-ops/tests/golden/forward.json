@@ -3673,6 +3673,28 @@
       "representative": false
     }
   },
+  "notifications.ack": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
   "notifications.get": {
     "base": {
       "empty": false,
@@ -3695,7 +3717,73 @@
       "representative": false
     }
   },
+  "notifications.health": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "notifications.request": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
   "notifications.set": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "notifications.test": {
     "base": {
       "empty": false,
       "representative": false

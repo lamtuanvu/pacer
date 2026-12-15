@@ -4,6 +4,7 @@ pub mod client_control;
 pub mod client_ops;
 pub mod machine_identity;
 pub mod machine_ops;
+pub mod notification_ops;
 
 /// Test-build crash point named by `PACER_TEST_FAILPOINT`: the process exits when it reaches `name`.
 /// A release build has no such code.
