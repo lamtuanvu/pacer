@@ -360,10 +360,31 @@
         },
         "delete_home": {
           "type": "boolean"
+        },
+        "delete_key": {
+          "type": "boolean"
         }
       },
       "required": [
         "name"
+      ],
+      "additionalProperties": false
+    },
+    "AccountSetParams": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "allow_paid": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "allow_paid"
       ],
       "additionalProperties": false
     },
