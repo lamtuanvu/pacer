@@ -68,6 +68,63 @@ fn read_store(ctx: &Ctx) -> Option<Map<String, Value>> {
     }
 }
 
+/// What `readJson(path) ?? {}` yields for `state/attention.json`, by how the transaction can
+/// index it: an object, an array (properties set on it never serialize), or another value
+/// (a string, number or boolean, which strict-mode assignment refuses).
+enum Root {
+    Map(Map<String, Value>),
+    Array,
+    Other,
+}
+
+fn read_root(ctx: &Ctx) -> Root {
+    let Ok(bytes) = std::fs::read(path(ctx)) else {
+        return Root::Map(Map::new());
+    };
+    match serde_json::from_str(&String::from_utf8_lossy(&bytes)) {
+        Err(_) | Ok(Value::Null) => Root::Map(Map::new()),
+        Ok(Value::Object(store)) => Root::Map(store),
+        Ok(Value::Array(_)) => Root::Array,
+        Ok(_) => Root::Other,
+    }
+}
+
+/// JavaScript truthiness of a stored entry.
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+/// `store[id]?.dismissedSince === store[id]?.since && store[id]`: a non-object entry has neither
+/// property, so any truthy one counts as dismissed.
+fn entry_dismissed(entry: Option<&Value>) -> bool {
+    entry.is_some_and(|entry| match entry {
+        Value::Object(map) => strict_equal(map.get("dismissedSince"), map.get("since")),
+        other => truthy(other),
+    })
+}
+
+/// Whether dismissing `id` runs the task dismissal (`onDismiss` in `dismissItem`): the entry is
+/// one the transaction can write and is not dismissed yet.
+fn dismissal_fires(ctx: &Ctx, id: &str) -> bool {
+    match read_root(ctx) {
+        Root::Other => false,
+        Root::Array => true,
+        Root::Map(store) => match store.get(id) {
+            None | Some(Value::Null) => true,
+            Some(Value::Object(entry)) => {
+                !strict_equal(entry.get("dismissedSince"), entry.get("since"))
+            }
+            Some(_) => false,
+        },
+    }
+}
+
 fn store_native(ctx: &Ctx, id: &str) -> bool {
     read_store(ctx).is_some_and(|store| store.get(id).is_none_or(Value::is_object))
 }
@@ -196,32 +253,39 @@ fn transaction(
         ));
     }
     with_lock(ctx, "attention", LockOptions::default(), || {
-        let unusable = || {
-            CoreError::new(
-                Code::Unavailable,
-                "The attention store changed while it was being updated",
-            )
-            .hint("Try again.")
-        };
-        let mut store = read_store(ctx).ok_or_else(unusable)?;
-        let before = js::stringify(&Value::Object(store.clone()));
         let known = items.iter().any(|item| item["id"] == id);
-        let dismissed = store
-            .get(id)
-            .is_some_and(|entry| strict_equal(entry.get("dismissedSince"), entry.get("since")));
-        if !known && !(allow_dismissed && dismissed) {
-            return Err(CoreError::new(
-                Code::UnknownTask,
-                format!("unknown attention item \"{id}\""),
-            ));
-        }
-        let entry = store
-            .entry(id)
-            .or_insert_with(|| json!({"since": js::number(ctx.now)}));
-        let Value::Object(entry) = entry else {
-            return Err(unusable());
+        // An unwritable property: TypeScript's strict-mode assignment on a primitive throws.
+        let refused =
+            || CoreError::new(Code::Internal, "Attempted to assign to readonly property.");
+        let mut store = match read_root(ctx) {
+            Root::Map(store) => store,
+            // Properties set on an array never serialize: the change is computed and dropped.
+            Root::Array => {
+                if !known {
+                    return Err(unknown(id));
+                }
+                let mut scratch = Map::new();
+                change(&mut scratch);
+                return Ok(());
+            }
+            Root::Other => {
+                return Err(if known { refused() } else { unknown(id) });
+            }
         };
-        change(entry);
+        let before = js::stringify(&Value::Object(store.clone()));
+        if !known && !(allow_dismissed && entry_dismissed(store.get(id))) {
+            return Err(unknown(id));
+        }
+        // `store[id] ??= {since}`: an absent or null entry is replaced.
+        if store.get(id).is_none_or(Value::is_null) {
+            store.insert(id.to_owned(), json!({"since": js::number(ctx.now)}));
+        }
+        match store.get_mut(id) {
+            Some(Value::Object(entry)) => change(entry),
+            // An array entry takes the properties without serializing them.
+            Some(Value::Array(_)) => {}
+            _ => return Err(refused()),
+        }
         let after = js::stringify(&Value::Object(store));
         if before != after {
             write_private(&path(ctx), after.as_bytes())
@@ -230,6 +294,13 @@ fn transaction(
         Ok(())
     })
     .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
+}
+
+fn unknown(id: &str) -> CoreError {
+    CoreError::new(
+        Code::UnknownTask,
+        format!("unknown attention item \"{id}\""),
+    )
 }
 
 pub fn attention_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
@@ -318,6 +389,14 @@ pub async fn attention_core_off(ctx: &Ctx, op: &str, params: Value) -> Result<Va
         .and_then(|item| item["taskId"].as_str())
         .filter(|_| !workflow_kind(kind))
         .map(str::to_owned);
+    // TypeScript dismisses the task inside the transaction, before `dismissedSince` is set, and
+    // only when the item is not dismissed yet: a refusal leaves the store untouched.
+    if let Some(task) = task
+        && !pacer_lifecycle::attention::is_review_gate(&id)
+        && dismissal_fires(ctx, &id)
+    {
+        crate::task_dismiss_ops::task_dismiss(ctx, json!({"ids": [task]})).await?;
+    }
     transaction(ctx, &id, &items, true, |entry| {
         match entry.get("since").cloned() {
             Some(since) => {
@@ -328,9 +407,6 @@ pub async fn attention_core_off(ctx: &Ctx, op: &str, params: Value) -> Result<Va
             }
         }
     })?;
-    if let Some(task) = task {
-        crate::task_dismiss_ops::task_dismiss(ctx, json!({"ids": [task]})).await?;
-    }
     Ok(json!({"dismissed": true}))
 }
 
