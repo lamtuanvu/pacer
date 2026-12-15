@@ -9,7 +9,7 @@ use pacer_account_ops::account_list_ops;
 use pacer_config_ops::config_writes;
 pub use pacer_core_bridge::config_sync;
 pub use pacer_core_bridge::core_bridge_sync;
-pub use pacer_core_bridge::dispatch_parts_sync;
+pub(crate) use pacer_core_bridge::dispatch_parts_sync;
 use pacer_dispatch_ops::dependency_writes;
 use pacer_dispatch_ops::insights_ops;
 use pacer_dispatch_ops::planning_ops;
@@ -45,21 +45,21 @@ pub mod plugins;
 use pacer_config_ops::runner_ops;
 pub use pacer_core_bridge::setup_effects_sync;
 pub mod planner_effects;
-pub use pacer_task_ops::session_ops;
+pub(crate) use pacer_task_ops::session_ops;
 pub mod setup_doctor_sync;
 pub use pacer_core_bridge::snapshot_sync;
 pub mod doctor_fix;
 pub mod enforcement_jobs;
-pub mod runner_jobs;
-pub mod signin_jobs;
+pub(crate) mod runner_jobs;
+pub(crate) mod signin_jobs;
 pub mod status_runtime;
-pub mod usage_jobs;
+pub(crate) mod usage_jobs;
 pub mod workflow_steps;
 pub use pacer_core_bridge::task_review_sync;
 use pacer_task_ops::snapshot_get_ops;
 pub use pacer_task_ops::status_ops;
 pub use pacer_task_ops::task_delegation_ops;
-pub use pacer_task_ops::task_dismiss_ops;
+pub(crate) use pacer_task_ops::task_dismiss_ops;
 use pacer_task_ops::task_review_ops;
 pub use pacer_task_ops::task_send_ops;
 pub mod assistant_turn_sync;
@@ -69,12 +69,12 @@ pub use pacer_core_bridge::task_wait_sync;
 use pacer_task_ops::task_stop_ops;
 
 pub use dependency_writes::dependencies_waive_stays_forwarded;
-pub use dispatch_lifecycle_sync::dispatch_lifecycle_stays_forwarded;
-pub use host_check_clean_setup_ops::host_stays_forwarded;
+pub(crate) use dispatch_lifecycle_sync::dispatch_lifecycle_stays_forwarded;
+pub(crate) use host_check_clean_setup_ops::host_stays_forwarded;
 pub use insights_ops::insights_stays_forwarded;
 #[doc(hidden)]
 pub use machine_identity::set_identity_platform_for_tests;
-pub use msg_ops::{msg_answer_stays_forwarded, msg_stays_forwarded};
+pub(crate) use msg_ops::{msg_answer_stays_forwarded, msg_stays_forwarded};
 #[doc(hidden)]
 pub use p8_bridge_ops::bridge_params as core_bridge_params;
 pub fn needs_core_bridge(op: &str) -> bool {
@@ -107,9 +107,9 @@ pub fn usage_broker_params(op: &str, params: &Value) -> Value {
 
 /// `mode.hold`, `routing.route` and `task.retry_options` inputs only TypeScript answers.
 pub use forward::status::stays_forwarded as status_residue_stays_forwarded;
-pub use task_dismiss_ops::workflow_hold_stays_forwarded;
-pub use task_review_ops::needs_task_review_bridge;
-pub use task_stop_ops::needs_task_stop_bridge;
+pub(crate) use task_dismiss_ops::workflow_hold_stays_forwarded;
+pub(crate) use task_review_ops::needs_task_review_bridge;
+pub(crate) use task_stop_ops::needs_task_stop_bridge;
 pub use task_stop_ops::task_stop_native;
 
 /// Operations whose core-off answer is native on every door (S1.11): wait and review, and the

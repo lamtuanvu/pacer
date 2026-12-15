@@ -1,7 +1,7 @@
 use pacer_config_ops::{available_ops, config_writes, runner_models_ops, runner_ops};
 use pacer_foundation::api::NativeOp;
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "runner.set",

@@ -3,7 +3,7 @@
 Date: 2026-11-17. Status: proposed, awaiting the maintainer's approval. Applies to:
 - `src/api/ops.ts` and the other op registries (`ops-*.ts`), and `src/api/caller-policy.ts`
 - `src/assistant/**`, with its Settings reads summary (`READS_SUMMARY`)
-- `crates/server/src/native/meta_ops.rs`, with its op catalog and parity tests
+- `crates/server-ops/src/native/meta_ops.rs`, with its op catalog and parity tests
 - `docs/protocol.md`, `docs/assistant.md`, a new `docs/assistant-guide.md`
 - `test/assistant-*.test.ts`
 
@@ -17,7 +17,7 @@ The assistant knows pacer only through a fixed system prompt (`src/assistant/ser
 2. **Its knowledge is hand-maintained.** Each new capability needs a tool, a schema, a scope rule and prompt text, so the tools drift from the 239 ops the service exposes.
 3. **The prompt carries the burden.** Behaviour depends on what we remember to put in the system prompt.
 
-pacer can already describe itself: `api.list` searches ops by name and description, and `api.describe` returns an op's JSON schema (`src/api/ops.ts:250-266`, natively `crates/server/src/native/meta_ops.rs`). What the registry cannot say is which ops are safe for the assistant to call, with which fields, and under which scope.
+pacer can already describe itself: `api.list` searches ops by name and description, and `api.describe` returns an op's JSON schema (`src/api/ops.ts:250-266`, natively `crates/server-ops/src/native/meta_ops.rs`). What the registry cannot say is which ops are safe for the assistant to call, with which fields, and under which scope.
 
 ## Goals
 

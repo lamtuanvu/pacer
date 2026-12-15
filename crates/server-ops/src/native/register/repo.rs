@@ -1,7 +1,7 @@
 use pacer_config_ops::{project_messaging_ops, project_strategy_ops, repo_ops, repo_registry_ops};
 use pacer_foundation::api::NativeOp;
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "repo.list",

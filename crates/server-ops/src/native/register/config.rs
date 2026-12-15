@@ -1,7 +1,7 @@
 use pacer_config_ops::config_writes;
 use pacer_foundation::api::NativeOp;
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "routing.get",

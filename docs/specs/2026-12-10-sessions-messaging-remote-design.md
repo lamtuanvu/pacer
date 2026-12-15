@@ -25,7 +25,7 @@ Out of scope: `question.*` (six operations, built in S6.W8; decision B4), remote
 
 ## Operations (68)
 
-The authority is `crates/server/src/op_slices.json`: slice S5 has 74 entries; the six `question.*` entries move to S6.W8, leaving 68.
+The authority is `crates/server-ops/src/op_slices.json`: slice S5 has 74 entries; the six `question.*` entries move to S6.W8, leaving 68.
 
 | Group | Operations | Piece |
 |---|---|---|

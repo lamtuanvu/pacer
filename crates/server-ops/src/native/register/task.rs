@@ -5,7 +5,7 @@ use pacer_task_ops::{
     task_stop_ops, task_wait_ops,
 };
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "activity.list",

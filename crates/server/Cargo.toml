@@ -25,8 +25,8 @@ serde.workspace = true
 ryu-js = "1"
 pacer-mcp = { path = "../mcp" }
 pacer-core-bridge = { path = "../core-bridge" }
-pacer-server-ops = { path = "../server-ops" }
-pacer-core-stdio = { path = "../core-stdio" }
+pacer-server-ops = { path = "../server-ops", default-features = false }
+pacer-core-stdio = { path = "../core-stdio", default-features = false }
 pacer-foundation = { path = "../foundation" }
 pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-plugin-host = { path = "../plugin-host" }

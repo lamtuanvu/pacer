@@ -28,7 +28,7 @@ fn key(id: &Value) -> String {
 
 /// Core-off: remembers which method a request id asked for, so a native answer that fails
 /// because a bridge found no core can still name the slice.
-pub fn remember(id: &Value, method: &str) {
+pub(crate) fn remember(id: &Value, method: &str) {
     if !pacer_foundation::core_off::is_off() {
         return;
     }
@@ -44,7 +44,7 @@ pub fn remember(id: &Value, method: &str) {
 
 /// Core-off: an `unavailable` answer with no data gets `data.slice` of the op it answers,
 /// as the HTTP door does; every other answer passes unchanged.
-pub fn enrich(id: &Value, error: CoreError) -> CoreError {
+pub(crate) fn enrich(id: &Value, error: CoreError) -> CoreError {
     if !pacer_foundation::core_off::is_off() {
         return error;
     }
@@ -73,7 +73,7 @@ pub fn enrich(id: &Value, error: CoreError) -> CoreError {
 }
 
 /// The write half the stdio door sees in place of the core child's stdin.
-pub struct OffCore {
+pub(crate) struct OffCore {
     pending: Vec<u8>,
     lines: mpsc::UnboundedSender<Vec<u8>>,
 }
@@ -153,7 +153,7 @@ fn reply_for(line: &[u8], sync_id: &str) -> Reply {
 }
 
 /// Answers every line the door writes toward the core until the sink is dropped.
-pub fn spawn_replies(
+pub(crate) fn spawn_replies(
     mut lines: mpsc::UnboundedReceiver<Vec<u8>>,
     out: Arc<Mutex<tokio::io::Stdout>>,
     sync_id: String,

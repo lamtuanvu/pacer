@@ -6,7 +6,7 @@ use pacer_install::{agent_ops as agent_ops_mod, install_ops};
 use pacer_planners::detect::agent_detect;
 use pacer_update::{apply, handover, service_status, update_check};
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "service.status",

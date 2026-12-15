@@ -146,7 +146,7 @@ lock, so two concurrent admissions never see stale load. Each admission writes
    while the runner passes none. For balance, the conversation preview uses the policy
    bands, as the runner does.
 6. **Native Rust route.** Plain `pacer route` (no goal/repo) is answered natively:
-   `crates/server/src/native/status_ops.rs` `routing_route` → `usage_broker` →
+   `crates/task-ops/src/status_ops.rs` `routing_route` → `usage_broker` →
    `crates/engine/src/status.rs` `rank_route`, which has no slot-use input. When the
    strategy has `pacing.balance: least-loaded`, `routing_route_stays_forwarded` must also
    return true, so the TypeScript path serves the preview. Add a unit test next to

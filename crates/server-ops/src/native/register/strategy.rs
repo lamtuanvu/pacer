@@ -1,7 +1,7 @@
 use pacer_config_ops::{config_writes, strategy_preview_ops};
 use pacer_foundation::api::NativeOp;
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "strategy.list",

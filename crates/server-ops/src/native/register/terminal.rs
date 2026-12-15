@@ -1,7 +1,7 @@
 use pacer_foundation::api::NativeOp;
 use pacer_session_ops::terminal_ops;
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "terminal.list",

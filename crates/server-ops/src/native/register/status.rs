@@ -24,6 +24,6 @@ static OPS: &[NativeOp] = &[
     },
 ];
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     OPS
 }

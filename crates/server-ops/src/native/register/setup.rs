@@ -24,11 +24,11 @@ static OPS: &[NativeOp] = &[
     },
 ];
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     OPS
 }
 
-pub fn onboarding_try(
+pub(crate) fn onboarding_try(
     ctx: &pacer_foundation::Ctx,
     params: serde_json::Value,
 ) -> pacer_foundation::api::OpFuture<'_> {

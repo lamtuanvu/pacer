@@ -26,7 +26,7 @@ thread that answers requests:
    so every TypeScript connection's next access re-enumerates and stats every task file
    (`connection()` → `importJson`; commit `f79a93a1` already skips the per-file database
    lookup, but the `readdir` plus one `stat` per file remains). On the Rust side, every
-   native `task.list` opens a new `TaskStore` (`crates/server/src/native/session_ops.rs:354`),
+   native `task.list` opens a new `TaskStore` (`crates/task-ops/src/session_ops.rs:354`),
    and `TaskStore::open` takes an immediate schema transaction and runs a full
    `import_json` (`crates/store/src/task.rs:320-342`).
 4. **Change is detected by re-diffing, not recorded.** There is no change log for the
@@ -64,7 +64,7 @@ so the repository-lookup cost may be overstated for real homes.
 ## Acceptance targets (my call; adjust on review)
 
 Most of the operations below are served natively by the Rust host
-(`crates/server/src/native.rs`), so this design changes both runtimes where they read
+(`crates/server-ops/src/native.rs`), so this design changes both runtimes where they read
 tasks. TypeScript changes first, and the Rust change ships in the same step with parity
 tests (RUST-7).
 

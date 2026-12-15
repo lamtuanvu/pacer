@@ -77,7 +77,7 @@ fn schedule_refresh(ctx: &Ctx, account: String) {
 
 /// `account.signin`: with the core running the TypeScript service opens the terminal and polls;
 /// this answers its refusals only.
-pub fn account_signin(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+pub(crate) fn account_signin(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     if !pacer_foundation::core_off::is_off() {
         return pacer_account_ops::account_list_ops::account_signin_stub(ctx, params);
     }

@@ -2,7 +2,7 @@ use pacer_foundation::api::NativeOp;
 use pacer_session_ops::conversation;
 use pacer_task_ops::{session_context_ops, session_lifecycle_ops};
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "session.context",

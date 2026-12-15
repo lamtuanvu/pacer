@@ -8,7 +8,7 @@ Method rules (amendment 0.30.0, proposed): spec first, black-box acceptance with
 
 ## 1. Scope
 
-40 operations (slice S4 in `crates/server/src/op_slices.json`) and the command-line verbs `install`, `uninstall`, `init`, `setup`, `doctor`, `integrations`, `update`, `service`, `desktop-update` move to Rust. After this step no part of installing, registering the service, connecting agents, checking setup, updating the binary or updating the desktop app needs TypeScript.
+40 operations (slice S4 in `crates/server-ops/src/op_slices.json`) and the command-line verbs `install`, `uninstall`, `init`, `setup`, `doctor`, `integrations`, `update`, `service`, `desktop-update` move to Rust. After this step no part of installing, registering the service, connecting agents, checking setup, updating the binary or updating the desktop app needs TypeScript.
 
 The desktop app (`desktop/src-tauri`, about 54,000 lines, including about 25,000 in its update code) is not rewritten. The service keeps the files and frames it reads (section 4). The desktop's own packaging changes at cutover (S8.4), described in the one-binary spec.
 

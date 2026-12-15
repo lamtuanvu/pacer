@@ -28,7 +28,7 @@ async fn start_check(ctx: &Ctx, runner: &str) -> Result<Value, CoreError> {
 }
 
 /// `runner.add`: the edit, then the check job unless `test: false`.
-pub fn runner_add(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+pub(crate) fn runner_add(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         runner_ops::add_refusal(ctx, &params)?;
         let check = runner_ops::add_starts_check(&params);
@@ -53,7 +53,7 @@ pub fn runner_add(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 }
 
 /// `runner.check`: the refusals, then the job.
-pub fn runner_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+pub(crate) fn runner_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let id = runner_check_ops::check_target(ctx, &params)?;
         if !pacer_foundation::core_off::is_off() {

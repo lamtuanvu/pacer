@@ -2,7 +2,7 @@ use pacer_config_ops::{executor_setup_ops, setup_effects};
 use pacer_foundation::api::NativeOp;
 use pacer_task_ops::job_ops;
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "executor.setup.models",

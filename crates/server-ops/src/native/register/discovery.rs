@@ -2,7 +2,7 @@ use pacer_discovery_ops::{discovery_ops, network_ops};
 use pacer_foundation::api::NativeOp;
 use pacer_machine_ops::machine_identity;
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "discovery.set",

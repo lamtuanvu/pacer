@@ -106,7 +106,7 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 8 | `pacer-task-ops` (`crates/task-ops`) | Native task, session, snapshot and shared job operation handlers (reads, list, detail, review, stop, dismiss, diff, wait, `job.*`) | ≤ 2,500 | none |
 | 8 | `pacer-tui` (`crates/tui`) | Dashboard (an API client: ARCH-1) | 1,000–1,200 | `ratatui`, `crossterm` |
 | 8 | `pacer-bundled` (`crates/bundled`) | Table of bundled plugins (manifest text and entry function), from M3 plan 1 | ≤ 300 | none (depends on `plugins-rs/*`) |
-| 9 | `pacer-canvas` (`crates/canvas`) | Canvas projects, boards, jailed files, revisions and scan watcher; above runtime (8), below server (11) | ≤ 5,000 | none |
+| 9 | `pacer-canvas` (`crates/canvas`) | Canvas projects, boards, jailed files, revisions and scan watcher; above runtime (8), below server (13) | ≤ 5,000 | none |
 | 8 | `pacer-workflow` (`crates/workflow`) | Workflow format, validation, condition language and prompt templates, the definitions store, plugin-contributed workflow sync and the bundled `pacer-dev` workflows (S6.W1, S6.W10); the `workflow.validate`, `workflow.add` and `workflow.list` handlers | ≤ 5,000 | none |
 | 9 | `pacer-workflow-branch` (`crates/workflow-branch`) | Run branch Git, merge lock, registered Git helper, review gate; later publish/PR recovery and cleanup. Split from pacer-workflow-run, S6.WS, maintainer decision 2026-12-14; layers above 8 shifted up by one | ≤ 5,000 | none |
 | 9 | `pacer-workflow-orchestration` (`crates/workflow-orchestration`) | Orchestrator turns, budgets, pacing, priority, planner controls/prompt/guard/hold and wakeups. Split from pacer-workflow-run, S6.WS, maintainer decision 2026-12-14; layers above 8 shifted up by one | ≤ 5,000 | none |

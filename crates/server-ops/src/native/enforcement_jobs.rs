@@ -15,7 +15,7 @@ use std::{path::PathBuf, sync::Arc};
 const STEP: &str = "Probe native child control";
 
 /// `enforcement.probe`'s job body: certify, or fail with the reason nothing was certified.
-pub struct EnforcementProbeJob;
+pub(crate) struct EnforcementProbeJob;
 
 impl JobHandler for EnforcementProbeJob {
     fn kind(&self) -> &'static str {

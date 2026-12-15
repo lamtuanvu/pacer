@@ -51,7 +51,7 @@ use tokio::{
 type Reply = Result<Vec<u8>, Failure>;
 
 /// Core's private plugin channel over the core child's stdio.
-pub struct PluginLink {
+pub(crate) struct PluginLink {
     key: String,
     id_prefix: String,
     line_prefix: String,
@@ -63,7 +63,7 @@ pub struct PluginLink {
 
 impl PluginLink {
     /// The receiver yields request lines the input loop must write to the core child.
-    pub fn new(sync_id: &str, key: &str) -> (Arc<Self>, mpsc::UnboundedReceiver<Vec<u8>>) {
+    pub(crate) fn new(sync_id: &str, key: &str) -> (Arc<Self>, mpsc::UnboundedReceiver<Vec<u8>>) {
         let (frames, rx) = mpsc::unbounded_channel();
         let id_prefix = format!("{sync_id}:p");
         let link = Arc::new_cyclic(|this| Self {
@@ -78,7 +78,7 @@ impl PluginLink {
         (link, rx)
     }
 
-    pub fn as_ipc(&self) -> Option<Arc<dyn CoreIpc>> {
+    pub(crate) fn as_ipc(&self) -> Option<Arc<dyn CoreIpc>> {
         self.this.upgrade().map(|link| link as Arc<dyn CoreIpc>)
     }
 
@@ -87,7 +87,7 @@ impl PluginLink {
     /// Core writes `{"jsonrpc":"2.0","id":"<id>","result":<envelope>}`, so the
     /// envelope is the exact bytes between `"result":` and the closing brace,
     /// identical to the HTTP response body.
-    pub fn route(&self, line: &[u8]) -> bool {
+    pub(crate) fn route(&self, line: &[u8]) -> bool {
         let Some(rest) = line.strip_prefix(self.line_prefix.as_bytes()) else {
             return false;
         };
@@ -163,7 +163,7 @@ impl CoreIpc for PluginLink {
 
 /// The core child's `PACER_HOST_SOCKET`, which tells Core who runs plugin
 /// processes, and the credential that owner accepts.
-pub enum HostSocket {
+pub(crate) enum HostSocket {
     /// Scoped work forwards everything and keeps the socket it inherited.
     Inherit,
     /// Core owns the children; an inherited socket was never probed by this door.
@@ -172,7 +172,7 @@ pub enum HostSocket {
 }
 
 impl HostSocket {
-    pub fn apply<'a>(&self, command: &'a mut Command) -> &'a mut Command {
+    pub(crate) fn apply<'a>(&self, command: &'a mut Command) -> &'a mut Command {
         match self {
             Self::Inherit => command,
             Self::Unset => command.env_remove(HOST_SOCKET_ENV),
@@ -182,7 +182,7 @@ impl HostSocket {
 
     /// Only an owner this door started or probed hands out a credential, so an
     /// inherited one never reaches Core. It travels in Core's secrets frame.
-    pub fn owner_key(&self) -> Option<String> {
+    pub(crate) fn owner_key(&self) -> Option<String> {
         match self {
             Self::Set(_, key) => Some(key.to_hex()),
             Self::Inherit | Self::Unset => None,
@@ -191,14 +191,14 @@ impl HostSocket {
 }
 
 /// Who owns this connection's plugin processes, and its plugin service.
-pub struct Ownership {
-    pub service: Arc<Service>,
+pub(crate) struct Ownership {
+    pub(crate) service: Arc<Service>,
     session: Option<NativeHostSession>,
 }
 
 impl Ownership {
     /// Decide before the core child spawns; returns the core child's owner socket.
-    pub async fn start(
+    pub(crate) async fn start(
         env: &HashMap<String, String>,
         pacer_home: &Path,
         scoped_work: bool,
@@ -292,24 +292,24 @@ impl Ownership {
     }
 
     /// True when this connection runs its own plugin children and socket.
-    pub fn owns_children(&self) -> bool {
+    pub(crate) fn owns_children(&self) -> bool {
         self.session.is_some()
     }
 
     /// Crashes of the children this connection owns. An attached connection
     /// gets none: the serve owner reports to serve's Core (ADR 0027).
-    pub fn crash_reports(&self) -> Option<mpsc::UnboundedReceiver<CrashReport>> {
+    pub(crate) fn crash_reports(&self) -> Option<mpsc::UnboundedReceiver<CrashReport>> {
         self.session.as_ref().map(NativeHostSession::crash_reports)
     }
 
     /// Observation requests of the children this connection owns; an attached
     /// connection's go to serve's Core.
-    pub fn door_requests(&self) -> Option<mpsc::UnboundedReceiver<DoorRequest>> {
+    pub(crate) fn door_requests(&self) -> Option<mpsc::UnboundedReceiver<DoorRequest>> {
         self.session.as_ref().map(NativeHostSession::door_requests)
     }
 
     /// Unlink this connection's socket and terminate the children it owns.
-    pub async fn finish(self) {
+    pub(crate) async fn finish(self) {
         if let Some(session) = self.session {
             session.shutdown_connection().await;
         }
@@ -317,7 +317,7 @@ impl Ownership {
 }
 
 /// A plugin operation line, decoded with the JavaScript-compatible codec.
-pub enum Line {
+pub(crate) enum Line {
     Answer {
         op: &'static str,
         id: Option<Value>,
@@ -329,7 +329,7 @@ pub enum Line {
 }
 
 /// Classify a protocol-3 line. `None` when it is not a native plugin operation.
-pub fn classify(
+pub(crate) fn classify(
     line: &[u8],
     request: Option<&Value>,
     registry: &Registry<'_>,
@@ -370,7 +370,7 @@ pub fn classify(
 }
 
 /// What a finished plugin operation asks the input loop to do.
-pub enum Done {
+pub(crate) enum Done {
     Reply(Vec<u8>),
     /// Send the original line to Core: a read whose native envelope exceeded the
     /// nesting budget. Mutations never replay.
@@ -379,7 +379,7 @@ pub enum Done {
 }
 
 /// Run one plugin operation beside the input loop.
-pub fn spawn(
+pub(crate) fn spawn(
     tasks: &mut JoinSet<Done>,
     ids: &mut HashMap<tokio::task::Id, Value>,
     service: &Arc<Service>,
@@ -419,7 +419,7 @@ pub fn spawn(
 }
 
 /// The finished task's action; a panicked operation still answers its request.
-pub fn finished(
+pub(crate) fn finished(
     ids: &mut HashMap<tokio::task::Id, Value>,
     done: Result<(tokio::task::Id, Done), tokio::task::JoinError>,
 ) -> Done {

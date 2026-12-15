@@ -8,7 +8,7 @@ Method rules (amendment 0.30.0, proposed): spec first, black-box acceptance with
 
 ## 1. Scope
 
-This step moves 30 operations (slice S2 in `crates/server/src/op_slices.json`) to Rust and compiles the first-party adapters into the one binary. After it, no Bun child process runs for usage, classifier, notifier, endpoints or SSH, and plugins from outside this repository are served by a Rust registry inside `pacer serve`.
+This step moves 30 operations (slice S2 in `crates/server-ops/src/op_slices.json`) to Rust and compiles the first-party adapters into the one binary. After it, no Bun child process runs for usage, classifier, notifier, endpoints or SSH, and plugins from outside this repository are served by a Rust registry inside `pacer serve`.
 
 In scope:
 

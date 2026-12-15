@@ -5,12 +5,12 @@ mod core_link_impl;
 pub mod core_process;
 pub mod core_secrets;
 pub mod hello;
-pub mod http_ipc;
-pub mod native_start;
+pub(crate) mod http_ipc;
+pub(crate) mod native_start;
 pub mod stdio_events;
-pub mod stdio_off;
-pub mod stdio_plugins;
-pub mod stdio_proxy;
+pub(crate) mod stdio_off;
+pub(crate) mod stdio_plugins;
+pub(crate) mod stdio_proxy;
 
 pub use http_ipc::http_link;
 pub use native_start::NativeStart;

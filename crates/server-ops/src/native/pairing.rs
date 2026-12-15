@@ -24,7 +24,7 @@ impl CorePairing {
         Self::with_calls(ctx, move || Box::new(DoorCalls::from_link(core.clone())))
     }
 
-    pub fn with_calls(ctx: Ctx, calls: impl Fn() -> Calls + Send + Sync + 'static) -> Self {
+    pub(crate) fn with_calls(ctx: Ctx, calls: impl Fn() -> Calls + Send + Sync + 'static) -> Self {
         Self {
             ctx,
             calls: Box::new(calls),

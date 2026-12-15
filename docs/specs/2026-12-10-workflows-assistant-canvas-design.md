@@ -29,7 +29,7 @@ Sum: 16 + 32 + 25 + 2 = 75. The workflow lane is the critical path (about 35 uni
 
 ## Operations (75)
 
-The authority is `crates/server/src/op_slices.json`: slice S6 has 69 entries; the six `question.*` entries come from slice S5 (decision B4).
+The authority is `crates/server-ops/src/op_slices.json`: slice S6 has 69 entries; the six `question.*` entries come from slice S5 (decision B4).
 
 | Lane | Operations |
 |---|---|

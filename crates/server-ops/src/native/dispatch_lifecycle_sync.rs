@@ -7,7 +7,7 @@ use pacer_dispatch_ops::lifecycle_ops;
 use pacer_foundation::Ctx;
 use serde_json::Value;
 
-pub fn dispatch_lifecycle_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+pub(crate) fn dispatch_lifecycle_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     lifecycle_ops::lifecycle_stays_forwarded(ctx, op, params)
 }
 

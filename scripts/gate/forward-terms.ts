@@ -62,13 +62,29 @@ export class GateError extends Error {}
 
 export interface Term { key: string; file: string; line: number; text: string }
 
-const DOORS = ["crates/server/src/serve/mod.rs", "crates/core-stdio/src/stdio_proxy.rs"];
+const HTTP_DOOR = "crates/server/src/serve/mod.rs";
+const STDIO_DOOR = "crates/core-stdio/src/stdio_proxy.rs";
+/** Parent-layout fixtures still place the stdio door under crates/server. */
+const STDIO_DOOR_FIXTURE = "crates/server/src/stdio_proxy.rs";
+const doorsOf = (root: string): string[] => {
+  const stdio = existsSync(join(root, STDIO_DOOR))
+    ? STDIO_DOOR
+    : existsSync(join(root, STDIO_DOOR_FIXTURE))
+      ? STDIO_DOOR_FIXTURE
+      : STDIO_DOOR;
+  return [HTTP_DOOR, stdio];
+};
 const EXPAND = (rel: string) =>
   rel === "crates/server-ops/src/native.rs"
   || rel === "crates/server-ops/src/native/forward.rs"
-  || rel.startsWith("crates/server-ops/src/native/forward/");
+  || rel.startsWith("crates/server-ops/src/native/forward/")
+  || rel === "crates/server/src/native.rs"
+  || rel === "crates/server/src/native/forward.rs"
+  || rel.startsWith("crates/server/src/native/forward/");
 const SERVER = "crates/server";
 const SERVER_SRC = `${SERVER}/src`;
+const SRC_ROOTS = [SERVER_SRC, "crates/server-ops/src", "crates/core-stdio/src"];
+const LOCAL_CRATES = /^(pacer_server_ops|pacer_server|pacer_core_stdio)$/;
 
 const IF_HEADER = /^\s*(?:else\s+|return\s+|let\s+[^=]+=\s*)?if\b/;
 const KEYWORDS = new Set([
@@ -97,7 +113,7 @@ function serverFiles(root: string): string[] {
     ...crateSrcFiles(root, "crates/server-ops/src"),
     ...crateSrcFiles(root, "crates/core-stdio/src"),
   ];
-  return [...new Set([...found, ...DOORS.filter(d => existsSync(join(root, d)))])].sort();
+  return [...new Set([...found, ...doorsOf(root).filter(d => existsSync(join(root, d)))])].sort();
 }
 
 interface Def { name: string; open: number; close: number }
@@ -357,9 +373,15 @@ function expandTree(tree: string, prefix: string[], uses: Use): void {
 
 interface SourceFile { parsed: Parsed; uses: Uses[]; module: string[] }
 
-/** Module path of a file under crates/server/src (`native/forward/mod.rs` is `native::forward`). */
+/** Module path of a file under a door crate src root (`native/forward/mod.rs` is `native::forward`). */
 function moduleOf(rel: string): string[] {
-  const inner = rel.replace(/^crates\/server\/src\//, "").replace(/\.rs$/, "").split("/");
+  let inner = rel.replace(/\.rs$/, "").split("/");
+  for (const src of SRC_ROOTS) {
+    if (rel.startsWith(`${src}/`)) {
+      inner = rel.slice(src.length + 1).replace(/\.rs$/, "").split("/");
+      break;
+    }
+  }
   if (["mod", "lib", "main"].includes(inner[inner.length - 1]!)) inner.pop();
   return inner;
 }
@@ -380,11 +402,13 @@ class Tree {
     return value;
   }
 
-  /** The file that holds module `segments` of the server crate, if any. */
+  /** The file that holds module `segments` under a door crate src root, if any. */
   moduleFile(segments: string[]): string | null {
     if (segments.length === 0) return null;
-    const base = `crates/server/src/${segments.join("/")}`;
-    for (const rel of [`${base}.rs`, `${base}/mod.rs`]) if (this.file(rel)) return rel;
+    for (const src of SRC_ROOTS) {
+      const base = `${src}/${segments.join("/")}`;
+      for (const rel of [`${base}.rs`, `${base}/mod.rs`]) if (this.file(rel)) return rel;
+    }
     return null;
   }
 }
@@ -494,6 +518,8 @@ function analyze(root: string, strip: (s: string) => string): { terms: Term[]; u
    * external ones start with "::". Null for a local variable or closure (`area(ctx, ..)`).
    */
   const resolve = (file: SourceFile, path: string, at: number): string[] | null => {
+    const localize = (segs: string[]): string[] =>
+      segs[0] && LOCAL_CRATES.test(segs[0]) ? segs.slice(1) : segs;
     const anchored = (segs: string[]): string[] | null => {
       if (segs[0] === "crate") return segs.slice(1);
       if (segs[0] === "self") return [...file.module, ...segs.slice(1)];
@@ -502,13 +528,17 @@ function analyze(root: string, strip: (s: string) => string): { terms: Term[]; u
     };
     const segs = path.split("::");
     const direct = anchored(segs);
-    if (direct) return direct;
+    if (direct) return localize(direct);
     const from = imported(file.uses, segs[0]!, at);
     if (from) {
       const full = [...from, ...segs.slice(1)];
-      return anchored(full) ?? ["::", ...full];
+      const anchoredFull = anchored(full);
+      if (anchoredFull) return localize(anchoredFull);
+      const local = localize(full);
+      return local === full ? ["::", ...full] : local;
     }
     if (segs.length === 1) return fnBody(file.parsed, segs[0]!) >= 0 ? [...file.module, segs[0]!] : null;
+    if (LOCAL_CRATES.test(segs[0]!)) return segs.slice(1);
     if (/^(pacer_\w+|std|core|tokio|serde\w*)$/.test(segs[0]!)) return ["::", ...segs];
     return [...file.module, ...segs];
   };
@@ -617,8 +647,9 @@ function analyze(root: string, strip: (s: string) => string): { terms: Term[]; u
   };
 
   const strict = existsSync(join(root, SERVER));
+  const doors = doorsOf(root);
   const doorFiles = new Map<string, SourceFile>();
-  for (const rel of DOORS) {
+  for (const rel of doors) {
     const file = tree.file(rel);
     if (file) doorFiles.set(rel, file);
     else if (strict) throw new GateError(`forward_terms: door ${rel} is missing from a tree that has ${SERVER}; the count would read lower, not zero`);
@@ -632,7 +663,7 @@ function analyze(root: string, strip: (s: string) => string): { terms: Term[]; u
     const rel = file.parsed.rel;
     const defs = defsOf(file.parsed);
     const { sites, writes } = primitiveSites(rel, file, defs);
-    if (strict && DOORS.includes(rel) && isStdioFile(rel) && writes > 0 && sites.length === 0) {
+    if (strict && doors.includes(rel) && isStdioFile(rel) && writes > 0 && sites.length === 0) {
       throw new GateError(`forward_terms: ${rel} writes to a writer but none of them is identified as the Core writer (only out, output, stdout, stderr and lock() bindings are the output side)`);
     }
     info.set(rel, { file, defs, prims: sites });
@@ -684,7 +715,7 @@ function analyze(root: string, strip: (s: string) => string): { terms: Term[]; u
 
   const unclassified: Term[] = [];
   for (const rel of info.keys()) {
-    if (DOORS.includes(rel)) continue;
+    if (doors.includes(rel)) continue;
     const { file } = info.get(rel)!;
     for (const at of sitesOf(rel)) {
       const line = lineOf(file.parsed, at);

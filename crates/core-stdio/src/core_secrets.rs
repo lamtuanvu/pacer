@@ -21,11 +21,11 @@ use tokio::{
 };
 
 /// Announces the frame; it carries no secret.
-pub const ANNOUNCE_ENV: &str = "PACER_CORE_SECRETS";
+pub(crate) const ANNOUNCE_ENV: &str = "PACER_CORE_SECRETS";
 const ANNOUNCE: &str = "stdin/1";
 const MAGIC: &str = "pacer-core-secrets/1";
 /// Names Core never receives in its environment, even when the door inherited them.
-pub const SECRET_ENV: [&str; 3] = [
+pub(crate) const SECRET_ENV: [&str; 3] = [
     HOST_SOCKET_KEY_ENV,
     "PACER_INTERNAL_TOKEN",
     "PACER_NATIVE_CONFIG_SYNC_KEY",
@@ -60,7 +60,7 @@ impl CoreSecrets {
 
 /// Keep inherited secrets out of Core's environment and announce the frame.
 /// Call after every other environment change to `command`.
-pub fn announce(command: &mut Command) -> &mut Command {
+pub(crate) fn announce(command: &mut Command) -> &mut Command {
     for name in SECRET_ENV {
         command.env_remove(name);
     }
@@ -68,7 +68,10 @@ pub fn announce(command: &mut Command) -> &mut Command {
 }
 
 /// Write the frame as the first bytes on Core's stdin.
-pub async fn send(stdin: &mut (impl AsyncWrite + Unpin), secrets: &CoreSecrets) -> io::Result<()> {
+pub(crate) async fn send(
+    stdin: &mut (impl AsyncWrite + Unpin),
+    secrets: &CoreSecrets,
+) -> io::Result<()> {
     stdin.write_all(&secrets.frame()).await?;
     stdin.flush().await
 }

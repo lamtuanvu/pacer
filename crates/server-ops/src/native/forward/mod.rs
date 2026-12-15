@@ -11,23 +11,23 @@
 //! the terms are combined with OR. A predicate with side effects must not be
 //! added here.
 
-pub mod account;
-pub mod assistant;
-pub mod canvas;
-pub mod client;
-pub mod desktop;
-pub mod dispatch;
-pub mod host;
-pub mod insights;
-pub mod job;
-pub mod messaging;
-pub mod planning;
-pub mod runner;
-pub mod service;
-pub mod session;
-pub mod status;
-pub mod strategy;
-pub mod workflow;
+pub(crate) mod account;
+pub(crate) mod assistant;
+pub(crate) mod canvas;
+pub(crate) mod client;
+pub(crate) mod desktop;
+pub(crate) mod dispatch;
+pub(crate) mod host;
+pub(crate) mod insights;
+pub(crate) mod job;
+pub(crate) mod messaging;
+pub(crate) mod planning;
+pub(crate) mod runner;
+pub(crate) mod service;
+pub(crate) mod session;
+pub(crate) mod status;
+pub(crate) mod strategy;
+pub(crate) mod workflow;
 
 use pacer_foundation::Ctx;
 use serde_json::Value;

@@ -2,7 +2,7 @@
 use pacer_config_ops::{host_mut_ops, host_read_ops};
 use pacer_foundation::api::NativeOp;
 
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     &[
         NativeOp {
             name: "host.suggest",

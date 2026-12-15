@@ -1,5 +1,5 @@
 use pacer_foundation::api::NativeOp;
-pub fn ops() -> &'static [NativeOp] {
+pub(crate) fn ops() -> &'static [NativeOp] {
     pacer_canvas::watch::register_holds();
     &[
         NativeOp {

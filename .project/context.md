@@ -53,6 +53,9 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `crates/mdns` | `pacer-mdns`: the LAN discovery radio's mDNS responder and browser for `_pacer._udp.local.`, IPv4 on one interface, on-link traffic only (SEC-11) |
 | `crates/runtime` | `pacer-runtime`: the service's one supervised scheduler for background loops (single-flight ticks on the blocking pool with deadlines, restart backoff, per-loop health in `/health`, `service.status` and `state/background-worker.json`, phased shutdown, the `run/runtime.lock` lease); only `pacer serve` builds one; layer 8 |
 | `crates/read-model` | `pacer-read-model`: snapshot composition, task/message/discovery reads, status/context caches and SSE replay semantics; library only until native cutover |
+| `crates/server-ops` | `pacer-server-ops`: native operation dispatch for the HTTP and stdio doors; layer 11 |
+| `crates/core-stdio` | `pacer-core-stdio`: stdio JSON-RPC door, supervised TypeScript core child, plugin line, secrets and HttpIpc; layer 12. Deleted at S8.1 with `pacer-core-bridge` |
+| `crates/server` | `pacer-server`: HTTP, SSE, WebSocket, MCP and embedded app assets; layer 13 |
 | `crates/cli` | `pacer-cli`: argv dispatch, core exec, status line, self-repair |
 | `crates/pacer` | `pacer`: the binary, start-up and dispatch only |
 | `crates/plugin-ops` | `pacer-plugin-ops`: native plugin list/diagnostic/UI-list/settings reads over the `pacer-js-json` codec; layer 5, target ≤ 5,000 LOC ([ADR 0020](../docs/decisions/0020-native-plugin-read-operations-crate.md)) |

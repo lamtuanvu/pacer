@@ -16,11 +16,11 @@ use std::sync::{Arc, Mutex};
 static STATUS: Mutex<Option<Arc<StatusRuntime>>> = Mutex::new(None);
 
 /// The door's status runtime, built once per serving process; usage jobs read through it.
-pub fn set_status(rt: &Arc<StatusRuntime>) {
+pub(crate) fn set_status(rt: &Arc<StatusRuntime>) {
     *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(rt));
 }
 
-pub fn status() -> Result<Arc<StatusRuntime>, CoreError> {
+pub(crate) fn status() -> Result<Arc<StatusRuntime>, CoreError> {
     STATUS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -33,7 +33,7 @@ const NEW_OBSERVATION: &str = "New usage observation received.";
 const UNCHANGED: &str = "No new usage observation. The previous reading is unchanged.";
 
 /// `checkAccountUsage`'s job body (`src/core/account-usage-check.ts`).
-pub struct UsageCheckJob(pub Arc<StatusRuntime>);
+pub(crate) struct UsageCheckJob(pub Arc<StatusRuntime>);
 
 impl JobHandler for UsageCheckJob {
     fn kind(&self) -> &'static str {
@@ -95,7 +95,7 @@ impl JobHandler for UsageCheckJob {
     }
 }
 
-pub fn account_usage_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+pub(crate) fn account_usage_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let plan = pacer_account_ops::usage_check_plan(ctx, &params)?;
         let engine = pacer_jobs::engine(ctx);
@@ -111,7 +111,7 @@ pub fn account_usage_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     })
 }
 
-pub fn limits_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+pub(crate) fn limits_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let Some(targets) =
             pacer_config_ops::limits_refresh_ops::limits_refresh_targets(ctx, &params)?
@@ -139,7 +139,7 @@ pub fn limits_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 
 /// `dispatch.refresh`: the backoff and refusals as before; otherwise status is computed here and
 /// the observations written (`refreshObservations`, `src/dispatch/refresh.ts`).
-pub fn dispatch_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+pub(crate) fn dispatch_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         use pacer_dispatch_ops::planning_ops::{RefreshStep, refresh_observations, refresh_step};
         let (runner, force) = match refresh_step(ctx, &params) {

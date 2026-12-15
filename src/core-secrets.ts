@@ -8,7 +8,7 @@
  *   pacer-core-secrets/1 <length>\n<length bytes of JSON>
  *
  * The JSON holds any of `internalToken`, `ownerKey` and `nativeConfigSyncKey`, each 64 hex
- * digits (`crates/server/src/core_secrets.rs`), compact and with no repeated key.
+ * digits (`crates/core-stdio/src/core_secrets.rs`), compact and with no repeated key.
  * `PACER_CORE_SECRETS=stdin/1` announces it. Core reads exactly the frame's bytes once, at
  * startup, so later stdin readers see only what follows; a missing or malformed frame refuses
  * the start, and so does a terminal or a stdin that stays silent for 10 seconds. A paired native

@@ -83,6 +83,6 @@ pub fn record_serve(env: &HashMap<String, String>) {
     record(serve_env(env));
 }
 
-pub fn record_stdio(env: &HashMap<String, String>, socket: &HostSocket) {
+pub(crate) fn record_stdio(env: &HashMap<String, String>, socket: &HostSocket) {
     record(stdio_env(std::env::vars_os(), env, socket));
 }

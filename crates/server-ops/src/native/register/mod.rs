@@ -5,33 +5,33 @@
 //! builds one flat list from those per-area functions, so a lane edits only its
 //! own area's file and the op set stays a single list.
 
-pub mod account;
-pub mod assistant;
-pub mod canvas;
-pub mod client;
-pub mod config;
-pub mod desktop;
-pub mod discovery;
-pub mod dispatch;
-pub mod engine;
-pub mod files;
+pub(crate) mod account;
+pub(crate) mod assistant;
+pub(crate) mod canvas;
+pub(crate) mod client;
+pub(crate) mod config;
+pub(crate) mod desktop;
+pub(crate) mod discovery;
+pub(crate) mod dispatch;
+pub(crate) mod engine;
+pub(crate) mod files;
 pub mod host;
-pub mod insights;
-pub mod job;
-pub mod machine;
-pub mod messaging;
-pub mod meta;
-pub mod repo;
-pub mod runner;
-pub mod service;
-pub mod session;
-pub mod setup;
-pub mod status;
-pub mod strategy;
-pub mod task;
-pub mod task_admit;
-pub mod terminal;
-pub mod workflow;
+pub(crate) mod insights;
+pub(crate) mod job;
+pub(crate) mod machine;
+pub(crate) mod messaging;
+pub(crate) mod meta;
+pub(crate) mod repo;
+pub(crate) mod runner;
+pub(crate) mod service;
+pub(crate) mod session;
+pub(crate) mod setup;
+pub(crate) mod status;
+pub(crate) mod strategy;
+pub(crate) mod task;
+pub(crate) mod task_admit;
+pub(crate) mod terminal;
+pub(crate) mod workflow;
 
 use pacer_foundation::api::NativeOp;
 
@@ -45,7 +45,7 @@ fn push_all(dst: &mut Vec<NativeOp>, src: &'static [NativeOp]) {
 
 /// One flat list built from the per-area registration modules, plus the
 /// test-only operations under the `test-ops` feature.
-pub fn native_ops() -> &'static [NativeOp] {
+pub(crate) fn native_ops() -> &'static [NativeOp] {
     static ALL: std::sync::OnceLock<Vec<NativeOp>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         let mut ops: Vec<NativeOp> = Vec::new();

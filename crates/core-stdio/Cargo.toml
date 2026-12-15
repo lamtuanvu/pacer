@@ -15,7 +15,7 @@ test-ops = ["pacer-server-ops/test-ops"]
 test-seams = ["pacer-server-ops/test-seams"]
 
 [dependencies]
-pacer-server-ops = { path = "../server-ops" }
+pacer-server-ops = { path = "../server-ops", default-features = false }
 pacer-foundation = { path = "../foundation" }
 pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-plugin-runtime = { path = "../plugin-runtime" }

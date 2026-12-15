@@ -677,7 +677,7 @@ test("a table entry naming an unknown slice is a gate error", () => {
 
 test("an operation with no slice is a gate error", () => {
   const root = ledgerTree({}, [{ name: "a.set", status: "native" }]);
-  expect(() => sliceForwards(root)).toThrow(/no entry in crates\/server\/src\/op_slices.json/);
+  expect(() => sliceForwards(root)).toThrow(/no entry in crates\/server-ops\/src\/op_slices.json/);
   expect(main(["--slices", "--root", root])).toBe(1);
 });
 

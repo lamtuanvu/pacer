@@ -65,7 +65,7 @@ pub(super) fn operations() -> Vec<NativeOp> {
 
 /// The operations that call plugin tools and commands (S2.14). Registered only when the
 /// Rust registry is the plugin owner (the TypeScript core off).
-pub const TOOL_OPERATIONS: &[&str] = &[
+pub(crate) const TOOL_OPERATIONS: &[&str] = &[
     "plugin.tool.list",
     "plugin.tool.call",
     "plugin.tool.allow",
@@ -86,7 +86,7 @@ pub(super) fn tool_operations() -> Vec<NativeOp> {
         .collect()
 }
 
-pub fn is_mutation(op: &str) -> bool {
+pub(crate) fn is_mutation(op: &str) -> bool {
     MUTATION_OPERATIONS.contains(&op)
 }
 

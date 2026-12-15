@@ -13,7 +13,7 @@ fn runtime() -> StatusRuntime {
         activity: pacer_status::activity::ActivityRebuilds::new(),
     }
 }
-pub fn account_list(ctx: &Ctx, p: Value) -> OpFuture<'_> {
+pub(crate) fn account_list(ctx: &Ctx, p: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let rt = runtime();
         pacer_account_ops::account_list_ops::account_list(
@@ -24,7 +24,7 @@ pub fn account_list(ctx: &Ctx, p: Value) -> OpFuture<'_> {
         .await
     })
 }
-pub fn runner_list(ctx: &Ctx, p: Value) -> OpFuture<'_> {
+pub(crate) fn runner_list(ctx: &Ctx, p: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let rt = runtime();
         pacer_config_ops::runner_ops::runner_list(
