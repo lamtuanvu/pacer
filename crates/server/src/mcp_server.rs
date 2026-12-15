@@ -102,7 +102,8 @@ impl NativeBackend {
                         && !local_board_write
                         && matches!(params["status"].as_str(), Some("ready" | "approved")))
             {
-                let token = native::service_route::service_token(ctx)?;
+                let token = native::service_route::service_token(ctx)?
+                    .ok_or_else(|| unavailable("canvas service"))?;
                 return scoped_call(ctx, &token, op, params).await.map_err(|e| {
                     if op == "canvas.board.screenshot" && e.code == Code::UnknownOp {
                         unavailable("canvas screenshot renderer")
@@ -196,9 +197,21 @@ impl NativeBackend {
         if name == "delegate" {
             params["source"] = json!("planner");
         }
-        // With a service running, its policy plugins and core-on rules apply (API-5, S1.15.9a).
-        if let Some(reply) =
-            native::service_route::through_service(&ctx, op, &params, &self.instance).await
+        // With a service running, its policy plugins and core-on rules apply (API-5, S1.15.9a). A
+        // message speaks for the planner session; an executor session's identity cannot be sent.
+        let executor =
+            ctx.env.get("PACER_ROLE").is_some_and(|v| v == "executor") || ports.executor_session();
+        let planner = (!executor)
+            .then(|| native::msg_ops::planner_of(&ctx))
+            .flatten();
+        if let Some(reply) = native::service_route::through_service(
+            &ctx,
+            op,
+            &params,
+            &self.instance,
+            planner.as_deref(),
+        )
+        .await
         {
             let value = reply?;
             return if name == "task_stop" {
@@ -382,7 +395,7 @@ fn redact_grants(value: &mut Value, env: &HashMap<String, String>) {
 }
 
 async fn scoped_call(ctx: &Ctx, token: &str, op: &str, params: Value) -> Result<Value, CoreError> {
-    native::service_route::service_call(ctx, token, op, params, None).await
+    native::service_route::service_call(ctx, token, op, params, &[]).await
 }
 
 fn read_summary(ctx: &Ctx, id: &str) -> Result<Value, CoreError> {

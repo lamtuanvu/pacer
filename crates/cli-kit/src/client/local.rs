@@ -31,6 +31,9 @@ pub fn call(env: &CliEnv, op: &str, params: Value) -> Result<Value, CliError> {
         env.vars.clone(),
         pacer_foundation::ctx::unix_now(),
     );
+    if let Some(error) = pacer_server::native::service_route::refuse_unasked(&ctx, op, &params) {
+        return Err(CliError::from(error));
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

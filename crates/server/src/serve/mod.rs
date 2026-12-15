@@ -393,11 +393,17 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
                         && sessions::check(&ctx, &session).unwrap_or(false)
                 });
-            crate::native::msg_ops::with_http_caller(
+            let ctx = crate::native::msg_ops::with_http_caller(
                 ctx,
                 auth == auth::AuthKind::Cookie,
                 human_session,
-            )
+            );
+            // `pacer mcp` routes a message here as the planner session it runs in; only the
+            // owner bearer may say so.
+            let planner = (auth == auth::AuthKind::Bearer && !human_session)
+                .then(|| header_value(req.headers(), "x-pacer-planner-session"))
+                .flatten();
+            crate::native::msg_ops::with_planner_header(ctx, planner.as_deref())
         } else {
             ctx
         };

@@ -42,6 +42,20 @@ pub fn with_http_caller(mut ctx: Ctx, cookie: bool, human_session: bool) -> Ctx 
     ctx
 }
 
+/// An owner-bearer door call names the planner session it speaks for (`pacer mcp` routing a
+/// message to the service). The value is read back through `planner_participant`, which cleans it.
+pub fn with_planner_header(mut ctx: Ctx, value: Option<&str>) -> Ctx {
+    if let Some(value) = value.filter(|v| !v.is_empty() && v.len() <= 128) {
+        ctx.env.insert("PACER_PLANNER_SESSION".into(), value.into());
+    }
+    ctx
+}
+
+/// The planner participant of this process (`external:<session>`), when it runs in one.
+pub fn planner_of(ctx: &Ctx) -> Option<String> {
+    planner_participant(ctx)
+}
+
 pub fn is_msg_read_op(name: &str) -> bool {
     matches!(name, "msg.inbox" | "msg.log" | "msg.read")
 }

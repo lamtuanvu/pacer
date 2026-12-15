@@ -45,13 +45,14 @@ pub async fn up(port: u16, timeout: Duration) -> bool {
 }
 
 /// One operation over the service's HTTP door with `token` as the bearer. `instance` names this
-/// connection to the door, which uses it for the caller identity of `task.send`.
+/// connection to the door, which uses it for the caller identity of `task.send`. `extra` are more
+/// request headers (the planner participant of a message).
 pub async fn call(
     port: u16,
     token: &str,
     op: &str,
     params: Value,
-    instance: Option<&str>,
+    extra: &[(&str, &str)],
 ) -> Result<Value, CoreError> {
     use http_body_util::BodyExt;
     let mut request = axum::http::Request::builder()
@@ -61,8 +62,8 @@ pub async fn call(
         .header("origin", format!("http://127.0.0.1:{port}"))
         .header("x-pacer-client", "mcp/stdio")
         .header("content-type", "application/json");
-    if let Some(instance) = instance {
-        request = request.header("x-pacer-client-instance", instance);
+    for (name, value) in extra {
+        request = request.header(*name, *value);
     }
     let request = request
         .body(axum::body::Body::from(params.to_string()))

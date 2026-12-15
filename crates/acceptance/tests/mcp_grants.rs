@@ -200,6 +200,8 @@ fn expired_or_revoked_grant_refuses_every_work_tool_with_refresh_hint() {
             "work_answer",
             json!({"task_id":child,"expect_rev":1,"requestId":"expiry","text":"answer"}),
         ),
+        ("task_send", json!({"task_id":child,"text":"expired"})),
+        ("task_answer", json!({"task_id":child,"text":"expired"})),
         ("work_tree", json!({"task_id":root})),
         ("work_events", json!({"task_id":root})),
         ("msg_send", json!({"to":"human","body":"expired"})),
@@ -223,6 +225,11 @@ fn expired_or_revoked_grant_refuses_every_work_tool_with_refresh_hint() {
         for (name, args) in &args {
             let reply = call(&mut rpc, name, args.clone());
             assert_eq!(reply["isError"], true, "{name}: {reply}");
+            // A grant session's catalog has no `task_send` or `task_answer`: never an owner call.
+            if matches!(*name, "task_send" | "task_answer") {
+                assert!(reply.to_string().contains("not found"), "{name}: {reply}");
+                continue;
+            }
             assert!(reply.to_string().contains("not_allowed"), "{name}: {reply}");
             assert!(
                 reply.to_string().contains("Refresh the grant"),

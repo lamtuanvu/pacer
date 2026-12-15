@@ -437,3 +437,104 @@ fn sigterm_stops_mcp_after_the_short_recheck_wait() {
     assert_eq!(rpc.finish(), Some(128 + 15));
     assert!(started.elapsed() < Duration::from_secs(20));
 }
+
+/// A message to a task starts a turn, which a policy plugin may veto: it reaches the service as
+/// the planner session it speaks for, so the sender is unchanged; with no service to ask, a
+/// plugin refuses it, and a message to a person does not need one.
+#[test]
+fn mcp_msg_send_to_a_task_goes_through_the_service_as_the_planner() {
+    let id = "t-20261215-130000-bbbb";
+    let to_task = json!({"to": format!("task:{id}"), "body": "carry on"});
+    let to_person = json!({"to": "human", "body": "hello"});
+    for (core_on, extra) in [(false, GRANT), (true, GRANT)] {
+        let opts = if core_on {
+            Opts::core_on()
+        } else {
+            Opts::core_off()
+        };
+        let mut sb = sandbox(opts, extra);
+        seed_done(&sb, id);
+        let service = sb.serve_ready();
+        sb.set_env("PACER_PORT", &service.port.to_string());
+        let mut rpc = sb.mcp();
+        rpc.call("initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"acceptance","version":"1"}}));
+        let sent = tool(&mut rpc, "msg_send", to_task.clone());
+        if core_on {
+            // The service ran it as the planner and reached the core's effect, which the fake
+            // core cannot answer: past the messaging rules, at the bridge.
+            let refused = mcp_refusal(&sent).unwrap_or_else(|| panic!("{sent}"));
+            assert!(refused.1.contains("message bridge"), "{refused:?}");
+        } else {
+            assert_ne!(sent["isError"], true, "{sent}");
+            let text = sent.to_string();
+            assert!(text.contains("external:mcp"), "the sender changed: {text}");
+        }
+        assert_eq!(rpc.finish(), Some(0));
+    }
+    // No service, a policy plugin: the turn cannot be asked, so it is refused.
+    let sb = sandbox(Opts::core_off(), GRANT);
+    seed_done(&sb, id);
+    let mut rpc = sb.mcp();
+    rpc.call("initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"acceptance","version":"1"}}));
+    let refused = mcp_refusal(&tool(&mut rpc, "msg_send", to_task.clone())).unwrap();
+    assert_eq!(refused.0, "unavailable", "{refused:?}");
+    assert!(refused.1.contains("no service answers"), "{refused:?}");
+    assert_ne!(tool(&mut rpc, "msg_send", to_person)["isError"], true);
+    assert_eq!(rpc.finish(), Some(0));
+    // No plugin: native, as before.
+    let sb = sandbox(Opts::core_off(), "");
+    seed_done(&sb, id);
+    let mut rpc = sb.mcp();
+    rpc.call("initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"acceptance","version":"1"}}));
+    assert_ne!(tool(&mut rpc, "msg_send", to_task)["isError"], true);
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// A token file that is not safe is an error, as the CLI treats it, not "no service": the request
+/// is not admitted natively past the service's rules.
+#[test]
+fn an_unsafe_token_file_is_refused_not_read_as_no_service() {
+    let sb = sandbox(Opts::core_off(), "");
+    let token = sb.pacer_home().join("token");
+    fs::write(&token, "x\n").unwrap();
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o644)).unwrap();
+    let mut rpc = sb.mcp();
+    rpc.call("initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"acceptance","version":"1"}}));
+    let repo = sb.repo().display().to_string();
+    let result = tool(
+        &mut rpc,
+        "delegate",
+        json!({"goal": "g", "repo": repo, "difficulty": "simple"}),
+    );
+    let refused = mcp_refusal(&result).unwrap_or_else(|| panic!("{result}"));
+    assert_eq!(refused.0, "not_allowed", "{refused:?}");
+    assert!(refused.1.contains("token file"), "{refused:?}");
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// The in-process CLI has no plugin owner either: with no service, a policy plugin or a closed
+/// policy refuses what it could veto, in the words of the MCP door; with none it admits.
+#[test]
+fn the_cli_without_a_service_refuses_what_a_policy_could_veto() {
+    for (extra, refused) in [
+        (GRANT, true),
+        (CLOSED, true),
+        (DISABLED, false),
+        ("", false),
+    ] {
+        let mut sb = sandbox(Opts::core_off(), extra);
+        // With no service the CLI refuses to delegate at all; `PACER_API=inprocess` is the way
+        // an in-process admission is asked for.
+        sb.set_env("PACER_API", "inprocess");
+        let out = sb.cli(&["delegate", "--goal", "g", "--difficulty", "simple"]);
+        // Where no plugin could be asked the command goes on to its own answer (it still needs
+        // the service to carry the work out); it never says the plugin could not be asked.
+        assert_eq!(
+            out.stderr.contains("no service answers"),
+            refused,
+            "`{extra}`: {} {}",
+            out.stdout,
+            out.stderr
+        );
+    }
+}
