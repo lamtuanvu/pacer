@@ -185,3 +185,16 @@ test("the split-argument join(home, \".local\", \"bin\") style is detected like 
   expect(hasRealInstallLiteral('const bin = join(home, ".local/bin/pacer");')).toBe(true);
   expect(hasRealInstallLiteral('const other = join(home, ".config", "pacer");')).toBe(false);
 });
+
+test("assertNotRealInstall applies `..` after resolving the symlink before it, as the kernel does", () => {
+  const home = tmpDir(), scratch = tmpDir();
+  mkdirSync(join(home, ".pacer/sub"), { recursive: true });
+  symlinkSync(join(home, ".pacer/sub"), join(scratch, "lnk")); // lnk/.. is ~/.pacer, not scratch
+  expect(() => assertNotRealInstall(`${scratch}/lnk/../home`, "write", home)).toThrow(/refusing to write/);
+  symlinkSync(join(scratch, "lnk"), join(scratch, "link2")); // chain of two links
+  expect(() => assertNotRealInstall(`${scratch}/link2/../home`, "write", home)).toThrow(/refusing to write/);
+  expect(() => assertNotRealInstall(`${scratch}/link2/../../elsewhere`, "write", home)).not.toThrow();
+  symlinkSync(join(home, ".pacer/missing"), join(scratch, "dangling")); // dangling, then a nonexistent descendant
+  expect(() => assertNotRealInstall(`${scratch}/dangling/a/b`, "write", home)).toThrow(/refusing to write/);
+  expect(() => assertNotRealInstall(`${scratch}/fresh/../new`, "write", home)).not.toThrow();
+});
