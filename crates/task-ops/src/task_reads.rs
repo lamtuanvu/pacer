@@ -6,12 +6,6 @@ use pacer_foundation::{
 };
 use pacer_store::StoreError;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::{
-    fs::File,
-    io::{Read, Seek, SeekFrom},
-    path::Path,
-};
 
 const KINDS: &[&str] = &[
     "policy",
@@ -30,14 +24,6 @@ const KINDS: &[&str] = &[
     "update",
 ];
 const LEVELS: &[&str] = &["info", "warn", "error"];
-const TERMINAL: &[&str] = &[
-    "done",
-    "partial",
-    "failed",
-    "limit",
-    "stopped",
-    "needs_input",
-];
 
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::InvalidInput, message)
@@ -290,83 +276,6 @@ pub fn activity_list(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     })
 }
 
-fn read_from(file: Option<&Path>, offset: u64) -> Result<(String, u64), CoreError> {
-    let Some(path) = file else {
-        return Ok((String::new(), offset));
-    };
-    let mut file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((String::new(), offset));
-        }
-        Err(error) => return Err(CoreError::new(Code::Internal, error.to_string())),
-    };
-    if let Err(error) = file.seek(SeekFrom::Start(offset)) {
-        // Some filesystems reject seeks beyond their maximum file size.
-        // A regular file already shorter than the offset has no bytes there.
-        if error.kind() == std::io::ErrorKind::InvalidInput
-            && file
-                .metadata()
-                .is_ok_and(|m| m.is_file() && offset >= m.len())
-        {
-            return Ok((String::new(), offset));
-        }
-        return Err(CoreError::new(Code::Internal, error.to_string()));
-    }
-    let mut bytes = vec![0; 256 * 1024];
-    let n = file
-        .read(&mut bytes)
-        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-    Ok((
-        String::from_utf8_lossy(&bytes[..n]).into_owned(),
-        offset + n as u64,
-    ))
-}
-
-fn js_trim(text: &str) -> &str {
-    text.trim_matches(|c| {
-        matches!(c,
-            '\u{0009}'..='\u{000D}' | '\u{0020}' | '\u{00A0}' | '\u{1680}' |
-            '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' |
-            '\u{205F}' | '\u{3000}' | '\u{FEFF}'
-        )
-    })
-}
-
-fn finite_js_number(text: &str) -> bool {
-    let text = js_trim(text);
-    if text.is_empty() {
-        return false;
-    }
-    let radix = [
-        ("0x", 16),
-        ("0X", 16),
-        ("0b", 2),
-        ("0B", 2),
-        ("0o", 8),
-        ("0O", 8),
-    ]
-    .into_iter()
-    .find_map(|(prefix, radix)| text.strip_prefix(prefix).map(|digits| (digits, radix)));
-    if let Some((digits, radix)) = radix {
-        if digits.is_empty() {
-            return false;
-        }
-        let mut value = 0.0_f64;
-        for digit in digits.chars() {
-            let Some(digit) = digit.to_digit(radix) else {
-                return false;
-            };
-            value = value * f64::from(radix) + f64::from(digit);
-            if !value.is_finite() {
-                return false;
-            }
-        }
-        return true;
-    }
-    text.parse::<f64>().is_ok_and(f64::is_finite)
-}
-
 pub fn task_log(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let params = if params.is_null() { json!({}) } else { params };
@@ -393,43 +302,10 @@ pub fn task_log(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         .await?
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
         .ok_or_else(|| CoreError::new(Code::UnknownTask, format!("unknown task {id}")))?;
-        let run_dir = task.pointer("/run/dir").and_then(Value::as_str);
-        let last_log = task
-            .get("attempts")
-            .and_then(Value::as_array)
-            .and_then(|attempts| attempts.last())
-            .and_then(|attempt| attempt.get("log"))
-            .and_then(Value::as_str);
-        let out_file = run_dir
-            .map(|dir| Path::new(dir).join("stdout"))
-            .or_else(|| last_log.map(std::path::PathBuf::from));
-        let err_file = run_dir.map(|dir| Path::new(dir).join("stderr"));
-        let source_input = json!([
-            out_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
-            err_file.as_ref().map(|p| p.to_string_lossy().into_owned())
-        ]);
-        let source = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&source_input).unwrap_or_default())
-        );
-        let (stdout, stdout_next) = read_from(out_file.as_deref(), stdout_offset)?;
-        let (stderr, stderr_next) = if err_file.is_some() {
-            read_from(err_file.as_deref(), stderr_offset)?
-        } else {
-            (String::new(), 0)
-        };
-        let done = task
-            .get("state")
-            .and_then(Value::as_str)
-            .is_some_and(|state| TERMINAL.contains(&state))
-            || run_dir.is_some_and(|dir| {
-                std::fs::read_to_string(Path::new(dir).join("exit"))
-                    .ok()
-                    .is_some_and(|s| finite_js_number(&s))
-            });
-        Ok(
-            json!({"stdout":stdout,"stderr":stderr,"next":{"stdout":stdout_next,"stderr":stderr_next},"done":done,"source":source}),
-        )
+        let page = crate::task_log::read_page(&task, stdout_offset, stderr_offset)?;
+        Ok(json!({"stdout":page.stdout,"stderr":page.stderr,
+            "next":{"stdout":page.next_stdout,"stderr":page.next_stderr},
+            "done":page.done,"source":page.source}))
     })
 }
 

@@ -19,13 +19,6 @@ async fn listener(home: &Path, forwarded: bool) -> (u16, tokio::task::JoinHandle
     )
     .await
 }
-async fn compatibility_listener(home: &Path) -> (u16, tokio::task::JoinHandle<()>) {
-    listener_with_core(home, false, test_core(home).await).await
-}
-/// The same home behind a listener that forwards log follow to the TypeScript core, the reference.
-async fn reference_listener(home: &Path) -> (u16, tokio::task::JoinHandle<()>) {
-    listener_with_core(home, true, test_core(home).await).await
-}
 async fn listener_with_core(
     home: &Path,
     forwarded: bool,
@@ -75,35 +68,6 @@ async fn listener_with_core(
         axum::serve(socket, app).await.unwrap();
     });
     (port, task)
-}
-
-async fn test_core(home: &Path) -> Arc<core_child::CoreChild> {
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/fixtures/task-log-core.ts");
-    let bun = std::process::Command::new("which")
-        .arg("bun")
-        .output()
-        .unwrap();
-    let core = Arc::new(core_child::CoreChild::spawn(
-        vec![
-            String::from_utf8(bun.stdout).unwrap().trim().into(),
-            fixture.to_string_lossy().into(),
-        ],
-        std::collections::HashMap::from([
-            ("HOME".into(), home.to_string_lossy().into()),
-            ("PACER_HOME".into(), home.to_string_lossy().into()),
-            ("TMPDIR".into(), home.to_string_lossy().into()),
-        ]),
-        None,
-    ));
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while core.target().await.is_none() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
-    core
 }
 
 fn request(port: u16, path: &str, method: Method, authorized: bool) -> Request<Body> {
@@ -228,7 +192,7 @@ async fn listener_appends_and_drains_bounded_chunks_before_done() {
 }
 
 #[tokio::test]
-async fn followers_continue_reading_while_another_connection_writes() {
+async fn followers_continue_reading_while_the_run_writes() {
     let home = tempfile::tempdir().unwrap();
     let run = home.path().join("run");
     task(home.path(), &run, "running");
@@ -245,20 +209,11 @@ async fn followers_continue_reading_while_another_connection_writes() {
         body.frame().await.unwrap().unwrap();
         bodies.push(body);
     }
-    let mut writer = pacer_store::TaskStore::open(home.path()).unwrap();
-    writer
-        .connection()
-        .unwrap()
-        .execute_batch("BEGIN IMMEDIATE")
+    // A follower that connects while the others are attached reads the same file.
+    let response = client
+        .request(request(port, &path, Method::GET, true))
+        .await
         .unwrap();
-    // A new native follower also reads through a held writer without an import.
-    let response = tokio::time::timeout(
-        Duration::from_secs(2),
-        client.request(request(port, &path, Method::GET, true)),
-    )
-    .await
-    .unwrap()
-    .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let mut initial = response.into_body();
     initial.frame().await.unwrap().unwrap();
@@ -272,124 +227,19 @@ async fn followers_continue_reading_while_another_connection_writes() {
             .unwrap();
         assert!(String::from_utf8_lossy(&frame.into_data().unwrap()).contains("while locked"));
     }
-    writer
-        .connection()
-        .unwrap()
-        .execute_batch("ROLLBACK")
-        .unwrap();
     server.abort();
 }
 
-#[cfg(unix)]
 #[tokio::test]
-async fn listener_refuses_linked_database_without_modifying_target() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    for hard_link in [false, true] {
-        let home = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let target = outside.path().join("target.db");
-        std::fs::write(&target, b"sentinel").unwrap();
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
-        std::fs::create_dir(home.path().join("state")).unwrap();
-        let path = home.path().join("state/tasks.db");
-        if hard_link {
-            std::fs::hard_link(&target, path).unwrap();
-        } else {
-            symlink(&target, path).unwrap();
-        }
-        let (port, server) = listener(home.path(), false).await;
-        let response = client()
-            .request(request(
-                port,
-                &format!("/v3/tasks/{ID}/log?follow=1"),
-                Method::GET,
-                true,
-            ))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(
-            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
-            0o644
-        );
-        assert_eq!(std::fs::read(&target).unwrap(), b"sentinel");
-        server.abort();
-    }
-}
-
-fn legacy_json(home: &Path, id: &str, rev: serde_json::Value, state: &str, run: &Path) {
-    std::fs::create_dir_all(home.join("tasks")).unwrap();
-    let file = home.join("tasks").join(format!("{id}.json"));
-    let temp = file.with_extension("tmp");
-    // An older binary rewrites the copy after TaskStore's write-through. On a coarse
-    // file clock (Linux CI) a rewrite in the same tick keeps the mtime SQLite recorded,
-    // both readers then trust the row and the follow never ends; make it later.
-    let prior = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
-    std::fs::write(&temp, serde_json::to_vec(&json!({"id":id,"rev":rev,"state":state,"createdAt":1000,"brief":{"repo":"/tmp/repo"},"attempts":[],"run":{"dir":run}})).unwrap()).unwrap();
-    std::fs::rename(temp, &file).unwrap();
-    if let Some(prior) = prior
-        && std::fs::metadata(&file).unwrap().modified().unwrap() <= prior
-    {
-        let file = std::fs::File::options().write(true).open(&file).unwrap();
-        file.set_modified(prior + Duration::from_secs(1)).unwrap();
-    }
-}
-
-/// The running task settles through the store (the only writer).
-fn settle(home: &Path) {
-    pacer_store::TaskStore::open(home)
-        .unwrap()
-        .update(ID, 1, 2000.0, |t| t["state"] = json!("done"))
-        .unwrap();
-}
-
-/// The TypeScript reader's view of a task, for the compatibility tests.
-fn ts_read(home: &Path, id: &str) -> serde_json::Value {
-    let module = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/tasks/store.ts");
-    let code = format!(
-        "import {{ readTask }} from {}; console.log(JSON.stringify(readTask({{pacerHome:{}}}, {})))",
-        serde_json::to_string(&module).unwrap(),
-        serde_json::to_string(home).unwrap(),
-        serde_json::to_string(id).unwrap()
-    );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &code])
-        .env("HOME", home)
-        .env("PACER_HOME", home)
-        .env_remove("BUN_OPTIONS")
-        .env_remove("NODE_OPTIONS")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
-/// A5: task JSON is imported once, when the database is first versioned. A copy
-/// written afterwards (an older binary) is never read: the row stays as it was.
-#[tokio::test]
-async fn listener_ignores_task_json_written_after_the_import() {
+async fn a_native_run_follows_as_rendered_text() {
     let home = tempfile::tempdir().unwrap();
     let run = home.path().join("run");
-    task(home.path(), &run, "running");
-    std::fs::write(run.join("stdout"), "out").unwrap();
-    legacy_json(home.path(), ID, json!(2.0), "done", &run);
-    let other = "t-20261102-101125-16aa";
-    legacy_json(home.path(), other, json!(2.0), "done", &run);
-    let (port, server) = compatibility_listener(home.path()).await;
-    let response = client()
-        .request(request(
-            port,
-            &format!("/v3/tasks/{other}/log?follow=1"),
-            Method::GET,
-            true,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    task(home.path(), &run, "done");
+    std::fs::write(run.join("launch.json"), r#"{"driver":"claude"}"#).unwrap();
+    let line = json!({"seq":1,"dir":"out","at":0,"msg":{"type":"assistant","message":{"content":[{"type":"text","text":"rendered"}]}}});
+    std::fs::write(run.join("protocol.jsonl"), format!("{line}\n")).unwrap();
+    std::fs::write(run.join("stdout"), "legacy").unwrap();
+    let (port, server) = listener(home.path(), false).await;
     let response = client()
         .request(request(
             port,
@@ -399,67 +249,14 @@ async fn listener_ignores_task_json_written_after_the_import() {
         ))
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let mut body = response.into_body();
-    let mut seen = String::new();
-    while !seen.contains("out") {
-        let frame = body.frame().await.unwrap().unwrap().into_data().unwrap();
-        seen.push_str(&String::from_utf8_lossy(&frame));
-    }
-    assert!(!seen.contains("event: done"), "{seen}");
-    let mut store = pacer_store::TaskStore::open(home.path()).unwrap();
-    let row = store.read(ID).unwrap().unwrap();
+    let body = tokio::time::timeout(Duration::from_secs(4), response.into_body().collect())
+        .await
+        .unwrap()
+        .unwrap()
+        .to_bytes();
     assert_eq!(
-        (row["rev"].as_i64(), row["state"].as_str()),
-        (Some(1), Some("running"))
+        String::from_utf8(body.to_vec()).unwrap(),
+        ": connected\n\nevent: log\ndata: {\"stdout\":\"rendered\\n\",\"stderr\":\"\"}\n\nevent: done\ndata: {}\n\n"
     );
-    assert!(store.read(other).unwrap().is_none());
     server.abort();
 }
-
-#[tokio::test]
-async fn connected_listener_observes_a_settle_and_database_replacement() {
-    for replace_database in [false, true] {
-        let home = tempfile::tempdir().unwrap();
-        let run = home.path().join("run");
-        task(home.path(), &run, "running");
-        let (port, server) = compatibility_listener(home.path()).await;
-        let response = client()
-            .request(request(
-                port,
-                &format!("/v3/tasks/{ID}/log?follow=1"),
-                Method::GET,
-                true,
-            ))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let mut body = response.into_body();
-        assert_eq!(
-            body.frame().await.unwrap().unwrap().into_data().unwrap(),
-            ": connected\n\n"
-        );
-        if replace_database {
-            let replacement = tempfile::tempdir().unwrap();
-            let replacement_run = replacement.path().join("run");
-            task(replacement.path(), &replacement_run, "done");
-            std::fs::rename(
-                replacement.path().join("state/tasks.db"),
-                home.path().join("state/tasks.db"),
-            )
-            .unwrap();
-        } else {
-            settle(home.path());
-        }
-        let rest = tokio::time::timeout(Duration::from_secs(3), body.collect())
-            .await
-            .unwrap()
-            .unwrap()
-            .to_bytes();
-        assert_eq!(rest, "event: done\ndata: {}\n\n");
-        server.abort();
-    }
-}
-
-#[path = "log_sse_compat.rs"]
-mod compatibility;

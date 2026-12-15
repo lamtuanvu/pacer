@@ -12,6 +12,8 @@ serde_json.workspace = true
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-js-json = { path = "../js-json" }
 pacer-admission = { path = "../admission" }
+pacer-agents = { path = "../agents" }
+pacer-exec = { path = "../exec" }
 pacer-cleanup = { path = "../cleanup" }
 pacer-config = { path = "../config" }
 pacer-config-ops = { path = "../config-ops" }

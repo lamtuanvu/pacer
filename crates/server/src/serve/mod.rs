@@ -1030,7 +1030,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
                 eprintln!("native http.task_log_follow");
             }
-            return log_sse::follow(ctx, id.to_owned(), state.core.clone()).await;
+            return log_sse::follow(ctx, id.to_owned()).await;
         }
     }
     let path = req.uri().path();
