@@ -1674,23 +1674,23 @@
   "config.set": {
     "base": {
       "empty": false,
-      "representative": false
+      "representative": true
     },
     "work-grant": {
       "empty": false,
-      "representative": false
+      "representative": true
     },
     "enforcement": {
       "empty": false,
-      "representative": false
+      "representative": true
     },
     "executor": {
       "empty": false,
-      "representative": false
+      "representative": true
     },
     "late": {
       "empty": false,
-      "representative": false
+      "representative": true
     }
   },
   "delegation.pause": {

@@ -207,6 +207,11 @@ fn work_grant_review_needs_a_strict_descendant_in_scope() {
         refused(check(&fake, &e, "dispatch.submit", json!({}))),
         "Operation is not allowed by this work grant"
     );
+    // API-5: the manual cleanup sweep is for a person, never for a work grant.
+    assert_eq!(
+        refused(check(&fake, &e, "task.clean", json!({"force": true}))),
+        "Operation is not allowed by this work grant"
+    );
     assert_eq!(
         refused(check(
             &fake,
@@ -300,6 +305,9 @@ fn run_grant_and_orchestrator_are_limited_to_run_grant_ops() {
     check(&fake, &e, "run.list", json!({})).unwrap();
     assert!(
         refused(check(&fake, &e, "task.delegate", json!({}))).contains("only run-grant operations")
+    );
+    assert!(
+        refused(check(&fake, &e, "task.clean", json!({}))).contains("only run-grant operations")
     );
     // An orchestrator with no live grant never becomes the operator.
     let e = env(&[("PACER_ROLE", "orchestrator")]);

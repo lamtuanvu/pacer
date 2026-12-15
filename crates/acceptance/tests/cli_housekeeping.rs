@@ -501,3 +501,186 @@ fn report_limit_marks_the_account_exhausted_and_prints_the_time() {
     assert_eq!(usage.code, 2);
     quiet(&sb);
 }
+
+fn core_on_home() -> Sandbox {
+    Sandbox::new(Opts {
+        strategy_yaml: Some(STRATEGY.into()),
+        ..Opts::core_on()
+    })
+}
+
+/// A core-on request; the first one may find the core still starting.
+fn http_core_on(sb: &Sandbox, service: &Service, op: &str, params: Value) -> Value {
+    for _ in 0..100 {
+        let reply = sb.http(service, op, params.clone());
+        if let Ok(body) = serde_json::from_str::<Value>(&reply.body) {
+            return body;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    panic!("the core never answered {op}");
+}
+
+fn planner_params(integrations: &str) -> Value {
+    json!({"key": "planner", "value": "claude-code", "integrations": integrations})
+}
+
+/// `config set planner` installs agent integrations, which only the TypeScript core can do: with
+/// the core on it is forwarded; a planner change that skips the integrations stays native.
+#[test]
+fn config_set_planner_is_forwarded_with_the_core_on() {
+    let sb = core_on_home();
+    let service = sb.serve_ready();
+    for with_integrations in [true, false] {
+        let mut params = planner_params("install");
+        if !with_integrations {
+            params.as_object_mut().unwrap().remove("integrations");
+        }
+        let body = http_core_on(&sb, &service, "config.set", params);
+        assert_eq!(body["result"]["core"], "fake", "{body}");
+    }
+    let skipped = http_core_on(&sb, &service, "config.set", planner_params("skip"));
+    assert_eq!(skipped["result"]["key"], "planner", "{skipped}");
+    assert!(skipped["result"].get("core").is_none());
+    let other = http_core_on(
+        &sb,
+        &service,
+        "config.set",
+        json!({"key": "update_check", "value": "false", "integrations": "install"}),
+    );
+    assert!(other["result"].get("core").is_none(), "{other}");
+}
+
+/// With the core off nothing can install: the native answer is `unavailable`, and no core is
+/// reached.
+#[test]
+fn config_set_planner_is_unavailable_with_the_core_off() {
+    let sb = home();
+    let service = sb.serve_ready();
+    let reply = sb.http(&service, "config.set", planner_params("install"));
+    assert!(reply.status >= 400, "{}", reply.body);
+    assert_eq!(
+        reply.json()["error"]["code"],
+        "unavailable",
+        "{}",
+        reply.body
+    );
+    quiet(&sb);
+}
+
+fn seed_remote(sb: &Sandbox) {
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    store
+        .insert(
+            &json!({"id": "t-20261216-090000-ab01", "rev": 1, "state": "done", "createdAt": 1,
+                "updatedAt": 1, "kind": "feature", "attempts": [],
+                "review": {"at": 1_790_000_060, "accepted": true},
+                "brief": {"repo": sb.repo(), "goal": "remote"},
+                "run": {"mode": "new", "host": "box", "remoteWorktree": "~/wt/x"}}),
+            1.0,
+        )
+        .unwrap();
+}
+
+/// A settled task that ran on a remote host is cleaned only by the TypeScript core: with the core
+/// on `task.clean` is forwarded while one exists, and native otherwise.
+#[test]
+fn task_clean_is_forwarded_with_the_core_on_while_a_remote_task_exists() {
+    let sb = core_on_home();
+    let service = sb.serve_ready();
+    let native = http_core_on(&sb, &service, "task.clean", json!({"dry_run": true}));
+    assert!(native["result"]["worktree_bytes"].is_array(), "{native}");
+    seed_remote(&sb);
+    let forwarded = http_core_on(&sb, &service, "task.clean", json!({"dry_run": true}));
+    assert_eq!(forwarded["result"]["core"], "fake", "{forwarded}");
+}
+
+/// With the core off the sweep answers itself and keeps the remote worktree.
+#[test]
+fn task_clean_keeps_a_remote_worktree_with_the_core_off() {
+    let sb = home();
+    seed_remote(&sb);
+    let service = sb.serve_ready();
+    let reply = sb.http(&service, "task.clean", json!({}));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let kept = &reply.json()["result"]["kept"];
+    assert_eq!(kept[0]["id"], "t-20261216-090000-ab01", "{}", reply.body);
+    assert!(
+        kept[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("remote worktree")
+    );
+    quiet(&sb);
+}
+
+/// API-5 at the service: a work or run grant never gets `task.clean` answered. The scoped door
+/// answers only its own native ops, so with the core off the request is `unavailable` and the
+/// sweep never runs (the caller-role table refuses it by name: `caller_role` unit tests).
+#[test]
+fn task_clean_is_never_answered_to_work_and_run_grants_over_http() {
+    use sha2::{Digest, Sha256};
+    let mut sb = home();
+    sb.allow_core_reach("task.clean");
+    let service = sb.serve_ready();
+    let (work, run) = (
+        format!("pwg_{}", "ab".repeat(32)),
+        format!("prg_{}", "cd".repeat(32)),
+    );
+    let source = "id: clean-grant\nversion: 1\nentry: q\nsteps:\n  q:\n    type: human\n    decision: must\n    question:\n      text: Continue?\n      kind: yes_no\n  done:\n    type: end\nedges:\n  - [q, done]\n";
+    assert_eq!(
+        sb.http(&service, "workflow.add", json!({"source": source}))
+            .status,
+        200
+    );
+    let started = sb.http(
+        &service,
+        "run.start",
+        json!({"workflow": "clean-grant", "repo": sb.repo(), "brief": "wait"}),
+    );
+    assert_eq!(started.status, 200, "{}", started.body);
+    let run_id = started.json()["result"]["id"].as_str().unwrap().to_owned();
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    let id = "t-20261216-090500-cd02";
+    store
+        .insert(
+            &json!({"id": id, "rev": 1, "state": "running", "createdAt": 100, "attempts": [],
+                "brief": {"repo": sb.repo()}}),
+            100.0,
+        )
+        .unwrap();
+    let db = store.connection().unwrap();
+    db.execute_batch(include_str!("../../lifecycle/src/work.sql"))
+        .unwrap();
+    db.execute(
+        "INSERT INTO work_nodes(task_id,root_id,depth,options) VALUES(?1,?1,0,'{}')",
+        [id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO work_grants(hash,task_id,attempt,expires,revoked,kind,conversation_id) VALUES(?1,?2,1,9999999999,0,'work','')",
+        rusqlite::params![hex::encode(Sha256::digest(work.as_bytes())), id],
+    )
+    .unwrap();
+    db.execute("INSERT INTO workflow_turns(id, run_id, planner, status, started_at, deadline) VALUES ('clean-turn', ?, 'claude-code', 'running', 1, 9.0e15)", [&run_id]).unwrap();
+    db.execute(
+        "INSERT INTO work_grants(hash,task_id,attempt,expires,kind,conversation_id) VALUES (?,'clean-turn',0,9.0e15,'run',?)",
+        rusqlite::params![hex::encode(Sha256::digest(run.as_bytes())), run_id],
+    )
+    .unwrap();
+    for (token, what) in [(&work, "work grant"), (&run, "run grant")] {
+        let reply = sb.http_with_token(&service, token, "task.clean", json!({"dry_run": true}));
+        assert!(reply.status >= 400, "{what}: {}", reply.body);
+        assert!(
+            ["not_allowed", "unavailable"]
+                .contains(&reply.json()["error"]["code"].as_str().unwrap_or_default()),
+            "{what}: {}",
+            reply.body
+        );
+        assert!(
+            reply.json().get("result").is_none(),
+            "{what}: {}",
+            reply.body
+        );
+    }
+}
