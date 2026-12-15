@@ -627,7 +627,7 @@ fn crash_during_merge_preserves_child_ownership_until_it_exits() {
     wait_step(&sb, &service, &run, &id, "waiting");
     drop(service);
     let marker = sb.scratch("merge-child").join("pid");
-    sb.stub_script("git", &format!("#!/bin/sh\nmarker='{}'\nfor arg in \"$@\"; do\nif [ \"$arg\" = merge ] && [ ! -f \"$marker\" ]; then\n echo $$ > \"$marker\"\n kill -STOP $$\nfi\ndone\nexec /usr/bin/git \"$@\"\n", marker.display()));
+    sb.stub_script("git", &format!("#!/bin/sh\nmarker='{}'\nfor arg in \"$@\"; do\nif [ \"$arg\" = merge ] && [ ! -f \"$marker\" ]; then\n echo $$ > \"$marker.tmp\" && mv \"$marker.tmp\" \"$marker\"\n kill -STOP $$\nfi\ndone\nexec /usr/bin/git \"$@\"\n", marker.display()));
     let mut service = sb.serve();
     let child = std::thread::scope(|scope| {
         let (sb_ref, service_ref, id_ref) = (&sb, &service, &id);
@@ -638,12 +638,22 @@ fn crash_during_merge_preserves_child_ownership_until_it_exits() {
                 json!({"id": id_ref, "verdict": "accept"}),
             )
         });
-        assert!(sb.wait_until(Duration::from_secs(15), || marker.exists()));
-        let pid = fs::read_to_string(&marker).unwrap().trim().parse().unwrap();
-        let child = MergeChild {
+        // The stub publishes its pid atomically (temp file + mv), but still wait until the marker
+        // parses as a pid rather than merely exists. The guard is built before anything that can
+        // panic, so a failed wait or assertion cannot leak the stopped stub.
+        let mut pid: Option<i32> = None;
+        let seen = sb.wait_until(Duration::from_secs(15), || {
+            pid = fs::read_to_string(&marker)
+                .ok()
+                .and_then(|text| text.trim().parse().ok());
+            pid.is_some()
+        });
+        let child = pid.map(|pid| MergeChild {
             pid,
             identity: child_identity(pid),
-        };
+        });
+        assert!(seen, "the stub never published its pid");
+        let child = child.unwrap();
         // Kill only the service, retaining its stopped Git child on platforms without PDEATHSIG.
         nix::sys::signal::kill(
             nix::unistd::Pid::from_raw(service.pid as i32),

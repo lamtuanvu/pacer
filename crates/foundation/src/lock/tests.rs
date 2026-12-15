@@ -395,3 +395,67 @@ fn releases_on_panic() {
         std::panic::catch_unwind(|| with_lock(&c, "x", LockOptions::default(), || panic!("test")));
     assert!(!c.pacer_home.join("orca/x.lock").exists());
 }
+
+#[test]
+fn an_ambiguous_ps_answer_is_alive_and_only_a_clean_no_such_process_is_gone() {
+    // exit 1, nothing printed, nothing on stderr: the one clean "no such process".
+    assert_eq!(classify_ps(Some(1), "", true), Probe::Gone);
+    // Anything else that prints nothing is ambiguous and fails safe.
+    assert_eq!(classify_ps(Some(1), "", false), Probe::Alive(None));
+    assert_eq!(classify_ps(Some(0), "", true), Probe::Alive(None));
+    assert_eq!(classify_ps(Some(2), "", true), Probe::Alive(None));
+    assert_eq!(classify_ps(None, "  \n", true), Probe::Alive(None));
+    // A zombie is gone; a stopped process is alive with its start time.
+    assert_eq!(
+        classify_ps(Some(0), "Z  Mon Dec 16 10:00:00 2026\n", true),
+        Probe::Gone
+    );
+    assert_eq!(
+        classify_ps(Some(0), "TN   Mon Dec  16 10:00:00 2026\n", true),
+        Probe::Alive(Some("Mon Dec 16 10:00:00 2026".into()))
+    );
+}
+
+#[test]
+fn gone_needs_two_agreeing_probes_and_never_rests_on_one() {
+    // A first alive answer is final; the second probe is never taken.
+    assert_eq!(
+        confirm_gone(Probe::Alive(None), || panic!("no second probe")),
+        Probe::Alive(None)
+    );
+    assert_eq!(
+        confirm_gone(Probe::Alive(Some("s".into())), || panic!("no second probe")),
+        Probe::Alive(Some("s".into()))
+    );
+    // Gone then alive (a transient ambiguous first answer) reads as alive.
+    assert_eq!(
+        confirm_gone(Probe::Gone, || Probe::Alive(None)),
+        Probe::Alive(None)
+    );
+    assert_eq!(
+        confirm_gone(Probe::Gone, || Probe::Alive(Some("s".into()))),
+        Probe::Alive(Some("s".into()))
+    );
+    // Gone twice is gone.
+    assert_eq!(confirm_gone(Probe::Gone, || Probe::Gone), Probe::Gone);
+    // An ambiguous probe never permits takeover of a recorded owner or child.
+    let record = "4242\tMon Dec 16 10:00:00 2026\n";
+    let ambiguous = confirm_gone(Probe::Gone, || Probe::Alive(None));
+    assert!(!owner_is_gone(record, &|_| ambiguous.clone()));
+}
+
+#[test]
+fn a_start_time_mismatch_means_the_pid_was_reused_and_the_owner_is_gone() {
+    let record = "4242\tMon Dec 16 10:00:00 2026\n";
+    assert!(owner_is_gone(record, &|_| Probe::Alive(Some(
+        "Tue Dec 17 11:11:11 2026".into()
+    ))));
+    assert!(!owner_is_gone(record, &|_| Probe::Alive(Some(
+        "Mon Dec 16 10:00:00 2026".into()
+    ))));
+    let with_child = format!("{record}child\t4243\tMon Dec 16 10:00:01 2026\n");
+    assert!(!children_gone(&with_child, &|_| Probe::Alive(None)));
+    assert!(children_gone(&with_child, &|_| Probe::Alive(Some(
+        "other".into()
+    ))));
+}
