@@ -24,6 +24,13 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Probe {
+    Up,
+    Slow,
+    Down,
+}
+
 fn failed() -> CliError {
     CliError::new(Code::Internal, "Service request failed")
 }
@@ -35,13 +42,34 @@ impl Http {
 
     /// `GET /health` answers 200 with `X-Pacer: 1` within `timeout`.
     pub fn probe(base: &str, timeout: Duration) -> bool {
-        agent(timeout)
-            .get(format!("{base}/health"))
-            .call()
-            .is_ok_and(|response| {
-                response.status().as_u16() == 200
-                    && response.headers().get("x-pacer").is_some_and(|v| v == "1")
-            })
+        Self::probe_once(base, timeout) == Probe::Up
+    }
+
+    /// Like `probe`, but a service that accepts the connection and does not answer in time
+    /// (a host under load) gets `tries` attempts. A refused connection or a wrong answer ends
+    /// at once, so a service that is not there costs no wait.
+    pub fn probe_patient(base: &str, timeout: Duration, tries: u32) -> bool {
+        for _ in 0..tries.max(1) {
+            match Self::probe_once(base, timeout) {
+                Probe::Up => return true,
+                Probe::Slow => {}
+                Probe::Down => return false,
+            }
+        }
+        false
+    }
+
+    fn probe_once(base: &str, timeout: Duration) -> Probe {
+        match agent(timeout).get(format!("{base}/health")).call() {
+            Ok(response)
+                if response.status().as_u16() == 200
+                    && response.headers().get("x-pacer").is_some_and(|v| v == "1") =>
+            {
+                Probe::Up
+            }
+            Err(ureq::Error::Timeout(_)) => Probe::Slow,
+            _ => Probe::Down,
+        }
     }
 
     fn finish(mut response: ureq::http::Response<ureq::Body>) -> Result<Value, CliError> {
@@ -299,6 +327,54 @@ mod tests {
                 let _ = thread.join();
             }
         }
+    }
+
+    #[test]
+    fn a_slow_service_is_probed_again_and_a_missing_one_is_not_waited_for() {
+        // Answers the second request only: the first one times out.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let peer = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for round in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                if round == 0 {
+                    held.push(stream);
+                    continue;
+                }
+                let mut buf = [0; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nX-Pacer: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .unwrap();
+            }
+        });
+        let base = format!("http://127.0.0.1:{port}");
+        assert!(Http::probe_patient(&base, Duration::from_millis(200), 3));
+        peer.join().unwrap();
+
+        // Nothing listens: the first refusal ends the probe, however many tries are allowed.
+        let closed = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let gone = format!("http://127.0.0.1:{}", closed.local_addr().unwrap().port());
+        drop(closed);
+        let started = std::time::Instant::now();
+        assert!(!Http::probe_patient(&gone, Duration::from_secs(2), 5));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_service_that_never_answers_gets_every_try_and_no_more() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let base = format!("http://127.0.0.1:{port}");
+        let started = std::time::Instant::now();
+        assert!(!Http::probe_patient(&base, Duration::from_millis(150), 3));
+        assert!(started.elapsed() >= Duration::from_millis(400));
+        assert!(started.elapsed() < Duration::from_secs(3));
+        drop(listener);
     }
 
     #[test]

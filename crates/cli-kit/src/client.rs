@@ -30,14 +30,17 @@ pub const LONG_TIMEOUT: Duration = Duration::from_secs(360);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(30);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(180);
 const PLUGIN_RUN_TIMEOUT: Duration = Duration::from_secs(75);
-const PROBE_TIMEOUT: Duration = Duration::from_millis(300);
+/// One health probe waits this long; a refused connection ends at once, a slow answer (a host
+/// under load) is asked for again up to `PROBE_TRIES` times.
+const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+const PROBE_TRIES: u32 = 3;
 
 /// Operations that run long on the service side get a longer client timeout.
 pub fn timeout_for(op: &str) -> Duration {
     match op {
         "assistant.selftest" | "assistant.ask" | "assistant.summarise" => LONG_TIMEOUT,
         "canvas.check.run" => CHECK_TIMEOUT,
-        "canvas.comment.wait" => Duration::from_secs(3005),
+        "canvas.comment.wait" | "task.wait" => Duration::from_secs(3005),
         "canvas.board.report" | "canvas.board.screenshot" | "canvas.board.set" => RENDER_TIMEOUT,
         "plugin.tool.call" | "plugin.command.run" => PLUGIN_RUN_TIMEOUT,
         _ => DEFAULT_TIMEOUT,
@@ -106,8 +109,11 @@ fn base(env: &CliEnv) -> Result<String, CliError> {
     }
 }
 
+/// What `connect` says when `PACER_PORT` names a service that does not answer.
+pub const SERVICE_UNAVAILABLE: &str = "The selected service is unavailable";
+
 fn unavailable_service() -> CliError {
-    CliError::new(Code::NotAllowed, "The selected service is unavailable")
+    CliError::new(Code::NotAllowed, SERVICE_UNAVAILABLE)
         .hint("Start pacer serve on the selected PACER_PORT; local fallback is disabled.")
 }
 
@@ -170,7 +176,7 @@ pub fn connect(env: &CliEnv, op: &str, options: Options) -> Result<Client, CliEr
     // 7: token file, then the health probe.
     match token::read(&env.pacer_home.join("token"))? {
         token::Token::Usable { token, warning } => {
-            if Http::probe(&base, PROBE_TIMEOUT) {
+            if Http::probe_patient(&base, PROBE_TIMEOUT, PROBE_TRIES) {
                 return Ok(with(
                     Via::Http(Http::new(base, token)),
                     warning.into_iter().collect(),

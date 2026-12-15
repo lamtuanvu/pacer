@@ -350,7 +350,7 @@ fn unknown_verbs_exit_2_and_native_rows_never_start_the_core() {
         assert_eq!(out.code, 0, "{args:?}: {}", out.stderr);
     }
     // A verb the table knows but that still runs in the core is unavailable, not unknown.
-    let core_row = sb.cli(&["stop", "t-1"]);
+    let core_row = sb.cli(&["strategy", "build"]);
     assert_eq!(core_row.code, 69, "{}", core_row.stderr);
     assert!(!sb.marker_present(), "the tripwire ran");
 }

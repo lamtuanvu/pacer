@@ -21,7 +21,7 @@ fn explicit_core_repair_refuses_a_desktop_bundle_without_mutation() {
 }
 #[test]
 fn automatic_core_repair_refuses_a_desktop_bundle_without_mutation() {
-    bundled_repair_refusal("stop");
+    bundled_repair_refusal("dashboard");
 }
 fn bundled_repair_refusal(command: &str) {
     let install = Install::new();
@@ -57,7 +57,7 @@ fn version_probes_do_not_inherit_runtime_preload_options() {
     fs::write(install.core(), format!("#!/bin/sh\nif [ \"$1\" = --version ]; then\n  if [ -n \"$BUN_OPTIONS$NODE_OPTIONS\" ]; then echo executed > \"$PACER_TEST_PRELOAD_MARKER\"; fi\n  echo 'pacer {}'\nelse echo repaired-route; fi\n", install.version)).unwrap();
     fs::set_permissions(install.core(), fs::Permissions::from_mode(0o755)).unwrap();
     let output = Command::new(&install.exe)
-        .arg("stop")
+        .arg("dashboard")
         .env_remove("PACER_CORE_ARGV")
         .env("PACER_NO_SELF_REPAIR", "0")
         .env("PACER_HOME", install.dir.path().join("state"))
@@ -342,7 +342,7 @@ fn automatic_repair_downloads_own_version_and_executes_core() {
     let install = Install::new();
     let script = install.script();
     let feed = Feed::new(&install.version, &script, &hash(&script));
-    let output = install.run(&["stop"], &feed.base, false);
+    let output = install.run(&["dashboard"], &feed.base, false);
     assert!(
         output.status.success(),
         "{}",
@@ -354,7 +354,7 @@ fn automatic_repair_downloads_own_version_and_executes_core() {
         fs::metadata(install.core()).unwrap().permissions().mode() & 0o777,
         0o755
     );
-    let again = install.run(&["stop"], &feed.base, false);
+    let again = install.run(&["dashboard"], &feed.base, false);
     assert!(again.status.success());
     // First repair: manifest + SHA256SUMS + core.
     assert_eq!(feed.requests.load(Ordering::Relaxed), 3);
@@ -365,7 +365,7 @@ fn automatic_repair_downloads_own_version_and_executes_core() {
     );
     // Replacing the file must invalidate the successful hourly cache immediately.
     fs::write(install.core(), "#!/bin/sh\necho 'pacer 0.0.1'\n").unwrap();
-    let replaced = install.run(&["stop"], &feed.base, false);
+    let replaced = install.run(&["dashboard"], &feed.base, false);
     assert!(replaced.status.success());
     assert_eq!(fs::read(install.core()).unwrap(), script);
     assert_eq!(feed.requests.load(Ordering::Relaxed), 6);
@@ -579,7 +579,7 @@ fn disabled_and_readonly_automatic_repair_do_not_contact_feed() {
         if readonly {
             fs::set_permissions(install.dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
         }
-        let output = install.run(&["stop"], &feed.base, !readonly);
+        let output = install.run(&["dashboard"], &feed.base, !readonly);
         if readonly {
             fs::set_permissions(install.dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
         }

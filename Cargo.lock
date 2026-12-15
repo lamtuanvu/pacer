@@ -1916,6 +1916,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-repos",
  "pacer-status",
+ "pacer-store",
  "pacer-update",
  "serde",
  "serde_json",

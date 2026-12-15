@@ -179,12 +179,12 @@ fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
 #[test]
 fn core_off_cli_verb_without_a_native_handler_exits_69() {
     let sb = off();
-    let output = sb.cli(&["stop", "t-1"]);
+    let output = sb.cli(&["strategy", "build"]);
     assert_eq!(output.code, 69, "{}", output.stderr);
     assert!(
         output
             .stderr
-            .contains("`stop` is not available in this build yet"),
+            .contains("`strategy` is not available in this build yet"),
         "{}",
         output.stderr
     );
