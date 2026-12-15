@@ -6,9 +6,10 @@
 //! drop; no scenario here allows a core reach).
 //!
 //! Steps that still forward are listed, by owner, in [`NOT_YET`]; each is removed by the step
-//! that makes it native (15.3 dispatch, attention, send and doctor fix; 15.4 notifications).
-//! Everything else in S1 is covered, and the list is checked against the catalog so it cannot
-//! name an operation that does not exist or has left S1.
+//! that makes it native (none is left: 15.3 made dispatch, attention, send and the doctor fix
+//! native and 15.4 the notification operations). Everything else in S1 is covered, and the list
+//! is checked against the catalog so it cannot name an operation that does not exist or has
+//! left S1.
 use pacer_acceptance::{Opts, Recipe, Sandbox, Service};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, fs};
@@ -17,12 +18,15 @@ const CATALOG: &str = include_str!("../../server-ops/src/op_catalog.json");
 const SLICES: &str = include_str!("../../server-ops/src/op_slices.json");
 
 /// S1 operations whose core-off answer is not native yet, with the step that owns them.
-const NOT_YET: &[(&str, &str)] = &[
-    // 15.4: no native handler yet (`notifications.get` and `.set` are native).
-    ("notifications.ack", "15.4"),
-    ("notifications.health", "15.4"),
-    ("notifications.request", "15.4"),
-    ("notifications.test", "15.4"),
+const NOT_YET: &[(&str, &str)] = &[];
+
+/// Native answers that carry the `unavailable` code: with no desktop client registered, a test
+/// or a permission request cannot be delivered, and says so. A forward without a core answers
+/// `unavailable` too, so these are matched on the message, and the sandbox's core-skip check
+/// still fails any scenario that reached for the core.
+const NATIVE_UNAVAILABLE: &[(&str, &str)] = &[
+    ("notifications.test", "The pacer app isn't open"),
+    ("notifications.request", "The pacer app isn't open"),
 ];
 
 /// S1 operations that legitimately answer `unavailable` core-off because their owner is not
@@ -102,7 +106,11 @@ fn not_native(
     let reply = sb.http(service, op, params.clone());
     let body: Value = serde_json::from_str(&reply.body).unwrap_or(Value::Null);
     let code = body["error"]["code"].as_str().unwrap_or_default();
-    let unavailable = code == "unavailable" || reply.status == 502 || reply.status == 503;
+    let native_answer = NATIVE_UNAVAILABLE
+        .iter()
+        .any(|(name, message)| *name == op && body["error"]["message"].as_str() == Some(message));
+    let unavailable =
+        !native_answer && (code == "unavailable" || reply.status == 502 || reply.status == 503);
     let empty = reply.status == 200 && body.get("result").is_none();
     (unavailable || empty).then(|| {
         format!(
@@ -840,5 +848,235 @@ fn stop_and_review_under_a_work_grant_answer_natively() {
     }
     let reply = rpc.call("dispatch.stop", json!({"id": tid}));
     assert!(reply["result"].is_object(), "{reply}");
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// A desktop client of the sandbox's registry, as the macOS app registers it.
+fn register_desktop(sb: &Sandbox, service: &Service, notifier: bool) -> String {
+    let reply = result_of(
+        sb,
+        service,
+        "client.register",
+        json!({"kind": "desktop", "version": "1", "notifier": notifier}),
+    );
+    reply["client_id"].as_str().unwrap().to_owned()
+}
+
+fn health_file(sb: &Sandbox) -> Value {
+    let raw = fs::read(sb.pacer_home().join("state/notification-health.json")).unwrap();
+    serde_json::from_slice(&raw).unwrap()
+}
+
+/// Step 15.4: the four notification operations over HTTP with the core off. The service posts
+/// nothing itself (the desktop client does), so no notifier runs: the outbox line and the
+/// health record are the whole effect, and both live in the sandbox's pacer home.
+#[test]
+fn the_notification_operations_answer_natively() {
+    let sb = setup();
+    let service = sb.serve_ready();
+
+    // No desktop yet: the test and the request cannot be delivered, the check says why.
+    for (op, params) in [
+        ("notifications.test", json!({})),
+        ("notifications.request", json!({"wait_s": 0})),
+    ] {
+        let error = error_of(&sb, &service, op, params);
+        assert_eq!(error["code"], "unavailable", "{op}: {error}");
+        assert_eq!(
+            error["message"], "The pacer app isn't open",
+            "{op}: {error}"
+        );
+        assert_eq!(
+            error["hint"], "Open the pacer app, then retry.",
+            "{op}: {error}"
+        );
+    }
+    let check = result_of(&sb, &service, "notifications.health", json!({}));
+    assert_eq!(check["name"], "Notifications", "{check}");
+    assert_eq!(check["level"], "info", "{check}");
+    assert_eq!(
+        check["detail"], "The pacer app isn't open; banners come from the system fallback",
+        "{check}"
+    );
+    let error = error_of(
+        &sb,
+        &service,
+        "notifications.ack",
+        json!({"client_id": "nobody", "key": "k", "delivered": true}),
+    );
+    assert_eq!(error["code"], "not_allowed", "{error}");
+    assert_eq!(
+        error["message"], "notifications.ack requires a live desktop client",
+        "{error}"
+    );
+
+    // A desktop that is not a notifier is blocked, not closed.
+    let quiet = register_desktop(&sb, &service, false);
+    let error = error_of(&sb, &service, "notifications.test", json!({}));
+    assert_eq!(
+        error["message"], "macOS blocks pacer notifications",
+        "{error}"
+    );
+
+    // A notifier: the pending handle is written, one notify entity reaches the outbox.
+    let desktop = register_desktop(&sb, &service, true);
+    let sent = result_of(&sb, &service, "notifications.test", json!({}));
+    let key = sent["key"].as_str().unwrap().to_owned();
+    assert!(key.starts_with("test:"), "{sent}");
+    assert_eq!(sent["client_id"], desktop.as_str(), "{sent}");
+    let record = health_file(&sb);
+    assert_eq!(record["key"], key.as_str(), "{record}");
+    assert_eq!(record["client_id"], desktop.as_str(), "{record}");
+    assert_eq!(record["sent_at"], sent["sent_at"], "{record}");
+    let outbox = fs::read_to_string(sb.pacer_home().join("link/outbox.jsonl")).unwrap();
+    let line = outbox
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|l| l["envelope"]["data"]["id"] == key.as_str())
+        .unwrap_or_else(|| panic!("no notify entity in the outbox: {outbox}"));
+    assert_eq!(line["envelope"]["data"]["kind"], "notify", "{line}");
+    assert_eq!(
+        line["envelope"]["data"]["value"]["recipients"],
+        json!([desktop]),
+        "{line}"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(sb.pacer_home().join("state/notification-health.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    // Edge acks: a bad shape, a desktop the test did not target, a stale key.
+    let error = error_of(&sb, &service, "notifications.ack", json!({"delivered": 1}));
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("client_id: Invalid input: expected string, received undefined")
+            && message.contains("delivered: Invalid input: expected boolean, received number"),
+        "{message}"
+    );
+    let error = error_of(
+        &sb,
+        &service,
+        "notifications.ack",
+        json!({"client_id": quiet, "key": key, "delivered": true}),
+    );
+    assert_eq!(
+        error["message"], "notifications.ack client mismatch",
+        "{error}"
+    );
+    result_of(
+        &sb,
+        &service,
+        "notifications.ack",
+        json!({"client_id": desktop, "key": "stale", "delivered": false, "error": "no \u{7}banner"}),
+    );
+    let record = health_file(&sb);
+    assert_eq!(record["last_error"]["message"], "no banner", "{record}");
+    assert!(record.get("acked_at").is_none(), "{record}");
+
+    // The real ack, then the check sees a tested desktop once it reports its permission.
+    let ok = result_of(
+        &sb,
+        &service,
+        "notifications.ack",
+        json!({"client_id": desktop, "key": key, "delivered": true}),
+    );
+    assert_eq!(ok, json!({"ok": true}));
+    let record = health_file(&sb);
+    assert_eq!(record["delivered"], true, "{record}");
+    assert!(record["acked_at"].is_number(), "{record}");
+    result_of(
+        &sb,
+        &service,
+        "client.heartbeat",
+        json!({"client_id": desktop, "notification_permission": "authorized", "notification_alerts": "banner"}),
+    );
+    let check = result_of(&sb, &service, "notifications.health", json!({}));
+    assert_eq!(check["level"], "ok", "{check}");
+    assert_eq!(
+        check["detail"], "Banners allowed \u{b7} test delivered",
+        "{check}"
+    );
+    assert_eq!(check["evidence"], "tested", "{check}");
+    let answered = result_of(&sb, &service, "notifications.request", json!({"wait_s": 1}));
+    assert_eq!(
+        answered,
+        json!({"client_id": desktop, "permission": "authorized"})
+    );
+
+    // Edge requests: a fraction, a negative, past the cap.
+    for (wait, text) in [
+        (
+            json!(1.5),
+            "wait_s: Invalid input: expected int, received number",
+        ),
+        (json!(-1), "wait_s: Too small: expected number to be >=0"),
+        (json!(26), "wait_s: Too big: expected number to be <=25"),
+    ] {
+        let error = error_of(
+            &sb,
+            &service,
+            "notifications.request",
+            json!({"wait_s": wait}),
+        );
+        assert_eq!(error["message"], text, "{error}");
+    }
+}
+
+/// The stdio door answers the same operations with the core off.
+#[test]
+fn the_notification_operations_answer_natively_over_stdio() {
+    let sb = setup();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let reply = rpc.call("notifications.test", json!({}));
+    assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "The pacer app isn't open",
+        "{reply}"
+    );
+    let reply = rpc.call("notifications.health", json!({}));
+    assert_eq!(reply["result"]["name"], "Notifications", "{reply}");
+    assert_eq!(reply["result"]["level"], "info", "{reply}");
+    let registered = rpc.call(
+        "client.register",
+        json!({"kind": "desktop", "version": "1", "notifier": true}),
+    );
+    let desktop = registered["result"]["client_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let sent = rpc.call("notifications.test", json!({}));
+    let key = sent["result"]["key"].as_str().unwrap().to_owned();
+    assert_eq!(sent["result"]["client_id"], desktop.as_str(), "{sent}");
+    let reply = rpc.call(
+        "notifications.ack",
+        json!({"client_id": desktop, "key": key, "delivered": true}),
+    );
+    assert_eq!(reply["result"], json!({"ok": true}), "{reply}");
+    let reply = rpc.call(
+        "notifications.ack",
+        json!({"client_id": "", "key": "k", "delivered": true}),
+    );
+    assert_eq!(reply["error"]["data"]["code"], "invalid_input", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "client_id: Too small: expected string to have >=1 characters",
+        "{reply}"
+    );
+    let reply = rpc.call("notifications.request", json!({"wait_s": 0}));
+    assert_eq!(reply["result"], json!({"client_id": desktop}), "{reply}");
+    let record: Value = serde_json::from_slice(
+        &fs::read(sb.pacer_home().join("state/notification-health.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        (record["key"].as_str(), record["delivered"].as_bool()),
+        (Some(key.as_str()), Some(true))
+    );
     assert_eq!(rpc.finish(), Some(0));
 }

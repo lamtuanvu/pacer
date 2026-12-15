@@ -51,7 +51,7 @@ New ops:
 
 The desktop acks every `notify` event from the `addNotificationRequest` completion handler (`mac_notifications.rs`). A failed ack is logged and never retried.
 
-`state/notification-health.json` is mode 0600, written atomically under the `notifications` lock, and bounded to a single record. Native routing stays as it is today: the Rust front door forwards these ops to TypeScript, and native `notifications.get/set` is unchanged.
+`state/notification-health.json` is mode 0600, written atomically under the `notifications` lock, and bounded to a single record. Since S1.15 the four ops are native on both doors, core-off included (`pacer-machine-ops::notification_ops` for test, ack and request, the doctor's check for health); native `notifications.get/set` is unchanged.
 
 Executor sessions (delegated pacer work) are refused for the new ops `notifications.test`, `notifications.ack`, `notifications.request`, `notifications.health` and `setup.skip`; `notifications.get` and `notifications.set` keep their prior policy (caller-policy).
 

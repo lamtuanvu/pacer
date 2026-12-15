@@ -42,7 +42,7 @@ const PERMISSIONS: &[&str] = &[
 ];
 const ALERTS: &[&str] = &["none", "banner", "alert"];
 const LEASE_S: u64 = 30;
-const LAPSE_S: f64 = 45.0;
+pub(crate) const LAPSE_S: f64 = 45.0;
 const KEEP_S: f64 = 86400.0;
 const ID_MAX: usize = 128;
 const ROUTE_MAX: usize = 2048;
@@ -211,7 +211,7 @@ pub fn call(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
 
 // Published params, in Zod's issue order.
 
-fn type_name(value: Option<&Value>) -> &'static str {
+pub(crate) fn type_name(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
         Some(Value::Null) => "null",
@@ -223,7 +223,7 @@ fn type_name(value: Option<&Value>) -> &'static str {
     }
 }
 
-fn params_object(params: &Value) -> Result<Map<String, Value>, CoreError> {
+pub(crate) fn params_object(params: &Value) -> Result<Map<String, Value>, CoreError> {
     match params {
         Value::Null => Ok(Map::new()),
         Value::Object(map) => Ok(map.clone()),
@@ -237,7 +237,7 @@ fn params_object(params: &Value) -> Result<Map<String, Value>, CoreError> {
     }
 }
 
-fn finish(issues: Vec<String>) -> Result<(), CoreError> {
+pub(crate) fn finish(issues: Vec<String>) -> Result<(), CoreError> {
     if issues.is_empty() {
         Ok(())
     } else {
@@ -245,7 +245,7 @@ fn finish(issues: Vec<String>) -> Result<(), CoreError> {
     }
 }
 
-fn expected(name: &str, kind: &str, value: Option<&Value>) -> String {
+pub(crate) fn expected(name: &str, kind: &str, value: Option<&Value>) -> String {
     format!(
         "{name}: Invalid input: expected {kind}, received {}",
         type_name(value)
@@ -300,11 +300,11 @@ fn id_field(name: &str, value: Option<&Value>, issues: &mut Vec<String>) {
     }
 }
 
-fn too_small(name: &str) -> String {
+pub(crate) fn too_small(name: &str) -> String {
     format!("{name}: Too small: expected string to have >=1 characters")
 }
 
-fn too_big(name: &str, max: usize) -> String {
+pub(crate) fn too_big(name: &str, max: usize) -> String {
     format!("{name}: Too big: expected string to have <={max} characters")
 }
 
@@ -535,14 +535,14 @@ fn registry_path(ctx: &Ctx) -> PathBuf {
 }
 
 /// The number serde prints as `JSON.stringify` does: whole safe values are integers.
-fn js_number(n: f64) -> Option<Value> {
+pub(crate) fn js_number(n: f64) -> Option<Value> {
     if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
         return Some(Value::from(n as i64));
     }
     Number::from_f64(n).map(Value::Number)
 }
 
-fn number(entry: &Map<String, Value>, key: &str) -> f64 {
+pub(crate) fn number(entry: &Map<String, Value>, key: &str) -> f64 {
     entry.get(key).and_then(Value::as_f64).unwrap_or(f64::NAN)
 }
 
@@ -603,7 +603,7 @@ fn parse_entry(value: &Value) -> Option<Map<String, Value>> {
 }
 
 /// `read`: one invalid entry empties the whole list, as `z.array().safeParse` does.
-fn read_entries(ctx: &Ctx) -> Vec<Map<String, Value>> {
+pub(crate) fn read_entries(ctx: &Ctx) -> Vec<Map<String, Value>> {
     fs::read(registry_path(ctx))
         .ok()
         .and_then(|bytes| quoted::parse_file(&bytes).ok())

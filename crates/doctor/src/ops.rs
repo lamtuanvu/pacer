@@ -2,7 +2,7 @@
 use crate::{checks, env::DoctorEnv, model::Check, registry::Registry, store};
 use pacer_foundation::{
     Ctx,
-    api::{Code, CoreError},
+    api::{Code, CoreError, OpFuture},
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -87,4 +87,21 @@ pub async fn doctor_run(ctx: &Ctx, params: Value) -> Result<Value, CoreError> {
     })
     .await
     .map_err(|e| CoreError::new(Code::Internal, format!("doctor failed: {e}")))?
+}
+
+/// `notifications.health`: the Notifications check alone, as the check itself builds it. It reads
+/// the pacer home and probes nothing else.
+pub fn notifications_health(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    use crate::registry::DoctorCheck;
+    Box::pin(async move {
+        params_object(&params)?;
+        let env = DoctorEnv::system(ctx.clone());
+        let found = checks::notifications::Notifications.run(&env);
+        found
+            .first()
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?
+            .ok_or_else(|| CoreError::new(Code::Internal, "the Notifications check found nothing"))
+    })
 }

@@ -2,16 +2,40 @@
   "area": "notifications",
   "operations": [
     {
+      "name": "notifications.ack",
+      "status": "native",
+      "slice": "S1.15",
+      "reason": "S1.15: native on both doors, core-off included (`pacer_machine_ops::notification_ops`). Requires a live desktop client (`not_allowed` otherwise), refuses a different desktop than the one the pending test targeted, records `last_ok_at` or `last_error` (control characters stripped, 512 cap) and, for the pending key, `acked_at` and `delivered`, under the `notifications` lock in `state/notification-health.json` (mode 0600). `crates/acceptance/tests/s1_no_core.rs`."
+    },
+    {
       "name": "notifications.get",
       "status": "native",
       "slice": "P2-C",
       "reason": "Native settings migration and writes; TypeScript remains the forward fallback."
     },
     {
+      "name": "notifications.health",
+      "status": "native",
+      "slice": "S1.15",
+      "reason": "S1.15: native on both doors, core-off included. The reply is the doctor's Notifications check (`pacer_doctor::ops::notifications_health`), read from the pacer home only (level, `state/clients.json`, `state/notification-health.json`). `crates/acceptance/tests/s1_no_core.rs`."
+    },
+    {
+      "name": "notifications.request",
+      "status": "native",
+      "slice": "S1.15",
+      "reason": "S1.15: native on both doors, core-off included (`pacer_machine_ops::notification_ops`). Publishes a `control` entity to the newest live desktop, then polls the client registry every 500 ms for the macOS permission answer for `wait_s` seconds (default 20, max 25) and replies `{client_id, permission?}`. No live desktop answers `unavailable`. `crates/acceptance/tests/s1_no_core.rs`."
+    },
+    {
       "name": "notifications.set",
       "status": "native",
       "slice": "P2-C",
       "reason": "Native settings migration and writes; TypeScript remains the forward fallback."
+    },
+    {
+      "name": "notifications.test",
+      "status": "native",
+      "slice": "S1.15",
+      "reason": "S1.15: native on both doors, core-off included (`pacer_machine_ops::notification_ops`). Publishes one `notify` entity (key `test:<uuid>`) to the newest live desktop client that presents banners, after writing the pending `{key, client_id, sent_at}` handle to `state/notification-health.json` (mode 0600, under the `notifications` lock, rolled back if the publish fails). No live desktop answers `unavailable` (`The pacer app isn't open`, or `macOS blocks pacer notifications` when a desktop is live but is not a notifier). Nothing is posted by the service: no OS notifier is run, so the test needs no stub on PATH. `crates/acceptance/tests/s1_no_core.rs`."
     }
   ]
 }
