@@ -279,6 +279,7 @@
  "task.answer": "S1",
  "task.ask": "S1",
  "task.attach": "S5",
+ "task.clean": "S1",
  "task.delegate": "S1",
  "task.diff": "S1",
  "task.dismiss": "S1",

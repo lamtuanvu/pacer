@@ -166,6 +166,8 @@ fn forward_override_removes_only_selected_native_ops() {
     assert!(registry("activity.list").get("task.log").is_some());
     assert!(registry("task.prune").get("task.prune").is_none());
     assert!(registry("task.prune").get("task.restore").is_some());
+    assert!(registry("").get("task.clean").is_some());
+    assert!(registry("task.clean").get("task.clean").is_none());
     assert!(registry("*").names().is_empty());
     assert!(registry("").get("task.dismiss").is_some());
     assert!(registry("task.dismiss").get("task.dismiss").is_none());

@@ -7,6 +7,7 @@ pub mod pipe;
 pub mod pty;
 mod pty_reader;
 mod pty_writer;
+pub mod report_dest;
 pub mod run_dir;
 pub mod socket;
 

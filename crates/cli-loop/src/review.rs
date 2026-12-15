@@ -162,9 +162,17 @@ pub fn review(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         }
     }
     gate(inv, "task.review", &params)?;
-    let result = inv
-        .call("task.review", Value::Object(params))
+    // The send-back feedback message is the person's: at a terminal it keeps `from: human`.
+    let human = sends_as_human(verdict, local_human_here(inv));
+    let client = inv
+        .client_for("task.review")
         .map_err(map("reviewing a task"))?;
+    let called = if human {
+        client.call_as_human("task.review", Value::Object(params))
+    } else {
+        client.call("task.review", Value::Object(params))
+    };
+    let result = called.map_err(map("reviewing a task"))?;
     let conflict = result["merge"] == "conflict";
     let line = if conflict {
         format!("{id} merge conflict  {}", text(&result["resolution_task"]))
@@ -175,6 +183,17 @@ pub fn review(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     };
     print_result(inv, &result, &line, None);
     Ok(i32::from(conflict))
+}
+
+/// Whether the person at a terminal runs this command (`localHuman`).
+fn local_human_here(inv: &Invocation<'_>) -> bool {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    caller_policy::local_human(inv.env, &cwd, std::io::stdin().is_terminal())
+}
+
+/// Only a send-back writes a message; it is sent as the human when a person runs it.
+pub(crate) fn sends_as_human(verdict: &str, local_human: bool) -> bool {
+    verdict == "send_back" && local_human
 }
 
 pub fn request_review(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
@@ -252,8 +271,7 @@ pub fn answer(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         params.insert("text".into(), json!(answer));
         gate(inv, "task.answer", &params)?;
         // The person at a terminal answers as `human`, so a forward keeps `from: human`.
-        let cwd = std::env::current_dir().unwrap_or_default();
-        let human = caller_policy::local_human(inv.env, &cwd, std::io::stdin().is_terminal());
+        let human = local_human_here(inv);
         let client = inv
             .client_for("task.answer")
             .map_err(map("answering a task"))?;

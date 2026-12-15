@@ -20,6 +20,12 @@
       "route": "Native (Selective)"
     },
     {
+      "name": "task.clean",
+      "status": "selective",
+      "slice": "S1",
+      "reason": "S1.16.4: the manual cleanup sweep behind `pacer clean`, via `pacer_cleanup::sweep::clean` with the FIX19 `worktree_bytes`. Native on both doors; with the core on it stays forwarded while any settled task has `run.host` or `run.remoteWorktree` (the TypeScript core cleans host work; S5). Work and run grants are refused by the caller-role table (API-5)."
+    },
+    {
       "name": "task.delegate",
       "status": "selective",
       "reason": "`pacer-task-ops::task_delegation_ops::admit` decides each request once on stdio and HTTP. Rust answers the enforcement-identity refusal (before the params are read), the Zod issues in schema key order with code-point lengths, and the executor refusals. `task.retry` and `task.answer` also answer an id that cannot name a task when the store proves it is not managed work, and `task.answer` the 2000 UTF-16 unit text check. `task.retry_all` replies natively when no id can name a task, skipping each one as TypeScript does. Residuals, forwarded unchanged so Core sees the caller's own body and auth: repository resolution, plugin policy, `prepareDelegate` admission (the P6f `delegate_admission` library is not yet the runtime path), work grants, messaging turns, `_run` spawn and supervision; managed work; a well-formed task id, because `retryTask` takes a desktop-update work lease that can refuse before the task is found missing; `base` (runs `git check-ref-format`) and `messaging` (own schema); fractional, exponent or unsafe numbers and HTTP bodies serde_json rejects; assistant-grant and work-grant callers; and any store Rust cannot read. Parity: `test/native-task-delegation-parity.test.ts` and `cargo test -p pacer-task-ops task_delegation`. `PACER_FORWARD_OPS` remains the escape hatch.",

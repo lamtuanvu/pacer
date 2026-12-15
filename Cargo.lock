@@ -1915,6 +1915,8 @@ dependencies = [
  "pacer-config",
  "pacer-foundation",
  "pacer-repos",
+ "pacer-session-host",
+ "pacer-sessions",
  "pacer-status",
  "pacer-store",
  "pacer-update",

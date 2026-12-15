@@ -29,4 +29,6 @@ pub use chain::{cleanable, cleanable_chain};
 pub use resolution::{Resolver, resolution_reason};
 pub use retention::{Maintenance, maintain, prune_task_changes, retention_days};
 pub use runs::{clean_task_runs, has_disposable_runs};
-pub use sweep::{CleanOpts, CleanResult, Kept, clean, clean_task, clean_until};
+pub use sweep::{
+    CleanOpts, CleanResult, Kept, clean, clean_task, clean_until, remote_work_present,
+};
