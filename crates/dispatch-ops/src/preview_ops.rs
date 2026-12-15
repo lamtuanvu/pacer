@@ -27,10 +27,11 @@ use pacer_lifecycle::{
     TASK_KINDS, files_search::executor_session, project_selection, read_project_strategies,
     resolve_runner, slot_limit, slot_use,
 };
+use pacer_routing::classify::{Classifier, Decision, Rules};
 use pacer_routing::support::{LocalHost, mark_unsupported};
 use pacer_store::TaskFilter;
 use serde_json::{Map, Value, json};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::dispatch_ops::authorize;
 use crate::planning_ops::{now, open};
@@ -237,6 +238,12 @@ pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
         || agent_sessions_may_hold_slots(ctx)
 }
 
+/// `slotUse(tasks, ctx)`: tasks that hold a slot plus the open agent sessions, which hold one
+/// each (`addAgentSessionSlots`).
+fn slot_use_with_sessions(ctx: &Ctx, tasks: &[Value]) -> Value {
+    pacer_sessions::agents::add_agent_session_slots(ctx, slot_use(tasks), None)
+}
+
 /// Status providers by id.
 fn by_id(status: &Value) -> Object {
     let providers = status["providers"].as_array().into_iter().flatten();
@@ -280,10 +287,20 @@ impl Request<'_> {
     }
 
     /// `computeStatus({...ctx, readOnly: true}, strategy, {cacheOnly: true})`.
-    async fn status(&self, ctx: &Ctx, bridge: &mut dyn Bridge) -> Result<Value, CoreError> {
-        let parts = bridge
-            .status(self.with_draft(json!({"cacheOnly": true})))
-            .await?;
+    ///
+    /// `planner_sign_in` is `includePlannerSignIn`: a conversation explanation recomputes the
+    /// planner's sign-in too (dispatch-explain-ranked.ts).
+    async fn status(
+        &self,
+        ctx: &Ctx,
+        bridge: &mut dyn Bridge,
+        planner_sign_in: bool,
+    ) -> Result<Value, CoreError> {
+        let mut params = json!({"cacheOnly": true});
+        if planner_sign_in {
+            params["includePlannerSignIn"] = json!(true);
+        }
+        let parts = bridge.status(self.with_draft(params)).await?;
         let parts = match self.draft {
             Some(_) => parts
                 .get("draft")
@@ -482,7 +499,7 @@ async fn preview(
     };
     let key = repo["key"].as_str().unwrap_or_default();
     let selection = project_selection(strategy, key, &projects);
-    let status = r.status(ctx, bridge).await?;
+    let status = r.status(ctx, bridge, false).await?;
     let min_tier = input
         .get("requirements")
         .and_then(|r| r.get("minTier"))
@@ -540,7 +557,7 @@ async fn preview(
             (tasks, stored_observations(db, now).map_err(internal)?)
         }
     };
-    let use_ = slot_use(&tasks);
+    let use_ = slot_use_with_sessions(ctx, &tasks);
     let enforced = match strict {
         true => {
             let path = repo["path"].as_str().unwrap_or_default();
@@ -687,9 +704,8 @@ fn strategy_or_error(ctx: &Ctx, input: &Object) -> Result<Value, CoreError> {
 
 /// `dispatch.preview` and `dispatch.explain`: native for every input, so a core-off service never
 /// forwards them. A request the schema refuses answers its issues; an explain without a `kind`
-/// reports the classifier as unavailable (no classifier plugin is called here) and leaves the kind
-/// unknown; a strategy whose engine is a plugin runs the ladder, as for a plugin that is not
-/// running.
+/// detects it with the rules classifier; a strategy whose engine is a plugin refuses a preview
+/// and ranks an explanation by the ladder, as for a plugin that is not running.
 pub async fn dispatch_preview(
     ctx: &Ctx,
     op: &str,
@@ -743,10 +759,10 @@ pub async fn dispatch_preview(
         .filter(|engine| engine.starts_with("plugin:"));
     if !explain {
         let difficulty = "standard";
-        let (mut result, _) = preview(ctx, &r, bridge, None, difficulty, false).await?;
         if let Some(engine) = engine {
-            plugin_engine_unavailable(&mut result, &strategy, engine);
+            return Err(plugin_engine_unavailable(engine));
         }
+        let (result, _) = preview(ctx, &r, bridge, None, difficulty, false).await?;
         return Ok(result);
     }
     let requested = match text(&input, "executor") {
@@ -767,23 +783,26 @@ pub async fn dispatch_preview(
                 .to_owned(),
         ),
     };
-    // With no kind, TypeScript asks the rules classifier plugin; none is called here.
-    let (kind, issue) = match kind {
-        Some(kind) => (json!({"value": kind, "source": "given"}), None),
-        None => (
-            json!({"value": null, "source": "unknown"}),
-            Some(info(
-                "classifier_unavailable",
-                json!({"error": "plugin_unavailable"}),
-                None,
-            )),
-        ),
-    };
-    let with_issue = |mut explanation: Value| {
-        if let (Some(issue), Some(list)) = (issue, explanation["uncertainty"].as_array_mut()) {
-            list.push(issue);
+    // With no kind, the rules classifier answers over the goal alone (TypeScript `detectKind`
+    // asks the `rules` adapter): nothing is logged and no other adapter is consulted. A strategy
+    // that loaded has a valid classifier section, so `invalid_config` cannot arise here.
+    let kind: Value = match kind {
+        Some(kind) => json!({"value": kind, "source": "given"}),
+        None => {
+            let state = json!({
+                "goal": text(&input, "goal").unwrap_or_default(),
+                "planner_kind": null,
+            });
+            let detected = Rules
+                .ask(&state, Decision::TaskKind, Duration::ZERO)
+                .ok()
+                .and_then(|answer| answer.value.as_str().map(str::to_owned))
+                .filter(|value| TASK_KINDS.contains(&value.as_str()));
+            match detected {
+                Some(value) => json!({"value": value, "source": "detected"}),
+                None => json!({"value": null, "source": "unknown"}),
+            }
         }
-        explanation
     };
     let store = ReadOnlyStore::open(&ctx.pacer_home, false)?;
     let pause = read_pause(ctx);
@@ -805,10 +824,19 @@ pub async fn dispatch_preview(
             pause.as_ref(),
         )
         .await?;
-        return Ok(with_issue(ranked));
+        return Ok(ranked);
     }
     let difficulty = text(&input, "difficulty").unwrap_or("standard");
     let planner = input.get("allowDelegation") == Some(&json!(true));
+    // The ladder preview asks for the detected kind, as `previewDispatch` is given it.
+    let mut with_kind = input.clone();
+    if let Some(detected) = kind["value"].as_str() {
+        with_kind.insert("kind".to_owned(), json!(detected));
+    }
+    let r = Request {
+        input: &with_kind,
+        ..r
+    };
     let (preview, status) = preview(ctx, &r, bridge, Some(&mut ro), difficulty, planner).await?;
     let explain = Explain {
         strategy: &strategy,
@@ -827,22 +855,19 @@ pub async fn dispatch_preview(
         uncertainty: &ro.uncertainty,
         engine_not_running: ro.engine_not_running.as_deref(),
     };
-    build_explanation(&explain, &ladder).map(with_issue)
+    build_explanation(&explain, &ladder)
 }
 
-/// A decision engine that is a plugin cannot answer in a service with no core: the preview takes
-/// the ladder's proposal, recorded as the fallback `engineFallback: ladder` asks for, or, when the
-/// strategy asks for none, the plugin's failed (invalid) outcome.
-fn plugin_engine_unavailable(preview: &mut Value, strategy: &Value, engine: &str) {
-    if strategy["dispatch"]["engineFallback"] == "ladder" {
-        preview["fallback"] = json!({"from": engine, "reason": "invalid"});
-        return;
-    }
-    preview["engine"] = json!({"id": engine, "version": "1"});
-    preview["proposal"] = Value::Null;
-    preview["outputHash"] = Value::Null;
-    preview["validation"] = json!("invalid");
-    preview["recommendedAction"] = strategy["dispatch"]["onNoMatch"].clone();
+/// A decision engine that is a plugin cannot run in a service with no core (the plugin engine
+/// is not ported): a preview says so instead of reporting a failed plugin. `dispatch.explain`
+/// reports `engine_not_running`, which is what TypeScript reports for an engine that is not
+/// running. Recorded in `docs/testing/s1-divergences.md`.
+fn plugin_engine_unavailable(engine: &str) -> CoreError {
+    CoreError::new(
+        Code::Unavailable,
+        format!("Plugin decision engines are not available with the core off ({engine})"),
+    )
+    .hint("Set dispatch.engine to ladder, or run with the core on.")
 }
 
 /// `explainRankedDispatch` for a delegated (not conversation) request.
@@ -863,19 +888,20 @@ async fn explain_delegate(
         repo["key"].as_str().unwrap_or_default(),
         &projects,
     );
-    let status = r.status(ctx, bridge).await?;
+    let conversation = text(r.input, "interactionMode") == Some("conversation");
+    let status = r.status(ctx, bridge, conversation).await?;
     let difficulty = text(r.input, "difficulty").unwrap_or("standard");
     let config = match &strategy["dispatch"] {
         Value::Null => default_dispatch_config(),
         config => config.clone(),
     };
     let tier = fallback_tier(difficulty, &config["tierTargets"], None);
-    let ranking = if text(r.input, "interactionMode") == Some("conversation") {
+    let ranking = if conversation {
         r.rank_conversation(&status, selection.as_ref(), tier, requested)
     } else {
         r.rank(&status, selection.as_ref(), false, tier)
     };
-    let use_ = slot_use(&ro.store.slot_tasks()?);
+    let use_ = slot_use_with_sessions(ctx, &ro.store.slot_tasks()?);
     let ranked: Vec<Value> = ranking["ranked"].as_array().cloned().unwrap_or_default();
     let (guards, hooks) = r.guards(&ids(&ranking["ranked"]), bridge).await?;
     let mut blocked: Vec<(String, String)> = Vec::new();

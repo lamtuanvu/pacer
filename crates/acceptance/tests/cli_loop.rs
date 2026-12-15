@@ -110,9 +110,7 @@ fn limits_check_and_refresh() {
 
 #[test]
 fn route_prints_the_order_and_the_exclusions() {
-    let (mut sb, _service) = sandbox();
-    // dispatch.explain still forwards to the core until step 15.3 makes it native.
-    sb.allow_core_reach("dispatch.explain");
+    let (sb, _service) = sandbox();
     let out = sb.cli(&["route"]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert!(
@@ -129,11 +127,14 @@ fn route_prints_the_order_and_the_exclusions() {
         "{}",
         explain.stderr
     );
-    // dispatch.explain is a stub until step 15.3: its error prints cleanly with the TypeScript
-    // exit code (2).
-    let stub = sb.cli(&["route", "--explain", "--goal", "fix the build"]);
-    assert_eq!(stub.code, 2, "{}", stub.stderr);
-    assert!(!stub.stderr.trim().is_empty() && stub.stdout.is_empty());
+    let native = sb.cli(&["route", "--explain", "--goal", "fix the build"]);
+    assert_eq!(native.code, 0, "{}", native.stderr);
+    // Same layout as the TypeScript `route --explain`: verdict line, then `kind:`.
+    assert!(
+        native.stdout.contains("kind: ") && native.stdout.contains("Planner:"),
+        "{}",
+        native.stdout
+    );
 }
 
 #[test]

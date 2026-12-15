@@ -140,3 +140,85 @@ fn transactions_follow_the_typescript_store() {
         r#"{"a":{"since":1,"dismissedSince":1},"b":{"since":{},"dismissedSince":{}},"c":{"snoozedUntil":1700003600}}"#
     );
 }
+
+fn write_store(dir: &tempfile::TempDir, text: &str) {
+    fs::create_dir_all(dir.path().join("state")).unwrap();
+    fs::write(dir.path().join("state/attention.json"), text).unwrap();
+}
+
+fn item(id: &str) -> Vec<Value> {
+    vec![json!({"id": id})]
+}
+
+fn set_dismissed(entry: &mut Map<String, Value>) {
+    entry.insert("dismissedSince".into(), json!(1));
+}
+
+#[test]
+fn an_array_root_succeeds_without_writing_as_typescript_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    write_store(&dir, "[]");
+    transaction(&c, "setup:usage", &item("setup:usage"), true, set_dismissed).unwrap();
+    assert_eq!(store(&dir), "[]");
+    let error =
+        transaction(&c, "setup:other", &item("setup:usage"), true, set_dismissed).unwrap_err();
+    assert_eq!(error.code, Code::UnknownTask);
+}
+
+#[test]
+fn a_primitive_root_or_entry_is_an_internal_error_not_a_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    for text in ["5", r#""x""#, "true"] {
+        write_store(&dir, text);
+        let error =
+            transaction(&c, "setup:usage", &item("setup:usage"), true, set_dismissed).unwrap_err();
+        assert_eq!(error.code, Code::Internal, "{text}");
+        assert_eq!(store(&dir), text);
+    }
+    for entry in ["5", "0", r#""x""#, "false"] {
+        let text = format!(r#"{{"setup:usage":{entry}}}"#);
+        write_store(&dir, &text);
+        let error = transaction(
+            &c,
+            "setup:usage",
+            &item("setup:usage"),
+            false,
+            set_dismissed,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, Code::Internal, "{entry}");
+        assert_eq!(store(&dir), text);
+    }
+}
+
+#[test]
+fn a_null_entry_is_replaced_and_an_array_entry_takes_no_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    write_store(&dir, r#"{"setup:usage":null}"#);
+    transaction(&c, "setup:usage", &item("setup:usage"), true, set_dismissed).unwrap();
+    assert_eq!(
+        store(&dir),
+        r#"{"setup:usage":{"since":1700000000,"dismissedSince":1}}"#
+    );
+    write_store(&dir, r#"{"setup:usage":[]}"#);
+    transaction(&c, "setup:usage", &item("setup:usage"), true, set_dismissed).unwrap();
+    assert_eq!(store(&dir), r#"{"setup:usage":[]}"#);
+}
+
+#[test]
+fn the_task_dismissal_fires_only_for_an_entry_not_dismissed_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(&dir);
+    assert!(dismissal_fires(&c, "failed:t-1"));
+    write_store(&dir, r#"{"failed:t-1":{"since":3,"dismissedSince":3}}"#);
+    assert!(!dismissal_fires(&c, "failed:t-1"));
+    write_store(&dir, r#"{"failed:t-1":{"since":3}}"#);
+    assert!(dismissal_fires(&c, "failed:t-1"));
+    write_store(&dir, r#"{"failed:t-1":5}"#);
+    assert!(!dismissal_fires(&c, "failed:t-1"));
+    write_store(&dir, "5");
+    assert!(!dismissal_fires(&c, "failed:t-1"));
+}

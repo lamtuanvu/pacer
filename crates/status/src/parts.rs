@@ -101,11 +101,13 @@ async fn compute_full(
     ctx: &Ctx,
     strategy: &Value,
     cache_only: bool,
+    planner_sign_in: bool,
     rt: &StatusRuntime,
 ) -> Result<Value, CoreError> {
     let opts = StatusOptions {
         read_only: cache_only,
         cache_only,
+        include_planner_sign_in: planner_sign_in,
         ..Default::default()
     };
     compute_status(ctx, strategy, &opts, rt).await
@@ -117,12 +119,14 @@ async fn compute_draft_status(
     ctx: &Ctx,
     strategy: &Value,
     cache_only: bool,
+    planner_sign_in: bool,
     readings: &Arc<Readings>,
     rt: &StatusRuntime,
 ) -> Result<Value, CoreError> {
     let opts = StatusOptions {
         read_only: true,
         cache_only,
+        include_planner_sign_in: planner_sign_in,
         readings: Some(readings.as_ref()),
         ..Default::default()
     };
@@ -145,9 +149,14 @@ fn strategy_error(kind: &str, error: StrategyError) -> CoreError {
     invalid(format!("strategy {kind} {error}"))
 }
 
-async fn full_parts(ctx: &Ctx, cache_only: bool, rt: &StatusRuntime) -> Result<Value, CoreError> {
+async fn full_parts(
+    ctx: &Ctx,
+    cache_only: bool,
+    planner_sign_in: bool,
+    rt: &StatusRuntime,
+) -> Result<Value, CoreError> {
     let (strategy, name, text, path) = load_strategy_snapshot(&ctx.pacer_home)?;
-    let status = compute_full(ctx, &strategy, cache_only, rt).await?;
+    let status = compute_full(ctx, &strategy, cache_only, planner_sign_in, rt).await?;
     let mut parts = status_broker_parts(&status);
     parts["strategy"] = json!({"name": name, "path": path, "text": text});
     Ok(parts)
@@ -157,12 +166,14 @@ async fn draft_parts(
     ctx: &Ctx,
     draft: Value,
     cache_only: bool,
+    planner_sign_in: bool,
     rt: &StatusRuntime,
 ) -> Result<Value, CoreError> {
     let current =
         load_strategy(&ctx.pacer_home).map_err(|error| strategy_error("strategy", error))?;
     let readings: Arc<Readings> = Arc::new(Readings::default());
-    let current_status = compute_draft_status(ctx, &current, cache_only, &readings, rt).await?;
+    let current_status =
+        compute_draft_status(ctx, &current, cache_only, planner_sign_in, &readings, rt).await?;
     let current_parts = status_broker_parts(&current_status);
     let reply = |draft: Option<Value>, errors: Option<Vec<Value>>| {
         let mut out = Map::new();
@@ -178,7 +189,8 @@ async fn draft_parts(
     match preview_draft(&ctx.pacer_home, &draft) {
         DraftPreview::Valid { strategy, .. } => {
             let draft_status =
-                compute_draft_status(ctx, &strategy, cache_only, &readings, rt).await?;
+                compute_draft_status(ctx, &strategy, cache_only, planner_sign_in, &readings, rt)
+                    .await?;
             Ok(reply(Some(status_broker_parts(&draft_status)), None))
         }
         DraftPreview::Invalid { problems, .. } => Ok(reply(
@@ -200,15 +212,22 @@ async fn draft_parts(
 /// computed natively: `{}` is the active strategy's parts plus its snapshot,
 /// `{cacheOnly:true}` is the read-only cache-only parts, and `{draft}` is
 /// preview's `{current, draft}` (or `{current, errors}`) pair.
+///
+/// An in-process caller may add `includePlannerSignIn: true`, which TypeScript passes to
+/// `computeStatus` for a conversation explanation: it is removed before the strict parse.
 pub async fn broker_parts(
     ctx: &Ctx,
-    params: Value,
+    mut params: Value,
     rt: &StatusRuntime,
 ) -> Result<Value, CoreError> {
+    let planner_sign_in = params
+        .as_object_mut()
+        .and_then(|map| map.remove("includePlannerSignIn"))
+        .is_some_and(|flag| flag == Value::Bool(true));
     let (draft, cache_only) = parse_params(&params)?;
     match draft {
-        Some(draft) => draft_parts(ctx, draft, cache_only, rt).await,
-        None => full_parts(ctx, cache_only, rt).await,
+        Some(draft) => draft_parts(ctx, draft, cache_only, planner_sign_in, rt).await,
+        None => full_parts(ctx, cache_only, planner_sign_in, rt).await,
     }
 }
 

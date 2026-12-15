@@ -886,7 +886,10 @@ pub fn dispatch_stop(ctx: &Ctx, p: Value) -> OpFuture<'_> {
             );
             // A lane waiting on its question stays answerable unless it owns a live worker
             // (TypeScript `stopWork`: `needs_input` is stopped only when `live`).
-            if settled || (current["state"] == "needs_input" && current["live"] != true) {
+            if settled
+                || (current["state"] == "needs_input"
+                    && !pacer_js_json::js_semantics::truthy(&current["live"]))
+            {
                 continue;
             }
             match record_task_stop_native(&mut st.tasks, &node, None, ctx.now) {

@@ -1,16 +1,12 @@
 //! Mode hold file (`state/mode-hold.json`), matching `src/core/mode-hold.ts`.
 use pacer_foundation::{
     Ctx,
-    fsutil::{read_json, write_json_atomic},
+    fsutil::{read_json, write_private},
 };
 use serde_json::{Value, json};
 use std::fs;
 
 const MODES: &[&str] = &["strict", "normal", "relaxed", "emergency"];
-
-/// 2^64: a `Value` holds no larger integer, so serde_json writes a larger `until` in exponent
-/// form where `JSON.stringify` writes digits and zeros below 1e21. Callers forward from here on.
-pub const UNTIL_WRITTEN_IN_FULL: f64 = 18_446_744_073_709_551_616.0;
 
 fn path(ctx: &Ctx) -> std::path::PathBuf {
     ctx.pacer_home.join("state/mode-hold.json")
@@ -29,14 +25,16 @@ pub fn hold(ctx: &Ctx, mode: &str, until: f64) -> Result<Value, String> {
     if !until.is_finite() || until <= ctx.now {
         return Err("mode hold until must be a future unix timestamp".into());
     }
-    // `JSON.stringify` writes an integral number below 1e21 as its shortest round-trip digits
-    // padded with zeros, as `f64`'s `Display` does, without a fraction.
+    // The file is written with `JSON.stringify`'s spelling of the number: shortest round-trip
+    // digits padded with zeros below 1e21 and an exponent from there on, whatever the size.
+    let written = pacer_js_json::stringify(&json!({"mode": mode, "until": until}));
+    write_private(&path(ctx), written.as_bytes()).map_err(|e| e.to_string())?;
+    // The reply is a `Value`: an integral number that fits an integer is one, so it prints
+    // without a fraction; larger ones print in serde's exponent form, equal as numbers.
     let until = format!("{until}")
         .parse::<u64>()
         .map_or_else(|_| json!(until), |integral| json!(integral));
-    let state = json!({"mode": mode, "until": until});
-    write_json_atomic(&path(ctx), &state).map_err(|e| e.to_string())?;
-    Ok(state)
+    Ok(json!({"mode": mode, "until": until}))
 }
 
 /// Remove the hold file.

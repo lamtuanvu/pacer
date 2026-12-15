@@ -396,3 +396,106 @@ fn the_operation_future_is_send() {
         &mut fake,
     ));
 }
+
+#[tokio::test]
+async fn explain_without_a_kind_detects_it_with_the_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path(), STRATEGY);
+    let repo = repo(dir.path());
+    let kind_of = |goal: &'static str, via: &'static str| {
+        let (ctx, repo) = (ctx.clone(), repo.clone());
+        async move {
+            let mut fake = Fake::default();
+            let params = json!({"repo": repo, "goal": goal, "via": via});
+            let out = dispatch_preview(&ctx, "dispatch.explain", params, &mut fake)
+                .await
+                .unwrap();
+            let codes: Vec<Value> = out["uncertainty"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|u| u["code"].clone())
+                .collect();
+            assert!(
+                !codes.contains(&json!("classifier_unavailable")),
+                "{codes:?}"
+            );
+            out["kind"].clone()
+        }
+    };
+    for via in ["dispatch", "delegate"] {
+        assert_eq!(
+            kind_of("fix the flaky parser", via).await,
+            json!({"value": "debug", "source": "detected"})
+        );
+        assert_eq!(
+            kind_of("ponder", via).await,
+            json!({"value": null, "source": "unknown"})
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_conversation_explanation_recomputes_the_planner_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path(), STRATEGY);
+    let repo = repo(dir.path());
+    for (mode, flagged) in [("conversation", true), ("delegated", false)] {
+        let mut fake = Fake::default();
+        let params = json!({"repo": repo, "goal": "g", "kind": "tests", "interactionMode": mode});
+        dispatch_preview(&ctx, "dispatch.explain", params, &mut fake)
+            .await
+            .unwrap();
+        assert_eq!(
+            fake.calls[0].1.get("includePlannerSignIn").is_some(),
+            flagged,
+            "{mode}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_plugin_engine_preview_names_the_missing_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = format!("{STRATEGY}dispatch: {{engine: 'plugin:demo'}}\n");
+    let ctx = ctx(dir.path(), &plugin);
+    let mut fake = Fake::default();
+    let params = json!({"repo": repo(dir.path()), "goal": "g", "kind": "tests"});
+    let error = dispatch_preview(&ctx, "dispatch.preview", params, &mut fake)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, Code::Unavailable);
+    assert!(
+        error
+            .message
+            .starts_with("Plugin decision engines are not available with the core off"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
+fn open_agent_sessions_hold_slots() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path(), STRATEGY);
+    let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).unwrap();
+    let db = store.connection().unwrap();
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS agent_sessions (id TEXT PRIMARY KEY, record TEXT NOT NULL)",
+    )
+    .unwrap();
+    let record = |id: &str, state: &str| {
+        json!({"id": id, "task_id": "t", "ordinal": 1, "executor": "codex", "request": "r",
+            "cwd": "/tmp", "createdAt": 1, "rev": 1, "attempt": 1, "state": state})
+    };
+    for (id, state) in [("a", "starting"), ("b", "ended")] {
+        db.execute(
+            "INSERT INTO agent_sessions VALUES (?, ?)",
+            [id, &record(id, state).to_string()],
+        )
+        .unwrap();
+    }
+    let used = slot_use_with_sessions(&ctx, &[]);
+    assert_eq!(used["byExecutor"]["codex"], 1, "{used}");
+    assert_eq!(used["local"], 1, "{used}");
+}

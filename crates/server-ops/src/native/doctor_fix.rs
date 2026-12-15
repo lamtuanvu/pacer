@@ -24,6 +24,11 @@ type Step<'a> = Pin<Box<dyn Future<Output = Result<Value, CoreError>> + Send + '
 
 /// The two steps the fix delegates to other operations.
 pub(crate) trait Steps: Send + Sync {
+    /// The caller's right to delegate, checked before any work (`task.delegate`'s own checks
+    /// run again, with the real params, in [`Steps::delegate`]).
+    fn preflight<'a>(&'a self, _: &'a Ctx) -> Step<'a> {
+        Box::pin(async { Ok(Value::Null) })
+    }
     /// `doctor.run`.
     fn doctor<'a>(&'a self, ctx: &'a Ctx) -> Step<'a>;
     /// `task.delegate`.
@@ -35,13 +40,43 @@ pub(crate) trait Steps: Send + Sync {
 pub(crate) struct NativeSteps;
 
 impl Steps for NativeSteps {
+    fn preflight<'a>(&'a self, ctx: &'a Ctx) -> Step<'a> {
+        Box::pin(async move {
+            // Identity checks read the environment and the session files: off the async workers.
+            let ctx = ctx.clone();
+            let native = tokio::task::spawn_blocking(move || {
+                pacer_task_ops::task_delegation_ops::caller_may_delegate(&ctx)
+            })
+            .await
+            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))??;
+            if native {
+                Ok(Value::Null)
+            } else {
+                Err(CoreError::new(
+                    Code::Unavailable,
+                    "task.delegate is owned by the TypeScript core",
+                ))
+            }
+        })
+    }
     fn doctor<'a>(&'a self, ctx: &'a Ctx) -> Step<'a> {
         Box::pin(pacer_doctor::ops::doctor_run(ctx, json!({})))
     }
     fn delegate<'a>(&'a self, ctx: &'a Ctx, params: Value) -> Step<'a> {
         Box::pin(async move {
-            // `task.delegate` as the front door answers it: admission, then the queued task.
-            match pacer_task_ops::task_delegation_ops::admit(ctx, "task.delegate", &params)? {
+            // `task.delegate` as the front door answers it: admission, then the queued task. The
+            // admission runs git and SQLite, so it runs off the async workers.
+            let (admit_ctx, admit_params) = (ctx.clone(), params);
+            let admitted = tokio::task::spawn_blocking(move || {
+                pacer_task_ops::task_delegation_ops::admit(
+                    &admit_ctx,
+                    "task.delegate",
+                    &admit_params,
+                )
+            })
+            .await
+            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))??;
+            match admitted {
                 pacer_task_ops::task_delegation_ops::Admission::Native(summary) => Ok(summary),
                 pacer_task_ops::task_delegation_ops::Admission::Core => Err(CoreError::new(
                     Code::Unavailable,
@@ -429,6 +464,8 @@ pub(crate) async fn delegate_fix(
     steps: &dyn Steps,
 ) -> Result<Value, CoreError> {
     let (name, scope) = (s(&params["check"]), s(&params["scope"]));
+    // Refuse a caller that may not delegate before the rerun and the scratch repository.
+    steps.preflight(ctx).await?;
     let stored = stored_report(ctx);
     let age = stored
         .as_ref()

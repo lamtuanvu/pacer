@@ -14,15 +14,10 @@ use serde_json::{Value, json};
 const MODES: [&str; 4] = ["strict", "normal", "relaxed", "emergency"];
 
 /// `mode.hold` without `until` loads the strategy; one Rust does not load the way
-/// TypeScript does keeps `loadStrategy`'s error text. An `until` Rust cannot write as
-/// `JSON.stringify` does also forwards (core-on only: the core-off door refuses it).
+/// TypeScript does keeps `loadStrategy`'s error text.
 pub fn mode_hold_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    match params.get("until") {
-        None => !matches!(strategy_load::native_load(&ctx.pacer_home), Some(Ok(_))),
-        Some(until) => until
-            .as_f64()
-            .is_some_and(|until| until >= mode_hold::UNTIL_WRITTEN_IN_FULL),
-    }
+    params.get("until").is_none()
+        && !matches!(strategy_load::native_load(&ctx.pacer_home), Some(Ok(_)))
 }
 
 fn invalid(message: impl Into<String>) -> CoreError {
@@ -176,13 +171,6 @@ pub async fn mode_hold(
     parts: Option<OpFuture<'_>>,
 ) -> Result<Value, CoreError> {
     let (mode, until) = parse_hold(&params)?;
-    // A `Value` holds no integer past 2^64, so such an `until` cannot be stored as
-    // `JSON.stringify` writes it: refuse it rather than write another spelling.
-    if until.is_some_and(|until| until >= mode_hold::UNTIL_WRITTEN_IN_FULL) {
-        return Err(invalid(
-            "until: Too big: expected number to be <=18446744073709551615",
-        ));
-    }
     let until = match until {
         Some(until) => until,
         None => {
@@ -337,10 +325,17 @@ mod tests {
     async fn mode_hold_with_until_and_release_clears() {
         let (_dir, ctx) = ctx(100.0);
         assert!(!mode_hold_stays_forwarded(&ctx, &json!({"mode":"normal"})));
-        for (until, forwarded) in [(18_446_744_073_709_549_568.0, false), (2f64.powi(64), true)] {
+        for until in [18_446_744_073_709_549_568.0, 2f64.powi(64), 1e30] {
             let params = json!({"mode":"normal","until":until});
-            assert_eq!(mode_hold_stays_forwarded(&ctx, &params), forwarded);
+            assert!(!mode_hold_stays_forwarded(&ctx, &params));
         }
+        mode_hold_op(&ctx, json!({"mode":"normal","until":1e30}))
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(ctx.pacer_home.join("state/mode-hold.json")).unwrap(),
+            r#"{"mode":"normal","until":1e+30}"#
+        );
         let held = mode_hold_op(&ctx, json!({"mode":"emergency","until":160.0}))
             .await
             .unwrap();

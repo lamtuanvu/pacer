@@ -455,6 +455,24 @@ fn ask(ctx: &Ctx, p: &Map<String, Value>) -> Result<Admission, CoreError> {
     proceed(ctx, "task.ask", p)
 }
 
+/// The caller checks of [`admit`] for `task.delegate` that do not read the params, for an
+/// operation that delegates on the caller's behalf (`doctor.fix.delegate`) and wants to refuse
+/// before it does any work. `Ok(true)`: native admission applies; `Ok(false)`: the request
+/// belongs to the TypeScript core (an assistant or work grant).
+pub fn caller_may_delegate(ctx: &Ctx) -> Result<bool, CoreError> {
+    if env_set(ctx, "PACER_ASSISTANT_GRANT") {
+        return Ok(false);
+    }
+    authorize(ctx)?;
+    if env_set(ctx, "PACER_WORK_GRANT") {
+        return Ok(false);
+    }
+    if is_executor(ctx) {
+        return Err(not_allowed(EXECUTOR_DELEGATE_ERROR));
+    }
+    Ok(true)
+}
+
 /// Decides one request, once. `Err` is the reply TypeScript would give.
 pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError> {
     let Some(shape) = shape(op) else {
