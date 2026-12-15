@@ -13,7 +13,7 @@
  */
 import { lstatSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 
 export interface RealInstallPaths {
   app: string;
@@ -43,24 +43,28 @@ const split = (absolutePath: string): string[] => absolutePath.split(sep).filter
  * (and therefore `fs.realpathSync`) is false for a dangling link, so a plain realpath-based
  * walk would treat the link itself as missing and never read where it points — letting a
  * dangling `out/x -> <real install path>` link through unresolved. Not-yet-created components
- * are kept lexically (`..` included, since `resolve()` already collapsed it on input).
+ * are kept lexically; `..` is applied to the resolved prefix, in order, as the kernel does.
  */
 function canonicalize(path: string): string {
-  let queue = split(resolve(path));
+  // Do not `resolve()` first: that collapses `..` lexically, but the kernel applies `..` to the
+  // already symlink-resolved prefix (`lnk/../x` is the parent of lnk's target, not a sibling of lnk).
+  let queue = split(isAbsolute(path) ? path : `${process.cwd()}${sep}${path}`);
   let current: string = sep;
   let linkDepth = 0;
-  let deadBranch = false;
+  let dead = 0; // components walked below the first missing one; `..` back out of them resumes the real walk
   while (queue.length) {
-    const next = join(current, queue.shift()!);
-    if (deadBranch) { current = next; continue; }
+    const part = queue.shift()!;
+    if (part === ".") continue;
+    if (part === "..") { current = dirname(current); if (dead) dead--; continue; }
+    const next = join(current, part);
+    if (dead) { current = next; dead++; continue; }
     let stat;
-    try { stat = lstatSync(next); } catch { deadBranch = true; current = next; continue; }
+    try { stat = lstatSync(next); } catch { dead = 1; current = next; continue; }
     if (stat.isSymbolicLink()) {
       if (++linkDepth > MAX_SYMLINKS) throw new Error(`too many levels of symbolic links: ${path}`);
       const link = readlinkSync(next);
-      const resolved = isAbsolute(link) ? link : join(current, link);
-      queue = [...split(resolved), ...queue];
-      current = sep; // the resolved target is re-walked from the root, dangling or not
+      queue = [...split(link), ...queue];
+      if (isAbsolute(link)) current = sep; // an absolute target restarts at the root; a relative one continues from the link's directory
     } else current = next;
   }
   return current;
