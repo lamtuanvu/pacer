@@ -197,7 +197,11 @@ fn explain(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     if let Some(executor) = inv.args.flag("executor") {
         params["executor"] = json!(executor);
     }
-    let result = inv.call("dispatch.explain", params).map_err(service_hint)?;
+    // Any failure exits 2, as the TypeScript command did (the op is a stub until step 15.3).
+    let result = inv.call("dispatch.explain", params).map_err(|mut error| {
+        error.exit = Some(2);
+        service_hint(error)
+    })?;
     if inv.args.has("json") {
         inv.io.line(&pretty(&result, 1));
     } else {

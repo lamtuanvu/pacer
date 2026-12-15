@@ -1,6 +1,8 @@
 //! `pacer tasks [<task-id>] [--all] [--json] [--include-run-steps]`: recent tasks, or one task.
 //! `task.list` and `task.get` answer the views the app reads; the text is the TypeScript layout
-//! built from those fields.
+//! built from those fields, and `--json` is the TypeScript `summarizeTask` shape (a bare array for
+//! the list), rebuilt from the same views. Fields the views do not carry are left out; see
+//! `summarize`.
 use crate::common::{pretty, service_hint, text, truthy};
 use crate::{
     error::CliError,
@@ -26,9 +28,11 @@ pub fn tasks(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
             .call("task.get", json!({"id": id}))
             .map_err(service_hint)?;
         if json {
-            inv.io.line(&pretty(&task, 1));
+            inv.io.line(&pretty(&summarize(&task, &task), 1));
         } else {
-            inv.io.line(&render_task(&task));
+            let note = control_note(inv, &task);
+            inv.io
+                .line([render_task(&task), note].join("\n").trim_end_matches('\n'));
         }
         return Ok(0);
     }
@@ -49,18 +53,168 @@ pub fn tasks(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         rows.extend(more["tasks"].as_array().cloned().unwrap_or_default());
         page = json!({"tasks": rows, "next": more["next"]});
     }
+    let rows = page["tasks"].as_array().cloned().unwrap_or_default();
     if json {
-        inv.io.line(&pretty(&page, 1));
+        // The list view has no attempts or result: each row also reads its task detail.
+        let summaries: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                let detail = inv.call("task.get", json!({"id": row["id"]})).ok();
+                summarize(row, detail.as_ref().unwrap_or(row))
+            })
+            .collect();
+        inv.io.line(&pretty(&Value::Array(summaries), 1));
         return Ok(0);
     }
-    let rows = page["tasks"].as_array().map_or(&[][..], Vec::as_slice);
     if rows.is_empty() {
         inv.io.line("no tasks yet");
-    } else {
-        inv.io
-            .line(&rows.iter().map(list_line).collect::<Vec<_>>().join("\n"));
+        return Ok(0);
     }
+    let lines: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let note = control_note(inv, row);
+            let line = list_line(row);
+            if note.is_empty() {
+                line
+            } else {
+                format!("{line}  {note}")
+            }
+        })
+        .collect();
+    inv.io.line(&lines.join("\n"));
     Ok(0)
+}
+
+/// `clean(viewerName(label))` of the TypeScript session note.
+fn viewer(label: &str) -> String {
+    let name = ["app:", "cli:"]
+        .iter()
+        .find_map(|p| label.strip_prefix(p))
+        .unwrap_or(label);
+    let name = if name.is_empty() {
+        "another viewer"
+    } else {
+        name
+    };
+    name.chars()
+        .filter(|c| !matches!(*c, '\u{0}'..='\u{1f}' | '\u{7f}'))
+        .collect()
+}
+
+/// The note on a running task: who typed last, or who controls the terminal. Best effort, as the
+/// TypeScript `controlProgress`: a failed or empty answer adds nothing (`task.session` answers
+/// from the running service only).
+fn control_note(inv: &mut Invocation<'_>, task: &Value) -> String {
+    if text(&task["state"]) != "running" {
+        return String::new();
+    }
+    let Ok(info) = inv.call("task.session", json!({"id": task["id"]})) else {
+        return String::new();
+    };
+    if let Some(active) = info["active"].as_str().filter(|a| !a.is_empty()) {
+        format!("last input from {}", viewer(active))
+    } else if let Some(controller) = info["controller"].as_str().filter(|c| !c.is_empty()) {
+        format!("controlled from {}", viewer(controller))
+    } else {
+        String::new()
+    }
+}
+
+/// The TypeScript `summarizeTask` shape, from the list view (`row`) and the detail (`detail`).
+/// Not carried by `task.list` or `task.get` and so left out: `difficulty`, `difficultySource`,
+/// `model` (top level), `requested_executor`, `executor_fallback`, `current_attempt` (only
+/// approximated while running), and in `result` the `files` text, `model`, and the acceptance
+/// `exitCode`, `shell` and `hint`.
+pub(crate) fn summarize(row: &Value, detail: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    if truthy(&detail["archived"]) {
+        out.insert("archived".into(), json!(true));
+        out.insert("archive_path".into(), detail["archivePath"].clone());
+    }
+    out.insert("task_id".into(), row["id"].clone());
+    out.insert("title".into(), row["title"].clone());
+    out.insert("goal".into(), row["goal"].clone());
+    out.insert("state".into(), row["state"].clone());
+    out.insert("kind".into(), detail["kind"].clone());
+    out.insert(
+        "placement".into(),
+        detail.get("placement").cloned().unwrap_or(Value::Null),
+    );
+    out.insert(
+        "queue".into(),
+        detail.get("queue").cloned().unwrap_or(Value::Null),
+    );
+    if truthy(&detail["stopPending"]) {
+        out.insert("stop_pending".into(), detail["stopPending"].clone());
+    }
+    let attempts: Vec<Value> = detail["attempts"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|a| {
+            let mut attempt = serde_json::Map::new();
+            attempt.insert("executor".into(), a["executor"].clone());
+            attempt.insert(
+                "model".into(),
+                a.get("model").cloned().unwrap_or(Value::Null),
+            );
+            attempt.insert(
+                "account".into(),
+                a["usageAtStart"]
+                    .get("account")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            );
+            for (to, from) in [
+                ("exit_code", "exitCode"),
+                ("limit_hit", "limitHit"),
+                ("timed_out", "timedOut"),
+                ("log", "log"),
+            ] {
+                if let Some(v) = a.get(from) {
+                    attempt.insert(to.into(), v.clone());
+                }
+            }
+            Value::Object(attempt)
+        })
+        .collect();
+    out.insert("attempts".into(), Value::Array(attempts));
+    if text(&row["state"]) == "running" && truthy(&row["attemptStartedAt"]) {
+        out.insert(
+            "current_attempt".into(),
+            json!({"executor": row["executor"], "account": row["account"],
+                   "model": row["model"], "started_at": row["attemptStartedAt"]}),
+        );
+    }
+    for (to, from) in [("question", "question"), ("reviewRequest", "reviewRequest")] {
+        if truthy(&detail[from]) {
+            out.insert(to.into(), detail[from].clone());
+        }
+    }
+    let result = if detail["summary"].is_string() {
+        let mut result = serde_json::Map::new();
+        result.insert("executor".into(), row["executor"].clone());
+        if truthy(&row["model"]) {
+            result.insert("model".into(), row["model"].clone());
+        }
+        if matches!(text(&detail["acceptance"]["state"]), "passed" | "failed") {
+            result.insert(
+                "acceptance".into(),
+                json!({"cmd": detail["acceptance"]["cmd"],
+                       "passed": detail["acceptance"]["state"] == "passed"}),
+            );
+        }
+        result.insert("report".into(), detail["summary"].clone());
+        Value::Object(result)
+    } else {
+        Value::Null
+    };
+    out.insert("result".into(), result);
+    for key in ["review", "resolved"] {
+        out.insert(key.into(), detail.get(key).cloned().unwrap_or(Value::Null));
+    }
+    Value::Object(out)
 }
 
 /// `executor · account · model` of the attempt shown: the view already picked it.
@@ -242,10 +396,28 @@ pub(crate) fn render_task(task: &Value) -> String {
             } else {
                 "FAIL"
             };
+            let extra = [
+                acceptance["exitCode"]
+                    .is_number()
+                    .then(|| format!("exit {}", acceptance["exitCode"])),
+                Some(text(&acceptance["shell"]).to_owned()).filter(|s| !s.is_empty()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ");
             lines.push(format!(
-                "acceptance: {} -> {verdict}",
-                text(&acceptance["cmd"])
+                "acceptance: {} -> {verdict}{}",
+                text(&acceptance["cmd"]),
+                if extra.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({extra})")
+                }
             ));
+            if let Some(hint) = acceptance["hint"].as_str().filter(|h| !h.is_empty()) {
+                lines.push(format!("  hint: {hint}"));
+            }
         }
         lines.push(format!("report:\n{}", tail(text(&task["summary"]))));
     }

@@ -1,0 +1,40 @@
+[
+ {
+  "task_id": "t-0001",
+  "title": "add x",
+  "goal": "add x",
+  "state": "done",
+  "kind": "feature",
+  "requested_executor": "codex",
+  "placement": {
+   "requested": "auto",
+   "mode": "new",
+   "why": "isolated"
+  },
+  "queue": null,
+  "attempts": [
+   {
+    "executor": "codex",
+    "model": "m1",
+    "account": "team",
+    "exit_code": 0,
+    "limit_hit": false,
+    "timed_out": false,
+    "log": "runs/t-0001/1/log"
+   }
+  ],
+  "result": {
+   "executor": "codex",
+   "model": "m1",
+   "files": "M a.rs",
+   "report": "did it",
+   "acceptance": {
+    "cmd": "make test",
+    "passed": true,
+    "exitCode": 0
+   }
+  },
+  "review": null,
+  "resolved": null
+ }
+]

@@ -69,8 +69,13 @@ fn tasks_lists_and_shows_one_task() {
     assert_eq!(list.code, 0, "{}", list.stderr);
     assert!(list.stdout.starts_with(&id), "{}", list.stdout);
     assert!(list.stdout.contains("say hello"), "{}", list.stdout);
+    // `--json` is the TypeScript summary: a bare array, one object for one task.
     let all = json_of(&sb.cli(&["tasks", "--all", "--json"]));
-    assert_eq!(all["tasks"][0]["id"], id.as_str());
+    assert_eq!(all[0]["task_id"], id.as_str());
+    assert!(all[0]["attempts"].is_array() && all[0].get("result").is_some());
+    let one_json = json_of(&sb.cli(&["tasks", &id, "--json"]));
+    assert_eq!(one_json["task_id"], id.as_str());
+    assert_eq!(one_json["goal"], "say hello");
     let one = sb.cli(&["tasks", &id]);
     assert_eq!(one.code, 0, "{}", one.stderr);
     assert!(one.stdout.contains("goal: say hello"), "{}", one.stdout);
@@ -105,7 +110,9 @@ fn limits_check_and_refresh() {
 
 #[test]
 fn route_prints_the_order_and_the_exclusions() {
-    let (sb, _service) = sandbox();
+    let (mut sb, _service) = sandbox();
+    // dispatch.explain still forwards to the core until step 15.3 makes it native.
+    sb.allow_core_reach("dispatch.explain");
     let out = sb.cli(&["route"]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert!(
@@ -122,6 +129,11 @@ fn route_prints_the_order_and_the_exclusions() {
         "{}",
         explain.stderr
     );
+    // dispatch.explain is a stub until step 15.3: its error prints cleanly with the TypeScript
+    // exit code (2).
+    let stub = sb.cli(&["route", "--explain", "--goal", "fix the build"]);
+    assert_eq!(stub.code, 2, "{}", stub.stderr);
+    assert!(!stub.stderr.trim().is_empty() && stub.stdout.is_empty());
 }
 
 #[test]

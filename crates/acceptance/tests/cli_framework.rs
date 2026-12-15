@@ -350,8 +350,8 @@ fn unknown_verbs_exit_2_and_native_rows_never_start_the_core() {
         assert_eq!(out.code, 0, "{args:?}: {}", out.stderr);
     }
     // A verb the table knows but that still runs in the core is unavailable, not unknown.
-    let core_row = sb.cli(&["tasks"]);
-    assert_eq!(core_row.code, 69);
+    let core_row = sb.cli(&["stop", "t-1"]);
+    assert_eq!(core_row.code, 69, "{}", core_row.stderr);
     assert!(!sb.marker_present(), "the tripwire ran");
 }
 
@@ -590,16 +590,19 @@ fn exit_codes_match_the_typescript_fixture() {
             out.stderr
         );
     }
-    // TypeScript lets an executor without a grant run `tasks` (fixture: 0). Here the role gate
-    // lets it through to the core row too: with the core off that is "unavailable" (69), and the
-    // role refusal (2) is never printed.
+    // Deliberate difference: TypeScript lets an executor without a grant run `tasks` (fixture: 0)
+    // because it read the task files directly. The Rust verb reads through the operation client,
+    // and API-5 (.project/rules/api-protocol.md) refuses executor sessions without a valid grant
+    // there, with no network call. The refusal stays; the fixture value is kept as the record.
     assert_eq!(roles["executor without grant: tasks"], 0);
     let mut executor = Sandbox::new(Opts::core_off());
     executor.set_env("PACER_ROLE", "executor");
     let tasks = executor.cli(&["tasks"]);
-    assert_eq!(tasks.code, 69, "{}", tasks.stderr);
+    assert_eq!(tasks.code, 2, "{}", tasks.stderr);
     assert!(
-        !tasks.stderr.contains("PACER_ROLE") && !tasks.stderr.contains("work grants"),
+        tasks
+            .stderr
+            .contains("Executor client requires a scoped work grant"),
         "{}",
         tasks.stderr
     );
