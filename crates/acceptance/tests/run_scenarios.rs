@@ -192,6 +192,70 @@ fn m6_a_retry_on_done_managed_work_resumes_the_recorded_harness_session() {
     quiet(&sb);
 }
 
+/// M6, refused: the harness no longer has the recorded session. A plain retry starts once more
+/// as a fresh attempt with the feedback in its brief, as TS did, and is done; the resume is
+/// not tried a second time.
+#[test]
+fn m6_a_resume_the_harness_refuses_falls_back_to_one_fresh_attempt() {
+    let sb = setup(CLAUDE, true);
+    let log = claude(&sb, &quick());
+    let service = sb.serve();
+    let reply = sb.http(
+        &service,
+        "dispatch.submit",
+        json!({"goal": "write the changelog entry", "repo": sb.repo().display().to_string(),
+            "options": {}}),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let id = reply.json()["result"]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = wait_state(&sb, &service, &id, 1, "done");
+    let session = first["attempts"][0]["harnessSession"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // From now on the CLI refuses to resume a session.
+    let file = sb.scratch("claude-scenario").join("scenario.json");
+    let mut script: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    script["refuse_resume_session"] = json!(true);
+    fs::write(&file, script.to_string()).unwrap();
+    let rev = first["rev"].as_i64().unwrap();
+    let review = sb.http(
+        &service,
+        "dispatch.review",
+        json!({"id": id, "accepted": false, "note": "tighten it", "expect_rev": rev}),
+    );
+    assert_eq!(review.status, 200, "{}", review.body);
+    let rev = task(&sb, &service, &id)["rev"].as_i64().unwrap();
+    let retry = sb.http(
+        &service,
+        "dispatch.retry",
+        json!({"id": id, "expect_rev": rev, "requestId": "retry-1", "feedback": "tighten the wording"}),
+    );
+    assert_eq!(retry.status, 200, "{}", retry.body);
+    let last = wait_state(&sb, &service, &id, 3, "done");
+    let argv = starts(&log);
+    assert_eq!(argv.len(), 3, "{argv:?}");
+    assert!(
+        argv[1].contains(&format!("--resume {session}")),
+        "the second attempt did not try the resume: {}",
+        argv[1]
+    );
+    assert!(
+        !argv[2].contains("--resume"),
+        "the fallback resumed again: {}",
+        argv[2]
+    );
+    assert!(
+        last.to_string().contains("tighten the wording"),
+        "the fresh attempt lost the feedback: {last}"
+    );
+    drop(service);
+    quiet(&sb);
+}
+
 /// The seam launcher: without the marker a `test-seams` build only records the launch and no
 /// agent starts; with it the attempt runner runs the task and nothing is recorded.
 #[test]

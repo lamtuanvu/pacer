@@ -41,6 +41,9 @@ pub struct RestartRequest<'a> {
     /// The request body as received, for the idempotency fingerprint.
     pub input: &'a Value,
     pub now: f64,
+    /// Whether an executor can take work now: configured, not limited, not broken. A resume is
+    /// pinned to its session's executor only while this holds.
+    pub executor_usable: &'a dyn Fn(&str) -> bool,
 }
 
 fn err(code: Code, message: impl Into<String>) -> CoreError {
@@ -139,6 +142,7 @@ pub fn restart_work(
 ) -> Result<Value, CoreError> {
     let kind = restart.name();
     let now = request.now;
+    let usable = request.executor_usable;
     if !request_id_ok(request.request_id) {
         return Err(err(
             Code::InvalidInput,
@@ -386,13 +390,17 @@ pub fn restart_work(
                         .filter(|f| !f.is_empty())
                         .map(|f| ("feedback", format!("Review feedback: {f}"))),
                 };
+                // The session belongs to the executor that ran it, so the resume pins that
+                // executor, and only while it can take work; otherwise the work routes anew
+                // from the brief, which carries the turn, as TS did. `restartResume` lets one
+                // refused resume fall back to a fresh attempt (settle), never a second one.
                 if let (Some(session), Some((kind, text))) =
                     (resumable_session(task).map(str::to_owned), turn)
+                    && let Some(executor) = last_executor(task).filter(|e| (usable)(e))
                 {
-                    if let Some(executor) = last_executor(task) {
-                        task["requestedExecutor"] = json!(executor);
-                    }
+                    task["requestedExecutor"] = json!(executor);
                     task["harnessResume"] = json!(session);
+                    task["restartResume"] = json!(true);
                     task["resumeTurn"] = json!({"text": text, "kind": kind, "at": now});
                 }
                 task["state"] = json!("queued");

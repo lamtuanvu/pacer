@@ -749,9 +749,10 @@ fn rule_items(
             && t["liveness"]["stalled"] != true
         {
             // The attempt tracker's no-progress window (`no_progress_min`, FIX13): the same
-            // `stalled` item the conversation liveness raises, counted from the last output.
+            // `stalled` item the conversation liveness raises, counted from the last output, else from the attempt's start.
             let since = t["progress"]["lastOutputAt"]
                 .as_f64()
+                .or_else(|| t["attemptStartedAt"].as_f64())
                 .or_else(|| t["progress"]["stalledAt"].as_f64())
                 .unwrap_or(now);
             let mut e = extra.clone();
@@ -1462,11 +1463,15 @@ mod tracker_stalled_tests {
     }
 
     #[test]
-    fn a_stall_with_no_output_counts_from_when_it_was_marked() {
-        let task = running(json!({"phase":"stalled","lastOutputAt":null,"stalledAt":1000.0}));
-        let items = stalled(&[task], 1010.0);
-        assert_eq!(items[0]["detail"], "No progress for 1 min");
+    fn a_stall_with_no_output_counts_from_the_attempt_start() {
+        let mut task = running(json!({"phase":"stalled","lastOutputAt":null,"stalledAt":1120.0}));
+        task["attemptStartedAt"] = json!(1000.0);
+        let items = stalled(&[task], 1130.0);
+        assert_eq!(items[0]["detail"], "No progress for 2 min");
         assert_eq!(items[0]["since"], 1000.0);
+        // With no attempt start recorded, it counts from the mark.
+        let task = running(json!({"phase":"stalled","lastOutputAt":null,"stalledAt":1000.0}));
+        assert_eq!(stalled(&[task], 1010.0)[0]["since"], 1000.0);
     }
 
     #[test]

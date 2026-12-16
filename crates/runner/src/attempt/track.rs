@@ -76,10 +76,20 @@ fn connect(dir: &Path) -> Option<AttemptClient> {
 /// `_attempt-exec` left its marker: the wrapper died before it released the gate, so the agent
 /// never ran (X3). `started` is written only after the gate opened, so it wins over the marker.
 pub(crate) fn gate_closed(dir: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 8192;
     !dir.join("started").exists()
-        && std::fs::read_to_string(dir.join("stderr"))
-            .is_ok_and(|s| s.contains("gate closed before release"))
+        && std::fs::File::open(dir.join("stderr")).is_ok_and(|mut f| {
+            let len = f.metadata().map_or(0, |m| m.len());
+            let mut bytes = Vec::new();
+            f.seek(SeekFrom::Start(len.saturating_sub(TAIL))).is_ok()
+                && f.take(TAIL).read_to_end(&mut bytes).is_ok()
+                && String::from_utf8_lossy(&bytes).contains("gate closed before release")
+        })
 }
+
+/// The run-dir marker of a timeout the tracker acted on (E3).
+pub(crate) const TIMED_OUT: &str = "timed-out";
 
 /// How a tracker ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +146,11 @@ pub(crate) fn run(
         stuck(&inner, &ctx, &ready);
         return Ended::Kept;
     }
-    if exit.is_none() && gate_closed(&ready.dir) && !seen.stopped {
+    if exit.is_none()
+        && !ready.dir.join("exit").exists()
+        && gate_closed(&ready.dir)
+        && !seen.stopped
+    {
         return Ended::NoAgentRan;
     }
     if exit.is_none() {
@@ -604,6 +618,10 @@ fn fold(
                 // Background work is cut off; the turn itself is complete.
             } else if !stop_requested {
                 seen.timed_out = true;
+                // The verdict outlives this tracker: a settle that recovery makes after this
+                // tracker could not finish (a wrapper slow to go, a restart) still reports a
+                // timeout, not the agent's exit alone.
+                let _ = std::fs::write(r.dir.join(TIMED_OUT), "");
             }
             seen.stopped = stop_requested;
             let _ = client.stop(STOP_GRACE_MS);

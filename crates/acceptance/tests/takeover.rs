@@ -119,7 +119,11 @@ fn running_claude_stops_then_resumes_in_an_owned_pty() {
     let current = task(&sb, &id);
     let dir = PathBuf::from(current["run"]["dir"].as_str().unwrap());
     assert!(old_dir.join("exit").exists());
-    assert!(sb.wait_until(WAIT, || dir.join("resume.argv").exists()));
+    assert!(sb.wait_until(WAIT, || {
+        ["resume.argv", "resume.cwd", "resume.env"]
+            .iter()
+            .all(|f| fs::read_to_string(dir.join(f)).is_ok_and(|t| !t.is_empty()))
+    }));
     assert_eq!(
         fs::read_to_string(dir.join("resume.argv")).unwrap(),
         format!("--resume\n{}\n", before["harnessSession"].as_str().unwrap())

@@ -661,12 +661,39 @@ fn restart(ctx: &Ctx, op: &str, p: &Value, answer: bool) -> Result<Value, CoreEr
                 grant: grant(ctx),
                 input: &input,
                 now: ctx.now,
+                executor_usable: &|executor| executor_usable(ctx, executor),
             },
             &pid_alive,
         )
         .map(|task| summary(&task))
     })
     .map_err(|e| internal(e.to_string()))?
+}
+
+/// Whether `executor` can take work now: still configured, not limited, not broken. A resume pins
+/// the executor that owns its session only while this holds (M6).
+fn executor_usable(ctx: &Ctx, executor: &str) -> bool {
+    let Ok(strategy) = load_strategy(&ctx.pacer_home) else {
+        return false;
+    };
+    let Some(runner) = pacer_routing::runner::resolve_runner(&strategy, executor) else {
+        return false;
+    };
+    let ids = [Some(executor), runner["id"].as_str()];
+    let marked = |file: &str, active: &dyn Fn(&Value) -> bool| {
+        let marks: Map<String, Value> =
+            pacer_foundation::fsutil::read_json(&ctx.pacer_home.join(file)).unwrap_or_default();
+        ids.iter()
+            .flatten()
+            .any(|id| marks.get(*id).is_some_and(active))
+    };
+    let until = |v: &Value| {
+        v["until"]
+            .as_f64()
+            .or_else(|| v.as_f64())
+            .is_some_and(|u| u > ctx.now)
+    };
+    !marked("exhausted.json", &until) && !marked("broken.json", &until)
 }
 
 /// `dispatch.answer` for work whose attempt is waiting on its question (R48 step 1): the answer

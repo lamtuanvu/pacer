@@ -596,7 +596,7 @@ fn v1_a_crash_while_holding_the_task_lock_does_not_stall_the_restart() {
 /// the seam cannot hold the wrapper before `pid`.)
 #[test]
 fn x3_a_wrapper_killed_at_the_gate_means_no_agent_ran_and_the_attempt_relaunches() {
-    let sb = setup(&[("PACER_TEST_BEFORE_GATE_MS", "8000")]);
+    let sb = setup(&[("PACER_TEST_BEFORE_GATE_MS", "20000")]);
     let log = claude(&sb, &long_turn(1500));
     let service = sb.serve();
     let id = delegate(&sb, &service, "write a note");
@@ -628,7 +628,7 @@ fn x3_a_wrapper_killed_at_the_gate_means_no_agent_ran_and_the_attempt_relaunches
 /// no agent ran: it launches the attempt again, and exactly one agent ever ran.
 #[test]
 fn x3_a_service_and_wrapper_lost_at_the_gate_relaunch_with_one_agent() {
-    let mut sb = setup(&[("PACER_TEST_BEFORE_GATE_MS", "8000")]);
+    let mut sb = setup(&[("PACER_TEST_BEFORE_GATE_MS", "20000")]);
     let log = claude(&sb, &long_turn(1500));
     let mut service = sb.serve();
     let id = delegate(&sb, &service, "write a note");
@@ -790,6 +790,44 @@ fn e3_the_timeout_interrupts_first_then_settles_with_the_agent_group_gone() {
         nix::sys::signal::killpg(Pid::from_raw(pgid as i32), None).is_err(),
         "kill -0 -{pgid} still succeeds"
     );
+    assert_eq!(starts(&log), 1, "{t}");
+    no_lease(&sb);
+    drop(service);
+    quiet(&sb);
+}
+
+/// E3, the verdict survives the tracker: the service dies right after the interrupt is
+/// journaled; the wrapper ends the agent, and the next service settles from the receipt. It
+/// still says the task timed out, not just that the agent exited 0.
+#[test]
+fn e3_a_timeout_acted_on_is_still_a_timeout_when_recovery_settles_it() {
+    let sb = setup(&[]);
+    let log = claude(&sb, &long_turn(120_000));
+    let mut service = sb.serve();
+    let reply = sb.http(
+        &service,
+        "task.delegate",
+        json!({"goal": "write a note", "repo": sb.repo().display().to_string(),
+            "difficulty": "simple", "force": true, "timeout_min": 1}),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let id = reply.json()["result"]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dir = run_dir(&sb, &id);
+    assert!(
+        sb.wait_until(Duration::from_secs(240), || dir.join("timed-out").exists()),
+        "the tracker never acted on the timeout: {}",
+        service_logs(&sb)
+    );
+    crash(&mut service);
+    drop(service);
+    let service = sb.serve();
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "failed", "{t}");
+    assert_eq!(t["attempts"][0]["timedOut"], true, "{t}");
+    assert!(t.to_string().contains("timed out after 1 min"), "{t}");
     assert_eq!(starts(&log), 1, "{t}");
     no_lease(&sb);
     drop(service);

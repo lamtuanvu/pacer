@@ -50,6 +50,7 @@ fn retry(
             grant: None,
             input,
             now: 10.0,
+            executor_usable: &|_| true,
         },
         &|_| false,
     )
@@ -126,6 +127,7 @@ fn an_answer_needs_an_unanswered_question() {
             grant: None,
             input: &json!({}),
             now: 10.0,
+            executor_usable: &|_| true,
         },
         &|_| false,
     )
@@ -144,6 +146,7 @@ fn an_answer_needs_an_unanswered_question() {
             grant: None,
             input: &json!({}),
             now: 10.0,
+            executor_usable: &|_| true,
         },
         &|_| false,
     )
@@ -157,6 +160,15 @@ fn restart(
     restart: &Restart,
     rev: i64,
 ) -> Result<Value, pacer_foundation::api::CoreError> {
+    restart_with(state, restart, rev, &|_| true)
+}
+
+fn restart_with(
+    state: &mut AdmissionState,
+    restart: &Restart,
+    rev: i64,
+    usable: &dyn Fn(&str) -> bool,
+) -> Result<Value, pacer_foundation::api::CoreError> {
     restart_work(
         &mut state.tasks,
         ID,
@@ -167,6 +179,7 @@ fn restart(
             grant: None,
             input: &json!({"id": ID}),
             now: 10.0,
+            executor_usable: usable,
         },
         &|_| false,
     )
@@ -214,4 +227,45 @@ fn a_retry_with_nothing_to_say_or_no_session_starts_afresh() {
     )
     .unwrap();
     assert!(task["harnessResume"].is_null() && task["resumeTurn"].is_null());
+}
+
+#[test]
+fn a_resume_is_dropped_and_the_work_routes_anew_while_its_executor_cannot_take_work() {
+    let (_d, mut state) = seed(json!({}), |t| {
+        t["harnessSession"] = json!("sess-1");
+        t["result"] = json!({"status": "failed", "executor": "codex"});
+    });
+    let r = rev(&mut state);
+    let task = restart_with(
+        &mut state,
+        &Restart::Retry {
+            feedback: Some("again".into()),
+        },
+        r,
+        &|executor| executor != "codex",
+    )
+    .unwrap();
+    assert_eq!(task["state"], "queued");
+    assert!(task["harnessResume"].is_null() && task["resumeTurn"].is_null());
+    assert!(task["restartResume"].is_null());
+    assert!(task["requestedExecutor"].is_null());
+    assert_eq!(task["brief"]["feedback"], "again");
+}
+
+#[test]
+fn a_resume_marks_the_restart_so_a_refusal_can_fall_back_once() {
+    let (_d, mut state) = seed(json!({}), |t| {
+        t["harnessSession"] = json!("sess-1");
+        t["result"] = json!({"status": "failed", "executor": "codex"});
+    });
+    let r = rev(&mut state);
+    let task = restart(
+        &mut state,
+        &Restart::Retry {
+            feedback: Some("again".into()),
+        },
+        r,
+    )
+    .unwrap();
+    assert_eq!(task["restartResume"], true);
 }
