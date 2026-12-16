@@ -364,7 +364,8 @@ pub fn project_strategy_get(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 pub fn project_strategy_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = parse("project.strategy.set", &params)?;
-        // The strategy is refused first: a legacy file must not depend on a repo probe.
+        // Strategy-first on purpose: an absolute repo is registered below, and a refused strategy must not leave a
+        // registration behind (TypeScript resolves, and so registers, the repo before it loads the strategy).
         let strategy = strategy(ctx)?;
         let repo = if Path::new(&p.repo).is_absolute() {
             register(ctx, &p.repo, true)?

@@ -631,7 +631,10 @@ fn c12_the_legacy_refusal_fires_at_every_entry_point_on_both_doors() {
                 "config.set",
                 json!({"key": "execution.auto_clean", "value": "false"}),
             ),
-            ("strategy.preview", json!({"draft": {"routing": []}})),
+            (
+                "strategy.preview",
+                json!({"draft": {"from": "default", "set": {"pacing.order": ["codex"]}}}),
+            ),
             ("runner.list", json!({})),
             ("routing.get", json!({})),
             ("strategy.show", json!({"name": "default"})),

@@ -185,3 +185,17 @@ fn the_shipped_example_strategy_loads() {
     assert_eq!(strategy.planner.agent, "claude-code");
     assert_eq!(strategy.routed(None).len(), 5);
 }
+
+/// `Bun.YAML.parse` reads an empty or comment-only document as null, which is refused as a top level
+/// that is not a mapping (not as a YAML syntax error).
+#[test]
+fn an_empty_or_comment_only_strategy_is_not_a_mapping() {
+    for text in ["", "\n", "# nothing here\n", "---\n"] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("strategy.yaml"), text).unwrap();
+        let Err(StrategyError::Invalid { problems, .. }) = load_strategy(dir.path()) else {
+            panic!("expected an invalid strategy for {text:?}");
+        };
+        assert_eq!(problems, ["top level must be a mapping"], "{text:?}");
+    }
+}
