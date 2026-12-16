@@ -282,3 +282,40 @@ fn a_symlinked_strategies_directory_is_refused_and_its_target_left_alone() {
     );
     assert!(!dir.path().join("active").exists());
 }
+
+/// N18: a bad `active` name (here one that fails the name rule) does not block
+/// `strategy use default`, and the switch removes the `active` file.
+#[test]
+fn a_bad_active_name_does_not_block_using_default() {
+    let dir = home();
+    for bad in ["Bad Name!", "../escape", "missing"] {
+        fs::write(dir.path().join("active"), format!("{bad}\n")).unwrap();
+        let used = use_strategy(dir.path(), "default").unwrap();
+        assert_eq!(used["name"], "default", "{bad}");
+        assert!(!dir.path().join("active").exists(), "{bad}");
+    }
+}
+
+/// N19: the TypeScript `checkName` (src/strategy/service.ts:13) appends "; default is
+/// protected" to every invalid name on a write path, not only to `default`. Rust matches
+/// that text; a read path (no `writable`) carries no suffix.
+#[test]
+fn invalid_write_names_carry_the_typescript_protected_suffix() {
+    let dir = home();
+    assert_eq!(
+        remove_strategy(dir.path(), "Bad_Name")
+            .unwrap_err()
+            .to_string(),
+        "invalid strategy name \"Bad_Name\"; default is protected"
+    );
+    assert_eq!(
+        show_strategy_name_error(dir.path(), "Bad_Name"),
+        "unknown strategy \"Bad_Name\""
+    );
+}
+
+fn show_strategy_name_error(home: &std::path::Path, name: &str) -> String {
+    pacer_config::strategy::show_strategy(home, name)
+        .unwrap_err()
+        .to_string()
+}

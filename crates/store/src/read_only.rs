@@ -79,10 +79,15 @@ fn attempt(
 
 /// Opens `path` read-only; `Ok(None)` when it does not exist.
 pub fn open_read_only(path: &Path) -> Result<Option<ReadOnlyConnection>, ReadOnlyError> {
-    if !path.exists() {
+    // A link is not "missing": it reaches the open below, which refuses it.
+    if std::fs::symlink_metadata(path).is_err() {
         return Ok(None);
     }
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let resolved = crate::db_open::unfollowed(path).map_err(ReadOnlyError::Open)?;
+    let path = resolved.as_path();
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let sidecar = |suffix: &str| {
         let mut name = path.as_os_str().to_owned();
         name.push(suffix);

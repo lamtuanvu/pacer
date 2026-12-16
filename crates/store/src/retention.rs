@@ -247,48 +247,154 @@ fn gunzip(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-impl TaskStore {
-    fn archive_path(&self, task: &Value) -> Result<PathBuf> {
-        let id = task
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or(StoreError::InvalidRecord)?;
-        let created = task
-            .get("createdAt")
-            .and_then(Value::as_f64)
-            .ok_or(StoreError::InvalidRecord)?;
-        Ok(self
-            .home()
-            .join("archive")
-            .join(archive_month(created)?)
-            .join(id))
-    }
+/// A task whose files are copied into a staging directory but not yet
+/// committed. Dropping it removes the staging directory, so an abandoned or
+/// failed commit never leaves a half-archived task: the task stays live.
+struct StagedPrune {
+    task: Value,
+    names: Vec<String>,
+    sigs: Vec<(String, (u64, u64, i64, i64))>,
+    archive: PathBuf,
+    dir: Option<PathBuf>,
+    bytes: u64,
+    archived_bytes: u64,
+    days: i64,
+}
 
-    pub fn prune(&mut self, days: i64, dry_run: bool, now: f64) -> Result<PruneResult> {
-        if !(0..=9_007_199_254_740_991).contains(&days) {
-            return Err(StoreError::InvalidRecord);
+impl Drop for StagedPrune {
+    fn drop(&mut self) {
+        if let Some(dir) = self.dir.take() {
+            let _ = fs::remove_dir_all(dir);
         }
-        let mut result = PruneResult {
-            dry_run,
-            ..Default::default()
-        };
-        if days == 0 {
-            return Ok(result);
+    }
+}
+
+impl StagedPrune {
+    fn entry(&self, home: &Path) -> Option<PrunedTask> {
+        let id = self.task.get("id")?.as_str()?.to_owned();
+        Some(PrunedTask {
+            id,
+            archive_path: self.archive.clone(),
+            files: self
+                .names
+                .iter()
+                .map(|n| home.join("tasks").join(n))
+                .collect(),
+            bytes: self.bytes,
+            bytes_saved: self.bytes as i64 - self.archived_bytes as i64,
+        })
+    }
+}
+
+/// The stage step, outside the store writer: gzip/copy the run files into a
+/// staging directory under the `task-<id>` lock. A task whose lock is busy is
+/// in use and is skipped.
+fn stage_prune(
+    home: &Path,
+    task: &Value,
+    days: i64,
+    dry_run: bool,
+    now: f64,
+) -> Result<Option<StagedPrune>> {
+    let id = task
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or(StoreError::InvalidRecord)?;
+    let ctx = Ctx::with(home.into(), home.into(), Default::default(), now);
+    let lock = LockOptions {
+        timeout: Duration::ZERO,
+        ..LockOptions::default()
+    };
+    match with_lock(&ctx, &format!("task-{id}"), lock, || -> Result<_> {
+        let current = crate::owner::read_task(home, id)?;
+        if !current
+            .as_ref()
+            .is_some_and(|c| revision(c) == revision(task) && retention_eligible(c, days, now))
+        {
+            return Ok(None);
         }
-        let ctx = Ctx::with(
-            self.home().into(),
-            self.home().into(),
-            Default::default(),
-            now,
-        );
-        let lock = LockOptions {
-            timeout: Duration::ZERO,
-            stale: Duration::from_secs(86_400),
+        let task_dir = home.join("tasks");
+        let names = artifacts(&task_dir, id, false)?;
+        let archive = archive_path(home, task)?;
+        let mut staged = StagedPrune {
+            task: task.clone(),
+            names: Vec::new(),
+            sigs: Vec::new(),
+            archive,
+            dir: None,
+            bytes: 0,
+            archived_bytes: 0,
+            days,
         };
-        with_lock(&ctx, "task-retention", lock, || {
-            let mut before: Option<String> = None;
-            loop {
-                let page = self.list(&TaskFilter {
+        if !dry_run {
+            let parent = staged.archive.parent().ok_or(StoreError::InvalidRecord)?;
+            private_dir(&home.join("archive"))?;
+            private_dir(parent)?;
+            staged.dir = Some(stage(parent, ".staging-")?);
+        }
+        for name in &names {
+            let source = task_dir.join(name);
+            let sig = signature(&source)?;
+            staged.bytes += sig.1;
+            staged.sigs.push((name.clone(), sig));
+            if name.ends_with(".log") {
+                let target = staged.dir.as_ref().map(|d| d.join(format!("{name}.gz")));
+                staged.archived_bytes += gzip(&source, target.as_deref())?;
+            } else {
+                staged.archived_bytes += sig.1;
+                if let Some(dir) = &staged.dir {
+                    copy_private(&source, &dir.join(name))?;
+                }
+            }
+        }
+        staged.names = names;
+        Ok(Some(staged))
+    }) {
+        Err(LockError::Timeout(_)) => Ok(None),
+        Err(other) => Err(StoreError::Lock(other)),
+        Ok(staged) => staged,
+    }
+}
+
+/// Archives or restores one task at a time. `after_stage` runs between the
+/// stage and the commit of each task (a seam for the interleaving tests).
+type StageHook<'a> = &'a mut dyn FnMut(&str);
+
+/// The daily archive. Stages each task outside the store writer, then commits
+/// it in one short writer closure; `task-retention` is held throughout.
+pub fn prune_at(home: &Path, days: i64, dry_run: bool, now: f64) -> Result<PruneResult> {
+    prune_with(home, days, dry_run, now, &mut |_| {})
+}
+
+#[doc(hidden)]
+pub fn prune_with(
+    home: &Path,
+    days: i64,
+    dry_run: bool,
+    now: f64,
+    after_stage: StageHook<'_>,
+) -> Result<PruneResult> {
+    if !(0..=9_007_199_254_740_991).contains(&days) {
+        return Err(StoreError::InvalidRecord);
+    }
+    let mut result = PruneResult {
+        dry_run,
+        ..Default::default()
+    };
+    if days == 0 {
+        return Ok(result);
+    }
+    let ctx = Ctx::with(home.into(), home.into(), Default::default(), now);
+    let lock = LockOptions {
+        timeout: Duration::ZERO,
+        stale: Duration::from_secs(86_400),
+    };
+    with_lock(&ctx, "task-retention", lock, || {
+        let mut before: Option<String> = None;
+        loop {
+            let cursor = before.clone();
+            let page = crate::owner::write(home, move |store| {
+                store.list(&TaskFilter {
                     states: Some(&[
                         "done",
                         "partial",
@@ -298,254 +404,271 @@ impl TaskStore {
                         "needs_input",
                     ]),
                     settled_before: Some(now - days as f64 * 86_400.0),
-                    before: before.as_deref(),
+                    before: cursor.as_deref(),
                     limit: Some(25),
                     ..Default::default()
-                })?;
-                if page.is_empty() {
-                    break;
+                })
+            })?;
+            if page.is_empty() {
+                break;
+            }
+            for task in page {
+                let id = task
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or(StoreError::InvalidRecord)?
+                    .to_owned();
+                before = Some(id.clone());
+                if !retention_eligible(&task, days, now) {
+                    continue;
                 }
-                for task in page {
-                    let id = task
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .ok_or(StoreError::InvalidRecord)?;
-                    before = Some(id.to_owned());
-                    if !retention_eligible(&task, days, now) {
-                        continue;
-                    }
-                    if let Some(entry) = self.prune_one(&task, days, dry_run, now)? {
-                        result.bytes_saved += entry.bytes_saved;
-                        result.working_set_bytes += entry.bytes;
-                        result.tasks.push(entry);
-                    }
+                let Some(mut staged) = stage_prune(home, &task, days, dry_run, now)? else {
+                    continue;
+                };
+                after_stage(&id);
+                if !dry_run {
+                    let committed = crate::owner::write(home, move |store| {
+                        let done = store.commit_prune(&mut staged, now)?;
+                        Ok(done.then_some(staged))
+                    })?;
+                    let Some(done) = committed else { continue };
+                    staged = done;
+                }
+                if let Some(entry) = staged.entry(home) {
+                    result.bytes_saved += entry.bytes_saved;
+                    result.working_set_bytes += entry.bytes;
+                    result.tasks.push(entry);
                 }
             }
-            Ok(result)
-        })
-        .map_err(retention_lock_error)?
+        }
+        Ok(result)
+    })
+    .map_err(retention_lock_error)?
+}
+
+fn archive_path(home: &Path, task: &Value) -> Result<PathBuf> {
+    let id = task
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or(StoreError::InvalidRecord)?;
+    let created = task
+        .get("createdAt")
+        .and_then(Value::as_f64)
+        .ok_or(StoreError::InvalidRecord)?;
+    Ok(home.join("archive").join(archive_month(created)?).join(id))
+}
+
+/// The files of a task being restored, gunzipped into a staging directory.
+struct StagedRestore {
+    task: Value,
+    names: Vec<String>,
+    sigs: Vec<(String, (u64, u64, i64, i64))>,
+    files: Vec<String>,
+    archive: PathBuf,
+    dir: PathBuf,
+}
+
+impl Drop for StagedRestore {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Restores an archived task: stage outside the writer, commit inside it.
+pub fn restore_at(home: &Path, id: &str, now: f64) -> Result<Value> {
+    if !is_task_id(id) {
+        return Err(StoreError::UnknownTask(id.into()));
+    }
+    let ctx = Ctx::with(home.into(), home.into(), Default::default(), now);
+    let lock = LockOptions {
+        timeout: Duration::ZERO,
+        stale: Duration::from_secs(86_400),
+    };
+    with_lock(&ctx, "task-retention", lock, || -> Result<Value> {
+        let task =
+            crate::owner::read_task(home, id)?.ok_or_else(|| StoreError::UnknownTask(id.into()))?;
+        if !crate::task::truthy(task.get("archived")) {
+            return Ok(task);
+        }
+        let archive = archive_path(home, &task)?;
+        let names = artifacts(&archive, id, true)?;
+        let task_dir = home.join("tasks");
+        private_dir(&task_dir)?;
+        let mut staged = StagedRestore {
+            task,
+            names,
+            sigs: Vec::new(),
+            files: Vec::new(),
+            archive,
+            dir: stage(&task_dir, ".restore-")?,
+        };
+        for name in &staged.names {
+            let from = staged.archive.join(name);
+            staged.sigs.push((name.clone(), signature(&from)?));
+            let target_name = name.strip_suffix(".gz").unwrap_or(name);
+            let target = staged.dir.join(target_name);
+            if name.ends_with(".log.gz") {
+                gunzip(&from, &target)?;
+            } else {
+                copy_private(&from, &target)?;
+            }
+            staged.files.push(target_name.to_owned());
+        }
+        let id = id.to_owned();
+        crate::owner::write(home, move |store| store.commit_restore(&id, &staged, now))
+    })
+    .map_err(retention_lock_error)?
+}
+
+impl TaskStore {
+    /// Convenience for callers that are not inside the writer: the full
+    /// stage-and-commit archive, the commit running through the owner.
+    pub fn prune(&mut self, days: i64, dry_run: bool, now: f64) -> Result<PruneResult> {
+        prune_at(self.home(), days, dry_run, now)
     }
 
-    fn prune_one(
-        &mut self,
-        task: &Value,
-        days: i64,
-        dry_run: bool,
-        now: f64,
-    ) -> Result<Option<PrunedTask>> {
-        let id = task
+    /// See [`TaskStore::prune`].
+    pub fn restore(&mut self, id: &str, now: f64) -> Result<Value> {
+        restore_at(self.home(), id, now)
+    }
+
+    /// The commit step, inside the writer: recheck the task under its lock,
+    /// move the staged copy into place, mark the task archived and unlink the
+    /// sources. `false` means the task changed since staging; nothing moved
+    /// and the staging directory is discarded with `staged`.
+    fn commit_prune(&mut self, staged: &mut StagedPrune, now: f64) -> Result<bool> {
+        let id = staged
+            .task
             .get("id")
             .and_then(Value::as_str)
-            .ok_or(StoreError::InvalidRecord)?;
-        let id = id.to_owned();
+            .ok_or(StoreError::InvalidRecord)?
+            .to_owned();
         let task_dir = self.home().join("tasks");
-        let names = artifacts(&task_dir, &id, false)?;
-        let archive = self.archive_path(task)?;
-        let mut stage_dir = None;
-        if !dry_run {
-            let parent = archive.parent().ok_or(StoreError::InvalidRecord)?;
-            private_dir(&self.home().join("archive"))?;
-            private_dir(parent)?;
-            stage_dir = Some(stage(parent, ".staging-")?);
-        }
-        let outcome = (|| -> Result<Option<PrunedTask>> {
-            let mut sigs = Vec::new();
-            let mut bytes = 0;
-            let mut archived_bytes = 0;
-            for name in &names {
-                let source = task_dir.join(name);
-                let sig = signature(&source)?;
-                bytes += sig.1;
-                sigs.push((name.clone(), sig));
-                if name.ends_with(".log") {
-                    let target = stage_dir.as_ref().map(|dir| dir.join(format!("{name}.gz")));
-                    archived_bytes += gzip(&source, target.as_deref())?;
-                } else {
-                    archived_bytes += sig.1;
-                    if let Some(dir) = &stage_dir {
-                        copy_private(&source, &dir.join(name))?;
-                    }
-                }
-            }
-            let ctx = Ctx::with(
-                self.home().into(),
-                self.home().into(),
-                Default::default(),
-                now,
-            );
-            let applied = with_lock(
-                &ctx,
-                &format!("task-{id}"),
-                LockOptions::default(),
-                || -> Result<bool> {
-                    let Some(current) = self.read(&id)? else {
-                        return Ok(false);
-                    };
-                    if revision(&current) != revision(task)
-                        || !retention_eligible(&current, days, now)
-                    {
-                        return Ok(false);
-                    }
-                    for (name, expected) in &sigs {
-                        if signature(&task_dir.join(name))? != *expected {
-                            return Err(StoreError::Conflict);
-                        }
-                    }
-                    if dry_run {
-                        return Ok(true);
-                    }
-                    let staged = stage_dir.as_ref().ok_or(StoreError::InvalidRecord)?;
-                    if exists(&archive)? {
-                        let moved = fs::read_dir(staged)?
-                            .map(|entry| entry.map(|e| e.file_name()))
-                            .collect::<std::io::Result<Vec<_>>>()?;
-                        // Anything but the archived JSON and earlier copies of
-                        // these very files is a conflict.
-                        let Some(missing) = archive_missing(&archive, &id, &task_dir, &moved)?
-                        else {
-                            return Err(StoreError::Conflict);
-                        };
-                        for name in &missing {
-                            fs::rename(staged.join(name), archive.join(name))?;
-                        }
-                    } else {
-                        fs::rename(staged, &archive)?;
-                        stage_dir = None;
-                    }
-                    // The archive must survive a power loss before any source
-                    // is unlinked.
-                    sync_path(&archive)?;
-                    sync_path(archive.parent().ok_or(StoreError::InvalidRecord)?)?;
-                    let path = archive.to_string_lossy().into_owned();
-                    self.update_locked(
-                        &id,
-                        revision(task).ok_or(StoreError::InvalidRecord)?,
-                        now,
-                        |t| {
-                            t["archived"] = json!(true);
-                            t["archivePath"] = json!(path);
-                        },
-                    )?;
-                    for name in &names {
-                        fs::remove_file(task_dir.join(name))?;
-                    }
-                    Ok(true)
-                },
-            )??;
-            if !applied {
-                return Ok(None);
-            }
-            Ok(Some(PrunedTask {
-                id: id.clone(),
-                archive_path: archive,
-                files: names.iter().map(|n| task_dir.join(n)).collect(),
-                bytes,
-                bytes_saved: bytes as i64 - archived_bytes as i64,
-            }))
-        })();
-        if let Some(dir) = stage_dir {
-            let _ = fs::remove_dir_all(dir);
-        }
-        outcome
-    }
-
-    pub fn restore(&mut self, id: &str, now: f64) -> Result<Value> {
-        if !is_task_id(id) {
-            return Err(StoreError::UnknownTask(id.into()));
-        }
         let ctx = Ctx::with(
             self.home().into(),
             self.home().into(),
             Default::default(),
             now,
         );
-        let lock = LockOptions {
-            timeout: Duration::ZERO,
-            stale: Duration::from_secs(86_400),
-        };
-        with_lock(&ctx, "task-retention", lock, || -> Result<Value> {
-            let task = self
-                .read(id)?
-                .ok_or_else(|| StoreError::UnknownTask(id.into()))?;
-            if !crate::task::truthy(task.get("archived")) {
-                return Ok(task);
-            }
-            let archive = self.archive_path(&task)?;
-            let names = artifacts(&archive, id, true)?;
-            let task_dir = self.home().join("tasks");
-            private_dir(&task_dir)?;
-            let stage_dir = stage(&task_dir, ".restore-")?;
-            let outcome = (|| -> Result<Value> {
-                let mut sigs = Vec::new();
-                let mut files = Vec::new();
-                for name in &names {
-                    sigs.push((name.clone(), signature(&archive.join(name))?));
-                    let target_name = name.strip_suffix(".gz").unwrap_or(name);
-                    let target = stage_dir.join(target_name);
-                    if name.ends_with(".log.gz") {
-                        gunzip(&archive.join(name), &target)?;
-                    } else {
-                        copy_private(&archive.join(name), &target)?;
-                    }
-                    files.push(target_name.to_owned());
+        with_lock(
+            &ctx,
+            &format!("task-{id}"),
+            LockOptions::default(),
+            || -> Result<bool> {
+                let Some(current) = self.read(&id)? else {
+                    return Ok(false);
+                };
+                if revision(&current) != revision(&staged.task)
+                    || !retention_eligible(&current, staged.days, now)
+                {
+                    return Ok(false);
                 }
-                with_lock(
-                    &ctx,
-                    &format!("task-{id}"),
-                    LockOptions::default(),
-                    || -> Result<Value> {
-                        if self.read(id)?.and_then(|v| revision(&v)) != revision(&task) {
+                for (name, expected) in &staged.sigs {
+                    if signature(&task_dir.join(name))? != *expected {
+                        return Err(StoreError::Conflict);
+                    }
+                }
+                let archive = staged.archive.clone();
+                let dir = staged.dir.clone().ok_or(StoreError::InvalidRecord)?;
+                if exists(&archive)? {
+                    let moved = fs::read_dir(&dir)?
+                        .map(|entry| entry.map(|e| e.file_name()))
+                        .collect::<std::io::Result<Vec<_>>>()?;
+                    // Anything but the archived JSON and earlier copies of
+                    // these very files is a conflict.
+                    let Some(missing) = archive_missing(&archive, &id, &task_dir, &moved)? else {
+                        return Err(StoreError::Conflict);
+                    };
+                    for name in &missing {
+                        fs::rename(dir.join(name), archive.join(name))?;
+                    }
+                } else {
+                    fs::rename(&dir, &archive)?;
+                    staged.dir = None;
+                }
+                // The archive must survive a power loss before any source is
+                // unlinked.
+                sync_path(&archive)?;
+                sync_path(archive.parent().ok_or(StoreError::InvalidRecord)?)?;
+                let path = archive.to_string_lossy().into_owned();
+                self.update_locked(
+                    &id,
+                    revision(&staged.task).ok_or(StoreError::InvalidRecord)?,
+                    now,
+                    |t| {
+                        t["archived"] = json!(true);
+                        t["archivePath"] = json!(path);
+                    },
+                )?;
+                for name in &staged.names {
+                    fs::remove_file(task_dir.join(name))?;
+                }
+                Ok(true)
+            },
+        )?
+    }
+
+    /// The commit step of a restore, inside the writer.
+    fn commit_restore(&mut self, id: &str, staged: &StagedRestore, now: f64) -> Result<Value> {
+        let task_dir = self.home().join("tasks");
+        let ctx = Ctx::with(
+            self.home().into(),
+            self.home().into(),
+            Default::default(),
+            now,
+        );
+        with_lock(
+            &ctx,
+            &format!("task-{id}"),
+            LockOptions::default(),
+            || -> Result<Value> {
+                if self.read(id)?.and_then(|v| revision(&v)) != revision(&staged.task) {
+                    return Err(StoreError::Conflict);
+                }
+                for (name, expected) in &staged.sigs {
+                    if signature(&staged.archive.join(name))? != *expected {
+                        return Err(StoreError::Conflict);
+                    }
+                }
+                // A file already in place with the same bytes was put there by
+                // a restore whose SQL commit failed: keep it and retry the
+                // commit. Different bytes are a conflict.
+                let mut placed = Vec::new();
+                for name in &staged.files {
+                    let target = task_dir.join(name);
+                    if exists(&target)? {
+                        if fs::read(&target)? != fs::read(staged.dir.join(name))? {
                             return Err(StoreError::Conflict);
                         }
-                        for (name, expected) in &sigs {
-                            if signature(&archive.join(name))? != *expected {
-                                return Err(StoreError::Conflict);
-                            }
+                        placed.push(name);
+                    }
+                }
+                for name in staged.files.iter().filter(|name| !placed.contains(name)) {
+                    fs::rename(staged.dir.join(name), task_dir.join(name))?;
+                }
+                // The restored files must survive a power loss before the
+                // archive copies are unlinked.
+                sync_path(&task_dir)?;
+                let restored = self.update_locked(
+                    id,
+                    revision(&staged.task).ok_or(StoreError::InvalidRecord)?,
+                    now,
+                    |t| {
+                        if let Some(obj) = t.as_object_mut() {
+                            obj.remove("archived");
+                            obj.remove("archivePath");
                         }
-                        // A file already in place with the same bytes was put
-                        // there by a restore whose SQL commit failed: keep it and
-                        // retry the commit. Different bytes are a conflict.
-                        let mut placed = Vec::new();
-                        for name in &files {
-                            let target = task_dir.join(name);
-                            if exists(&target)? {
-                                if fs::read(&target)? != fs::read(stage_dir.join(name))? {
-                                    return Err(StoreError::Conflict);
-                                }
-                                placed.push(name);
-                            }
-                        }
-                        for name in files.iter().filter(|name| !placed.contains(name)) {
-                            fs::rename(stage_dir.join(name), task_dir.join(name))?;
-                        }
-                        // The restored files must survive a power loss before
-                        // the archive copies are unlinked.
-                        sync_path(&task_dir)?;
-                        let restored = self.update_locked(
-                            id,
-                            revision(&task).ok_or(StoreError::InvalidRecord)?,
-                            now,
-                            |t| {
-                                if let Some(obj) = t.as_object_mut() {
-                                    obj.remove("archived");
-                                    obj.remove("archivePath");
-                                }
-                            },
-                        )?;
-                        for name in &names {
-                            fs::remove_file(archive.join(name))?;
-                        }
-                        if fs::read_dir(&archive)?.next().is_none() {
-                            fs::remove_dir(&archive)?;
-                        }
-                        Ok(restored)
                     },
-                )?
-            })();
-            let _ = fs::remove_dir_all(stage_dir);
-            outcome
-        })
-        .map_err(retention_lock_error)?
+                )?;
+                for name in &staged.names {
+                    fs::remove_file(staged.archive.join(name))?;
+                }
+                if fs::read_dir(&staged.archive)?.next().is_none() {
+                    fs::remove_dir(&staged.archive)?;
+                }
+                Ok(restored)
+            },
+        )?
     }
 }
 

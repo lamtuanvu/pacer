@@ -2,7 +2,6 @@
 //! or removes the data home: delegated tasks that are running or queued, read from the task
 //! store without opening it for writing.
 use crate::roots::InstallRoots;
-use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +40,7 @@ impl WorkProbe for TaskStoreProbe<'_> {
         if !path.is_file() {
             return Ok(Vec::new());
         }
-        let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        let db = pacer_store::db_open::open_read(&path)
             .map_err(|e| format!("cannot read the task store: {e}"))?;
         let states: &[&str] = if self.include_queued {
             &["running", "queued", "needs_input"]

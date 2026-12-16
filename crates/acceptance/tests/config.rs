@@ -612,6 +612,16 @@ fn c11_opencode_model_checks_save_with_a_could_not_be_checked_warning() {
             )
             .unwrap_or_else(|e| panic!("[{name}] runner.set: {e}"));
         assert!(file(&sb).contains("acme/three"), "[{name}] {set}");
+        // N20: TypeScript's `runnersConfig.set` (src/core/runners-config.ts:143-145) warns
+        // "<model> could not be checked: <note>" when the listing is unknown.
+        assert!(
+            set["warnings"]
+                .as_array()
+                .is_some_and(|w| w.iter().any(|w| w
+                    .as_str()
+                    .is_some_and(|w| w.contains("acme/three could not be checked")))),
+            "[{name}] runner.set must warn that the model could not be checked: {set}"
+        );
     }
 }
 
@@ -634,6 +644,10 @@ fn c12_the_legacy_refusal_fires_at_every_entry_point_on_both_doors() {
             (
                 "strategy.preview",
                 json!({"draft": {"from": "default", "set": {"pacing.order": ["codex"]}}}),
+            ),
+            (
+                "strategy.save",
+                json!({"name": "foo", "draft": {"from": "default", "description": "A copy"}, "reason": "copy"}),
             ),
             ("runner.list", json!({})),
             ("routing.get", json!({})),

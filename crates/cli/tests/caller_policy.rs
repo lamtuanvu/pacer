@@ -108,6 +108,30 @@ fn an_executor_role_without_a_grant_is_refused_by_the_client_for_task_clean_and_
             Policy::Allow,
             "{op}"
         );
+        // What the caller then sees: the client's refusal, with its exact text.
+        let refused = pacer_cli::client::connect(&role, op, Default::default())
+            .err()
+            .unwrap();
+        assert_eq!(
+            refused.message, "Executor client requires a scoped work grant",
+            "{op}"
+        );
+    }
+    // An assistant grant connects with its own bearer, so the client would not refuse: the
+    // policy text applies.
+    let assistant = env(
+        home,
+        &[
+            ("PACER_ROLE", "executor"),
+            ("PACER_ASSISTANT_GRANT", "pag_x"),
+        ],
+        false,
+    );
+    for op in ["task.clean", "task.prune"] {
+        assert!(
+            check(&assistant, op, &Map::new(), Some(&cwd)).is_err(),
+            "{op}"
+        );
     }
     let granted = env(
         home,

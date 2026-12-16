@@ -506,12 +506,10 @@ pub fn task_prune(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         }
         let days = retention_days(ctx)?;
         let (home, now, dry_run) = (ctx.pacer_home.clone(), ctx.now, dry_run.unwrap_or(false));
-        let result = blocking(move || {
-            let writer = home.clone();
-            pacer_store::owner::write(&writer, move |store| store.prune(days, dry_run, now))
-        })
-        .await?
-        .map_err(store_error)?;
+        // Staging runs here, not in the store writer: only each commit is a writer job.
+        let result = blocking(move || pacer_store::prune_at(&home, days, dry_run, now))
+            .await?
+            .map_err(store_error)?;
         Ok(prune_result_json(result))
     })
 }
@@ -534,12 +532,9 @@ pub fn task_restore(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             ));
         };
         let (home, id, now) = (ctx.pacer_home.clone(), id.to_owned(), ctx.now);
-        let task = blocking(move || {
-            let writer = home.clone();
-            pacer_store::owner::write(&writer, move |store| store.restore(&id, now))
-        })
-        .await?
-        .map_err(store_error)?;
+        let task = blocking(move || pacer_store::restore_at(&home, &id, now))
+            .await?
+            .map_err(store_error)?;
         Ok(summarize_api_task(&task))
     })
 }

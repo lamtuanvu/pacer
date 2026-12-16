@@ -151,3 +151,22 @@ fn missing_garbage_and_rollback_stores() {
     assert_eq!(count(&store), 1);
     assert_eq!(files(dir.path()), ["tasks.db"]);
 }
+
+#[test]
+fn a_symlinked_database_is_refused_not_reported_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real.db");
+    rusqlite::Connection::open(&real)
+        .unwrap()
+        .execute_batch("CREATE TABLE tasks(id)")
+        .unwrap();
+    assert!(open_read_only(&real).unwrap().is_some());
+    let link = dir.path().join("link.db");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(open_read_only(&link).is_err());
+    assert!(
+        open_read_only(&dir.path().join("none.db"))
+            .unwrap()
+            .is_none()
+    );
+}

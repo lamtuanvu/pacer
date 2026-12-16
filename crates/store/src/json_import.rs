@@ -52,6 +52,9 @@ pub struct ImportReport {
     /// Recovery only: queued or running tasks forced to `stopped`, both the
     /// imported copies and the rows already in the database.
     pub stopped: usize,
+    /// Recovery only: ids of rows whose `state` column disagreed with their record and was
+    /// repaired from it.
+    pub repaired: Vec<String>,
 }
 
 /// The service's store owner holds a shared lock on this file for its
@@ -220,16 +223,20 @@ fn stop_recovered(task: &mut Value, at: f64) -> bool {
 /// one with no copy at all) is stopped through the table's `stop` row, with
 /// the same annotation and `settledAt` as the imported copies and its `rev`
 /// bumped.
-fn stop_live(tx: &Connection, at: f64) -> Result<usize> {
+fn stop_live(tx: &Connection, at: f64, repaired: &mut Vec<String>) -> Result<usize> {
+    repair_state_columns(tx, repaired)?;
     let live: Vec<(String, String)> = tx
         .prepare("SELECT id, record FROM tasks WHERE state IN ('queued','running')")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    let mut stopped = 0;
     for (id, text) in &live {
         let mut task = parse_record(text)?;
         let rev = revision(&task).ok_or(StoreError::InvalidRecord)?;
         let prior = field(&task, "state").unwrap_or_default().to_owned();
-        Transition::Stop.check(Some(&prior), "stopped")?;
+        Transition::Stop
+            .check(Some(&prior), "stopped")
+            .map_err(|error| StoreError::Admission(format!("task {id}: {error}")))?;
         stop_recovered(&mut task, at);
         task["rev"] = json!(rev + 1);
         if !valid(&task, id) {
@@ -249,8 +256,36 @@ fn stop_live(tx: &Connection, at: f64) -> Result<usize> {
         if changed != 1 {
             return Err(StoreError::Conflict);
         }
+        stopped += 1;
     }
-    Ok(live.len())
+    Ok(stopped)
+}
+
+/// The record is the truth; the `state` column only indexes it. A row whose column disagrees with
+/// its record is repaired from the record (when the record's state is a known one) and its id is
+/// reported through `repaired`.
+fn repair_state_columns(tx: &Connection, repaired: &mut Vec<String>) -> Result<()> {
+    let drifted: Vec<(String, Option<String>)> = tx
+        .prepare(
+            "SELECT id, CAST(json_extract(record, '$.state') AS TEXT) FROM tasks \
+             WHERE state IS NOT json_extract(record, '$.state') OR state IS NULL",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, record) in drifted {
+        // An unknown or non-string state is record corruption: refuse, never copy it.
+        let known = record
+            .as_deref()
+            .filter(|s| *s == "queued" || *s == "running" || TERMINAL.contains(s));
+        let Some(state) = known else {
+            return Err(StoreError::Admission(format!(
+                "task {id}: its record state is not a known state, so the state column cannot be repaired from it"
+            )));
+        };
+        tx.execute("UPDATE tasks SET state=? WHERE id=?", params![state, id])?;
+        repaired.push(id);
+    }
+    Ok(())
 }
 
 /// One pass. `finish` sets `user_version` inside the last transaction (an
@@ -305,9 +340,9 @@ fn run_with(
         // Import commits are as durable as transitions: the marker that follows
         // must never outlive the rows it vouches for.
         db.pragma_update(None, "synchronous", "FULL")?;
-        let committed = (|| -> Result<(usize, usize)> {
+        let committed = (|| -> Result<(usize, usize, Vec<String>)> {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let (mut accepted, mut stopped) = (0, 0);
+            let (mut accepted, mut stopped, mut repaired) = (0, 0, Vec::new());
             for (task, mtime, live) in &rows {
                 seen += 1;
                 crash_seam(seen);
@@ -329,15 +364,16 @@ fn run_with(
             }
             if finishing {
                 if let Some(at) = recovery {
-                    stopped += stop_live(&tx, at)?;
+                    stopped += stop_live(&tx, at, &mut repaired)?;
                 }
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             tx.commit()?;
-            Ok((accepted, stopped))
+            Ok((accepted, stopped, repaired))
         })();
         db.pragma_update(None, "synchronous", "NORMAL")?;
-        let (accepted, stopped) = committed?;
+        let (accepted, stopped, repaired) = committed?;
+        report.repaired.extend(repaired);
         report.imported += accepted;
         report.stopped += stopped;
     }
@@ -475,16 +511,19 @@ fn write_record(home: &Path, name: &str, report: &ImportReport, kind: Record) ->
             marker["recoveredAt"] = js_number(at);
             marker["stoppedLive"] = json!(true);
             marker["stopped"] = json!(report.stopped);
+            if !report.repaired.is_empty() {
+                marker["repaired"] = json!(report.repaired);
+            }
         }
     }
     crate::file::atomic_durable(&home.join(name), &crate::file::json_bytes(&marker)?)?;
     Ok(())
 }
 
-/// F3's crash seam: a debug build aborts the process mid-import when
-/// `PACER_TEST_SEAM_IMPORT_ABORT_AFTER` names how many rows to write first.
-/// Release builds compile it out.
-#[cfg(debug_assertions)]
+/// F3's crash seam: a build with the `test-seams` feature aborts the process
+/// mid-import when `PACER_TEST_SEAM_IMPORT_ABORT_AFTER` names how many rows to
+/// write first. Every other build compiles it out, debug builds included.
+#[cfg(feature = "test-seams")]
 fn crash_seam(seen: usize) {
     if std::env::var("PACER_TEST_SEAM_IMPORT_ABORT_AFTER")
         .ok()
@@ -494,17 +533,17 @@ fn crash_seam(seen: usize) {
         std::process::abort();
     }
 }
-#[cfg(not(debug_assertions))]
+#[cfg(not(feature = "test-seams"))]
 fn crash_seam(_: usize) {}
 
-/// Whether this build carries the crash seam: true exactly when
-/// `debug_assertions` is on, so no release build can read the variable.
-#[cfg(debug_assertions)]
+/// Whether this build carries the crash seam: true exactly when the
+/// `test-seams` feature is on, so no other build can read the variable.
+#[cfg(feature = "test-seams")]
 pub(crate) const CRASH_SEAM: bool = true;
-#[cfg(not(debug_assertions))]
+#[cfg(not(feature = "test-seams"))]
 pub(crate) const CRASH_SEAM: bool = false;
-// A release build that still had the seam would fail to compile here.
-const _: () = assert!(CRASH_SEAM == cfg!(debug_assertions));
+// A build that still had the seam without the feature would fail to compile here.
+const _: () = assert!(CRASH_SEAM == cfg!(feature = "test-seams"));
 
 #[cfg(test)]
 #[path = "json_import/tests.rs"]

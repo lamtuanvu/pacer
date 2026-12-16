@@ -4,6 +4,7 @@ pub mod activity;
 pub mod assistant;
 pub mod attachments;
 pub mod conversations;
+pub mod db_open;
 mod file;
 mod locked;
 pub use locked::LockedTask;
@@ -29,7 +30,7 @@ pub use publish::{
     publish_with, publish_with_hooks,
 };
 pub use record::{TaskRecord, TaskState};
-pub use retention::{PruneResult, PrunedTask};
+pub use retention::{PruneResult, PrunedTask, prune_at, prune_with, restore_at};
 pub use task::{
     ImportReport, JSON_IMPORT_MARKER, JSON_RECOVERY_PREFIX, SCHEMA_VERSION, StoreError, TaskFilter,
     TaskStore, awaits_answer, is_task_id, recover_from_json, retention_eligible, settled_at,
