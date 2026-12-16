@@ -95,6 +95,29 @@ fn a_task_worktree_shell_is_refused_what_only_the_person_does() {
 }
 
 #[test]
+fn an_executor_role_without_a_grant_is_refused_by_the_client_for_task_clean_and_prune() {
+    // The client refuses before connecting, as the TypeScript CLI did, so the policy stays out
+    // of the way; a worktree shell without the role still gets the policy text.
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let role = env(home, &[("PACER_ROLE", "executor")], false);
+    let cwd = worktree(home);
+    for op in ["task.clean", "task.prune"] {
+        assert_eq!(
+            check(&role, op, &Map::new(), Some(&cwd)).unwrap(),
+            Policy::Allow,
+            "{op}"
+        );
+    }
+    let granted = env(
+        home,
+        &[("PACER_ROLE", "executor"), ("PACER_WORK_GRANT", "pwg_x")],
+        false,
+    );
+    assert!(check(&granted, "task.prune", &Map::new(), Some(&cwd)).is_err());
+}
+
+#[test]
 fn a_work_grant_lets_an_executor_call_plugins_and_review_children() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();

@@ -154,6 +154,12 @@ pub fn check(
         return Ok(Policy::Allow);
     }
     let grant = env.work_grant.is_some();
+    // With the role set and no grant, the client refuses every service call before connecting
+    // ("Executor client requires a scoped work grant"), which is what the TypeScript CLI printed
+    // for these two; its policy text is the service's, for a grant holder or a worktree shell.
+    if matches!(op, "task.clean" | "task.prune") && env.executor() && !grant {
+        return Ok(Policy::Allow);
+    }
     if op == "account.set"
         && params
             .get("allow_paid")
