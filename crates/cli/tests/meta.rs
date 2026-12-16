@@ -102,3 +102,28 @@ fn native_parsed_rows_declare_their_operation() {
         }
     }
 }
+
+/// `pacer task` with anything but `request-review` is the TypeScript usage error: exit 2, never
+/// "unknown command" (the table has a hidden row for the family root).
+#[test]
+fn task_with_an_unknown_subcommand_is_a_usage_error() {
+    use pacer_cli::{
+        env::CliEnv,
+        router::{Outcome, route},
+    };
+    let env = CliEnv::from_vars(std::collections::HashMap::new());
+    for words in [
+        &["task"][..],
+        &["task", "bogus"],
+        &["task", "bogus", "--json"],
+    ] {
+        assert_eq!(
+            route(VERBS, &argv(words), &env),
+            Outcome::Done(2),
+            "{words:?}"
+        );
+    }
+    let row = find(VERBS, &argv(&["task", "bogus"])).unwrap().0;
+    assert_eq!(row.path, ["task"]);
+    assert!(row.hidden);
+}

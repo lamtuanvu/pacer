@@ -12,8 +12,10 @@
 //! of `dispatch.enforcement.denied` (`authorizeEnforcementToken`,
 //! `appendWorkEvent`, `readTask`, `updateWorkDecision`).
 //!
-//! Only the truly TypeScript-only state crosses the sealed `dispatch-parts`
-//! bridge: per runner the enforcement target resolution (`--version`, which
+//! The runner-bound state comes through the [`Bridge`], which the service answers in this process
+//! (`pacer_dispatch_ops::guards::native_parts`; the TypeScript `/_internal/dispatch-parts` route
+//! was removed in S1.15.8 and `dispatchPartsFor` stays only as the parity oracle): per runner the
+//! enforcement target resolution (`--version`, which
 //! fills the in-process `checkedVersions`), the probe-support reason, the
 //! certificate status for the requested and scheduled repositories (whose
 //! fingerprint hashes `strictClaudeLaunch.toString()` compiled source), and the
@@ -44,7 +46,7 @@ type Object = Map<String, Value>;
 
 /// Core's per-runner native-control reads for an enforcement request.
 pub trait Bridge: Send {
-    /// Dispatch parts (`src/api/dispatch-parts-bridge.ts`).
+    /// Dispatch parts, answered natively by `pacer_dispatch_ops::guards::native_parts`.
     fn parts(&mut self, params: Value) -> OpFuture<'_>;
 }
 
@@ -910,10 +912,10 @@ pub fn probe_plan(ctx: &Ctx, params: &Value) -> Result<(String, String), CoreErr
 }
 
 /// Registry placeholder for [`dispatch_enforcement`] and
-/// [`dispatch_enforcement_denied`]: those run only through the
-/// `dispatch-parts` bridge paths (HTTP and stdio), exactly like
-/// `dispatch.preview`. The generic registry entry answers `unavailable` if a
-/// surface reaches them without a bridge.
+/// [`dispatch_enforcement_denied`]: those run only through the native
+/// dispatch-parts paths (HTTP and stdio), exactly like `dispatch.preview`. The
+/// generic registry entry answers `unavailable` if a surface reaches them
+/// without one.
 pub fn enforcement_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
     Box::pin(async {
         Err(CoreError::new(

@@ -6,7 +6,9 @@
 //! `--` before any path. `--force` ignores uncommitted changes and message retention but
 //! never ownership or symlinks.
 use crate::{
-    chain::{TERMINAL, ancestor_owns_worktree, cleanable_chain, id, shared_with_other, truthy},
+    chain::{
+        TERMINAL, ancestor_owns_worktree, cleanable_chain, id, shared_with_other, state, truthy,
+    },
     messages::kept_for_messages,
     root::{
         NOT_OWN_WORKTREE, Verified, WORKTREE_CHANGED, delete_aside, leftover_deletes, move_aside,
@@ -268,31 +270,60 @@ pub fn clean(ctx: &Ctx, o: CleanOpts) -> CleanResult {
 }
 
 /// Whether any terminal task ran on a remote host (`run.host` or `run.remoteWorktree`), which the
-/// sweep keeps ([`REMOTE`]). Reads the store read-only; `Ok(false)` when there is no store.
+/// sweep keeps ([`REMOTE`]). Reads the store read-only; a legacy `tasks/<id>.json` that the
+/// one-time import has not brought into the store yet counts too (read-only: nothing is imported
+/// or written). `Ok(false)` when there is no store and no such copy.
 pub fn remote_work_present(home: &Path) -> Result<bool, String> {
-    let store = match pacer_store::read_only::open_read_only(&home.join("state/tasks.db")) {
-        Ok(Some(store)) => store,
-        Ok(None) => return Ok(false),
+    let mut known = std::collections::HashSet::new();
+    match pacer_store::read_only::open_read_only(&home.join("state/tasks.db")) {
+        Ok(Some(store)) if store.tables.contains("tasks") => {
+            let mut stmt = store
+                .db
+                .prepare("SELECT record FROM tasks")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let task: Value = serde_json::from_str(&row.map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+                if remote_and_terminal(&task) {
+                    return Ok(true);
+                }
+                known.insert(id(&task).to_owned());
+            }
+        }
+        Ok(_) => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let entries = match std::fs::read_dir(home.join("tasks")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error.to_string()),
     };
-    if !store.tables.contains("tasks") {
-        return Ok(false);
-    }
-    let mut stmt = store
-        .db
-        .prepare("SELECT record FROM tasks WHERE state IN ('done','partial','failed','limit','stopped','needs_input')")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?;
-    for row in rows {
-        let task: Value =
-            serde_json::from_str(&row.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        if truthy(task.pointer("/run/host")) || truthy(task.pointer("/run/remoteWorktree")) {
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        // A copy that cannot be read or parsed is the importer's to report, not a remote task.
+        let Some(task) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        else {
+            continue;
+        };
+        if !known.contains(id(&task)) && remote_and_terminal(&task) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// A settled task whose run was on a remote host.
+fn remote_and_terminal(task: &Value) -> bool {
+    TERMINAL.contains(&state(task))
+        && (truthy(task.pointer("/run/host")) || truthy(task.pointer("/run/remoteWorktree")))
 }
 
 /// [`clean`] that stops between tasks once `stop` says so (the service is shutting down).

@@ -19,6 +19,14 @@ pub fn atomic_strategy_write(path: &Path, text: &str) -> io::Result<()> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    if parent.file_name().is_some_and(|name| name == "strategies")
+        && fs::symlink_metadata(parent).is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            crate::strategy::SYMLINKED_DIR_PROBLEM,
+        ));
+    }
     #[cfg(unix)]
     fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
     let (temp, mut file) = crate::temp_file::create(path)?;

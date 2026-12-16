@@ -516,6 +516,9 @@ impl Caller<'_> {
             "discovery.set" | "discovery.respond" | "discovery.network.set" => Some(
                 "PACER_ROLE=executor: pairing and LAN discovery settings are for the operator, not executor sessions.",
             ),
+            "task.clean" | "task.prune" => Some(
+                "PACER_ROLE=executor: cleaning or pruning tasks, their worktrees and archives is for the person, not executor sessions.",
+            ),
             "task.hand_back" => Some(
                 "PACER_ROLE=executor: handing a taken-over task back is for the person driving it.",
             ),

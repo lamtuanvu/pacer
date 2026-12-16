@@ -343,7 +343,12 @@ fn a_service_answers_the_machine_reads_as_in_process() {
                 }
             })
             .collect();
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+        // The service has just refreshed on start: without `--force` a second refresh lands in
+        // the backoff and answers differently, depending on timing.
+        if name == "refresh" {
+            args.push("--force");
+        }
         let out = sb.cli(&args);
         assert_eq!(out.code, 0, "{name}: {}", out.stderr);
         assert!(out.stderr.is_empty(), "{name}: {}", out.stderr);

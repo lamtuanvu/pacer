@@ -416,6 +416,41 @@ fn an_ambiguous_ps_answer_is_alive_and_only_a_clean_no_such_process_is_gone() {
     );
 }
 
+/// A `ps` line whose start time does not have the `lstart` shape (truncated, interleaved or
+/// localised output) is alive with no start time: it is never compared with the recorded one, so
+/// it can never read as pid reuse.
+#[test]
+fn a_garbled_ps_line_is_alive_and_never_pid_reuse() {
+    let record = "4242\tMon Dec 16 10:00:00 2026\n";
+    for line in [
+        "S  Mon Dec 16 10:00",
+        "S  Mon Dec 16 10:00:00",
+        "S  garbage",
+        "S  Mon Dec 16 10:00:00 2026 extra",
+        "S  lun. déc. 16 10:00:00 2026",
+        "S  Mon Dec 16 1o:00:00 2026",
+    ] {
+        let probed = classify_ps(Some(0), &format!("{line}\n"), true);
+        assert_eq!(probed, Probe::Alive(None), "{line}");
+        assert!(!owner_is_gone(record, &|_| probed.clone()), "{line}");
+    }
+    assert_eq!(
+        classify_ps(Some(0), "S  Tue Dec  1 09:05:07 2026\n", true),
+        Probe::Alive(Some("Tue Dec 1 09:05:07 2026".into()))
+    );
+}
+
+#[test]
+fn a_gone_probe_is_confirmed_by_a_second_one_on_every_platform() {
+    // The live probe of a pid that existed and was reaped is gone (and takes the confirming
+    // answer too); this process is alive.
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let pid = child.id();
+    child.wait().unwrap();
+    assert_eq!(probe(pid), Probe::Gone);
+    assert!(matches!(probe(std::process::id()), Probe::Alive(_)));
+}
+
 #[test]
 fn gone_needs_two_agreeing_probes_and_never_rests_on_one() {
     // A first alive answer is final; the second probe is never taken.

@@ -119,13 +119,17 @@ fn a_lost_database_is_refused_and_never_rebuilt_from_json() {
         matches!(error, StoreError::ImportRecoveryRequired),
         "{error}"
     );
-    // Users have only `pacer` and `pacer-core`: the message names the backup
-    // restore, never the internal recovery binary.
+    // The message names the backup restore and the shipped `pacer store recover`, never the
+    // crate's internal test binary.
     assert!(
         !error.to_string().contains("pacer-store-recover"),
         "{error}"
     );
     assert!(error.to_string().contains("backup"), "{error}");
+    assert!(
+        error.to_string().contains("`pacer store recover`"),
+        "{error}"
+    );
     // Every later open refuses too, and nothing was imported.
     assert!(matches!(
         TaskStore::open(h).err().unwrap(),

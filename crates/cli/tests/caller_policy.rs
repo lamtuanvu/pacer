@@ -53,6 +53,8 @@ fn a_task_worktree_shell_is_refused_what_only_the_person_does() {
         "plugin.enable",
         "plugin.disable",
         "task.hand_back",
+        "task.clean",
+        "task.prune",
         "step.retry",
         "question.answer",
         "agent.connect",

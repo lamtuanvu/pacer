@@ -13,8 +13,8 @@
 //! Tasks created or changed after the cutover exist only in the lost database
 //! and are not recovered. It refuses while a pacer service owns the home.
 //!
-//! It is not part of the `pacer` CLI and is not shipped, so the user-facing
-//! refusal names only the backup restore until a shipped subcommand exists.
+//! The shipped command is `pacer store recover`, which runs the same recovery; this binary stays
+//! as the crate's own test entry point and is not shipped.
 use std::{env, path::PathBuf, process::ExitCode, time::SystemTime};
 
 fn main() -> ExitCode {

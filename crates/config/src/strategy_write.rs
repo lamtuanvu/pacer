@@ -352,6 +352,7 @@ pub fn save_strategy(
             "strategy \"{name}\" is active; overwriting changes live routing; use activeOk:true to approve"
         )));
     }
+    crate::strategy::refuse_symlinked_dir(home)?;
     fs::create_dir_all(home.join("strategies"))?;
     #[cfg(unix)]
     fs::set_permissions(home.join("strategies"), fs::Permissions::from_mode(0o700))?;

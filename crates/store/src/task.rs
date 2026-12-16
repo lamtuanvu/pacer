@@ -52,8 +52,10 @@ pub enum StoreError {
     #[error(
         "state/tasks.db does not record the one-time task import, but state/json-import.json says it ran: \
 the database was lost, moved aside or replaced. The task JSON is frozen at the cutover, so pacer \
-will not rebuild from it on its own. Stop pacer, restore state/tasks.db from a backup taken after \
-the cutover (one this version of pacer has opened), then start pacer again"
+will not rebuild from it on its own. Stop pacer, then either restore state/tasks.db from a backup \
+taken after the cutover (one this version of pacer has opened), or run `pacer store recover` to \
+rebuild it from the frozen JSON (tasks created after the cutover are lost, and queued or running \
+tasks come back stopped), then start pacer again"
     )]
     ImportRecoveryRequired,
     /// `state/tasks.db` was replaced under a running store owner.

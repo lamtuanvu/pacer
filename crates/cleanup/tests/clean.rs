@@ -361,3 +361,41 @@ fn a_still_hung_path_is_probed_by_one_thread_only() {
     let _ = canonicalize(&path, Duration::from_secs(5));
     assert_eq!(started(), 2);
 }
+
+/// A settled task that ran on a remote host and sits only in a legacy `tasks/<id>.json` (the
+/// one-time import has not run) still stays forwarded, read-only; an imported copy of the same
+/// id is the store's to answer.
+#[test]
+fn an_unimported_legacy_remote_task_counts_as_remote_work() {
+    let home = tempfile::tempdir().unwrap();
+    let tasks = home.path().join("tasks");
+    fs::create_dir_all(&tasks).unwrap();
+    assert!(!pacer_cleanup::remote_work_present(home.path()).unwrap());
+    let legacy = |state: &str, run: serde_json::Value| json!({"id": id(30), "rev": 1, "state": state, "run": run});
+    // Not settled, or local: nothing remote.
+    for task in [
+        legacy("running", json!({"host": "box"})),
+        legacy("done", json!({"mode": "new", "workdir": "/w"})),
+    ] {
+        fs::write(tasks.join(format!("{}.json", id(30))), task.to_string()).unwrap();
+        assert!(!pacer_cleanup::remote_work_present(home.path()).unwrap());
+    }
+    // A corrupt copy is the importer's to report.
+    fs::write(tasks.join("broken.json"), "{").unwrap();
+    assert!(!pacer_cleanup::remote_work_present(home.path()).unwrap());
+    fs::write(
+        tasks.join(format!("{}.json", id(30))),
+        legacy("done", json!({"host": "box"})).to_string(),
+    )
+    .unwrap();
+    assert!(pacer_cleanup::remote_work_present(home.path()).unwrap());
+    let before = fs::read(tasks.join(format!("{}.json", id(30)))).unwrap();
+    assert!(
+        !home.path().join("state").exists(),
+        "the check wrote nothing"
+    );
+    assert_eq!(
+        fs::read(tasks.join(format!("{}.json", id(30)))).unwrap(),
+        before
+    );
+}

@@ -227,6 +227,10 @@ pub fn check(
             "PACER_ROLE=executor: pairing and LAN discovery settings are for the operator, not executor sessions.",
         ),
         (
+            &["task.clean", "task.prune"],
+            "PACER_ROLE=executor: cleaning or pruning tasks, their worktrees and archives is for the person, not executor sessions.",
+        ),
+        (
             &["task.hand_back"],
             "PACER_ROLE=executor: handing a taken-over task back is for the person driving it.",
         ),

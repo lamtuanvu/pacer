@@ -226,3 +226,59 @@ fn deeply_nested_notifications_preserve_existing_data_and_surrogates() {
         )
     );
 }
+
+/// N17: a symlinked `strategies` directory is refused, never followed, and its target keeps its
+/// mode; the default strategy and `strategy use default` keep working.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_strategies_directory_is_refused_and_its_target_left_alone() {
+    let dir = home();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("elsewhere");
+    fs::rename(dir.path().join("strategies"), &target).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(&target, dir.path().join("strategies")).unwrap();
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    let refused = |error: String| {
+        assert!(
+            error.contains("strategies directory is a symbolic link"),
+            "{error}"
+        );
+    };
+    refused(
+        pacer_config::strategy::load_strategy(dir.path())
+            .unwrap_err()
+            .to_string(),
+    );
+    refused(
+        pacer_config::strategy::list_strategies(dir.path())
+            .unwrap_err()
+            .to_string(),
+    );
+    refused(
+        write::atomic_strategy_write(&dir.path().join("strategies/work.yaml"), "x: 1\n")
+            .unwrap_err()
+            .to_string(),
+    );
+    let draft = serde_json::json!({"from": "default"});
+    let options = SaveOptions {
+        who: "test",
+        now_iso: "2026-12-16T00:00:00.000Z",
+        overwrite: false,
+        active_ok: false,
+    };
+    refused(
+        save_strategy(dir.path(), "fresh", &draft, "reason", options)
+            .unwrap_err()
+            .to_string(),
+    );
+    assert_eq!(mode(&target), 0o755);
+    assert!(!target.join("fresh.yaml").exists());
+
+    assert_eq!(
+        use_strategy(dir.path(), "default").unwrap()["name"],
+        "default"
+    );
+    assert!(!dir.path().join("active").exists());
+}

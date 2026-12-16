@@ -12,8 +12,8 @@
 //! moved aside or replaced) is refused with
 //! [`StoreError::ImportRecoveryRequired`], never re-imported implicitly.
 //!
-//! Recovery is an explicit operator step: [`recover`], run by the internal
-//! `pacer-store-recover <PACER_HOME>` binary of this crate while pacer is
+//! Recovery is an explicit operator step: [`recover`], run by `pacer store recover` (and by
+//! the crate's own `pacer-store-recover <PACER_HOME>` test binary) while pacer is
 //! stopped (it refuses while a service's store owner holds
 //! `state/tasks.lock`). It imports the frozen copies, then forces every task
 //! still queued or running, imported or already in the database, to `stopped`
