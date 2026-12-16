@@ -3,7 +3,7 @@
 //! `boundedGitRead` and `withTimeout` resolve on a timer and never wait for what they started;
 //! so do these.
 use super::{GitRunResult, TaskDiffError};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
@@ -22,10 +22,10 @@ const PIPE_GRACE: Duration = Duration::from_millis(200);
 struct Memo {
     /// Paths that missed a bound, with when.
     unreachable: HashMap<String, Instant>,
-    /// Paths with a stat still running (it may be stuck in the kernel).
-    stat_inflight: HashSet<String>,
-    /// Paths with a killed git not yet reaped (it may be stuck in the kernel).
-    git_unreaped: HashSet<String>,
+    /// Paths with a stat that missed its bound and has not ended (stuck in the kernel), counted.
+    stat_stuck: HashMap<String, usize>,
+    /// Paths with a killed git not yet reaped (it may be stuck in the kernel), counted.
+    git_unreaped: HashMap<String, usize>,
 }
 
 impl Memo {
@@ -38,8 +38,8 @@ impl Memo {
     fn blocked(&mut self, path: &str) -> bool {
         self.sweep();
         self.unreachable.contains_key(path)
-            || self.stat_inflight.contains(path)
-            || self.git_unreaped.contains(path)
+            || self.stat_stuck.contains_key(path)
+            || self.git_unreaped.contains_key(path)
     }
 
     fn mark(&mut self, path: &str) {
@@ -68,6 +68,17 @@ fn memo() -> std::sync::MutexGuard<'static, Memo> {
 pub(crate) fn git_path(argv: &[String]) -> Option<&str> {
     let at = argv.iter().position(|a| a == "-C")?;
     argv.get(at + 1).map(String::as_str)
+}
+
+/// True when nothing may start on `path`: it missed a bound lately, or something stuck of its own
+/// is still there.
+pub(crate) fn path_blocked(path: &str) -> bool {
+    memo().blocked(path)
+}
+
+/// Remembers `path` as unreachable, as TypeScript's `markPathUnreachable`.
+pub(crate) fn mark_unreachable(path: &str) {
+    memo().mark(path);
 }
 
 /// Runs `f` on a helper thread and waits at most `timeout`. `None` when it did not finish; the
@@ -101,12 +112,38 @@ pub(crate) fn probe_dir(path: &str, timeout: Duration) -> Probe {
     })
 }
 
-/// Clears the in-flight mark of a stat when it ends, however it ends.
-struct StatGuard(String);
+/// Lowers the count of `path` in `counts`, dropping the entry at zero.
+fn release(counts: &mut HashMap<String, usize>, path: &str) {
+    if let Some(n) = counts.get_mut(path) {
+        *n -= 1;
+        if *n == 0 {
+            counts.remove(path);
+        }
+    }
+}
+
+/// How one stat ended or stalled. Both flags change only under the memo lock, so a stat that
+/// ends just as its probe gives up is counted as stuck exactly when it has not ended.
+#[derive(Default)]
+struct StatState {
+    ended: bool,
+    counted: bool,
+}
+
+/// Marks a stat as ended, however it ends, and frees its stuck count if it had one.
+struct StatGuard(String, Arc<Mutex<StatState>>);
 
 impl Drop for StatGuard {
     fn drop(&mut self) {
-        memo().stat_inflight.remove(&self.0);
+        let mut memo = memo();
+        let mut state = self
+            .1
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.ended = true;
+        if state.counted {
+            release(&mut memo.stat_stuck, &self.0);
+        }
     }
 }
 
@@ -120,15 +157,15 @@ pub(crate) fn probe_with(
     }
     {
         let mut memo = memo();
-        // A stat that is still running is the answer: a hung mount gets one stuck thread, not
-        // one per probe.
+        // A stat that missed its bound and has not ended is the answer: a hung mount gets one
+        // stuck thread, not one per 30 s.
         if memo.blocked(path) {
             return Probe::Unreachable;
         }
-        memo.stat_inflight.insert(path.to_owned());
     }
     let owned = path.to_owned();
-    let guard = StatGuard(path.to_owned());
+    let state = Arc::new(Mutex::new(StatState::default()));
+    let guard = StatGuard(path.to_owned(), Arc::clone(&state));
     match bounded(timeout, move || {
         let _guard = guard;
         stat(owned)
@@ -136,7 +173,15 @@ pub(crate) fn probe_with(
         Some(true) => Probe::Dir,
         Some(false) => Probe::Missing,
         None => {
-            memo().mark(path);
+            let mut memo = memo();
+            memo.mark(path);
+            let mut state = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !state.ended {
+                state.counted = true;
+                *memo.stat_stuck.entry(path.to_owned()).or_default() += 1;
+            }
             Probe::Unreachable
         }
     }
@@ -146,7 +191,7 @@ pub(crate) fn probe_with(
 pub(crate) fn forget_unreachable(path: &str) {
     let mut memo = memo();
     memo.unreachable.remove(path);
-    memo.stat_inflight.remove(path);
+    memo.stat_stuck.remove(path);
     memo.git_unreaped.remove(path);
 }
 
@@ -166,7 +211,7 @@ fn kill_group_and_reap(mut child: std::process::Child, key: Option<String>) {
         .spawn(move || {
             let _ = child.wait();
             if let Some(key) = key {
-                memo().git_unreaped.remove(&key);
+                release(&mut memo().git_unreaped, &key);
             }
         });
 }
@@ -205,7 +250,7 @@ fn text(buffer: &Buffer) -> String {
 fn unreaped(path: &str) -> String {
     let mut memo = memo();
     memo.mark(path);
-    memo.git_unreaped.insert(path.to_owned());
+    *memo.git_unreaped.entry(path.to_owned()).or_default() += 1;
     path.to_owned()
 }
 
@@ -243,13 +288,13 @@ pub(crate) fn run_bounded(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
-                let key = path.map(|p| unreaped(p));
+                let key = path.map(unreaped);
                 kill_group_and_reap(child, key);
                 return Err(error.into());
             }
         }
         if Instant::now() >= deadline {
-            let key = path.map(|p| unreaped(p));
+            let key = path.map(unreaped);
             kill_group_and_reap(child, key);
             return Err(TaskDiffError::Git("git read timed out".into()));
         }
@@ -348,21 +393,56 @@ mod tests {
     }
 
     #[test]
-    fn a_stat_still_running_is_not_started_again_and_the_memo_is_capped() {
+    fn a_stat_that_is_still_stuck_is_not_started_again_after_the_memo_expires() {
         let path = "/pacer-test/stuck-stat";
         forget_unreachable(path);
         let started = Arc::new(Mutex::new(0u32));
-        for _ in 0..5 {
-            let started = Arc::clone(&started);
-            let probe = probe_with(path, Duration::from_millis(50), move |_| {
+        let probe = |started: Arc<Mutex<u32>>| {
+            probe_with(path, Duration::from_millis(50), move |_| {
                 *started.lock().unwrap() += 1;
-                std::thread::sleep(Duration::from_secs(2));
+                std::thread::sleep(Duration::from_millis(600));
                 true
-            });
-            assert_eq!(probe, Probe::Unreachable);
+            })
+        };
+        assert_eq!(probe(Arc::clone(&started)), Probe::Unreachable);
+        for _ in 0..3 {
+            // The 30 s memo has run out, but the first stat has not ended.
+            memo().unreachable.remove(path);
+            assert_eq!(probe(Arc::clone(&started)), Probe::Unreachable);
         }
         assert_eq!(*started.lock().unwrap(), 1);
+        std::thread::sleep(Duration::from_millis(900));
+        memo().unreachable.remove(path);
+        assert_eq!(
+            probe_with(path, Duration::from_millis(500), |_| true),
+            Probe::Dir
+        );
+        assert!(!memo().stat_stuck.contains_key(path));
         forget_unreachable(path);
+    }
+
+    #[test]
+    fn concurrent_probes_of_a_healthy_path_do_not_block_each_other() {
+        let path = "/pacer-test/healthy-stat";
+        forget_unreachable(path);
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                std::thread::spawn(move || {
+                    probe_with(path, Duration::from_secs(2), |_| {
+                        std::thread::sleep(Duration::from_millis(100));
+                        true
+                    })
+                })
+            })
+            .collect();
+        for thread in threads {
+            assert_eq!(thread.join().unwrap(), Probe::Dir);
+        }
+        forget_unreachable(path);
+    }
+
+    #[test]
+    fn the_memo_is_capped_and_sweeps_expired_entries() {
         for n in 0..(MEMO_CAP + 40) {
             memo().mark(&format!("/pacer-test/cap/{n}"));
         }

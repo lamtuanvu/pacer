@@ -293,6 +293,9 @@ impl NativeBackend {
                     native::status_ops::routing_status(&ctx, params, parts.await?).await
                 }
                 "routing.route" => native::status_ops::routing_route(&ctx, params, parts).await,
+                // No `task.get` arm: an unscoped `task_status` is answered from the store summary
+                // above, and a scoped session reaches `task.get` through `scoped_call` over the
+                // service's HTTP door, which composes the broker parts itself.
                 "strategy.preview" => {
                     pacer_config_ops::strategy_preview_ops::strategy_preview(&ctx, params, parts)
                         .await

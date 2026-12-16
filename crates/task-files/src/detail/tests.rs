@@ -153,3 +153,30 @@ fn a_host_task_never_reads_the_local_checkout_for_its_branch() {
     assert_eq!(summary.branch.as_deref(), Some("feat/r"));
     assert!(summary.branch_ready);
 }
+
+#[test]
+fn a_path_remembered_as_unreachable_starts_no_git() {
+    let dir = tempfile::tempdir().unwrap();
+    let task = current_task(dir.path());
+    let worktree = dir.path().to_string_lossy().into_owned();
+    crate::task_diff::mark_unreachable(&worktree);
+    let git = Fake::new(vec![ok(""), ok(""), ok("")]);
+    *git.branch.lock().unwrap() = Some(ok("main\n"));
+    assert_eq!(current_branch(&task, &git), (None, false));
+    assert!(git.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_timed_out_branch_read_is_remembered_so_the_next_one_starts_no_git() {
+    let dir = tempfile::tempdir().unwrap();
+    let task = current_task(dir.path());
+    let git = Fake::new(vec![]);
+    *git.branch.lock().unwrap() = Some(timed_out());
+    assert_eq!(current_branch(&task, &git), (None, false));
+    assert_eq!(git.seen.lock().unwrap().len(), 1);
+    *git.branch.lock().unwrap() = Some(ok("main\n"));
+    for _ in 0..5 {
+        assert_eq!(current_branch(&task, &git), (None, false));
+    }
+    assert_eq!(git.seen.lock().unwrap().len(), 1, "a git started");
+}

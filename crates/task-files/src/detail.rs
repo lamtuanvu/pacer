@@ -1,6 +1,7 @@
 //! The git part of `task.get` (`gitSummary` of `src/core/task-detail.ts`). Every git read is bounded; a slow, missing or
 //! remote worktree yields an `unavailable` part, never a hang or an error.
-use crate::{DiffOptions, GitRun, task_diff};
+use crate::task_diff::{mark_unreachable, path_blocked};
+use crate::{DiffOptions, GitRun, TaskDiffError, task_diff};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::Path;
@@ -105,10 +106,19 @@ fn current_branch<G: GitRun + Sync>(task: &Value, git: &G) -> (Option<String>, b
     let argv: Vec<String> = ["git", "-C", &worktree, "branch", "--show-current"]
         .map(str::to_owned)
         .into();
+    // A path that missed a bound lately, or still holds something stuck, starts no git: a hung
+    // mount costs one stuck git, not one per re-read.
+    if path_blocked(&worktree) {
+        return (None, false);
+    }
     match git.run(&argv, BRANCH_TIMEOUT_MS) {
         Ok(result) if result.code == 0 => {
             let name = result.stdout.trim();
             ((!name.is_empty()).then(|| name.to_owned()), true)
+        }
+        Err(TaskDiffError::Git(message)) if message.contains("timed out") => {
+            mark_unreachable(&worktree);
+            (None, false)
         }
         _ => (None, false),
     }

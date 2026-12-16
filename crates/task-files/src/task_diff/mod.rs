@@ -6,6 +6,7 @@ use thiserror::Error;
 mod bounded;
 mod parse;
 use bounded::{Probe, probe_dir, run_bounded};
+pub(crate) use bounded::{mark_unreachable, path_blocked};
 pub use parse::{DiffFile, cap_patch, parse_name_status, parse_numstat, select_patch_section};
 
 #[derive(Debug, Error)]
