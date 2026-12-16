@@ -1397,3 +1397,33 @@ fn workflow_entities_parse_and_replay_in_public_and_indexed_readers() {
         public[2..]
     );
 }
+
+#[test]
+fn an_activity_entry_with_a_non_string_source_is_not_read() {
+    let home = tempfile::tempdir().unwrap();
+    let c = ctx(home.path());
+    let state = c.pacer_home.join("state");
+    fs::create_dir_all(&state).unwrap();
+    let line = |id: &str, source: &str| {
+        format!(
+            "{{\"id\":\"{id}\",\"at\":{},\"kind\":\"config\",\"level\":\"info\",\"text\":\"t\"{source}}}\n",
+            c.now
+        )
+    };
+    let log = [
+        line("plain", ""),
+        line("text", ",\"source\":\"cli\""),
+        line("number", ",\"source\":5"),
+        line("null", ",\"source\":null"),
+    ]
+    .concat();
+    fs::write(state.join("activity.jsonl"), log).unwrap();
+    let page = read_activity(&c, &ActivityOptions::default()).unwrap();
+    let ids: Vec<&str> = page
+        .entries
+        .iter()
+        .filter_map(|e| e["id"].as_str())
+        .collect();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    assert!(ids.contains(&"plain") && ids.contains(&"text"));
+}

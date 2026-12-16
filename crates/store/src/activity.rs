@@ -157,7 +157,7 @@ fn valid(entry: &Value) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|v| ["info", "warn", "error"].contains(&v))
         && entry.get("text").is_some_and(Value::is_string)
-        && ["repo", "taskId", "executor", "host", "machineId"]
+        && ["repo", "taskId", "executor", "host", "machineId", "source"]
             .iter()
             .all(|key| entry.get(key).is_none_or(Value::is_string))
 }
