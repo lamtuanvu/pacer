@@ -106,7 +106,7 @@ pub fn scheduled_repo(ctx: &Ctx) -> Option<String> {
 
 fn read_db(ctx: &Ctx) -> Option<Connection> {
     let path = ctx.pacer_home.join("state").join("tasks.db");
-    Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
+    pacer_store::db_open::open_read(&path).ok()
 }
 
 /// The certificate rows of `tasks.db` for the routing exclusion, read-only.

@@ -461,8 +461,22 @@ impl TaskStore {
         let home = home.to_path_buf();
         private_dir(&home.join("state"))?;
         let path = home.join("state/tasks.db");
-        drop(private_file(&path)?);
-        let mut db = Connection::open(&path)?;
+        let checked = private_file(&path)?;
+        let mut db = crate::db_open::open_read_write(&path, true)?;
+        // The checked descriptor and the opened path must be the same file: a swap in between
+        // (to a link or to another file) is refused.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if checked.metadata()?.ino() != file_inode(&path)? {
+                return Err(io::Error::other(format!(
+                    "{} was replaced while it was being opened",
+                    path.display()
+                ))
+                .into());
+            }
+        }
+        drop(checked);
         db.busy_timeout(Duration::from_millis(5000))?;
         // SQLite can answer a journal-mode change with SQLITE_BUSY without consulting the
         // busy handler (WAL recovery or another process's checkpoint on close).
@@ -1025,7 +1039,8 @@ fn current_seconds() -> f64 {
 #[cfg(unix)]
 pub(crate) fn file_inode(path: &Path) -> io::Result<u64> {
     use std::os::unix::fs::MetadataExt;
-    Ok(fs::metadata(path)?.ino())
+    // The link itself, never its target: a database swapped for a link changes the answer.
+    Ok(fs::symlink_metadata(path)?.ino())
 }
 #[cfg(not(unix))]
 pub(crate) fn file_inode(path: &Path) -> io::Result<u64> {

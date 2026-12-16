@@ -16,6 +16,7 @@ pacer-js-json = { path = "../js-json" }
 rand = "0.9"
 hex = "0.4"
 pacer-foundation = { path = "../foundation" }
+pacer-store = { path = "../store" }
 rusqlite = { version = "0.41", features = ["bundled"] }
 nix = { version = "0.31", features = ["user", "fs", "process"] }
 serde_json.workspace = true

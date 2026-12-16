@@ -52,6 +52,9 @@ pub struct ImportReport {
     /// Recovery only: queued or running tasks forced to `stopped`, both the
     /// imported copies and the rows already in the database.
     pub stopped: usize,
+    /// Recovery only: ids of rows whose `state` column disagreed with their record and was
+    /// repaired from it.
+    pub repaired: Vec<String>,
 }
 
 /// The service's store owner holds a shared lock on this file for its
@@ -220,8 +223,8 @@ fn stop_recovered(task: &mut Value, at: f64) -> bool {
 /// one with no copy at all) is stopped through the table's `stop` row, with
 /// the same annotation and `settledAt` as the imported copies and its `rev`
 /// bumped.
-fn stop_live(tx: &Connection, at: f64) -> Result<usize> {
-    repair_state_columns(tx)?;
+fn stop_live(tx: &Connection, at: f64, repaired: &mut Vec<String>) -> Result<usize> {
+    repair_state_columns(tx, repaired)?;
     let live: Vec<(String, String)> = tx
         .prepare("SELECT id, record FROM tasks WHERE state IN ('queued','running')")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -259,27 +262,28 @@ fn stop_live(tx: &Connection, at: f64) -> Result<usize> {
 }
 
 /// The record is the truth; the `state` column only indexes it. A row whose column disagrees with
-/// its record is repaired from the record, and each one is named on stderr so the operator can see
-/// which task drifted.
-fn repair_state_columns(tx: &Connection) -> Result<()> {
-    let drifted: Vec<(String, Option<String>, Option<String>)> = tx
+/// its record is repaired from the record (when the record's state is a known one) and its id is
+/// reported through `repaired`.
+fn repair_state_columns(tx: &Connection, repaired: &mut Vec<String>) -> Result<()> {
+    let drifted: Vec<(String, Option<String>)> = tx
         .prepare(
-            "SELECT id, state, json_extract(record, '$.state') FROM tasks \
-             WHERE state IS NOT json_extract(record, '$.state')",
+            "SELECT id, CAST(json_extract(record, '$.state') AS TEXT) FROM tasks \
+             WHERE state IS NOT json_extract(record, '$.state') OR state IS NULL",
         )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    for (id, column, record) in drifted {
-        let Some(record) = record else {
+    for (id, record) in drifted {
+        // An unknown or non-string state is record corruption: refuse, never copy it.
+        let known = record
+            .as_deref()
+            .filter(|s| *s == "queued" || *s == "running" || TERMINAL.contains(s));
+        let Some(state) = known else {
             return Err(StoreError::Admission(format!(
-                "task {id}: its record has no state, so the state column cannot be repaired"
+                "task {id}: its record state is not a known state, so the state column cannot be repaired from it"
             )));
         };
-        eprintln!(
-            "pacer: task recovery: {id}: state column {} disagreed with its record ({record}); column repaired",
-            column.as_deref().unwrap_or("(null)")
-        );
-        tx.execute("UPDATE tasks SET state=? WHERE id=?", params![record, id])?;
+        tx.execute("UPDATE tasks SET state=? WHERE id=?", params![state, id])?;
+        repaired.push(id);
     }
     Ok(())
 }
@@ -336,9 +340,9 @@ fn run_with(
         // Import commits are as durable as transitions: the marker that follows
         // must never outlive the rows it vouches for.
         db.pragma_update(None, "synchronous", "FULL")?;
-        let committed = (|| -> Result<(usize, usize)> {
+        let committed = (|| -> Result<(usize, usize, Vec<String>)> {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let (mut accepted, mut stopped) = (0, 0);
+            let (mut accepted, mut stopped, mut repaired) = (0, 0, Vec::new());
             for (task, mtime, live) in &rows {
                 seen += 1;
                 crash_seam(seen);
@@ -360,15 +364,16 @@ fn run_with(
             }
             if finishing {
                 if let Some(at) = recovery {
-                    stopped += stop_live(&tx, at)?;
+                    stopped += stop_live(&tx, at, &mut repaired)?;
                 }
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             tx.commit()?;
-            Ok((accepted, stopped))
+            Ok((accepted, stopped, repaired))
         })();
         db.pragma_update(None, "synchronous", "NORMAL")?;
-        let (accepted, stopped) = committed?;
+        let (accepted, stopped, repaired) = committed?;
+        report.repaired.extend(repaired);
         report.imported += accepted;
         report.stopped += stopped;
     }
@@ -506,6 +511,9 @@ fn write_record(home: &Path, name: &str, report: &ImportReport, kind: Record) ->
             marker["recoveredAt"] = js_number(at);
             marker["stoppedLive"] = json!(true);
             marker["stopped"] = json!(report.stopped);
+            if !report.repaired.is_empty() {
+                marker["repaired"] = json!(report.repaired);
+            }
         }
     }
     crate::file::atomic_durable(&home.join(name), &crate::file::json_bytes(&marker)?)?;

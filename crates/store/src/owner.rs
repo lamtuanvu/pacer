@@ -13,7 +13,7 @@
 //! processes, and request paths whose callers still need a `TaskStore`, use a
 //! short-lived `TaskStore::open` with the same pragmas; SQLite serialises them.
 use crate::{StoreError, TaskStore};
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -113,10 +113,7 @@ pub struct StoreOwner {
 }
 
 fn reader(path: &Path) -> Result<Connection> {
-    let db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let db = crate::db_open::open_read_write(path, false)?;
     db.busy_timeout(Duration::from_millis(5000))?;
     db.pragma_update(None, "query_only", "ON")?;
     Ok(db)

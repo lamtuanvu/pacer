@@ -2347,6 +2347,7 @@ dependencies = [
  "nix 0.31.4",
  "pacer-foundation",
  "pacer-js-json",
+ "pacer-store",
  "rand 0.9.5",
  "rusqlite",
  "serde_json",

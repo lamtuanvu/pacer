@@ -708,6 +708,14 @@ fn recovery_repairs_a_state_column_that_disagrees_with_its_record() {
     }
     let report = recover(h, 1793300000.5).unwrap();
     assert_eq!(report.stopped, 1, "only the record's live task is stopped");
+    let mut repaired = report.repaired.clone();
+    repaired.sort();
+    assert_eq!(repaired, [id(1), id(2)], "the repaired tasks are reported");
+    let written: Value = serde_json::from_slice(
+        &fs::read(h.join(format!("{RECOVERY_PREFIX}1793300000500.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(written["repaired"].as_array().unwrap().len(), 2);
     let mut store = TaskStore::open(h).unwrap();
     assert_eq!(store.read(&id(1)).unwrap().unwrap()["state"], "done");
     assert_eq!(store.read(&id(2)).unwrap().unwrap()["state"], "stopped");
@@ -787,4 +795,55 @@ fn a_task_database_that_is_not_a_regular_file_is_refused() {
     let h = home.path();
     fs::create_dir_all(h.join("state/tasks.db")).unwrap();
     assert!(TaskStore::open(h).is_err());
+}
+
+/// A record state that is not a known state (or not a string) is refused naming the task, never
+/// copied into the column.
+#[test]
+fn recovery_refuses_to_copy_an_unknown_or_non_string_record_state() {
+    for bad in ["\"bogus\"", "7", "null", "[\"running\"]"] {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        put(
+            &h.join(format!("tasks/{}.json", id(1))),
+            &record(1, 1, "running"),
+        );
+        drop(TaskStore::open(h).unwrap());
+        {
+            let mut store = TaskStore::open(h).unwrap();
+            store
+                .connection()
+                .unwrap()
+                .execute_batch(&format!(
+                    "UPDATE tasks SET record=json_set(record,'$.state',json('{bad}')); PRAGMA user_version=0"
+                ))
+                .unwrap();
+        }
+        let error = recover(h, 1793300000.5).err().unwrap();
+        assert!(error.to_string().contains(&id(1)), "{bad}: {error}");
+        let column: String = TaskStore::open_with(h, false)
+            .unwrap()
+            .connection()
+            .unwrap()
+            .query_row("SELECT state FROM tasks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(column, "running", "{bad}: the column must not be rewritten");
+    }
+}
+
+#[test]
+fn a_fifo_in_place_of_the_task_database_or_lock_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    fs::create_dir_all(h.join("state")).unwrap();
+    for name in ["tasks.db", "tasks.lock"] {
+        let path = h.join("state").join(name);
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+    }
+    // Opening a FIFO for writing with no reader must neither block nor succeed.
+    let error = TaskStore::open(h).err().unwrap();
+    assert!(!error.to_string().is_empty());
+    assert!(owner_lease(h).is_err());
+    assert!(recovery_lease(h).is_err());
 }

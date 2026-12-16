@@ -11,7 +11,6 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
-use rusqlite::Connection;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -110,7 +109,7 @@ fn authorize_assistant_grant(ctx: &Ctx, token: &str) -> Result<(), CoreError> {
         return Err(CoreError::new(Code::NotAllowed, "Invalid assistant grant"));
     }
     let hash = format!("{:x}", Sha256::digest(token.as_bytes()));
-    let live = Connection::open(ctx.pacer_home.join("state").join("tasks.db"))
+    let live = pacer_store::db_open::open_read(&ctx.pacer_home.join("state").join("tasks.db"))
         .ok()
         .and_then(|db| {
             db.query_row(
