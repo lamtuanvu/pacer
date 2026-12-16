@@ -2122,63 +2122,7 @@ describe("round-2 B3: step workers must not inherit the run grant", () => {
 });
 
 describe("round-2 B2: orchestrator review/stop are scoped", () => {
-  test("main(stop|review) on a foreign task is refused; --send-back/--retry-on refused", async () => {
-    const { main } = await import("../src/cli");
-    const ctx = fakeCtx({ now: NOW });
-    writePlanner(ctx);
-    const run = insertRun(ctx, { workflow: "t/orch-chain", version: 1, repo: tmpDir(), brief: "b" });
-    const orchTask = createTask(ctx, {
-      brief: { goal: "orchestrate", repo: tmpDir() }, kind: "orchestrate", requestedExecutor: null, timeoutS: 600,
-    });
-    insertTurn(ctx, {
-      id: "turn_b2", runId: run.id, planner: "claude-code", status: "running",
-      startedAt: NOW, deadline: NOW + 600, taskId: orchTask.id,
-    });
-    const grant = issueRunGrant(ctx, { runId: run.id, turnId: "turn_b2", deadline: NOW + 600 });
-    const foreign = createTask(ctx, {
-      brief: { goal: "foreign", repo: tmpDir() }, kind: null, requestedExecutor: null, timeoutS: 600,
-    });
-    updateTask(ctx, foreign.id, t => { t.state = "running"; });
-    const foreignDone = createTask(ctx, {
-      brief: { goal: "foreign-done", repo: tmpDir() }, kind: null, requestedExecutor: "codex", timeoutS: 600,
-    });
-    updateTask(ctx, foreignDone.id, t => {
-      t.state = "done";
-      t.attempts = [{
-        executor: "codex", model: null, startedAt: NOW, endedAt: NOW + 1,
-        exitCode: 0, timedOut: false, limitHit: false, log: "/tmp/x.log",
-      }];
-      t.result = { status: "done", executor: "codex", model: null, files: "", report: "ok", backend: "direct" };
-    });
-
-    const orchCtx: Ctx = {
-      ...ctx,
-      env: {
-        ...ctx.env,
-        PACER_ROLE: "orchestrator",
-        PACER_RUN_GRANT: grant,
-        PACER_API: "inprocess",
-      },
-    };
-
-    const stop = await main(["stop", foreign.id], orchCtx);
-    expect(stop.code).toBe(2);
-    expect(stop.err).toMatch(/not_allowed|outside this run grant/i);
-    expect(readTask(ctx, foreign.id)!.state).toBe("running");
-
-    const review = await main(["review", foreignDone.id, "--accept"], orchCtx);
-    expect(review.code).toBe(2);
-    expect(review.err).toMatch(/not_allowed|outside this run grant/i);
-    expect(readTask(ctx, foreignDone.id)!.review).toBeUndefined();
-
-    const sendBack = await main(["review", foreignDone.id, "--send-back", "--note", "retry"], orchCtx);
-    expect(sendBack.code).toBe(2);
-    expect(sendBack.err).toMatch(/orchestrator|not_allowed|delegat/i);
-
-    const retryOn = await main(["review", foreignDone.id, "--retry-on", "codex"], orchCtx);
-    expect(retryOn.code).toBe(2);
-    expect(retryOn.err).toMatch(/orchestrator|not_allowed|delegat/i);
-  });
+  
 });
 
 describe("round-3 N6: production launch opt-in for run grant", () => {

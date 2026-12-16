@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { fakeCtx, tmpDir } from "./helpers";
 import { callOp } from "../src/api/ops";
-import { main, cliDeps } from "../src/cli";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { registerWork } from "../src/dispatch/work";
 import { taskDetail } from "../src/core/task-detail";
@@ -56,16 +55,7 @@ test("task.retry_all restarts user-started roots and skips other managed work wi
   expect(r.skipped).toEqual([{ id: planner.id, reason: expect.stringContaining("dispatch.submit") }]);
 });
 
-test("pacer retry on a user-started root takes the managed retry", async () => {
-  const ctx = fakeCtx(), spawn = cliDeps.spawnRunner;
-  const t = workRoot(ctx, "human");
-  cliDeps.spawnRunner = () => 1;
-  try {
-    const r = await main(["retry", t.id], ctx);
-    expect(r).toMatchObject({ code: 0, out: `${t.id} queued (managed retry)` });
-    expect(readTask(ctx, t.id)!.state).toBe("queued");
-  } finally { cliDeps.spawnRunner = spawn; }
-});
+
 
 test("task detail marks only user-started roots", async () => {
   const ctx = fakeCtx();

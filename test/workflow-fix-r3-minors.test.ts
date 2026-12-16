@@ -4,8 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeCtx, tmpDir } from "./helpers";
 import { callOp } from "../src/api/ops";
-import { main, cliDeps } from "../src/cli";
-import { createTask, readTask, updateTask } from "../src/tasks/store";
+import { createTask, updateTask } from "../src/tasks/store";
 import {
   addDefinition, getQuestion, insertQuestion, insertRun, insertStep, listQuestions,
   workflowDatabase,
@@ -34,34 +33,7 @@ function orchGrant(ctx: Ctx, runId: string): Ctx {
 }
 
 describe("M-a: CLI answer q_ and MCP pacer_question", () => {
-  test("pacer answer q_.. auto-fetches rev and settles", async () => {
-    const ctx = fakeCtx({ now: NOW });
-    writeStrategy(ctx);
-    workflowDatabase(ctx);
-    const run = insertRun(ctx, { workflow: "t/ma", version: 1, repo: tmpDir(), brief: "B" });
-    const task = createTask(ctx, {
-      brief: { goal: "g", repo: tmpDir() }, kind: null, requestedExecutor: "codex", timeoutS: 60,
-    });
-    updateTask(ctx, task.id, t => {
-      t.state = "needs_input"; t.executor = "codex";
-      t.question = { text: "Ship?", at: ctx.now };
-    });
-    insertStep(ctx, { runId: run.id, stepId: "ask", attempt: 1, status: "running", taskId: task.id });
-    const q = insertQuestion(ctx, {
-      runId: run.id, stepId: "ask", attempt: 1, askerKind: "executor", askerTaskId: task.id,
-      text: "Ship?", answerType: "yes_no", blocks: "step", answerer: "person",
-    });
-    const before = cliDeps.spawnRunner;
-    const spawned: string[] = [];
-    try {
-      cliDeps.spawnRunner = (_c, id) => { spawned.push(id); return 1; };
-      const r = await main(["answer", q.id, "yes"], ctx);
-      expect(r.code).toBe(0);
-      expect(getQuestion(ctx, q.id)?.status).toBe("answered");
-    } finally {
-      cliDeps.spawnRunner = before;
-    }
-  });
+  
 
   test("MCP pacer_question answer requires expect_rev (person surface)", async () => {
     const ctx = fakeCtx({ now: NOW });

@@ -8,7 +8,6 @@ import { validateStrategy } from "../src/config/strategy";
 import { computeStatus } from "../src/engine/status";
 import { renderHook } from "../src/render/hook";
 import { sessionStart } from "../src/install/session";
-import { main } from "../src/cli";
 import { fakeCtx } from "./helpers";
 const strategy = () => validateStrategy({planner: "claude-code", providers: {"claude-code": {}, codex: {}}}, "test");
 test("pause persists, queues delegation before spawning, expires and resumes", async () => {
@@ -33,15 +32,7 @@ test("pause operations reject invalid durations and resume clears state", async 
   expect(await callOp(ctx, "delegation.resume", {})).toEqual({resumed: true});
   expect(readPause(ctx)).toBeNull();
 });
-test("pause and resume CLI validate arguments and update state", async () => {
-  const ctx = fakeCtx();
-  expect((await main(["pause", "1h"], ctx)).code).toBe(0);
-  expect(readPause(ctx)?.until).toBe(ctx.now + 3600);
-  expect((await main(["resume"], ctx)).code).toBe(0);
-  expect(readPause(ctx)).toBeNull();
-  expect((await main(["pause", "8d"], ctx)).code).toBe(2);
-  expect((await main(["resume", "extra"], ctx)).code).toBe(2);
-});
+
 test("paused delegation queues and starts on drain after expiry", async () => {
   const ctx = fakeCtx(), state = pause(ctx, {for: "1h"});
   const task = (await delegate(ctx, {brief: {goal: "work", repo: ctx.home}}, () => {throw Error("spawned while paused");}, strategy()));

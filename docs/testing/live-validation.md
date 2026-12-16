@@ -523,7 +523,7 @@ reported as UNVERIFIED.
 
 When the pre-feature fixture is installed, do not use the fixture app's Update, Install, or service actions. Its old service code can target the normal service label. Use only the live upgrade harness commands and its guarded CLI allow-list.
 
-These scenarios validate runner handover, session-host survival and the upgrade report with real agents (Claude Code and Codex). They need macOS. They also need an **unseeded** sandbox (agents use your accounts) that you stop first, because the fixture service takes over the sandbox's home and inner port:
+These scenarios validate runner handover, session-host survival and the upgrade report. They run against stub agents, which is the default for CT-11 evidence. Runs with real agents (Claude Code and Codex) stay UNVERIFIED unless the maintainer runs them, because they use the maintainer's accounts; report them as UNVERIFIED. The scenarios need macOS and an **unseeded** sandbox that you stop first, because the fixture service takes over the sandbox's home and inner port:
 
 ```sh
 bun run live up --id upgrade-check

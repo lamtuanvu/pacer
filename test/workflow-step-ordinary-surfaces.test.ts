@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { callOp } from "../src/api/ops";
 import { eventsSince, liveSnapshot } from "../src/api/events";
 import { publish } from "../src/link/publish";
-import { main } from "../src/cli";
 import { listWork } from "../src/dispatch/work";
 import { dispatchDatabase } from "../src/dispatch/store";
 import { taskMessageEvents } from "../src/messaging/publish";
@@ -148,31 +146,7 @@ describe("ordinary surfaces hide run steps; snapshot keeps them marked", () => {
     expect(snap.snapshot.counts.running).toBe(0);
   });
 
-  test("CLI hides steps before the page limit, including the opt-in path past engine-owned rows", async () => {
-    const ctx = fakeCtx();
-    writeStrategy(ctx);
-    const ordinary = task(ctx, "older ordinary");
-    const step = task(ctx, "older step", true);
-    for (let i = 0; i < 21; i++) {
-      ctx.now += 1;
-      task(ctx, `newer step ${i}`, true);
-    }
-    const hidden = await main(["tasks", "--json"], ctx);
-    const hiddenIds = (JSON.parse(hidden.out) as { task_id: string }[]).map(row => row.task_id);
-    expect(hiddenIds).toContain(ordinary.id);
-    expect(hiddenIds).not.toContain(step.id);
-
-    const ctx2 = fakeCtx();
-    writeStrategy(ctx2);
-    const kept = task(ctx2, "kept step", true);
-    for (let i = 0; i < 21; i++) {
-      ctx2.now += 1;
-      createTask(ctx2, { brief: { goal: `root ${i}`, repo: tmpDir() }, kind: "workflow-root", requestedExecutor: null, timeoutS: 60 });
-    }
-    const opted = await main(["tasks", "--json", "--include-run-steps"], ctx2);
-    const optedIds = (JSON.parse(opted.out) as { task_id: string }[]).map(row => row.task_id);
-    expect(optedIds).toEqual([kept.id]);
-  });
+  
 
   test("replayed task events keep the run-step marker and refresh an open step", async () => {
     const ctx = fakeCtx();

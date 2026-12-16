@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
-import { main } from "../src/cli";
 import { dispatchDatabase } from "../src/dispatch/store";
 import { taskMessageEvents } from "../src/messaging/publish";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
@@ -89,17 +88,6 @@ describe("run step tasks stay out of ordinary lists", () => {
     expect(got.id).toBe(marked.id);
     const stopped = await callOp(ctx, "task.stop", { id: child.id, expect_rev: readTask(ctx, child.id)!.rev }) as { task_id: string };
     expect(stopped.task_id).toBe(child.id);
-
-    const cli = await main(["tasks", "--json"], ctx);
-    expect(cli.code).toBe(0);
-    const cliIds = ids(JSON.parse(cli.out) as { task_id: string }[]);
-    expect(cliIds).toContain(ordinaryQueued.id);
-    expect(cliIds).not.toContain(marked.id);
-    const cliSteps = await main(["tasks", "--json", "--include-run-steps"], ctx);
-    expect(ids(JSON.parse(cliSteps.out) as { task_id: string }[])).toContain(marked.id);
-    const cliOne = await main(["tasks", marked.id, "--json"], ctx);
-    expect(cliOne.code).toBe(0);
-    expect(JSON.parse(cliOne.out).task_id).toBe(marked.id);
 
     const messages = taskMessageEvents(ctx, marked.id);
     expect(messages.some(event => event.type === "task")).toBe(true);

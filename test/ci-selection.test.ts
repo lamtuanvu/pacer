@@ -56,10 +56,10 @@ test("mapped workflow changes use focused tests; mixed and unknown changes fail 
 });
 
 test("audited source mapping includes direct and transitive tests and keeps integration checks", () => {
-  const path = "src/classify/metrics.ts";
+  const path = "src/usage/cache.ts";
   expect(select([path])).toMatchObject({ bun: true, rust: true, e2e: true, codeql: true,
-    full: false, focused_tests: ["test/bench-metrics.test.ts", "test/bench.test.ts"] });
-  for (const other of ["src/classify/bench.ts", "src/classify/types.ts", "test/bench.test.ts",
+    full: false, focused_tests: ["test/cache.test.ts", "test/plugins-usage-readers.test.ts"] });
+  for (const other of ["src/classify/types.ts", "test/cache.test.ts",
     "src/unknown.ts", "docs/protocol.md", "docs/testing/ci-selection.md", ".github/workflows/ci.yml"]) {
     expect(select([path, other])).toMatchObject({ full: true });
   }
@@ -69,7 +69,6 @@ test("audited source mapping includes direct and transitive tests and keeps inte
 test("audited leaf mappings select every direct test and union multiple changes", () => {
   const mappings: Record<string, string[]> = {
     "src/usage/cache.ts": ["test/cache.test.ts", "test/plugins-usage-readers.test.ts"],
-    "src/classify/metrics.ts": ["test/bench-metrics.test.ts", "test/bench.test.ts"],
   };
   for (const [path, tests] of Object.entries(mappings)) {
     expect(select([path])).toMatchObject({ full: false, bun: true, rust: true, e2e: true, codeql: true, focused_tests: tests });
@@ -172,28 +171,28 @@ test("real git ranges cover renames, deletions, metadata refresh and missing-his
     expect(focused).toMatchObject({ bun: "true", rust: "false", full: "false" });
     expect(JSON.parse(focused.focused_tests)).toContain("test/release-workflow.test.ts");
     command("git", "checkout", "-qb", "source", base);
-    command("mkdir", "-p", "src/classify");
-    writeFileSync(join(directory, "src/classify/metrics.ts"), "original");
-    command("git", "add", "src/classify/metrics.ts"); command("git", "commit", "-qm", "source base");
+    command("mkdir", "-p", "src/usage");
+    writeFileSync(join(directory, "src/usage/cache.ts"), "original");
+    command("git", "add", "src/usage/cache.ts"); command("git", "commit", "-qm", "source base");
     const sourceBase = command("git", "rev-parse", "HEAD");
-    writeFileSync(join(directory, "src/classify/metrics.ts"), "modified");
+    writeFileSync(join(directory, "src/usage/cache.ts"), "modified");
     command("git", "commit", "-qam", "modify source");
     const sourceHead = command("git", "rev-parse", "HEAD");
     const sourcePr = (head: string) => invoke("pull_request", { pull_request: { base: { sha: sourceBase }, head: { sha: head } } });
     expect(sourcePr(sourceHead)).toMatchObject({ full: "false", rust: "true", e2e: "true" });
     expect(invoke("push", { before: sourceBase, after: sourceHead })).toMatchObject({ full: "true" });
-    command("git", "mv", "src/classify/metrics.ts", "src/classify/renamed.ts");
+    command("git", "mv", "src/usage/cache.ts", "src/usage/renamed.ts");
     command("git", "commit", "-qam", "rename source");
     expect(sourcePr(command("git", "rev-parse", "HEAD"))).toMatchObject({ full: "true" });
     command("git", "checkout", "-q", "--detach", sourceHead);
-    command("git", "rm", "src/classify/metrics.ts"); command("git", "commit", "-qm", "delete source");
+    command("git", "rm", "src/usage/cache.ts"); command("git", "commit", "-qm", "delete source");
     expect(sourcePr(command("git", "rev-parse", "HEAD"))).toMatchObject({ full: "true" });
     command("git", "checkout", "-q", "--detach", sourceBase);
-    command("git", "rm", "src/classify/metrics.ts"); command("git", "commit", "-qm", "remove before addition");
+    command("git", "rm", "src/usage/cache.ts"); command("git", "commit", "-qm", "remove before addition");
     const absentBase = command("git", "rev-parse", "HEAD");
-    command("mkdir", "-p", "src/classify");
-    writeFileSync(join(directory, "src/classify/metrics.ts"), "added");
-    command("git", "add", "src/classify/metrics.ts"); command("git", "commit", "-qm", "add mapped source");
+    command("mkdir", "-p", "src/usage");
+    writeFileSync(join(directory, "src/usage/cache.ts"), "added");
+    command("git", "add", "src/usage/cache.ts"); command("git", "commit", "-qm", "add mapped source");
     expect(invoke("pull_request", { pull_request: { base: { sha: absentBase }, head: { sha: command("git", "rev-parse", "HEAD") } } })).toMatchObject({ full: "true" });
     command("git", "checkout", "-q", head);
     command("git", "rm", "runtime.xyz"); command("git", "commit", "-qm", "delete");

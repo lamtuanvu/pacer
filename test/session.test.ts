@@ -447,24 +447,7 @@ test('WebSocket app clients relay control and binary input unchanged',()=>{
   expect(viewerMessageFrames(input)).toEqual([input]);
 });
 
-test('task CLI progress shows the active controller label',async()=>{
-  const home=temp(),ctx=makeCtx({pacerHome:home,env:{}});
-  try{
-    const {main}=await import('../src/cli');
-    const task=createTask(ctx,{brief:{goal:'fixture',repo:'.'},kind:'small',requestedExecutor:null,timeoutS:30});
-    updateTask(ctx,task.id,t=>{t.state='running';});
-    const dir=join(home,'runs',task.id,'1');mkdirSync(dir,{recursive:true});
-    writeFileSync(join(dir,'session.log'),'');writeFileSync(join(dir,'session.sock'),'socket fixture');writeFileSync(join(dir,'pid'),String(process.pid));
-    writeFileSync(join(dir,'session.state'),JSON.stringify({controller:'cli:Ghostty',viewers:2}));
-    for(const args of [['tasks'],['tasks',task.id]])expect((await main(args,ctx)).out).toContain('controlled from Ghostty');
-    writeFileSync(join(dir,'session.state'),JSON.stringify({controller:null,viewers:2}));
-    expect((await main(['tasks',task.id],ctx)).out).not.toContain('controlled from');
-    // A 1.2 session has no controller; the line names the client that typed last instead.
-    writeFileSync(join(dir,'session.version'),JSON.stringify({pacer:'0.0.0',versions:[1,2]}));
-    writeFileSync(join(dir,'session.state'),JSON.stringify({controller:null,active:'app:Pacer\x07 desktop',viewers:2}));
-    for(const args of [['tasks'],['tasks',task.id]]){const out=(await main(args,ctx)).out;expect(out).toContain('last input from Pacer desktop');expect(out).not.toContain('controlled from');}
-  }finally{rmSync(home,{recursive:true,force:true});}
-});
+
 
 test('read-only attach ignores terminal replies across all chunk boundaries',()=>{
   for(const reply of ['\x1b[?62;22c','\x1b[12;3R','\x1b[<0;99;113M','\x1b[I','\x1b[O','\x1b]qcc\x07','\x1b]qcc\x1b\\','\x1bPqc\x1b\\','\x1bOq','\x1bOc']){

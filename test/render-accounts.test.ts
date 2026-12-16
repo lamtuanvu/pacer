@@ -13,8 +13,7 @@ import { buildExecutors, buildAccounts, buildPlanner } from "../src/api/read-mod
 import type { Status } from "../src/engine/status";
 import type { Strategy } from "../src/config/strategy";
 import { renderDashboard } from "../src/dashboard/render";
-import { main } from "../src/cli";
-import { headline, rankedProviders, mutedProviders, providerLabel } from "../src/view-model/panel";
+import { headline, rankedProviders, mutedProviders } from "../src/view-model/panel";
 import { runnerLabel, renderRoute } from "../src/render/accounts";
 import { fakeCtx } from "./helpers";
 
@@ -88,45 +87,10 @@ test("legacy strategies keep existing status and link presentation",async()=>{
  expect(renderText(st)).toContain("- Local: Eligible · Execution permitted");
  expect(toBudget(st).providers[0]).not.toHaveProperty("unavailableReason");
 });
-test("list commands use aligned labeled columns and JSON retains its shape",async()=>{
- const ctx=withLoginIndicators(fakeCtx());mkdirSync(ctx.pacerHome,{recursive:true});writeFileSync(join(ctx.pacerHome,"strategy.yaml"),Bun.YAML.stringify(raw));
- const accounts=await main(["account","list"],ctx), runners=await main(["runner","list"],ctx);
- expect(accounts.code).toBe(0);expect(runners.code).toBe(0);
- expect(accounts.out.split("\n")[0].split(/\s{2,}/)).toEqual(["ACCOUNT","KIND","SOURCE","FOLDER","RUNNERS","USAGE"]);
- expect(runners.out.split("\n")[0].split(/\s{2,}/)).toEqual(["RUNNER","ACCOUNT","MODEL"]);
- for(const out of [accounts.out,runners.out]) {
-  const lines=out.split("\n"), starts=[...lines[0].matchAll(/\S+/g)].map(m=>m.index!);
-  for(const line of lines.slice(1)) for(const start of starts) expect(line[start]).not.toBe(" ");
- }
- expect(JSON.parse((await main(["runner","list","--json"],ctx)).out).find((r:any)=>r.id==="codex#team")).toMatchObject({agent:"codex",account:"team",model:null});
- const route=await main(["route"],ctx);
- expect(route.out).toContain("1. opencode#byteplus (BytePlus): unmetered");
- expect(route.out).not.toContain("Account ");
-});
+
 
 // Starter-shaped legacy strategies must retain main's human labels while ids stay canonical.
-test("starter text preserves provider names and main route format", async () => {
- const ctx=withLoginIndicators(fakeCtx());
- const starter={planner:"claude-code",providers:{codex:{usage:"quota"},agy:{usage:"reactive"},byteplus:{via:"opencode",model:"api/code",usage:"unmetered"},local:{via:"opencode",model:"api/local",usage:"unmetered"}},routing:[{default:["codex","byteplus","local","agy"]}],pacing:{policy:"priority",order:["codex","byteplus","local","agy"]}};
- mkdirSync(ctx.pacerHome,{recursive:true});
- writeFileSync(join(ctx.pacerHome,"strategy.yaml"),Bun.YAML.stringify(starter));
- const logs=join(ctx.home,".codex","sessions");mkdirSync(logs,{recursive:true});
- writeFileSync(join(logs,"rollout-test.jsonl"),JSON.stringify({timestamp:new Date(ctx.now*1000).toISOString(),rate_limits:{primary:{used_percent:19,window_minutes:10080,resets_at:ctx.now+604800*0.82}}})+"\n");
- const st=await computeStatus(ctx,validateStrategy(starter,"test"),{profile:null});
- expect(renderText(st)).toContain("- BytePlus: Eligible · Execution permitted");
- expect(renderText(st)).toContain("- Local: Eligible · Execution permitted");
- expect(renderLine(st)).not.toContain("BytePlus");
- expect(renderLine(st)).not.toContain("Local");
- const snapshot=boardSnapshot(st,validateStrategy(starter,"test"));
- expect(renderDashboard(snapshot,150,24,ctx.now,{selected:0,noColor:true})).toContain("BytePlus");
- expect(renderDashboard(snapshot,150,24,ctx.now,{selected:0,noColor:true})).toContain("Local");
- expect(providerLabel(snapshot.budget.providers.find(p=>p.id==="opencode#byteplus")!)).toBe("BytePlus");
- const route=await main(["route"],ctx);
- expect(route.code).toBe(0);
- expect(route.out.split("\n").slice(0,4)).toEqual(["1. codex (Codex): on pace, used 19% / pace 18%","2. opencode#byteplus (BytePlus): unmetered","3. opencode#local (Local): unmetered","4. agy (Antigravity): ok"]);
- expect(route.out).not.toContain("Account ");
- expect(JSON.parse((await main(["route","--json"],ctx)).out).ranked[1].id).toBe("opencode#byteplus");
-});
+
 test("named account labels and shared route headers", () => {
  expect(runnerLabel({id:"claude-code#work",agent:"claude-code",account:"work"})).toBe("Claude Code (work)");
  expect(runnerLabel({id:"codex#team",agent:"codex",account:"team"})).toBe("Codex (team)");

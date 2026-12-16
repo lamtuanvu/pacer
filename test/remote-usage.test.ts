@@ -6,7 +6,6 @@ import { expect, test } from "bun:test";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import { main } from "../src/cli";
 import { loadStrategy } from "../src/config/strategy";
 import { check } from "../src/remote/hosts";
 import { cachedRemoteUsage, probeCodexUsage } from "../src/remote/usage";
@@ -134,15 +133,6 @@ test("local-only account is unaffected and failed probes are harmless", async ()
   ctx.env.PACER_FAKE_SSH_DOWN = "box-ssh";
   expect(await probeCodexUsage(ctx, host, s.accounts.codex)).toBeNull();
   expect((await read()).remoteHost).toBeUndefined();
-});
-
-test("limits check shows session-log (via box)", async () => {
-  const { ctx, home, s, host } = fixture();
-  session(join(home, ".codex"), ctx.now, 10);
-  await probeCodexUsage(ctx, host, s.accounts.codex);
-  const result = await main(["limits", "check"], ctx);
-  expect(result.code).toBe(0);
-  expect(result.out).toContain("session-log (via box)");
 });
 
 test("host check probes Codex accounts", async () => {

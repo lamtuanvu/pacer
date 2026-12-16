@@ -10,7 +10,6 @@ import { fakeCtx, withLoginIndicators } from "./helpers";
 const commands = [
   ["guard", "--planner", "claude-code"],
   ["session-start", "--planner", "claude-code"],
-  ["status", "--hook", "claude-code"],
 ];
 for (const command of commands) {
   for (const condition of ["role", "input cwd", "process cwd", "different planner", "planner", "ordinary directory", "hand-made worktree", "unknown provider"]) {

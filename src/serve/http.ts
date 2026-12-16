@@ -236,28 +236,6 @@ export function startServer(
             return Response.json({error: body}, {status: httpStatus(body.code)});
           }
         }
-        if (pathname === "/_internal/config-host-parts" && req.method === "POST") {
-          if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
-          try {
-            const { configHostParts } = await import("../api/config-host-bridge");
-            return Response.json({ result: configHostParts(getCtx()) });
-          } catch (error) {
-            const { toApiError, httpStatus } = await import("../api/errors");
-            const body = toApiError(error);
-            return Response.json({ error: body }, { status: httpStatus(body.code) });
-          }
-        }
-        if (pathname === "/_internal/account-list-parts" && req.method === "POST") {
-          if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
-          try {
-            const { accountListParts } = await import("../api/account-list-bridge");
-            return Response.json({ result: await accountListParts(getCtx()) });
-          } catch (error) {
-            const { toApiError, httpStatus } = await import("../api/errors");
-            const body = toApiError(error);
-            return Response.json({ error: body }, { status: httpStatus(body.code) });
-          }
-        }
         if (pathname === "/_internal/host-read-parts" && req.method === "POST") {
           if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
           try {
@@ -362,19 +340,6 @@ export function startServer(
             const { serviceEffectsBridge, updateEffectsBridge } = await import("../api/install-apply-bridge");
             const bridge = pathname === "/_internal/service-effects" ? serviceEffectsBridge : updateEffectsBridge;
             return Response.json({ result: await bridge(getCtx(), request, opts.opDeps) });
-          } catch (error) {
-            const { toApiError, httpStatus } = await import("../api/errors");
-            const body = toApiError(error);
-            return Response.json({ error: body }, { status: httpStatus(body.code) });
-          }
-        }
-        if (pathname === "/_internal/handover-effects" && req.method === "POST") {
-          if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
-          try {
-            const body = await req.json().catch(() => null);
-            const request = body && typeof body === "object" && !Array.isArray(body) ? (body as { request?: unknown }).request : undefined;
-            const { handoverEffectsBridge } = await import("../api/handover-bridge");
-            return Response.json({ result: await handoverEffectsBridge(getCtx(), request, opts.opDeps) });
           } catch (error) {
             const { toApiError, httpStatus } = await import("../api/errors");
             const body = toApiError(error);

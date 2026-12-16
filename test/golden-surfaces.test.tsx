@@ -85,17 +85,7 @@ for (const [name, output] of Object.entries({ app, tray, tui, line120, line20 })
   test(`golden ${name}`, () => expect(name === "app" ? stableAppIds(output) : name === "tui" ? output.split("\n").map(line => line.trimEnd()).join("\n") : output).toMatchSnapshot());
 }
 
-test("golden --line --json fields use the fixture through the local link", async () => {
-  const ctx = fakeCtx({ now: snapshot.at, env: { PACER_PORT: "1" } });
-  mkdirSync(join(ctx.pacerHome, "link"), { recursive: true });
-  writeFileSync(join(ctx.pacerHome, "link/latest.json"), JSON.stringify(snapshot));
-  const result = await main(["status", "--line", "--json"], ctx);
-  expect(result.code).toBe(0);
-  expect(result.err).toBe("");
-  const fields = JSON.parse(result.out);
-  expect(fields).toMatchSnapshot();
-  expect(fields).toMatchObject({ online: true, running: snapshot.counts!.running, attention: snapshot.counts!.attention, verdict: snapshot.planner!.verdict, usedPct: snapshot.planner!.usedPct, pacePct: snapshot.planner!.pacePct });
-});
+
 
 test("cross-surface counts use service totals and repo totals", () => {
   const c = snapshot.counts!, today = snapshot.today!;

@@ -25,11 +25,11 @@ test("extra commands are dispatched and listed in help", async () => {
 });
 
 test("built-ins win over extra commands; unknown names still fail", async () => {
-  register({ name: "status", usage: "status (shadow)", run: () => ({ code: 99, out: "shadow", err: "" }) });
+  register({ name: "help", usage: "help (shadow)", run: () => ({ code: 99, out: "shadow", err: "" }) });
   const ctx = fakeCtx();
   mkdirSync(ctx.pacerHome, { recursive: true });
   await Bun.write(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders:\n  claude-code: {}\n");
-  expect((await main(["status", "--json"], ctx)).code).toBe(0);
+  expect((await main(["help"], ctx)).code).toBe(0);
   expect((await main(["nope"], ctx)).code).toBe(2);
 });
 
@@ -47,7 +47,7 @@ test("execution and classifier sections pass through; missing sections normalize
 });
 
 test("help omits extra commands that collide with built-ins", async () => {
-  for (const name of ["status", "route", "delegate", "tasks", "stop", "mcp", "serve", "use", "help", "--help", "-h", "_run"]) {
+  for (const name of ["host", "mcp", "api", "serve", "help", "--help", "-h", "_run"]) {
     register({ name, usage: `${name} (shadow)`, run: () => ({ code: 99, out: "shadow", err: "" }) });
   }
   register({ name: "visible", usage: "visible <arg>", run: () => ({ code: 0, out: "", err: "" }) });
@@ -57,6 +57,6 @@ test("help omits extra commands that collide with built-ins", async () => {
     const usage = result.out || result.err;
     expect(usage).not.toContain("(shadow)");
     expect(usage).toContain("visible <arg>");
-    expect(usage).toContain("status [--line");
+    expect(usage).toContain("mcp [--assistant]");
   }
 });

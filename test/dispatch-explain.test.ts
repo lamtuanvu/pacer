@@ -178,18 +178,7 @@ test("an executor you blocked is excluded, and requesting it refuses the task", 
   expect(refused).toMatchObject({ outcome: "fail", chosen: null });
 });
 
-test("pacer route --explain prints the explanation and --json matches the operation", async () => {
-  const { main } = await import("../src/cli");
-  const ctx = fakeCtx(); mkdirSync(ctx.pacerHome, { recursive: true });
-  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders: {claude-code: {}, codex: {}}\n");
-  const repo = tmpDir();
-  expect((await main(["route", "--explain", "--repo", repo], ctx)).code).toBe(2);
-  const text = await main(["route", "--explain", "--repo", repo, "--goal", "Write docs"], ctx);
-  expect(text.code).toBe(0);
-  expect(text.out).toContain("kind: docs (detected)");
-  const json = await main(["route", "--explain", "--repo", repo, "--goal", "Write docs", "--json"], ctx);
-  expect(JSON.parse(json.out)).toEqual(await callOp(ctx, "dispatch.explain", { repo, goal: "Write docs" }));
-});
+
 
 test("the documented reason codes match the code list", async () => {
   const { REASON_CODES } = await import("../src/dispatch/reasons");
@@ -239,12 +228,7 @@ test("the read-only slot query includes a lane waiting on its question, which ma
   store.close();
 });
 
-test("pacer route --explain refuses an executor session before calling the service", async () => {
-  const { main } = await import("../src/cli");
-  const ctx = fakeCtx({ env: { PACER_ROLE: "executor" } });
-  const r = await main(["route", "--explain", "--repo", tmpDir(), "--goal", "x"], ctx);
-  expect(r.code).toBe(2);
-});
+
 
 test("an oversized strategyDraft is refused", async () => {
   const { ctx, deps } = setup({ "claude-code": 10 });

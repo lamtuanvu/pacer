@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeCtx, tmpDir } from "./helpers";
-import { cliDeps, main } from "../src/cli";
+import { main } from "../src/cli";
 import { readTask } from "../src/tasks/store";
 import { createTask, updateTask } from "../src/tasks/store";
 
@@ -70,18 +70,7 @@ test("a pacer msg refusal prints the reason and the hint", async () => {
   expect(r.err).toContain("pacer msg policy --check --from");
 });
 
-test("pacer delegate records the same origin as pacer msg", async () => {
-  const original = cliDeps.spawnRunner;
-  cliDeps.spawnRunner = () => 1;
-  try {
-    for (const [env, tty, want] of [[{}, true, "human"], [{}, false, "external:local"], [{ CLAUDECODE: "1" }, true, "external:claude-code"], [{ PACER_PLANNER_SESSION: "claude-code:abc" }, false, "external:claude-code:abc"]] as const) {
-      const ctx = cliSetup({ ...env });
-      const r = await withTTY(tty, () => main(["delegate", "--goal", "g", "--repo", ctx.home, "--json"], ctx));
-      expect(r.code).toBe(0);
-      expect(readTask(ctx, JSON.parse(r.out).id)!.origin).toBe(want);
-    }
-  } finally { cliDeps.spawnRunner = original; }
-});
+
 
 test("the local TUI dashboard acts as the human from an interactive terminal", async () => {
   const { dashboardClient } = await import("../src/dashboard/client");

@@ -135,30 +135,5 @@ describe("round-3 minors", () => {
     })).rejects.toThrow(/not_allowed|delegat|retry|never delegate|orchestrator/i);
   });
 
-  test("M4: orchestrator stop output uses the task id", async () => {
-    const { main } = await import("../src/cli");
-    const ctx = fakeCtx({ now: NOW });
-    writePlanner(ctx);
-    const run = insertRun(ctx, { workflow: "t/demo", version: 1, repo: tmpDir(), brief: "b" });
-    const orchTask = createTask(ctx, {
-      brief: { goal: "o", repo: tmpDir() }, kind: "orchestrate", requestedExecutor: null, timeoutS: 60,
-    });
-    const stepTask = createTask(ctx, {
-      brief: { goal: "s", repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60,
-    });
-    updateTask(ctx, stepTask.id, t => { t.state = "running"; });
-    insertStep(ctx, { runId: run.id, stepId: "one", attempt: 1, taskId: stepTask.id, status: "running" });
-    insertTurn(ctx, {
-      id: "turn_m4", runId: run.id, planner: "claude-code", status: "running",
-      startedAt: NOW, deadline: NOW + 600, taskId: orchTask.id,
-    });
-    const grant = issueRunGrant(ctx, { runId: run.id, turnId: "turn_m4", deadline: NOW + 600 });
-    const out = await main(["stop", stepTask.id], {
-      ...ctx,
-      env: { ...ctx.env, PACER_ROLE: "orchestrator", PACER_RUN_GRANT: grant, PACER_API: "inprocess" },
-    });
-    expect(out.code).toBe(0);
-    expect(out.out).toContain(stepTask.id);
-    expect(out.out).not.toMatch(/^undefined /);
-  });
+  
 });

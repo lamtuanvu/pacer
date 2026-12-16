@@ -5,7 +5,6 @@ import { migrateStrategy } from "../src/config/migrate";
 import { validateStrategy } from "../src/config/strategy";
 import { initCmd } from "../src/install/init";
 import { refreshIntegrations } from "../src/commands/update-refresh";
-import { main } from "../src/cli";
 import { setupCmd } from "../src/commands/setup";
 import { defaultUpdateDeps, runUpdate } from "../src/update/update";
 import { fakeCtx, tmpDir } from "./helpers";
@@ -141,20 +140,7 @@ test("init and update refresh migrate and print a usable restore command", async
   expect(readFileSync(`${updatePath}.pre-accounts.bak`, "utf8")).toBe(starter);
 });
 
-test("config migrate targets the active strategy and ordinary reads never migrate", async () => {
-  const ctx = fakeCtx(); mkdirSync(join(ctx.pacerHome, "strategies"), { recursive: true });
-  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), starter);
-  const path = join(ctx.pacerHome, "strategies", "work.yaml"); writeFileSync(path, starter);
-  writeFileSync(join(ctx.pacerHome, "active"), "work\n");
-  const beforeRoute = await main(["route", "--json"], ctx);
-  expect(readFileSync(path, "utf8")).toBe(starter);
-  const result = await main(["config", "migrate"], ctx);
-  expect(result.code).toBe(0); expect(result.out).toContain("Restore:");
-  expect(parse(readFileSync(path, "utf8")).legacy).toBe(false);
-  expect(await main(["route", "--json"], ctx)).toEqual(beforeRoute);
-  expect(readFileSync(join(ctx.pacerHome, "strategy.yaml"), "utf8")).toBe(starter);
-  expect((await main(["config", "migrate", "extra"], ctx)).code).toBe(2);
-});
+
 
 test("migration writes runner ids, account models and no redundant runners section", () => {
   const path = fixture(); migrateStrategy(path);

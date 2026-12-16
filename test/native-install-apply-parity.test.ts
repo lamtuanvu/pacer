@@ -4,7 +4,6 @@ import {mkdtempSync, readdirSync, realpathSync, rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {callOp, parseOpParams} from "../src/api/ops";
-import {handoverEffectsBridge} from "../src/api/handover-bridge";
 import {onboardingEffectsBridge} from "../src/api/onboarding-bridge";
 import {serviceEffectsBridge, updateEffectsBridge} from "../src/api/install-apply-bridge";
 import {toApiError} from "../src/api/errors";
@@ -195,12 +194,7 @@ test("the update effect runs the reference update.apply preflight", async () => 
   expect(viaBridge).toMatchObject({error: {code: "not_allowed"}});
 });
 
-test("the handover effects bridge runs only the effect it names", async () => {
-  const ctx = fakeCtx({pacerHome: home(), now: NOW});
-  for (const request of [undefined, null, [], {}, {kind: "apply"}, {kind: "work "}, {kind: "handover "}]) {
-    await expect(handoverEffectsBridge(ctx, request)).rejects.toMatchObject({code: "invalid_input", message: "handover effect required"});
-  }
-});
+
 
 test("the onboarding effects bridge runs only the effect it names", async () => {
   const ctx = fakeCtx({pacerHome: home(), now: NOW});

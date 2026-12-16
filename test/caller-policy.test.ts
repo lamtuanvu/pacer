@@ -12,7 +12,6 @@ import { createMcpServer } from "../src/mcp/server";
 import { startServer } from "../src/serve/http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { main } from "../src/cli";
 import type { Ctx } from "../src/types";
 
 /** A plain executor session: delegated, but holding no work grant. */
@@ -130,31 +129,9 @@ function cliFixture() {
   return { ctx, task };
 }
 
-test("pacer review CLI refuses an executor reviewing its own task", async () => {
-  const { ctx: base, task } = cliFixture();
-  expect((await main(["review", task.id, "--reject"], base)).code).toBe(0);
-  expect(readTask(base, task.id)?.review).toMatchObject({ accepted: false });
 
-  const exec = executor(base);
-  const result = await main(["review", task.id, "--reject"], exec);
-  expect(result.code).toBe(2);
-  expect(result.err).toContain("cannot review their own task");
-  expect(readTask(exec, task.id)?.review).toMatchObject({ accepted: false }); // unchanged
-});
 
-test("pacer review CLI lets an executor review a child under its own grant", async () => {
-  const { ctx: base, parent, child } = work();
-  const { ctx } = grantedExecutor(base, parent.id);
-  updateTask(base, child.id, t => {
-    t.state = "done";
-    t.result = { status: "done", executor: "codex#codex", model: null, files: "", report: "", backend: "direct" };
-  });
-  const result = await main(["review", child.id, "--reject"], ctx);
-  expect(result.code).toBe(0);
-  expect(readTask(ctx, child.id)?.review).toMatchObject({ accepted: false });
-  // Its own task stays out of scope even through the CLI.
-  expect((await main(["review", parent.id, "--reject"], ctx)).code).toBe(2);
-});
+
 
 /** A settled (done) reviewable child under a running parent whose grant the executor holds. */
 function grantedChild() {

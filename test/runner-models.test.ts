@@ -35,7 +35,6 @@ runners:
   return ctx;
 };
 import { readRunnerModels, saveRunnerModels, modelDeclarationWarnings } from '../src/core/runner-models';
-import { main } from '../src/cli';
 import { loadStrategy } from '../src/config/strategy';
 
 test('saves default and tiered models in one edit', async () => {
@@ -117,18 +116,7 @@ runners:
   expect(modelDeclarationWarnings(s.runners.codex)).toEqual(['runners.codex: model "acme/a" is unrated (tier unknown)']);
 });
 
-test('pacer executor models --allow a:small --default a saves both', async () => {
-  const ctx = runnerCtx();
-  const save = await main(['executor', 'models', 'codex', '--allow', 'acme/a:small', '--allow', 'acme/b:frontier', '--default', 'acme/a'], ctx);
-  expect(save.code).toBe(0);
-  const s = loadStrategy(ctx);
-  expect(s.runners.codex.model).toBe('acme/a');
-  expect(s.runners.codex.models).toMatchObject([{id: 'acme/a', tier: 'small'}, {id: 'acme/b', tier: 'frontier'}]);
-  const read = await main(['executor', 'models', 'codex'], ctx);
-  expect(read.code).toBe(0);
-  expect(read.out).toContain('acme/a');
-  expect(read.out).toContain('acme/b');
-});
+
 
 test('model YAML omits empty strengths but preserves explicitly supplied metadata', async () => {
   const ctx = runnerCtx(), base = readRunnerModels(ctx, 'codex');

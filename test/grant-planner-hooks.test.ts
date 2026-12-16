@@ -71,12 +71,7 @@ for (const [holder, grant] of Object.entries(GRANTS)) {
   });
 }
 
-test("without a grant the same hooks still run", async () => {
-  const ctx = plannerCtx();
-  const result = await withStdin(async () => "{}", () => main(["status", "--hook", "claude-code"], ctx));
-  expect(result.code).toBe(0);
-  expect(result.out).toContain("pacer");
-});
+
 
 const call = (tool_name: string, tool_input: object) => JSON.stringify({ hook_event_name: "PreToolUse", tool_name, tool_input });
 const CALLS = {
