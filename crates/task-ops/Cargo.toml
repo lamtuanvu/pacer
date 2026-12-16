@@ -22,6 +22,7 @@ pacer-engine = { path = "../engine" }
 pacer-repos = { path = "../repos" }
 pacer-routing = { path = "../routing" }
 pacer-runner = { path = "../runner" }
+pacer-status = { path = "../status" }
 pacer-store = { path = "../store" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-messaging-ops = { path = "../messaging-ops" }

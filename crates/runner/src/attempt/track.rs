@@ -621,7 +621,7 @@ fn fold(
                 // The verdict outlives this tracker: a settle that recovery makes after this
                 // tracker could not finish (a wrapper slow to go, a restart) still reports a
                 // timeout, not the agent's exit alone.
-                let _ = std::fs::write(r.dir.join(TIMED_OUT), "");
+                let _ = pacer_foundation::fsutil::write_private(&r.dir.join(TIMED_OUT), b"");
             }
             seen.stopped = stop_requested;
             let _ = client.stop(STOP_GRACE_MS);

@@ -262,6 +262,9 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
                 return;
             }
             archive_closed(&dir, ctx.now);
+            if let Some(lease) = inner.take_kept_lease(&id) {
+                crate::attempt::release(ctx, &lease, &id);
+            }
             match plan {
                 Plan::StoppedBeforeRun => {
                     match settle::settle_stopped_without_run(&inner.home, &id, None) {
@@ -400,7 +403,9 @@ fn attach(
             }
         });
     }
-    let held = lease_for(&inner.home, &id, dir);
+    let held = inner
+        .take_kept_lease(&id)
+        .or_else(|| lease_for(&inner.home, &id, dir));
     let task = store::read(&inner.home, &id).unwrap_or_else(|| task.clone());
     match runner.track(
         ctx,
@@ -477,6 +482,11 @@ fn settle_gone(
     // After the commit only, and never for an unverified stop (R46; see `close_receipt`).
     if ok && plan != Plan::Unverified {
         track::close_receipt(dir);
+        // The lease a tracker that could not finish left with supervision goes with the
+        // committed outcome. An unverified stop keeps it (R46).
+        if let Some(lease) = inner.take_kept_lease(&id) {
+            crate::attempt::release(ctx, &lease, &id);
+        }
     }
     drop(guard);
     if ok {

@@ -103,6 +103,11 @@ pub(crate) struct Inner {
     pub recovered: std::sync::atomic::AtomicBool,
     /// When the leaked runtime entries were last swept.
     pub swept_at: Mutex<Option<std::time::Instant>>,
+    /// The lease of a tracker that ended without committing (`Ended::Kept`). Supervision owns
+    /// it from then on: the next attach reuses it, and a settle it commits releases it. One
+    /// owner per lease: `WorkLease` has no `Drop`, so a lease let go of would stay held for
+    /// the life of this process.
+    pub kept_leases: Mutex<std::collections::HashMap<String, WorkLease>>,
 }
 
 impl Inner {
@@ -117,6 +122,23 @@ impl Inner {
 
     pub(crate) fn recovered(&self) -> &std::sync::atomic::AtomicBool {
         &self.recovered
+    }
+
+    /// Hands a tracker's uncommitted lease to supervision (see `kept_leases`).
+    pub(crate) fn keep_lease(&self, id: &str, lease: WorkLease) {
+        let mut kept = self.kept_leases.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(older) = kept.insert(id.to_owned(), lease) {
+            // Two held for one task would leave one unowned: the older one is the same lease.
+            drop(older);
+        }
+    }
+
+    /// The lease supervision holds for `id`, if any.
+    pub(crate) fn take_kept_lease(&self, id: &str) -> Option<WorkLease> {
+        self.kept_leases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id)
     }
 
     /// True at most once per `every`.
@@ -175,6 +197,7 @@ impl AttemptRunner {
             active: Mutex::new(HashSet::new()),
             recovered: std::sync::atomic::AtomicBool::new(false),
             swept_at: Mutex::new(None),
+            kept_leases: Mutex::new(std::collections::HashMap::new()),
         });
         // Wrappers are our children: reap them so they never linger as zombies.
         let weak = Arc::downgrade(&inner);
@@ -265,7 +288,13 @@ impl AttemptRunner {
                             release(&ctx, &held, &ready_id);
                         }
                     }
-                    track::Ended::Kept => {}
+                    // Not committed: the lease is handed to supervision, which reuses it when
+                    // it attaches again and frees it once it commits the outcome.
+                    track::Ended::Kept => {
+                        if let Some(held) = held {
+                            inner.keep_lease(&ready_id, held);
+                        }
+                    }
                 }
             })
             .map(|_| ())

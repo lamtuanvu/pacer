@@ -193,7 +193,8 @@ pub(crate) fn settle(
                 seen.resume_refused.as_deref() == Some(id)
                     || (r.driver == pacer_agents::claude::DRIVER_ID && stderr_refused(&stderr, id))
             });
-        let status = if refused && !retry {
+        let fresh = refused && !retry && tried.len() < MAX_ATTEMPTS;
+        let status = if fresh {
             t["state"] = json!("queued");
             t["queue"] = json!({
                 "reason": "waiting_retry",
@@ -264,6 +265,12 @@ pub(crate) fn settle(
                 }
             } else if let Some(reason) = &broken {
                 report = format!("executor not working: {reason}");
+            } else if refused {
+                // The one fresh attempt would pass the budget: the refusal is the reason.
+                report = format!(
+                    "the harness refused to resume its session and the attempt limit \
+                     ({MAX_ATTEMPTS}) is reached\n\n{report}"
+                );
             } else if seen.timed_out {
                 report = format!(
                     "timed out after {} min\n{report}",
@@ -376,6 +383,9 @@ pub(crate) fn settle_stopped_without_run(
                 "queue",
                 "fallbackPending",
                 "stopPending",
+                "harnessResume",
+                "resumeTurn",
+                "restartResume",
             ] {
                 m.remove(k);
             }
