@@ -79,7 +79,7 @@ pub use delegate_admission::{
     prepare_delegate_admission,
 };
 pub use prepared::{AdmissionLifetime, PreparedAdmission};
-pub use state::{AdmissionState, WORK_REQUESTS, work_node_exists};
+pub use state::{AdmissionState, WORK_REQUESTS, get_work, work_node_exists};
 mod strategy;
 pub use strategy::{project_selection, resolve_runner, validate_current, validate_strategy_input};
 

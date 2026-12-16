@@ -74,6 +74,19 @@ fn get(sb: &Sandbox, service: &Service, task: &str) -> Value {
     reply.json()["result"].clone()
 }
 
+/// `get` until the 250 ms git reads both answered: on a loaded machine a read may time out,
+/// which is the documented `unavailable` answer, not what these cases pin.
+fn get_ready(sb: &Sandbox, service: &Service, task: &str) -> Value {
+    let mut detail = get(sb, service, task);
+    for _ in 0..8 {
+        if detail["derived"]["files"] == "ready" && detail["derived"]["branch"] == "ready" {
+            break;
+        }
+        detail = get(sb, service, task);
+    }
+    detail
+}
+
 fn open_state(sb: &Sandbox) -> AdmissionState {
     AdmissionState::open(sb.pacer_home()).unwrap_or_else(|e| panic!("{}", e.0))
 }
@@ -94,7 +107,7 @@ fn files_and_branch_of_a_new_worktree_task() {
     git(&wt, &["add", "staged.txt"]);
     fs::write(wt.join("loose.txt"), "x\n").unwrap();
     let service = sb.serve();
-    let detail = get(&sb, &service, &id(1));
+    let detail = get_ready(&sb, &service, &id(1));
     // `gitSummary`: `knownBranch` is `pacer/<id>` for a new worktree; files are the summary
     // diff plus untracked as `added` with no counts (task-detail.ts:106-109).
     assert_eq!(detail["branch"], format!("pacer/{}", id(1)));
@@ -134,7 +147,7 @@ fn a_current_mode_task_reads_the_branch_from_git() {
         json!({"startSha": "HEAD"}),
     );
     let service = sb.serve();
-    let detail = get(&sb, &service, &id(2));
+    let detail = get_ready(&sb, &service, &id(2));
     // `git branch --show-current` (task-detail.ts:111).
     let branch = git(&sb.repo(), &["branch", "--show-current"]);
     assert_eq!(detail["branch"], json!(branch));
@@ -216,6 +229,7 @@ fn a_delegated_child_has_work_and_drops_managed_skip() {
             .tasks
             .update_current(&root, now(), |task| {
                 task["state"] = json!("running");
+                task["origin"] = json!("human");
                 task["executor"] = json!("codex");
                 task["attemptStartedAt"] = json!(1234.5);
                 task["pendingAttempt"] =
@@ -268,6 +282,8 @@ fn a_delegated_child_has_work_and_drops_managed_skip() {
     assert_eq!(top["work"]["parentId"], Value::Null);
     assert_eq!(top["work"]["depth"], 0);
     assert_eq!(top["work"]["allowDelegation"], true);
+    // A human-started root is flagged (`userStartedRoot`, tasks.ts); its child never is.
+    assert_eq!(top["work"]["userStarted"], true);
     assert!(top.get("managedSkip").is_none(), "{top}");
     // `current_attempt` as `task.list` rows carry it.
     assert_eq!(top["current_attempt"]["executor"], "codex");
@@ -284,4 +300,159 @@ fn a_delegated_child_has_work_and_drops_managed_skip() {
     let plain = get(&sb, &service, &id(5));
     assert_eq!(plain["managedSkip"], json!({"reason": "plain"}));
     assert!(plain.get("work").is_none());
+}
+
+/// A tracked file in the sandbox repository, so a worktree can rename and delete.
+fn commit_in_repo(sb: &Sandbox, file: &str) {
+    fs::write(sb.repo().join(file), "one\ntwo\nthree\nfour\nfive\n").unwrap();
+    git(&sb.repo(), &["add", file]);
+    git(
+        &sb.repo(),
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "add file",
+        ],
+    );
+}
+
+#[test]
+fn renamed_and_deleted_files_and_a_remote_branch_win_at_the_task_level() {
+    let sb = sandbox();
+    commit_in_repo(&sb, "keep.txt");
+    let wt = worktree(&sb, 6);
+    seed_failed(
+        &sb,
+        6,
+        json!({"mode": "new", "workdir": wt, "remoteBranch": "feat/remote"}),
+        json!({"baseBranch": "HEAD"}),
+    );
+    git(&wt, &["rm", "-q", "README.md"]);
+    git(&wt, &["mv", "keep.txt", "moved.txt"]);
+    let service = sb.serve();
+    let detail = get_ready(&sb, &service, &id(6));
+    // `run.remoteBranch` beats `pacer/<id>` (task-detail.ts:101).
+    assert_eq!(detail["branch"], "feat/remote");
+    let files = detail["files"].as_array().unwrap();
+    let status = |p: &str| {
+        files
+            .iter()
+            .find(|f| f["path"] == p)
+            .map(|f| f["status"].clone())
+    };
+    assert_eq!(status("README.md"), Some(json!("deleted")), "{files:?}");
+    assert_eq!(status("moved.txt"), Some(json!("renamed")), "{files:?}");
+    assert!(status("keep.txt").is_none(), "{files:?}");
+}
+
+#[test]
+fn a_stored_snapshot_answers_for_a_removed_worktree() {
+    let sb = sandbox();
+    let gone = sb.scratch("snap-gone").join("nowhere");
+    seed_failed(
+        &sb,
+        7,
+        json!({"mode": "current", "workdir": gone}),
+        json!({}),
+    );
+    // `runs/<id>/<attempt>/diff.json` (diff.ts snapshot fallback).
+    let dir = sb.pacer_home().join("runs").join(id(7)).join("1");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("diff.json"),
+        json!({"base": "abc", "worktree": gone, "patch": "", "untracked": ["n.txt"],
+            "files": [{"path": "a.rs", "status": "modified", "added": 3, "removed": 1, "binary": false}]})
+        .to_string(),
+    )
+    .unwrap();
+    let service = sb.serve();
+    let detail = get(&sb, &service, &id(7));
+    assert_eq!(detail["derived"]["files"], "ready");
+    let paths: Vec<_> = detail["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].clone())
+        .collect();
+    assert_eq!(paths, vec![json!("a.rs"), json!("n.txt")]);
+}
+
+#[test]
+fn a_host_task_has_no_local_branch() {
+    let sb = sandbox();
+    seed_failed(
+        &sb,
+        8,
+        json!({"mode": "current", "host": "box"}),
+        json!({"result": {"worktree": "box:/srv/wt", "executor": "claude-code"}}),
+    );
+    let service = sb.serve();
+    let detail = get(&sb, &service, &id(8));
+    // `gitSummary` reads the host worktree, which git cannot open: unavailable, never this
+    // machine's checkout (task-detail.ts:97).
+    assert_eq!(detail["branch"], Value::Null);
+    assert_eq!(detail["derived"]["branch"], "unavailable");
+}
+
+/// A git that ignores TERM and never answers, and a worktree that is a real directory: the call
+/// still answers inside its budget, with the parts marked unavailable.
+#[test]
+fn a_git_that_never_answers_cannot_hang_task_get() {
+    let sb = sandbox();
+    seed_failed(
+        &sb,
+        9,
+        json!({"mode": "current", "workdir": sb.repo()}),
+        json!({}),
+    );
+    sb.stub_script("git", "#!/bin/sh\ntrap '' TERM INT\nsleep 60\n");
+    let service = sb.serve();
+    let start = std::time::Instant::now();
+    let detail = get(&sb, &service, &id(9));
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(detail["files"], json!([]));
+    assert_eq!(detail["derived"]["files"], "unavailable");
+    assert_eq!(detail["derived"]["branch"], "unavailable");
+    // Asking again does not queue behind the first.
+    let again = std::time::Instant::now();
+    get(&sb, &service, &id(9));
+    assert!(again.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[test]
+fn the_stdio_door_answers_the_same_detail() {
+    let sb = sandbox();
+    seed_failed(
+        &sb,
+        10,
+        json!({"mode": "current", "workdir": sb.repo()}),
+        json!({}),
+    );
+    let mut rpc = hello(&sb);
+    let mut reply = rpc.call("task.get", json!({"id": id(10)}));
+    for _ in 0..8 {
+        if reply["result"]["derived"]["branch"] == "ready" {
+            break;
+        }
+        reply = rpc.call("task.get", json!({"id": id(10)}));
+    }
+    let detail = &reply["result"];
+    assert_eq!(detail["id"], id(10), "{reply}");
+    assert_eq!(detail["derived"]["files"], "ready");
+    assert_eq!(detail["derived"]["retryOptions"], "cached");
+    assert_eq!(
+        detail["branch"],
+        json!(git(&sb.repo(), &["branch", "--show-current"])),
+        "{reply}"
+    );
+    assert_eq!(detail["retryOptions"][0]["id"], "codex", "{reply}");
 }

@@ -1,27 +1,39 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 use crate::{GitRunResult, TaskDiffError};
-use std::cell::RefCell;
+use std::sync::Mutex;
 
 struct Fake {
-    replies: RefCell<Vec<Result<GitRunResult, TaskDiffError>>>,
-    seen: RefCell<Vec<(Vec<String>, u64)>>,
+    replies: Mutex<Vec<Result<GitRunResult, TaskDiffError>>>,
+    seen: Mutex<Vec<(Vec<String>, u64)>>,
+    /// The answer to `branch --show-current`, which runs beside the diff reads.
+    branch: Mutex<Option<Result<GitRunResult, TaskDiffError>>>,
 }
 
 impl Fake {
     fn new(replies: Vec<Result<GitRunResult, TaskDiffError>>) -> Self {
         Self {
-            replies: RefCell::new(replies.into_iter().rev().collect()),
-            seen: RefCell::default(),
+            replies: Mutex::new(replies.into_iter().rev().collect()),
+            seen: Mutex::default(),
+            branch: Mutex::default(),
         }
     }
 }
 
 impl GitRun for Fake {
     fn run(&self, argv: &[String], timeout_ms: u64) -> Result<GitRunResult, TaskDiffError> {
-        self.seen.borrow_mut().push((argv.to_vec(), timeout_ms));
+        self.seen.lock().unwrap().push((argv.to_vec(), timeout_ms));
+        if argv.iter().any(|a| a == "--show-current") {
+            return self
+                .branch
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap_or_else(|| Err(TaskDiffError::Git("no reply".into())));
+        }
         self.replies
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .pop()
             .unwrap_or_else(|| Err(TaskDiffError::Git("no reply".into())))
     }
@@ -51,7 +63,7 @@ fn a_timed_out_git_read_makes_files_and_branch_unavailable() {
     assert!(!summary.files_ready && summary.files.is_empty());
     assert!(!summary.branch_ready && summary.branch.is_none());
     // Every read carries the summary bound, not the 10 s full-diff one.
-    assert!(git.seen.borrow().iter().all(|(_, ms)| *ms == 250));
+    assert!(git.seen.lock().unwrap().iter().all(|(_, ms)| *ms == 250));
 }
 
 #[test]
@@ -84,44 +96,60 @@ fn files_merge_untracked_as_added_and_a_known_branch_needs_no_git() {
             json!({"path":"b.txt","status":"added","added":0,"removed":0,"binary":false}),
         ]
     );
-    assert_eq!(git.seen.borrow().len(), 3);
+    assert_eq!(git.seen.lock().unwrap().len(), 3);
 }
 
 #[test]
 fn a_current_mode_branch_comes_from_git() {
     let dir = tempfile::tempdir().unwrap();
-    let git = Fake::new(vec![ok(""), ok(""), ok(""), ok("feature/x\n")]);
+    let git = Fake::new(vec![ok(""), ok(""), ok("")]);
+    *git.branch.lock().unwrap() = Some(ok("feature/x\n"));
     let summary = git_summary(dir.path(), &current_task(dir.path()), &git);
     assert_eq!(summary.branch.as_deref(), Some("feature/x"));
-    let (argv, ms) = git.seen.borrow().last().cloned().unwrap();
+    let (argv, ms) = git
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(a, _)| a.iter().any(|x| x == "--show-current"))
+        .cloned()
+        .unwrap();
     assert_eq!(&argv[argv.len() - 2..], ["branch", "--show-current"]);
     assert_eq!(ms, 250);
     // A detached HEAD prints nothing: ready, no branch.
-    let git = Fake::new(vec![ok(""), ok(""), ok(""), ok("\n")]);
+    let git = Fake::new(vec![ok(""), ok(""), ok("")]);
+    *git.branch.lock().unwrap() = Some(ok("\n"));
     let summary = git_summary(dir.path(), &current_task(dir.path()), &git);
     assert!(summary.branch_ready && summary.branch.is_none());
 }
 
 #[test]
-fn work_overlay_reads_the_node_and_the_human_root() {
-    let db = Connection::open_in_memory().unwrap();
-    let task = json!({"id":"r","origin":"human"});
-    assert!(work_overlay(&db, &task).is_none());
-    db.execute_batch(
-        "CREATE TABLE work_nodes(task_id TEXT PRIMARY KEY, parent_id TEXT, root_id TEXT NOT NULL, depth INTEGER NOT NULL, options TEXT NOT NULL);
-         INSERT INTO work_nodes VALUES('r',NULL,'r',0,'{\"allowDelegation\":true}');
-         INSERT INTO work_nodes VALUES('c','r','r',1,'{}');",
-    )
-    .unwrap();
-    assert_eq!(
-        work_overlay(&db, &task).unwrap(),
-        json!({"rootId":"r","parentId":null,"depth":0,"allowDelegation":true,"userStarted":true})
-    );
-    // A child is never a user-started root; no allowDelegation is no key.
-    let child = json!({"id":"c","origin":"human"});
-    assert_eq!(
-        work_overlay(&db, &child).unwrap(),
-        json!({"rootId":"r","parentId":"r","depth":1})
-    );
-    assert!(work_overlay(&db, &json!({"id":"x"})).is_none());
+fn a_host_task_never_reads_the_local_checkout_for_its_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    // `run.host` set, no remote branch, a host-named result worktree: git cannot read it, so the
+    // branch is unavailable, as in `gitSummary` (task-detail.ts:97).
+    let task = json!({"id":"t-h","state":"done","run":{"mode":"current","host":"box"},
+        "result":{"worktree":"box:/srv/wt"},"brief":{"repo":dir.path()}});
+    let git = Fake::new(vec![]);
+    *git.branch.lock().unwrap() = Some(Ok(GitRunResult {
+        code: 128,
+        stdout: String::new(),
+        stderr: "fatal".into(),
+    }));
+    let summary = git_summary(dir.path(), &task, &git);
+    assert!(!summary.branch_ready && summary.branch.is_none());
+    let (argv, _) = git
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(a, _)| a.iter().any(|x| x == "--show-current"))
+        .cloned()
+        .unwrap();
+    assert!(argv.contains(&"box:/srv/wt".to_owned()), "{argv:?}");
+    // A remote branch wins over any git read.
+    let task = json!({"id":"t-h","run":{"mode":"current","host":"box","remoteBranch":"feat/r"},"brief":{"repo":dir.path()}});
+    let summary = git_summary(dir.path(), &task, &Fake::new(vec![]));
+    assert_eq!(summary.branch.as_deref(), Some("feat/r"));
+    assert!(summary.branch_ready);
 }

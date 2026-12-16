@@ -82,24 +82,28 @@ async fn task_get_with_probe(
     parts: Option<pacer_foundation::api::OpFuture<'_>>,
 ) -> Result<Value, CoreError> {
     let (ctx2, id2) = (ctx.clone(), id.to_owned());
+    let blocking = tokio::task::spawn_blocking(move || task_get_native(&ctx2, &id2, probe));
+    // The broker reading runs beside the git reads, as TypeScript starts both together.
+    let broker = async {
+        match parts {
+            Some(parts) => Some(parts.await),
+            None => None,
+        }
+    };
+    let (blocking, broker) = tokio::join!(blocking, broker);
     let (mut detail, task, inputs) =
-        tokio::task::spawn_blocking(move || task_get_native(&ctx2, &id2, probe))
+        blocking.map_err(|error| CoreError::new(Code::Internal, error.to_string()))??;
+    let outcome = match (inputs, broker) {
+        (Err(error), _) | (Ok(Some(_)), Some(Err(error))) => Err(error),
+        (Ok(Some(selection)), Some(Ok(parts))) => {
+            let (ctx2, task2) = (ctx.clone(), task.clone());
+            tokio::task::spawn_blocking(move || {
+                enrich::retry_options(&ctx2, &task2, parts, selection.as_ref())
+            })
             .await
-            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))??;
-    let outcome = match (inputs, parts) {
-        (Err(error), _) => Err(error),
-        (Ok(Some(selection)), Some(parts)) => match parts.await {
-            Ok(parts) => {
-                let (ctx2, task2) = (ctx.clone(), task.clone());
-                tokio::task::spawn_blocking(move || {
-                    enrich::retry_options(&ctx2, &task2, parts, selection.as_ref())
-                })
-                .await
-                .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
-                .map(Some)
-            }
-            Err(error) => Err(error),
-        },
+            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
+            .map(Some)
+        }
         // A strategy that does not load offers no options, and says so as cached and empty.
         (Ok(None), _) => Ok(Some(json!([]))),
         (Ok(Some(_)), None) => Ok(None),
@@ -141,7 +145,7 @@ fn task_get_native(
         .read(id)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
         .ok_or_else(|| CoreError::new(Code::NotFound, format!("task \"{id}\" not found")))?;
-    enrich::overlay_task(ctx, &mut store, &mut detail, &task);
+    enrich::overlay_task(ctx, &mut store, &mut detail, &task)?;
     let inputs = super::status_ops::retry_inputs(ctx, &task);
     Ok((detail, task, inputs))
 }

@@ -1,30 +1,33 @@
 //! The parts `task.get` composes on top of the store detail: git files and branch, `work`,
 //! `current_attempt` and the retry options (`taskDetailEnrichment` in `src/core/task-detail.ts`).
 //! Tokens and the activity tail wait for S1.18c2.
-use pacer_foundation::{Ctx, api::CoreError};
-use pacer_store::TaskStore;
-use pacer_task_files::{
-    CommandGit,
-    detail::{git_summary, work_overlay},
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
 };
+use pacer_store::TaskStore;
+use pacer_task_files::{CommandGit, detail::git_summary};
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
 fn state(ready: bool) -> &'static str {
     if ready { "ready" } else { "unavailable" }
 }
 
-/// Git files and branch, `work` (which replaces `managedSkip`) and `current_attempt`.
-pub(super) fn overlay_task(ctx: &Ctx, store: &mut TaskStore, detail: &mut Value, task: &Value) {
+/// Git files and branch, `work` (which replaces `managedSkip`) and `current_attempt`. A work
+/// table that cannot be read is an error, as TypeScript's `getWork` raises it.
+pub(super) fn overlay_task(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    detail: &mut Value,
+    task: &Value,
+) -> Result<(), CoreError> {
     let git = git_summary(&ctx.pacer_home, task, &CommandGit);
     detail["files"] = json!(git.files);
     detail["branch"] = json!(git.branch);
     detail["derived"]["files"] = json!(state(git.files_ready));
     detail["derived"]["branch"] = json!(state(git.branch_ready));
-    let work = store
-        .connection()
-        .ok()
-        .and_then(|db| work_overlay(db, task));
-    if let Some(work) = work {
+    if let Some(work) = work_overlay(store, task)? {
         detail["work"] = work;
         if let Some(map) = detail.as_object_mut() {
             map.remove("managedSkip");
@@ -33,6 +36,45 @@ pub(super) fn overlay_task(ctx: &Ctx, store: &mut TaskStore, detail: &mut Value,
     if let Some(current) = crate::task_reads::current_attempt(task) {
         detail["current_attempt"] = current;
     }
+    Ok(())
+}
+
+/// `{rootId, parentId, depth, allowDelegation?, userStarted?}` of a managed work node.
+fn work_overlay(store: &mut TaskStore, task: &Value) -> Result<Option<Value>, CoreError> {
+    let internal = |e: &dyn std::fmt::Display| CoreError::new(Code::Internal, e.to_string());
+    let id = task["id"].as_str().unwrap_or_default();
+    let db = store.connection().map_err(|e| internal(&e))?;
+    let has_table = db
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_nodes'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(|e| internal(&e))?
+        .is_some();
+    if !has_table {
+        return Ok(None);
+    }
+    let Some(node) = pacer_lifecycle::get_work(db, id).map_err(|e| internal(&e.0))? else {
+        return Ok(None);
+    };
+    let mut work = json!({
+        "rootId": node["rootId"],
+        "parentId": node["parentId"],
+        "depth": node["depth"],
+    });
+    if let Some(allow) = node
+        .pointer("/options/allowDelegation")
+        .filter(|v| !v.is_null())
+    {
+        work["allowDelegation"] = allow.clone();
+    }
+    let rootless = node["parentId"].as_str().is_none_or(str::is_empty);
+    if rootless && task["origin"] == "human" {
+        work["userStarted"] = json!(true);
+    }
+    Ok(Some(work))
 }
 
 /// The options for `task` from cache-only broker `parts`.

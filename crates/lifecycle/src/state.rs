@@ -147,7 +147,7 @@ pub(crate) fn read_task(db: &Connection, id: &str) -> Result<Option<Value>, Admi
         .optional()?;
     Ok(text.map(|text| serde_json::from_str(&text)).transpose()?)
 }
-pub(crate) fn get_work(db: &Connection, id: &str) -> Result<Option<Value>, AdmissionError> {
+pub fn get_work(db: &Connection, id: &str) -> Result<Option<Value>, AdmissionError> {
     let row = db
         .query_row(
             "SELECT parent_id,root_id,depth,options,dependencies FROM work_nodes WHERE task_id=?",

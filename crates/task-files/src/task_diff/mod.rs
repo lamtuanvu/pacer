@@ -3,7 +3,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+mod bounded;
 mod parse;
+use bounded::{Probe, probe_dir, run_bounded};
 pub use parse::{DiffFile, cap_patch, parse_name_status, parse_numstat, select_patch_section};
 
 #[derive(Debug, Error)]
@@ -46,6 +48,9 @@ pub trait GitRun {
     fn run(&self, argv: &[String], timeout_ms: u64) -> Result<GitRunResult, TaskDiffError>;
 }
 
+/// Budget of the worktree stat, as TypeScript's `withTimeout(..., 250)`.
+const STAT_BUDGET: std::time::Duration = std::time::Duration::from_millis(250);
+
 pub struct CommandGit;
 
 impl GitRun for CommandGit {
@@ -57,53 +62,6 @@ impl GitRun for CommandGit {
         }
         run_bounded(&argv[0], &argv[1..], timeout_ms)
     }
-}
-
-/// Runs `program` and kills it once `timeout_ms` passes, like TypeScript's bounded git
-/// reads: a hung or very slow repository answers an error, never a hang.
-fn run_bounded(
-    program: &str,
-    args: &[String],
-    timeout_ms: u64,
-) -> Result<GitRunResult, TaskDiffError> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let drain = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
-        })
-    };
-    let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
-    let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(TaskDiffError::Git("git read timed out".into()));
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    };
-    let take = |handle: std::thread::JoinHandle<Vec<u8>>| handle.join().unwrap_or_default();
-    Ok(GitRunResult {
-        code: status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&take(out)).into_owned(),
-        stderr: String::from_utf8_lossy(&take(err)).into_owned(),
-    })
 }
 
 /// Commit baseline for in-place vs new worktrees (Orca placement included).
@@ -144,7 +102,7 @@ fn snapshot_path(pacer_home: &Path, task: &Value) -> PathBuf {
         .join("diff.json")
 }
 
-pub(crate) fn resolve_worktree(task: &Value) -> String {
+fn resolve_worktree(task: &Value) -> String {
     let review = task
         .pointer("/result/worktree")
         .and_then(Value::as_str)
@@ -170,15 +128,6 @@ pub(crate) fn resolve_worktree(task: &Value) -> String {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned()
-}
-
-fn worktree_accessible(worktree: &str) -> bool {
-    if worktree.is_empty() {
-        return false;
-    }
-    std::fs::metadata(worktree)
-        .map(|m| m.is_dir())
-        .unwrap_or(false)
 }
 
 fn read_snapshot(path: &Path) -> Option<Value> {
@@ -262,11 +211,17 @@ pub fn task_diff<G: GitRun>(
             note: Some(format!("changes are on {host} until the run ends")),
         });
     }
+    let probe = probe_dir(&worktree, STAT_BUDGET);
     if !options.snapshot
-        && !worktree_accessible(&worktree)
+        && probe != Probe::Dir
         && let Some(stored) = read_snapshot(&snapshot_path(pacer_home, task))
     {
         return Ok(apply_snapshot(&stored, options.path, options.summary_only));
+    }
+    if probe == Probe::Unreachable {
+        return Err(TaskDiffError::Git(
+            "cannot diff: worktree is unreachable".into(),
+        ));
     }
     let git_cmd = |args: Vec<&str>| -> Result<String, TaskDiffError> {
         let mut argv = vec![
