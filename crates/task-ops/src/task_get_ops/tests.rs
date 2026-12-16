@@ -18,7 +18,11 @@ async fn task_get_is_native_store_only_detail() {
     // No strategy loads: no options, as TypeScript's `optionsFor` answers `[]`.
     assert_eq!(detail["derived"]["retryOptions"], "cached");
     assert_eq!(detail["retryOptions"], json!([]));
-    assert_eq!(detail["derived"]["tokens"], "unavailable");
+    assert_eq!(detail["derived"]["tokens"], "ready");
+    // No usage record: one unknown reading per attempt, and an unknown roll-up.
+    assert_eq!(detail["attempts"][0]["tokens"]["coverage"], "unknown");
+    assert_eq!(detail["tokens"]["unknownAttempts"], 1);
+    assert_eq!(detail["tokens"]["lowerBound"], true);
     assert_eq!(detail["derived"]["files"], "unavailable");
     // A settled task has no in-flight attempt.
     assert!(detail.get("current_attempt").is_none());

@@ -52,8 +52,8 @@ fn parse_id(params: &Value) -> Result<&str, CoreError> {
 }
 
 /// Native `task.get`: the store detail document (design §3.3) with the git files and branch,
-/// the retry options, `work` and `current_attempt` composed on top (S1.18c1). Tokens and the
-/// activity tail of the timeline are not composed yet (S1.18c2); `derived` says so. This door
+/// the retry options, `work`, `current_attempt`, the token roll-up and the activity tail of the
+/// timeline composed on top (S1.18c1, S1.18c2). This door
 /// has no usage broker, so `retryOptions` is `[]` and `derived.retryOptions` is `unavailable`.
 pub fn task_get_op(ctx: &Ctx, params: Value) -> pacer_foundation::api::OpFuture<'_> {
     Box::pin(task_get(ctx, params))

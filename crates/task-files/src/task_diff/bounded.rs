@@ -195,7 +195,22 @@ pub(crate) fn forget_unreachable(path: &str) {
     memo.git_unreaped.remove(path);
 }
 
-fn kill_group_and_reap(mut child: std::process::Child, key: Option<String>) {
+fn kill_group_and_reap(child: std::process::Child, key: Option<String>) {
+    kill_group_and_reap_with(child, key, |job| {
+        std::thread::Builder::new()
+            .name("pacer-git-reaper".into())
+            .spawn(job)
+            .map(|_| ())
+    });
+}
+
+/// `spawn` starts the reaper; when it cannot, the path's unreaped mark is released at once,
+/// because nothing would ever clear it, and the child gets one non-blocking reap.
+fn kill_group_and_reap_with(
+    mut child: std::process::Child,
+    key: Option<String>,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+) {
     #[cfg(unix)]
     {
         use nix::sys::signal::{Signal, killpg};
@@ -206,14 +221,28 @@ fn kill_group_and_reap(mut child: std::process::Child, key: Option<String>) {
     }
     let _ = child.kill();
     // A process stuck in the kernel cannot be reaped yet; the caller must not wait for it.
-    let _ = std::thread::Builder::new()
-        .name("pacer-git-reaper".into())
-        .spawn(move || {
-            let _ = child.wait();
-            if let Some(key) = key {
-                release(&mut memo().git_unreaped, &key);
-            }
-        });
+    let release_key = key.clone();
+    let reaper = move || {
+        let _ = child.wait();
+        if let Some(key) = key {
+            release(&mut memo().git_unreaped, &key);
+        }
+    };
+    // The job is moved into `spawn`; keep the child reachable for the failure path.
+    let shared = Arc::new(Mutex::new(Some(reaper)));
+    let job = Arc::clone(&shared);
+    let spawned = spawn(Box::new(move || {
+        if let Some(run) = job.lock().ok().and_then(|mut slot| slot.take()) {
+            run();
+        }
+    }));
+    if spawned.is_err() {
+        if let Some(key) = release_key {
+            release(&mut memo().git_unreaped, &key);
+        }
+        // Dropping the unrun job drops the child without waiting; the group is already killed.
+        drop(shared);
+    }
 }
 
 type Buffer = Arc<Mutex<Vec<u8>>>;
@@ -316,6 +345,23 @@ pub(crate) fn run_bounded(
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn a_failed_reaper_spawn_releases_the_unreaped_mark() {
+        let path = "/nonexistent/reaper-spawn-failure";
+        forget_unreachable(path);
+        let child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let key = unreaped(path);
+        assert!(memo().blocked(path));
+        kill_group_and_reap_with(child, Some(key), |_| {
+            Err(std::io::Error::other("no threads"))
+        });
+        assert!(!memo().git_unreaped.contains_key(path));
+        forget_unreachable(path);
+    }
 
     #[test]
     fn a_probe_that_never_returns_is_unreachable_and_remembered() {

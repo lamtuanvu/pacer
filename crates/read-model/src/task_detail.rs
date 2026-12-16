@@ -1,7 +1,7 @@
 //! Store-only `taskDetail` composition behind native `task.get`. Git files and
 //! branch, retry options and dispatch `work` are overlaid by `pacer-task-ops`
-//! (`task_get_ops`); token roll-ups and the activity timeline tail are not
-//! composed yet (S1.18c2). `derived` marks every part this document does not
+//! (`task_get_ops`), with the token roll-up (`pacer-lifecycle`) and the activity
+//! timeline tail (`pacer-store`). `derived` marks every part this document does not
 //! carry as unavailable or partial, never as ready.
 use crate::{Error, js::truth, snapshot::ActiveCounts, tasks::api_task_page};
 use pacer_foundation::Ctx;

@@ -580,6 +580,10 @@ impl WorkReads<'_> {
     }
 
     fn usage_rows(&self, id: &str) -> Result<Vec<Map<String, Value>>, WorkReadError> {
+        // The TypeScript reader creates the table on open; a missing one is no rows.
+        if !table_exists(self.db, "attempt_usage")? {
+            return Ok(Vec::new());
+        }
         let mut statement = self
             .db
             .prepare("SELECT * FROM attempt_usage WHERE task_id=? ORDER BY attempt")?;
@@ -625,6 +629,30 @@ impl WorkReads<'_> {
                 Value::Object(out)
             })
             .collect())
+    }
+
+    /// `task.get` tokens: every attempt with its tokens (`attemptsWithTokens`) and the task's
+    /// `rollupTokens(itemsOf(attempts))`.
+    pub fn task_tokens(
+        &self,
+        id: &str,
+        attempts: &[Value],
+    ) -> Result<(Vec<Value>, Value), WorkReadError> {
+        let attempts = self.attempts_with_tokens(id, attempts)?;
+        let items: Vec<TokenItem> = attempts
+            .iter()
+            .map(|a| {
+                item_of(
+                    a.get("executor").cloned().unwrap_or(Value::Null),
+                    a.get("model"),
+                    a.get("actualModel"),
+                    a.get("usageAtStart"),
+                    a.get("tokens").cloned().unwrap_or(Value::Null),
+                )
+            })
+            .collect();
+        let rollup = rollup_tokens(&items);
+        Ok((attempts, rollup))
     }
 
     /// `itemsFromIndex`: a node whose record is gone still contributes its index rows.

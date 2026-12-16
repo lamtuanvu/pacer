@@ -2,8 +2,9 @@
 //! S1.18c1: native `task.get` composes the TypeScript enrichment of
 //! `src/core/task-detail.ts` (`taskDetailEnrichment`, lines 120-160, and `gitSummary`, 90-118)
 //! with the core off: git files and branch, `work` (replacing `managedSkip`), the retry options
-//! and `policyError`, and `current_attempt`. Tokens and the activity tail are S1.18c2, so
-//! `derived` still marks them. Stubs only; `HOME` and `PACER_HOME` are temporary.
+//! and `policyError`, and `current_attempt`. S1.18c2 adds the token roll-up and the activity
+//! tail of the timeline (`rollupTokens`, `timelineFor`). Stubs only; `HOME` and `PACER_HOME` are
+//! temporary.
 use pacer_acceptance::{Mode, Opts, Sandbox, Service};
 use pacer_lifecycle::{AdmissionState, work_grants};
 use pacer_repos::{RepoInfo, create_task_worktree};
@@ -131,10 +132,10 @@ fn files_and_branch_of_a_new_worktree_task() {
         json!({"path": "loose.txt", "status": "added", "added": 0, "removed": 0, "binary": false})
     );
     assert_eq!(files.len(), 3, "{files:?}");
-    // Parts not composed until S1.18c2 stay marked, and the retired fields are absent.
-    assert_eq!(detail["derived"]["tokens"], "unavailable");
+    // Tokens are composed (an unknown reading for the attempt), and the retired fields are absent.
+    assert_eq!(detail["derived"]["tokens"], "ready");
     assert_eq!(detail["derived"]["timeline"], "partial");
-    assert!(detail.get("tokens").is_none());
+    assert_eq!(detail["tokens"]["unknownAttempts"], 1);
     assert!(detail["attempts"][0].get("recording").is_none());
     assert!(detail.get("current_attempt").is_none());
     assert!(!sb.marker_present(), "the core tripwire ran");
@@ -492,4 +493,167 @@ fn the_stdio_door_answers_the_same_detail() {
         "{reply}"
     );
     assert_eq!(detail["retryOptions"][0]["id"], "codex", "{reply}");
+}
+
+/// A task with three attempts: tokens on the record, tokens only in the `attempt_usage` index,
+/// and a second measured record. The expected roll-up is what `src/tokens/rollup.ts`
+/// (`rollupTokens(itemsOf(attempts))`) returns for the same three attempts (run with bun).
+#[test]
+fn tokens_and_the_activity_tail_match_the_typescript_rollup() {
+    let sb = sandbox();
+    let t = |extra: Value| {
+        let mut base = json!({"coverage": "unknown", "input": null, "cacheRead": null,
+            "cacheWrite": null, "output": null, "reasoning": null, "total": null, "turns": null,
+            "source": "executor-text", "selfReported": false, "extractor": "x", "capturedAt": 1});
+        for (k, v) in extra.as_object().unwrap() {
+            base[k] = v.clone();
+        }
+        base
+    };
+    let settled = now() - 3_600.0;
+    let attempt = |n: f64, exec: &str, model: &str, extra: Value| {
+        let mut a = json!({"startedAt": settled - 600.0 + n, "endedAt": settled - 500.0 + n,
+            "executor": exec, "model": model, "exitCode": 0, "routing": {"chosen": exec, "why": "w"}});
+        for (k, v) in extra.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        a
+    };
+    let own = t(
+        json!({"coverage": "measured", "input": 100, "cacheRead": 50, "cacheWrite": 10, "output": 40, "total": 200}),
+    );
+    let second = t(
+        json!({"coverage": "measured", "input": 5, "cacheRead": 0, "cacheWrite": 0, "output": 5, "total": 10}),
+    );
+    seed_failed(
+        &sb,
+        20,
+        json!({}),
+        json!({"attempts": [
+            attempt(0.0, "claude-code", "m1", json!({"actualModel": "m1-actual", "usageAtStart": {"account": "work"}, "tokens": own})),
+            attempt(1.0, "codex#team", "m2", json!({})),
+            attempt(2.0, "claude-code", "m1", json!({"actualModel": "m1-actual", "usageAtStart": {"account": "work"}, "tokens": second})),
+        ]}),
+    );
+    {
+        let mut state = open_state(&sb);
+        state
+            .tasks
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO attempt_usage(task_id,attempt,root_id,executor,account,model,extractor,ended_at,coverage,input,total,source,self_reported,captured_at) VALUES(?1,2,?1,'codex#team','team','m2','codex@1',1,'partial',30,30,'executor-text',0,1)",
+                [id(20)],
+            )
+            .unwrap();
+    }
+    // Activity: two entries of this task (written out of order), one of another task.
+    let line = |n: usize, task: &str, at: f64, text: &str| {
+        json!({"id": format!("a{n}"), "at": at, "kind": "message", "level": "info", "text": text, "taskId": task}).to_string()
+    };
+    let log = [
+        line(1, &id(20), settled + 20.0, "later note"),
+        line(2, &id(21), settled + 10.0, "other task"),
+        line(3, &id(20), settled - 550.0, "early note"),
+    ]
+    .join("\n");
+    fs::create_dir_all(sb.pacer_home().join("state")).unwrap();
+    fs::write(
+        sb.pacer_home().join("state/activity.jsonl"),
+        format!("{log}\n"),
+    )
+    .unwrap();
+    let service = sb.serve();
+    let detail = get(&sb, &service, &id(20));
+    let tokens = &detail["tokens"];
+    assert_eq!(detail["derived"]["tokens"], "ready");
+    assert_eq!(
+        (
+            tokens["total"].as_u64(),
+            tokens["input"].as_u64(),
+            tokens["cacheRead"].as_u64()
+        ),
+        (Some(240), Some(135), Some(50))
+    );
+    assert_eq!(tokens["cacheWrite"], 10);
+    assert_eq!(tokens["output"], 45);
+    assert_eq!(
+        tokens["reported"],
+        json!({"input": true, "output": true, "cacheRead": true, "cacheWrite": true})
+    );
+    assert_eq!(
+        tokens["complete"],
+        json!({"input": true, "output": false, "cacheRead": false, "cacheWrite": false})
+    );
+    assert_eq!(
+        (
+            tokens["measuredAttempts"].as_u64(),
+            tokens["partialAttempts"].as_u64(),
+            tokens["unknownAttempts"].as_u64()
+        ),
+        (Some(2), Some(1), Some(0))
+    );
+    assert_eq!(tokens["lowerBound"], true);
+    assert_eq!(tokens["planner"], json!({"coverage": "unknown"}));
+    assert_eq!(tokens["decision"], json!({"coverage": "unknown"}));
+    let groups = tokens["byExecutor"].as_array().unwrap();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(
+        (
+            &groups[0]["agent"],
+            &groups[0]["account"],
+            &groups[0]["model"],
+            &groups[0]["attempts"],
+            &groups[0]["total"]
+        ),
+        (
+            &json!("claude-code"),
+            &json!("work"),
+            &json!("m1-actual"),
+            &json!(2),
+            &json!(210)
+        )
+    );
+    assert_eq!(
+        groups[0]["complete"],
+        json!({"input": true, "output": true, "cacheRead": true, "cacheWrite": true})
+    );
+    assert_eq!(
+        (
+            &groups[1]["agent"],
+            &groups[1]["account"],
+            &groups[1]["model"],
+            &groups[1]["total"]
+        ),
+        (&json!("codex"), &json!("team"), &json!("m2"), &json!(30))
+    );
+    assert_eq!(
+        groups[1]["reported"],
+        json!({"input": true, "output": false, "cacheRead": false, "cacheWrite": false})
+    );
+    // Per-attempt tokens: the record's own, the index row's, the second record.
+    let attempts = detail["attempts"].as_array().unwrap();
+    assert_eq!(attempts[0]["tokens"]["total"], 200);
+    assert_eq!(attempts[1]["tokens"]["coverage"], "partial");
+    assert_eq!(attempts[1]["tokens"]["input"], 30);
+    assert_eq!(attempts[1]["tokens"]["output"], Value::Null);
+    assert_eq!(attempts[2]["tokens"]["total"], 10);
+    // Timeline: the task's activity entries only, merged in time order with the store rows.
+    let timeline = detail["timeline"].as_array().unwrap();
+    let texts: Vec<&str> = timeline
+        .iter()
+        .map(|e| e["text"].as_str().unwrap())
+        .collect();
+    assert!(
+        texts.contains(&"early note") && texts.contains(&"later note"),
+        "{texts:?}"
+    );
+    assert!(!texts.contains(&"other task"), "{texts:?}");
+    let times: Vec<f64> = timeline.iter().map(|e| e["at"].as_f64().unwrap()).collect();
+    assert!(times.windows(2).all(|w| w[0] <= w[1]), "{times:?}");
+    assert_eq!(texts.last(), Some(&"later note"));
+    for entry in timeline {
+        assert_eq!(entry.as_object().unwrap().len(), 2);
+    }
+    assert_eq!(detail["derived"]["timeline"], "partial");
 }
