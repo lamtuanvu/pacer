@@ -389,7 +389,11 @@ pub fn prune_with(
         timeout: Duration::ZERO,
         stale: Duration::from_secs(86_400),
     };
+    let started = std::time::SystemTime::now();
     with_lock(&ctx, "task-retention", lock, || {
+        if !dry_run {
+            sweep_leftovers(home, started);
+        }
         let mut before: Option<String> = None;
         loop {
             let cursor = before.clone();
@@ -444,6 +448,36 @@ pub fn prune_with(
         Ok(result)
     })
     .map_err(retention_lock_error)?
+}
+
+/// Removes the `.staging-*` and `.restore-*` directories an earlier run left behind. Called under
+/// `task-retention`, which every stage and restore also holds, so none of them is in use; one
+/// modified after `started` is left alone. Best effort, and nothing else is touched.
+fn sweep_leftovers(home: &Path, started: std::time::SystemTime) {
+    let sweep = |dir: &Path, prefix: &str| {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let stale = path
+                .symlink_metadata()
+                .ok()
+                .filter(|m| m.is_dir())
+                .and_then(|m| m.modified().ok())
+                .is_some_and(|at| at <= started);
+            if stale && entry.file_name().to_string_lossy().starts_with(prefix) {
+                let _ = fs::remove_dir_all(path);
+            }
+        }
+    };
+    sweep(&home.join("tasks"), ".restore-");
+    for month in fs::read_dir(home.join("archive"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if month.path().symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            sweep(&month.path(), ".staging-");
+        }
+    }
 }
 
 fn archive_path(home: &Path, task: &Value) -> Result<PathBuf> {

@@ -166,3 +166,28 @@ fn a_staging_directory_left_by_a_crash_does_not_lose_or_double_a_task() {
     );
     assert!(!archive.exists());
 }
+
+#[test]
+fn a_prune_sweeps_the_staging_and_restore_directories_a_crash_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_owned();
+    seed(&home, 1);
+    let staging = home.join("archive/1970-01/.staging-99999-0");
+    let restore = home.join("tasks/.restore-99999-0");
+    for leftover in [&staging, &restore] {
+        fs::create_dir_all(leftover).unwrap();
+        fs::write(leftover.join("partial"), b"x").unwrap();
+    }
+    // Neighbours that are not leftovers: a finished archive, a task file, a similar name.
+    let keep_dir = home.join("archive/1970-01/not-a-leftover");
+    let keep_file = home.join("tasks/.restore-note");
+    fs::create_dir_all(&keep_dir).unwrap();
+    fs::write(&keep_file, b"x").unwrap();
+    // A dry run deletes nothing.
+    prune_with(&home, 1, true, 100_000.0, &mut |_| {}).unwrap();
+    assert!(staging.exists() && restore.exists());
+    prune_with(&home, 1, false, 100_000.0, &mut |_| {}).unwrap();
+    assert!(!staging.exists() && !restore.exists());
+    assert!(keep_dir.exists() && keep_file.exists());
+    assert!(archived(&home, 0));
+}
