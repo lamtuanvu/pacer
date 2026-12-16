@@ -136,10 +136,7 @@ pub fn install() {
 /// Whether `state/tasks.db` already holds the workflow tables; false when it is missing or
 /// unreadable. Never creates or changes anything.
 fn workflow_tables_present(ctx: &Ctx) -> bool {
-    let Ok(db) = rusqlite::Connection::open_with_flags(
-        ctx.pacer_home.join("state/tasks.db"),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) else {
+    let Ok(db) = pacer_store::db_open::open_read(&ctx.pacer_home.join("state/tasks.db")) else {
         return false;
     };
     db.query_row(

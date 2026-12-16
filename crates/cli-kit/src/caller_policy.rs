@@ -154,10 +154,16 @@ pub fn check(
         return Ok(Policy::Allow);
     }
     let grant = env.work_grant.is_some();
-    // With the role set and no grant, the client refuses every service call before connecting
-    // ("Executor client requires a scoped work grant"), which is what the TypeScript CLI printed
-    // for these two; its policy text is the service's, for a grant holder or a worktree shell.
-    if matches!(op, "task.clean" | "task.prune") && env.executor() && !grant {
+    // PACER_ROLE=executor with no grant at all: the client refuses every service call before it
+    // connects ("Executor client requires a scoped work grant"), which is what the TypeScript
+    // CLI printed for these two, so the policy text stays out of the way. A holder of a work or
+    // assistant grant connects with it, and a worktree shell without the role has no client
+    // refusal; all of those get the policy text below.
+    if matches!(op, "task.clean" | "task.prune")
+        && env.executor()
+        && !grant
+        && env.assistant_grant.is_none()
+    {
         return Ok(Policy::Allow);
     }
     if op == "account.set"

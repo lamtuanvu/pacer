@@ -25,7 +25,7 @@ pub(super) fn bearer(req: &Request<Body>) -> &str {
         .unwrap_or("")
 }
 
-async fn forward(
+async fn forward_task_call(
     state: &Listener,
     parts: axum::http::request::Parts,
     bytes: axum::body::Bytes,
@@ -75,7 +75,7 @@ pub(super) async fn call(state: &Listener, ctx: &Ctx, req: Request<Body>) -> Res
         // A dead, unknown or revoked grant: no core can answer it, so the door does (S5.3 finding 5).
         None => {
             if !state.core_off
-                && let Some(response) = forward(state, parts, bytes).await
+                && let Some(response) = forward_task_call(state, parts, bytes).await
             {
                 return response;
             }
@@ -92,7 +92,7 @@ pub(super) async fn call(state: &Listener, ctx: &Ctx, req: Request<Body>) -> Res
                 .unwrap_or_default();
             if turn_tools::find(&at, turn).is_none() {
                 if !state.core_off
-                    && let Some(response) = forward(state, parts, bytes).await
+                    && let Some(response) = forward_task_call(state, parts, bytes).await
                 {
                     return response;
                 }

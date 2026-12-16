@@ -6,6 +6,10 @@ license.workspace = true
 publish = false
 rust-version.workspace = true
 
+[features]
+# F3's import crash seam; off in every build that ships.
+test-seams = []
+
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 pacer-foundation = { path = "../foundation" }

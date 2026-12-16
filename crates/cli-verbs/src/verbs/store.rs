@@ -88,6 +88,13 @@ fn recover(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         report.corrupt.len(),
         report.stopped
     ));
+    if !report.repaired.is_empty() {
+        inv.io.line(&format!(
+            "repaired the state column of {} task rows from their records: {}",
+            report.repaired.len(),
+            report.repaired.join(", ")
+        ));
+    }
     for path in &report.corrupt {
         inv.io.line(&format!(
             "skipped corrupt copy {}",
