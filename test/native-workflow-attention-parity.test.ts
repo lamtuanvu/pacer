@@ -238,6 +238,8 @@ test("the parity fixture raises the missing_tool item its ids snooze and dismiss
   expect([...ids].sort()).toEqual([...derived].sort());
 });
 
+// Workflow attention is owned by the TypeScript core while it is on (S1-X2, S1-X3): the snapshot forwards while a
+// workflow run is live and the workflow items' snooze and dismiss forward; only the question items answer natively.
 for (const [transport, run] of [["stdio", stdio], ["HTTP", http]] as const) {
   test.skipIf(!front)(`workflow snapshot, snooze and dismiss match forced forwarding over ${transport}`, async () => {
     const { ctx, ids } = await fixture();
@@ -262,8 +264,8 @@ for (const [transport, run] of [["stdio", stdio], ["HTTP", http]] as const) {
     );
     expect(hidden(nativeHome)).toEqual(hidden(forwardHome));
     expect(hidden(nativeHome)).toEqual(Object.fromEntries([...ids].sort().map(id => [id, { snoozed: true, dismissed: true }])));
-    // Only question snoozes stay native (their dismiss is a task-item kind, forwarded already).
-    expect(native.native.map(line => line.split(" ")[0])).toEqual(["attention.snooze", "attention.snooze", "attention.snooze"]);
+    // The question items' snooze and dismiss run natively; the rest forward (S1-X2, S1-X3).
+    expect(native.native.map(line => line.split(" ")[0])).toEqual(Array(3).fill("attention.snooze").concat(Array(3).fill("attention.dismiss")));
   }, 180_000);
 }
 

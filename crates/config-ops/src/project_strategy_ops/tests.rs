@@ -195,6 +195,12 @@ async fn unloadable_strategies_are_invalid_input() {
         )
     );
     assert_eq!(error.hint, None);
+    // The repo resolves first (as in TypeScript), so the key must be a known project.
+    fs::write(
+        dir.path().join(FILE),
+        r#"{"version":1,"projects":{"github.com/a/b":{"rev":1,"executors":null}}}"#,
+    )
+    .unwrap();
     fs::write(dir.path().join("strategy.yaml"), "[]\n").unwrap();
     let error = project_strategy_get(&ctx, json!({"repo": "github.com/a/b"}))
         .await

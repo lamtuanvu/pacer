@@ -245,7 +245,8 @@ pub async fn call_native(
         engine_ops::mode_hold(ctx, params, broker_sync).await?
     } else if needs_usage_broker(op.name) {
         // A missing, legacy or invalid strategy is the more useful answer, before any reading.
-        if matches!(op.name, "strategy.preview" | "runner.list") {
+        // `strategy.preview` checks its params and words this error itself (`strategyAction`).
+        if op.name == "runner.list" {
             pacer_config::strategy::load_strategy(&ctx.pacer_home)?;
         }
         let parts = broker_sync.ok_or_else(|| {

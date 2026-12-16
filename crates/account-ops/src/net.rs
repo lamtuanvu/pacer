@@ -36,6 +36,12 @@ fn invalid(message: impl Into<String>) -> CoreError {
 
 fn account_of(ctx: &Ctx, name: &str) -> Result<Value, CoreError> {
     if !strategy_loads(ctx) {
+        // The legacy schema is refused as `config get|set` refuse it (R7a).
+        if let Err(error @ pacer_config::strategy::StrategyError::Legacy(_)) =
+            load_strategy(&ctx.pacer_home)
+        {
+            return Err(error.into());
+        }
         return Err(invalid("the strategy could not be read"));
     }
     let strategy = load_strategy(&ctx.pacer_home).map_err(|e| invalid(e.to_string()))?;
@@ -96,6 +102,10 @@ pub(crate) async fn models(ctx: &Ctx, raw: &Value) -> Result<Value, CoreError> {
     let result = list_models(ctx, input).await;
     // A supplied key never comes back in an error text.
     result.map_err(|e| {
+        // The legacy-strategy refusal keeps its migration hint (R7a).
+        if e.hint.as_deref() == Some(pacer_config::strategy::LEGACY_HINT) {
+            return e;
+        }
         let secrets: Vec<Secret> = supplied.iter().map(Secret::new).collect();
         CoreError::new(e.code, redact_endpoint_message(&e.message, &secrets))
     })

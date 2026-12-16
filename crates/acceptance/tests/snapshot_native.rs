@@ -298,3 +298,29 @@ fn repeated_stdio_snapshots_keep_the_same_policy() {
     assert_eq!(policies[1], policies[2]);
     assert_eq!(rpc.finish(), Some(0));
 }
+
+/// `snapshot.get` over stdio on a home with no strategy file still reports the claude-code planner
+/// and its executor row, as the TypeScript owner does (its fallback names the planner with no
+/// accounts or routing). The app renders both sections from these two keys. The service's
+/// `/v3/snapshot` has no status without a strategy and answers the empty sections in both owners.
+#[test]
+fn a_home_without_a_strategy_reports_the_planner_and_its_executor_row() {
+    let sb = Sandbox::new(Opts::core_off());
+    fs::create_dir_all(sb.pacer_home()).unwrap();
+    let service = sb.serve();
+    sb.wait_status_ready(&service);
+    let snapshot = http_snapshot(&sb, &service);
+    assert!(snapshot["planner"].is_null(), "{snapshot}");
+    assert_eq!(snapshot["executors"], json!([]), "{snapshot}");
+    // The operation over stdio computes the status itself and has the rows.
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let reply = rpc.call("snapshot.get", json!({}));
+    let stdio = &reply["result"]["snapshot"];
+    assert_eq!(stdio["planner"]["agent"], "claude-code", "{reply}");
+    assert_eq!(
+        stdio["executors"][0]["id"], "claude-code#claude-code",
+        "{reply}"
+    );
+    assert_eq!(rpc.finish(), Some(0));
+}

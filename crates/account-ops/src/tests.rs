@@ -184,3 +184,46 @@ async fn remove_key_only_when_explicit_and_in_the_owning_operation() {
     assert!(!secret.join("ep.key").exists());
     assert!(!r.to_string().contains("fixture-private"));
 }
+
+/// R7a: every account write and read refuses a legacy `providers:` strategy as `config get|set`
+/// do (`invalid_input`, the same text and the migration hint) and changes nothing.
+#[tokio::test]
+async fn a_legacy_providers_strategy_is_refused_like_config_get() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path());
+    let legacy = "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n";
+    strategy(&ctx, legacy);
+    let endpoint = json!({"name": "ep2", "kind": "endpoint", "base_url": "https://e.test/v1",
+        "key_source": "none", "models": [{"id": "m", "context": 1000, "output": 100, "tools": true}],
+        "usage": "unmetered", "test": false});
+    let refusals = [
+        account_add(&ctx, json!({"name": "x", "kind": "claude"})).await,
+        account_add(&ctx, endpoint).await,
+        account_edit(&ctx, json!({"name": "ep", "usage": "metered"})).await,
+        account_remove(&ctx, json!({"name": "codex"})).await,
+        account_adopt(
+            &ctx,
+            json!({"name": "ext", "key_source": "file", "key": "sk-test-key"}),
+        )
+        .await,
+        account_models(&ctx, json!({"name": "ep"})).await,
+        account_test(&ctx, json!({"name": "ep"})).await,
+    ];
+    for refusal in refusals {
+        let error = refusal.unwrap_err();
+        assert_eq!(error.code, Code::InvalidInput, "{error:?}");
+        assert!(
+            error
+                .message
+                .contains("the legacy `providers:` schema is no longer supported"),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.hint.as_deref(),
+            Some(pacer_config::strategy::LEGACY_HINT),
+            "{error:?}"
+        );
+    }
+    let kept = std::fs::read_to_string(ctx.pacer_home.join("strategy.yaml")).unwrap();
+    assert_eq!(kept, legacy);
+}

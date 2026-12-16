@@ -32,6 +32,11 @@ pub(crate) fn refuse(message: impl Into<String>) -> CoreError {
 
 /// Errors before the edit keep the account hint; the edit adds the strategy hint.
 pub(crate) fn load_error(error: StrategyError) -> CoreError {
+    // A legacy `providers:` strategy is refused as `config get|set` refuse it (R7a): the same
+    // code, text and hint, never converted by an account write.
+    if matches!(error, StrategyError::Legacy(_)) {
+        return error.into();
+    }
     let message = error.to_string();
     if message == SETTINGS_CONFLICT {
         return CoreError::new(Code::Conflict, message).hint(HINT);

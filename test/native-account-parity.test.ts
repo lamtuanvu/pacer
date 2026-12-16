@@ -35,7 +35,19 @@ routing:
   - default: [claude-code, codex]
 `;
 
-async function exchange(home: string, requests: string[], forward: boolean, extra: Record<string, string> = {}, expectNative = !forward) {
+/**
+ * The native account writes add the strategy's text `diff` to the TypeScript reply (`account.set` carries one too): the
+ * command line prints it after "Added account" and "Removed account". Every other field is the TypeScript reply's,
+ * so the comparison leaves the one additive field out of both sides (docs/testing/s1-divergences.md).
+ */
+function withoutDiff(line: string): string {
+  const reply = JSON.parse(line);
+  if (reply.result && typeof reply.result === "object" && typeof reply.result.diff === "string") delete reply.result.diff;
+  return JSON.stringify(reply);
+}
+
+/** `expectNative` is every request, none, or the ids of the requests the native door answers itself. */
+async function exchange(home: string, requests: string[], forward: boolean, extra: Record<string, string> = {}, expectNative: boolean | number[] = !forward) {
   const child = Bun.spawn([front!, "api", "--stdio"], {
     cwd: home,
     env: { ...childEnv(home), PATH: `${join(home, "bin")}:${process.env.PATH ?? "/usr/bin:/bin"}`,
@@ -54,8 +66,10 @@ async function exchange(home: string, requests: string[], forward: boolean, extr
     expect(JSON.parse(lines[0]!).result?.protocol).toBe("3.0.0");
     const ops = new Set(requests.map(r => JSON.parse(r).method as string));
     const markers = stderr.split("\n").filter(line => { const m = /^native (\S+) \d+$/.exec(line); return m != null && ops.has(m[1]!); });
-    expect(markers).toEqual(expectNative ? requests.map((r, i) => `native ${JSON.parse(r).method} ${i + 2}`) : []);
-    return lines.slice(1).sort((a, b) => JSON.parse(a).id - JSON.parse(b).id).map(line => line.replaceAll(home, "<home>"));
+    const answered = requests.map((r, i) => ({ method: JSON.parse(r).method as string, id: i + 2 }))
+      .filter(({ id }) => Array.isArray(expectNative) ? expectNative.includes(id) : expectNative);
+    expect(markers).toEqual(answered.map(({ method, id }) => `native ${method} ${id}`));
+    return lines.slice(1).sort((a, b) => JSON.parse(a).id - JSON.parse(b).id).map(line => withoutDiff(line).replaceAll(home, "<home>"));
   } finally { if (child.exitCode === null) { child.kill("SIGTERM"); await child.exited; } }
 }
 const request = (id: number, method: string, params: unknown) =>
@@ -145,14 +159,19 @@ test.skipIf(!front)("account writes and refusals match forced forwarding, files 
   expect(Object.keys(files(homes[0]!).evidence)).toHaveLength(2);
 }, 120000);
 
-test.skipIf(!front)("legacy strategies migrate before native account writes", async () => {
+// R7a: the Rust loader refuses a legacy `providers:` strategy and never converts it, so with the core on the account
+// writes stay with the core that migrates (the same reply and files as forced forwarding, no native marker); with the
+// core off the native operations refuse it (crates/acceptance/tests/accounts.rs).
+test.skipIf(!front)("legacy strategies migrate in the core while it is on, never natively", async () => {
   const legacy = "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n";
   const cases: [string, unknown][] = [["account.add", endpoint("new1")]];
   const removal: [string, unknown][] = [["account.remove", { name: "codex" }]];
-  for (const steps of [cases, removal]) {
+  const setting: [string, unknown][] = [["account.set", { name: "codex", allow_paid: true }]];
+  const opencode: [string, unknown][] = [["account.add", { source: "opencode", provider: "groq", model: "m" }]];
+  for (const steps of [cases, removal, setting, opencode]) {
     const homes = [home(), home()];
     for (const dir of homes) writeFileSync(join(dir, ".pacer", "strategy.yaml"), legacy);
-    const native = await exchange(homes[0]!, requests(steps), false);
+    const native = await exchange(homes[0]!, requests(steps), false, {}, false);
     if (steps === cases) expect(native[0]).toContain('"migrated"');
     expect(native).toEqual(await exchange(homes[1]!, requests(steps), true));
     expect(files(homes[0]!)).toEqual(files(homes[1]!));
@@ -176,9 +195,21 @@ test.skipIf(!front)("account inputs only TypeScript owns stay forwarded", async 
     ["account.test", {}],
   ];
   const homes = [home(), home()];
-  const native = await exchange(homes[0]!, requests(cases), false, {}, false);
+  // Ids 6, 9, 10, 11 and 12 are answered natively now (same replies as the core, checked below): the tested add, the
+  // usage check and model listing of an unsupported input, the model fetches and the endpoint test. The rest forwards.
+  const native = await exchange(homes[0]!, requests(cases), false, {}, [6, 9, 10, 11, 12]);
   const forwarded = await exchange(homes[1]!, requests(cases), true);
-  expect(native).toEqual(forwarded);
+  // A parameter of the wrong type is refused as `invalid_input` on both sides; the native schema check words the issue
+  // itself (docs/testing/s1-divergences.md), so those two replies compare by code and by the field they name.
+  const worded = new Set([9, 12]);
+  const reduce = (lines: string[]) => lines.map(line => {
+    const reply = JSON.parse(line);
+    if (!worded.has(reply.id)) return line;
+    return JSON.stringify({ id: reply.id, code: reply.error?.data?.code, field: /^(?:params\.)?(\w+):/.exec(reply.error?.message ?? "")?.[1] });
+  });
+  expect(reduce(native)).toEqual(reduce(forwarded));
+  for (const id of worded) expect(JSON.parse(native[id - 2]!).error.data.code).toBe("invalid_input");
+  for (const [id, line] of [[10, native[8]!], [11, native[9]!]] as const) expect(JSON.parse(line).result.listed, `id ${id}`).toBe(false);
   expect(files(homes[0]!)).toEqual(files(homes[1]!));
   expect(native.join("\n")).not.toContain("sk-supplied");
   const broken = home();

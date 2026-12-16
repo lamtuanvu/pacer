@@ -122,7 +122,9 @@ test.skipIf(!front)("executor and enforcement identities are refused as TypeScri
     ["doctor.fix.delegate", { check: "Strategy", scope: "fix" }], ["task.answer", { id: running, text: "a" }], ["task.ask", { id: running, text: "q" }],
   ];
   const executor = await same(ctx.home, cases, { PACER_ROLE: "executor" });
-  expect(executor.native).toEqual(all(cases));
+  // API-5: with the core on an executor session runs nothing natively either; the core's replies are the same bytes.
+  // With the core off the same session answers natively (crates/acceptance/tests/s1_no_core.rs, task.ask).
+  expect(executor.native).toEqual([]);
   expect(executor.replies.map(reply => errorOf(reply).data.code)).toEqual(Array(6).fill("not_allowed"));
   expect(errorOf(executor.replies[0]!).message).toBe(EXECUTOR_ERROR);
 
@@ -151,14 +153,16 @@ test.skipIf(!front)("task.ask record refusals match, and a question that can be 
   ];
   for (const [own, request, code, message] of refused) {
     const result = await same(ctx.home, [request], as(own));
-    expect(result.native).toEqual([2]);
+    // The native admission answers the record refusals itself; an id that is not the session's own task stays with the core.
+    expect(result.native).toEqual(code === "not_allowed" ? [] : [2]);
     expect(errorOf(result.replies[0]!)).toMatchObject({ message, data: { code } });
   }
 
   const home = clone(ctx.home);
   try {
     const result = await stdio(home, [["task.ask", { id: running, text: "A or B?" }]], false, as(running));
-    expect(result.native).toEqual([]);
+    // The native admission runs first and hands the write to the core, which records the question.
+    expect(result.native).toEqual([2]);
     expect(JSON.parse(result.replies[0]!).result).toMatchObject({ id: running, question: { text: "A or B?" } });
   } finally { rmSync(home, { recursive: true, force: true }); }
 }, 90000);
