@@ -1,7 +1,8 @@
-//! Store-only `taskDetail` composition for a later native `task.get` registration.
-//! Git diffstat/branch probes, token roll-ups, retry options, dispatch `work` /
-//! `managedSkip`, agent-check acceptance gating and the activity timeline tail
-//! stay on TypeScript until their bridges exist.
+//! Store-only `taskDetail` composition behind native `task.get`. Git files and
+//! branch, retry options and dispatch `work` are overlaid by `pacer-task-ops`
+//! (`task_get_ops`); token roll-ups and the activity timeline tail are not
+//! composed yet (S1.18c2). `derived` marks every part this document does not
+//! carry as unavailable or partial, never as ready.
 use crate::{Error, js::truth, snapshot::ActiveCounts, tasks::api_task_page};
 use pacer_foundation::Ctx;
 use pacer_store::TaskStore;
@@ -386,7 +387,8 @@ fn task_detail_store_with_cost(
         json!({
             "files": "unavailable",
             "branch": if branch.is_some() { "ready" } else { "unavailable" },
-            "retryOptions": "cached",
+            "retryOptions": "unavailable",
+            "tokens": "unavailable",
             "timeline": "partial",
         }),
     );

@@ -396,6 +396,26 @@ fn visible_state(task: &Value) -> Value {
     }
 }
 
+/// The in-flight attempt lives only in `pendingAttempt` until its attempt row is pushed.
+pub fn current_attempt(task: &Value) -> Option<Value> {
+    let pending = task.get("pendingAttempt").filter(|p| p.is_object())?;
+    Some(json!({
+        "executor": task.get("executor").cloned().unwrap_or(Value::Null),
+        "account": pending
+            .pointer("/usageAtStart/account")
+            .cloned()
+            .unwrap_or(Value::Null),
+        "model": pending.get("model").cloned().unwrap_or(Value::Null),
+        "started_at": task.get("attemptStartedAt").cloned().unwrap_or(Value::Null),
+        // FIX14: the phase the tracker last wrote and the harness session it folded.
+        "phase": task.pointer("/progress/phase").cloned().unwrap_or(Value::Null),
+        "harness_session": pending
+            .get("harnessSession")
+            .cloned()
+            .unwrap_or(Value::Null),
+    }))
+}
+
 pub fn summarize_api_task(task: &Value) -> Value {
     let goal = task
         .pointer("/brief/goal")
@@ -454,23 +474,8 @@ pub fn summarize_api_task(task: &Value) -> Value {
             out[dest] = value.clone();
         }
     }
-    // The in-flight attempt lives only in `pendingAttempt` until its attempt row is pushed.
-    if let Some(pending) = task.get("pendingAttempt").filter(|p| p.is_object()) {
-        out["current_attempt"] = json!({
-            "executor": task.get("executor").cloned().unwrap_or(Value::Null),
-            "account": pending
-                .pointer("/usageAtStart/account")
-                .cloned()
-                .unwrap_or(Value::Null),
-            "model": pending.get("model").cloned().unwrap_or(Value::Null),
-            "started_at": task.get("attemptStartedAt").cloned().unwrap_or(Value::Null),
-            // FIX14: the phase the tracker last wrote and the harness session it folded.
-            "phase": task.pointer("/progress/phase").cloned().unwrap_or(Value::Null),
-            "harness_session": pending
-                .get("harnessSession")
-                .cloned()
-                .unwrap_or(Value::Null),
-        });
+    if let Some(current) = current_attempt(task) {
+        out["current_attempt"] = current;
     }
     out
 }

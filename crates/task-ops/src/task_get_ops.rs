@@ -5,7 +5,7 @@ use pacer_foundation::{
 };
 use pacer_read_model::task_detail::task_detail_by_id;
 use pacer_store::TaskStore;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::session_ops::{SessionProbeParts, native_session_probe_parts};
 
@@ -51,33 +51,70 @@ fn parse_id(params: &Value) -> Result<&str, CoreError> {
     Ok(text)
 }
 
-/// Native `task.get`: the store-only detail document (design §3.3). The
-/// TypeScript enrichment (git files, retry options, tokens, the activity
-/// timeline) is not composed here; `derived` marks those parts as
-/// unavailable, cached or partial, and no `current_attempt` is added.
+/// Native `task.get`: the store detail document (design §3.3) with the git files and branch,
+/// the retry options, `work` and `current_attempt` composed on top (S1.18c1). Tokens and the
+/// activity tail of the timeline are not composed yet (S1.18c2); `derived` says so. This door
+/// has no usage broker, so `retryOptions` is `[]` and `derived.retryOptions` is `unavailable`.
 pub fn task_get_op(ctx: &Ctx, params: Value) -> pacer_foundation::api::OpFuture<'_> {
     Box::pin(task_get(ctx, params))
 }
 
 pub async fn task_get(ctx: &Ctx, params: Value) -> Result<Value, CoreError> {
+    task_get_with_parts(ctx, params, None).await
+}
+
+/// `task.get` with the cache-only usage-broker parts the retry options read, when the door has
+/// them. A parts failure is a `policyError`, as in TypeScript's `optionsFor` catch.
+pub async fn task_get_with_parts(
+    ctx: &Ctx,
+    params: Value,
+    parts: Option<pacer_foundation::api::OpFuture<'_>>,
+) -> Result<Value, CoreError> {
     let id = parse_id(&params)?;
     let probe = native_session_probe_parts(ctx)?;
-    task_get_with_probe(ctx, id, probe).await
+    task_get_with_probe(ctx, id, probe, parts).await
 }
 
 async fn task_get_with_probe(
     ctx: &Ctx,
     id: &str,
     probe: SessionProbeParts,
+    parts: Option<pacer_foundation::api::OpFuture<'_>>,
 ) -> Result<Value, CoreError> {
-    let ctx = ctx.clone();
-    let id = id.to_owned();
-    tokio::task::spawn_blocking(move || task_get_native(&ctx, &id, probe))
-        .await
-        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
+    let (ctx2, id2) = (ctx.clone(), id.to_owned());
+    let (mut detail, task, inputs) =
+        tokio::task::spawn_blocking(move || task_get_native(&ctx2, &id2, probe))
+            .await
+            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))??;
+    let outcome = match (inputs, parts) {
+        (Err(error), _) => Err(error),
+        (Ok(Some(selection)), Some(parts)) => match parts.await {
+            Ok(parts) => {
+                let (ctx2, task2) = (ctx.clone(), task.clone());
+                tokio::task::spawn_blocking(move || {
+                    enrich::retry_options(&ctx2, &task2, parts, selection.as_ref())
+                })
+                .await
+                .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
+                .map(Some)
+            }
+            Err(error) => Err(error),
+        },
+        // A strategy that does not load offers no options, and says so as cached and empty.
+        (Ok(None), _) => Ok(Some(json!([]))),
+        (Ok(Some(_)), None) => Ok(None),
+    };
+    enrich::overlay_retry(&mut detail, outcome);
+    Ok(detail)
 }
 
-fn task_get_native(ctx: &Ctx, id: &str, probe: SessionProbeParts) -> Result<Value, CoreError> {
+type Inputs = Result<Option<Option<Value>>, CoreError>;
+
+fn task_get_native(
+    ctx: &Ctx,
+    id: &str,
+    probe: SessionProbeParts,
+) -> Result<(Value, Value, Inputs), CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
     let omit_result_acceptance = store
@@ -86,7 +123,7 @@ fn task_get_native(ctx: &Ctx, id: &str, probe: SessionProbeParts) -> Result<Valu
         .unwrap_or(true);
     let alive_pids = probe.alive_pids;
     let alive = move |pid: i64| alive_pids.contains(&pid);
-    task_detail_by_id(
+    let mut detail = task_detail_by_id(
         ctx,
         &probe.active,
         &mut store,
@@ -99,8 +136,16 @@ fn task_get_native(ctx: &Ctx, id: &str, probe: SessionProbeParts) -> Result<Valu
             CoreError::new(Code::NotFound, format!("task \"{id}\" not found"))
         }
         other => CoreError::new(Code::Internal, other.to_string()),
-    })
+    })?;
+    let task = store
+        .read(id)
+        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
+        .ok_or_else(|| CoreError::new(Code::NotFound, format!("task \"{id}\" not found")))?;
+    enrich::overlay_task(ctx, &mut store, &mut detail, &task);
+    let inputs = super::status_ops::retry_inputs(ctx, &task);
+    Ok((detail, task, inputs))
 }
 
+mod enrich;
 #[cfg(test)]
 mod tests;

@@ -87,6 +87,8 @@ pub use status_ops::needs_usage_broker;
 pub fn usage_broker_params(op: &str, params: &Value) -> Value {
     match op {
         "strategy.preview" => strategy_preview_ops::broker_params(params),
+        // Retry options read cached usage only, as TypeScript's `optionsFor(cacheOnly)`.
+        "task.get" => serde_json::json!({"cacheOnly": true}),
         _ => serde_json::json!({}),
     }
 }
@@ -243,6 +245,10 @@ pub async fn call_native(
         pacer_remote::set(ctx, params).await?
     } else if op.name == "mode.hold" {
         engine_ops::mode_hold(ctx, params, broker_sync).await?
+    } else if op.name == "task.get" {
+        // The retry options read cached usage when this door has the broker; without one the
+        // detail answers with `derived.retryOptions: "unavailable"` rather than failing.
+        pacer_task_ops::task_get_ops::task_get_with_parts(ctx, params, broker_sync).await?
     } else if needs_usage_broker(op.name) {
         // A missing, legacy or invalid strategy is the more useful answer, before any reading.
         // `strategy.preview` checks its params and words this error itself (`strategyAction`).

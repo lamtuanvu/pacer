@@ -46,6 +46,7 @@ pub fn needs_usage_broker(op: &str) -> bool {
             | "routing.status"
             | "routing.route"
             | "task.retry_options"
+            | "task.get"
             | "strategy.preview"
             | "runner.list"
             | "mode.hold"
@@ -404,15 +405,32 @@ pub async fn task_retry_options(
     let mut store = pacer_store::TaskStore::open(&ctx.pacer_home)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
     let task = retry::retry_task(&mut store, id).map_err(read_model_error)?;
-    // `optionsFor`: a strategy that does not load offers no options (it is not an error).
-    if load_strategy(&ctx.pacer_home).is_err() {
+    let Some(selection) = retry_inputs(ctx, &task)? else {
         return Ok(json!([]));
+    };
+    let parts = parts.await?;
+    retry_options_with(ctx, &mut store, &task, parts, selection.as_ref())
+}
+
+/// The project selection `optionsFor` reads before any usage reading. `None`: a strategy that
+/// does not load offers no options (it is not an error). A policy refusal is the error.
+pub(crate) fn retry_inputs(ctx: &Ctx, task: &Value) -> Result<Option<Option<Value>>, CoreError> {
+    if load_strategy(&ctx.pacer_home).is_err() {
+        return Ok(None);
     }
-    let selection = retry_selection(ctx, &task)?;
-    let mut parts = parts.await?;
+    retry_selection(ctx, task).map(Some)
+}
+
+/// The options for `task` from the broker `parts`, shared by `task.retry_options` and `task.get`.
+pub(crate) fn retry_options_with(
+    ctx: &Ctx,
+    store: &mut pacer_store::TaskStore,
+    task: &Value,
+    mut parts: Value,
+    selection: Option<&Value>,
+) -> Result<Value, CoreError> {
     apply_build_exclusions(ctx, &mut parts)?;
-    retry::retry_options(ctx, &mut store, &task, &parts, selection.as_ref())
-        .map_err(read_model_error)
+    retry::retry_options(ctx, store, task, &parts, selection).map_err(read_model_error)
 }
 
 /// Marks the provider rows this build cannot run. Fails closed: when the snapshot strategy does

@@ -99,7 +99,7 @@ export interface TaskDetail extends ApiTask {
   retryOptions: RetryOption[];
   policyError?: string;
   timeline: { at: number; text: string }[];
-  derived?: { files: "ready" | "unavailable"; branch: "ready" | "unavailable"; retryOptions: "cached"; timeline: "ready" | "partial" };
+  derived?: { files: "ready" | "unavailable"; branch: "ready" | "unavailable"; retryOptions: "cached" | "unavailable"; tokens?: "ready" | "unavailable"; timeline: "ready" | "partial" };
 }
 
 export interface WorkNode {

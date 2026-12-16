@@ -49,20 +49,61 @@ pub trait GitRun {
 pub struct CommandGit;
 
 impl GitRun for CommandGit {
-    fn run(&self, argv: &[String], _timeout_ms: u64) -> Result<GitRunResult, TaskDiffError> {
-        use std::process::Command;
+    fn run(&self, argv: &[String], timeout_ms: u64) -> Result<GitRunResult, TaskDiffError> {
         if argv.is_empty() || argv[0] != "git" {
             return Err(TaskDiffError::InvalidInput(
                 "argv must start with git".into(),
             ));
         }
-        let output = Command::new(&argv[0]).args(&argv[1..]).output()?;
-        Ok(GitRunResult {
-            code: output.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        })
+        run_bounded(&argv[0], &argv[1..], timeout_ms)
     }
+}
+
+/// Runs `program` and kills it once `timeout_ms` passes, like TypeScript's bounded git
+/// reads: a hung or very slow repository answers an error, never a hang.
+fn run_bounded(
+    program: &str,
+    args: &[String],
+    timeout_ms: u64,
+) -> Result<GitRunResult, TaskDiffError> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(TaskDiffError::Git("git read timed out".into()));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let take = |handle: std::thread::JoinHandle<Vec<u8>>| handle.join().unwrap_or_default();
+    Ok(GitRunResult {
+        code: status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&take(out)).into_owned(),
+        stderr: String::from_utf8_lossy(&take(err)).into_owned(),
+    })
 }
 
 /// Commit baseline for in-place vs new worktrees (Orca placement included).
@@ -103,7 +144,7 @@ fn snapshot_path(pacer_home: &Path, task: &Value) -> PathBuf {
         .join("diff.json")
 }
 
-fn resolve_worktree(task: &Value) -> String {
+pub(crate) fn resolve_worktree(task: &Value) -> String {
     let review = task
         .pointer("/result/worktree")
         .and_then(Value::as_str)
@@ -347,6 +388,7 @@ pub fn task_diff_to_json(diff: &TaskDiff) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
     use serde_json::json;
 
@@ -360,6 +402,16 @@ mod tests {
             progress_base(&json!({"placement": {"mode": "current"}, "startSha": "def"})),
             Some("def".into())
         );
+    }
+
+    #[test]
+    fn a_slow_command_is_killed_at_its_timeout() {
+        let start = std::time::Instant::now();
+        let slow = run_bounded("sleep", &["30".to_owned()], 100);
+        assert!(matches!(slow, Err(TaskDiffError::Git(m)) if m.contains("timed out")));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        let fast = run_bounded("echo", &["ok".to_owned()], 5_000).unwrap();
+        assert_eq!((fast.code, fast.stdout.trim()), (0, "ok"));
     }
 
     #[test]

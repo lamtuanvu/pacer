@@ -3288,6 +3288,7 @@ dependencies = [
  "pacer-sessions",
  "pacer-status",
  "pacer-store",
+ "pacer-task-files",
  "rand 0.9.5",
  "rusqlite",
  "serde_json",

@@ -293,6 +293,10 @@ impl NativeBackend {
                     native::status_ops::routing_status(&ctx, params, parts.await?).await
                 }
                 "routing.route" => native::status_ops::routing_route(&ctx, params, parts).await,
+                "task.get" => {
+                    pacer_task_ops::task_get_ops::task_get_with_parts(&ctx, params, Some(parts))
+                        .await
+                }
                 "strategy.preview" => {
                     pacer_config_ops::strategy_preview_ops::strategy_preview(&ctx, params, parts)
                         .await
