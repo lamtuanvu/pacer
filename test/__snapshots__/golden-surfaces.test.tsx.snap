@@ -60,18 +60,3 @@ exports[`golden tui 1`] = `
 exports[`golden line120 1`] = `"▬┃ Claude Code 63%·77  policy: unknown  ▸2  ⚑4"`;
 
 exports[`golden line20 1`] = `"policy:unknown ⚑4"`;
-
-exports[`golden --line --json fields use the fixture through the local link 1`] = `
-{
-  "agent": "claude-code",
-  "attention": 4,
-  "mode": "normal",
-  "online": true,
-  "pacePct": 77,
-  "planner": "Claude Code",
-  "resetsAt": 1800259200,
-  "running": 2,
-  "usedPct": 63,
-  "verdict": "behind",
-}
-`;

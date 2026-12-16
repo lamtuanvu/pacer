@@ -10,7 +10,7 @@ import { runAttempt } from "../src/exec/direct";
 import type { AttemptOutcome } from "../src/exec/direct";
 import { type RunnerDeps, runTask } from "../src/tasks/runner";
 import { taskStop } from "../src/tasks/api";
-import { writeReport, writeHeldReport, readHeldReport, reportCommand, agentHook } from "../src/session/reports";
+import { writeHeldReport, readHeldReport, reportCommand, agentHook } from "../src/session/reports";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { readAuthFailures } from "../src/usage/auth";
 import { readMarks } from "../src/usage/reactive";
@@ -555,7 +555,7 @@ test("requested executor limit falls back without trying it twice", async () => 
   expect(r.executorFallback).toEqual({ requested: "cursor", reason: "limit", executor: "codex" });
 });
 
-test("an unavailable requested executor is recorded as a fallback in task data, JSON and CLI output", async () => {
+test("an unavailable requested executor is recorded as a fallback in task data and JSON", async () => {
   const ctx = fakeCtx();
   const d = deps({ codex: outcomeFor("codex", 0) }, status({ cursor: { signedOutReason: "signed out — run cursor-agent login" } }));
   const r = await runTask(ctx, newTask(ctx, { requestedExecutor: "cursor" }).id, d);
@@ -563,11 +563,6 @@ test("an unavailable requested executor is recorded as a fallback in task data, 
   expect(r.executorFallback).toEqual({ requested: "cursor", reason: "signed out — run cursor-agent login", executor: "codex" });
   const { summarizeTask } = await import("../src/tasks/api");
   expect(summarizeTask(r)).toMatchObject({ requested_executor: "cursor", executor_fallback: { requested: "cursor", reason: "signed out — run cursor-agent login", executor: "codex" } });
-  const { main } = await import("../src/cli");
-  const shown = await main(["tasks", r.id], ctx);
-  expect(shown.out).toContain("requested cursor, ran on codex: signed out — run cursor-agent login");
-  const listed = await main(["tasks"], ctx);
-  expect(listed.out.split("\n").find(line => line.startsWith(r.id))).toContain("requested cursor");
   // A requested executor that ran has no fallback.
   const direct = await runTask(ctx, newTask(ctx, { requestedExecutor: "codex" }).id, deps({ codex: outcomeFor("codex", 0) }));
   expect(direct.executorFallback).toBeUndefined();

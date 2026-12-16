@@ -116,18 +116,26 @@ These forward to the TypeScript core while it is on and answer natively (or as t
 | S1-X12 | `task.clean` while a settled task ran on a remote host (`run.host` or `run.remoteWorktree`), or the store cannot be read | Only the TypeScript core cleans a remote worktree; every other clean, and every clean with the core off, is native | The remote host port (S5). Tested by `s1_no_core::cleaning_a_remote_worktree_keeps_with_the_core_on` |
 | S1-X13 | `config.set` of `planner` without `integrations: "skip"` | Only the TypeScript core installs the planner's agent integrations; with the core off the native answer is `unavailable` | The planner installer (S2). Tested by `cli_housekeeping::config_set_planner_is_forwarded_with_the_core_on` |
 
-## TypeScript left for the S1.18 deletion
+## TypeScript left after the S1.18 deletion
 
-Every core-loop verb is a native row, so the Rust front door never hands one of these words to the core. The TypeScript below is therefore unreachable from the installed command, but each part still has a caller, so S1.16.6 deletes none of it. The callers are TypeScript tests that run the verbs through `main(argv)` and the registry that lists the commands. S1.18 deletes each part together with the tests named, whose behavior the `cli_*` acceptance suites and the TypeScript-output fixtures under `test/fixtures/cli-*` now pin.
+S1.18d deleted the TypeScript that nothing outside the tests reached: the `status`, `route`, `delegate`, `task`, `tasks`, `wait`, `review`, `dismiss`, `retry`, `stop`, `answer`, `send`, `clean`, `limits`, `report-limit`, `config`, `pause`, `resume`, `use`, `account`, `runner`, `executor` and `project` cases of `src/cli.ts` with the helpers only they used; `src/commands/{config,project-strategy,dispatch,plan4}.ts`; `src/executors/command.ts`; `src/classify/{bench,metrics,truth}.ts` (`bench` is a retired row); the `/_internal/config-host-parts`, `account-list-parts` and `handover-effects` routes of `src/serve/http.ts` with `src/api/handover-bridge.ts`; and the tests of those verbs, each pinned by a `cli_*` acceptance suite, a crate test or a `test/fixtures/cli-*` golden (the goldens are now frozen: their `capture.ts` scripts ran the deleted verbs and were removed). The Rust front door never hands one of those words to the core. The list of every S1 TypeScript file that remains, with its importers by owner, is generated into [s1-ts-residue.md](s1-ts-residue.md) (`bun scripts/gate/s1-residue.ts`).
+
+What remains, and who removes it:
 
 | TypeScript | Native replacement | Still called by | Deleted |
 | --- | --- | --- | --- |
-| `src/cli.ts`: the `status`, `route`, `delegate`, `task`, `tasks`, `wait`, `review`, `dismiss`, `retry`, `stop`, `answer`, `send`, `clean`, `limits`, `report`, `report-limit`, `config`, `pause`, `resume` and `use` cases and the helpers only they use | The rows in `crates/cli-loop/src/rows.rs` and `crates/cli-verbs/src/rows.rs` | `main(argv)` in 24 test files (`status` 14, `route` 8, `tasks` 8, `delegate` 7, `review` 6, `answer` 4, `limits` 3, `stop` 3, and one or two each for the rest) | no, S1.18 |
-| `src/commands/dispatch.ts` | `crates/cli-loop/src/dispatch.rs` (all 19 subcommands) | `src/commands/index.ts` (the extra-command registry); `test/dispatch-cli.test.ts`, `dispatch-work`, `dispatch-explain`, `strategy-differential` and the live-harness tests | no, S1.18 |
-| `src/commands/accounts.ts`, the `accountCmd` and `runnerCmd` parts | `verbs::accounts` and `verbs::runners` (S2) | `src/cli.ts` (`account`, `runner` cases) | no, S1.18. The S1 part of the file is `commandArgs`, which `msg`, `workflow`, `project-strategy`, `canvas`, `plugins`, `question`, `run` and `config` still import; it goes with the last of them |
-| `src/executors/command.ts` | `verbs::executors` (S2) | `src/cli.ts` (`executor` case); `test/core-auto-migrate.test.ts`, `test/runners-config.test.ts`, `test/executor-block.test.ts` | no, S1.18 |
+| `src/api/ops.ts`, the handlers of the core-on exceptions S1-X1 to S1-X13 | The native operations | The TypeScript core, when an exception forwards | S8.1, with each exception's own removal |
+| `src/api/ops.ts`, the handlers of the other S1 operations | The native operations | The TypeScript dashboard, assistant, `core/work.ts` and MCP server call them in process (`project.strategy.list`, `routing.get`, `task.get`, `dispatch.tree`, `dispatch.events` and 25 more); the rest are the oracle of the `test/native-*-parity.test.ts` files | S8.1 for the in-process callers; D3 (the parity tests) for the rest |
+| `src/core/{routing-config,tier-targets,project-strategies,runners-config}.ts` | `crates/config-ops` | Those handlers; `runners-config` also serves `runner.add`, which is S2 and still forwards in some cases | S8.1 |
+| `src/commands/accounts.ts`, `accountCmd` and `runnerCmd` | `verbs::accounts` and `verbs::runners` (`crates/acceptance/tests/cli_s2.rs`) | Nine account and endpoint test files; no source caller. The `cli_s2` wizard tests cover the same screens, but the mapping is not proven test by test | S2, with those tests |
+| `src/usage/{byteplus,cache,metered}.ts` | None yet; the readers are the `pacer-usage` plugin's | `test/byteplus.test.ts`, `cache.test.ts`, `usage-metered-cost.test.ts`, `usage-plugin-cutover.test.ts`, `plugins-usage-readers.test.ts` (the plugin copy is compared with them) | The plugin owner, with the Rust readers |
+| `src/api/dispatch-parts-bridge.ts` | `pacer_dispatch_ops::guards` | `test/native-dispatch-preview-parity.test.ts` builds a script that imports it as the oracle | D3 |
+| `src/tasks/runner.ts`, `tasks/supervision-worker.ts`, `serve/background-worker.ts`, `tasks/{history,retention,eligibility}.ts`, `dispatch/runtime.ts`, `plugins/executor-{production,launch-plan}.ts` | The native runner, drain and supervisor | The TypeScript core loops and workers while `PACER_CORE=on` | S8.1 |
+| `src/core/{attention,dispatch-explain,dispatch-explain-ranked}.ts`, `dispatch/explain-input.ts` | The native attention and explain | S1-X1, S1-X2, S1-X8 | S8.1 |
+| `src/core/runner-check.ts`, `src/strategy/launcher.ts` | S2 and S4 | `runner.check`, `setup-bridge`, the `strategy` command | S2, S4 |
+| `/_internal` stdio methods `_internal.config-host.parts` and `_internal.account-list.parts` and their bridges | `pacer_status::parts` | `src/api/ops.ts` and `test/native-account-list-parity.test.ts`; no Rust caller remains | S2 and S4 owners |
 
-The `/_internal` routes of `src/serve/http.ts` and `src/api/loop-effects-bridge.ts` belong to S1.15.8 and are not touched here.
+The `/_internal` routes of `src/serve/http.ts` that Rust still calls belong to S1.15.8 and are not touched here.
 
 ## Core-loop rows that are not native
 

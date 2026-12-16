@@ -64,8 +64,6 @@ def select(paths):
 SOURCE_TESTS = {
     # This leaf module has no non-test importers; include every test importer.
     "src/usage/cache.ts": ("test/cache.test.ts", "test/plugins-usage-readers.test.ts"),
-    # metrics -> bench -> plan4 CLI; direct and transitive bench coverage.
-    "src/classify/metrics.ts": ("test/bench-metrics.test.ts", "test/bench.test.ts"),
     # Additional leaf modules with focused test coverage
     "src/app/plan.ts": ("test/app-plan.test.ts",),
     "src/app/session.ts": ("test/app-session-bundle.test.ts",),
@@ -114,7 +112,6 @@ SOURCE_TESTS = {
     "src/live/updater.ts": ("test/live-updater.test.ts",),
     "src/live/upgrade.ts": ("test/live-upgrade.test.ts",),
     "src/live/ota.ts": ("test/live-ota-evidence.test.ts", "test/live-ota-adoption-outcome.test.ts", "test/live-ota-evidence.test.ts"),
-    "src/statusline.ts": ("test/statusline-counts.test.ts",),
     "src/repo/branch.ts": ("test/repo-branch-cache.test.ts",),
     "src/session/agent-overhead.ts": ("test/session-agent-overhead.test.ts",),
     "src/session/keys.ts": ("test/session-keys.test.ts",),

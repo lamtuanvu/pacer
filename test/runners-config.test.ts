@@ -5,7 +5,6 @@ import {fakeCtx} from './helpers';
 import * as runners from '../src/core/runners-config';
 import {loadStrategy} from '../src/config/strategy';
 import {rankExecutors} from '../src/engine/rank';
-import {executorCommand} from '../src/executors/command';
 export function runnerCtx() {
  const ctx=fakeCtx(); mkdirSync(ctx.pacerHome,{recursive:true});
  writeFileSync(join(ctx.pacerHome,'strategy.yaml'),`# keep me\nplanner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\n  cursor: {kind: cursor}\nrunners:\n  codex: {} # keep runner\nrouting:\n  - kinds: [docs]\n    executors: [codex]\n  - default: [codex]\n`); return ctx;
@@ -27,7 +26,7 @@ test('reorder requires a permutation; add stores options and joins matching kind
  await runners.set(ctx,'codex',{model:'m',max_tasks:2,rank:0}); expect(loadStrategy(ctx).pacing.order).toEqual(['codex','cursor']);
  await runners.set(ctx,'codex',{model:null}); expect(loadStrategy(ctx).runners.codex.model).toBeNull();
 });
-test('executor set parses flags',async()=>{const ctx=runnerCtx(); expect((await executorCommand(['set','codex','--enabled','false','--max-tasks','2'],ctx)).code).toBe(0);expect(loadStrategy(ctx).runners.codex.enabled).toBe(false);});
+
 test('add creates a kinds rule before default and retains routing comments',async()=>{
  const ctx=runnerCtx(),path=join(ctx.pacerHome,'strategy.yaml');writeFileSync(path,readFileSync(path,'utf8').replace('  - default:', '  # default comment\n  - default:'));
  await runners.add(ctx,{agent:'cursor',kinds:['feature'],test:true});

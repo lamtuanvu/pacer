@@ -3,7 +3,6 @@ import { callOp, OPS } from "../src/api/ops";
 import { toApiError } from "../src/api/protocol";
 import * as tasks from "../src/core/tasks";
 import { buildPrompt } from "../src/exec/prompt";
-import { cliDeps, main } from "../src/cli";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { readLabels } from "../src/tasks/labels";
 import { fakeCtx } from "./helpers";
@@ -67,20 +66,7 @@ test("review honors expected state and revision for verdicts", async () => {
   expect(await callOp(ctx, "task.review", { id: task.id, verdict: "reject", expect_state: "done", expect_rev: 2 })).toMatchObject({ task: { rev: 3, review: { accepted: false } } });
 });
 
-test("CLI send back uses core review with note and the runner stub", async () => {
-  const { ctx, task } = fixture();
-  await Bun.write(`${ctx.pacerHome}/strategy.yaml`, "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n");
-  const original = cliDeps.spawnRunner, spawned: string[] = [];
-  cliDeps.spawnRunner = (_c, id) => { spawned.push(id); return 1; };
-  try {
-    const r = await main(["review", task.id, "--send-back", "--note", "name it keepalive_s", "--json"], ctx);
-    expect(r.code).toBe(0);
-    const result = JSON.parse(r.out);
-    expect(result.task.review).toMatchObject({ accepted: false, note: "name it keepalive_s" });
-    expect(spawned).toEqual([result.retry.id]);
-    expect(readTask(ctx, result.retry.id)?.brief.feedback).toContain("name it keepalive_s");
-  } finally { cliDeps.spawnRunner = original; }
-});
+
 
 
 test("task.review send back uses the API runner dependency", async () => {
@@ -92,23 +78,7 @@ test("task.review send back uses the API runner dependency", async () => {
   expect(spawned).toEqual([result.retry.id]);
 });
 
-test("CLI retry-on passes executor and note to the review", async () => {
-  const { ctx, task } = fixture();
-  await Bun.write(`${ctx.pacerHome}/strategy.yaml`, "planner: claude-code\nproviders:\n  claude-code: {}\n  cursor: {}\n");
-  const original = cliDeps.spawnRunner, spawned: string[] = [];
-  cliDeps.spawnRunner = (_c, id) => { spawned.push(id); return 1; };
-  try {
-    const r = await main(["review", task.id, "--retry-on", "cursor#cursor", "--note", "try elsewhere", "--json"], ctx);
-    expect(r.code).toBe(0);
-    const result = JSON.parse(r.out);
-    expect(result.task.review).toMatchObject({ accepted: false, note: "try elsewhere" });
-    expect(readTask(ctx, result.retry.id)?.requestedExecutor).toBe("cursor");
-    expect(spawned).toEqual([result.retry.id]);
-    for (const flags of [["--retry-on"], ["--retry-on", "cursor", "--accept"], ["--send-back"]]) {
-      expect((await main(["review", task.id, ...flags], ctx)).code).toBe(2);
-    }
-  } finally { cliDeps.spawnRunner = original; }
-});
+
 
 
 test("v3 task.review schema requires a verdict and verdict-specific fields", () => {

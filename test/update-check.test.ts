@@ -57,16 +57,7 @@ test("CLI check only needs latest.json, accepts file bases, always succeeds offl
  expect((await main(["update","--check"],ctx)).out).not.toContain("Orca plugin");
  ctx.env.PACER_RELEASE_BASE=pathToFileURL(join(root,"missing")).href;expect((await main(["update","--check"],ctx)).code).toBe(0);
 });
-test("status appends cached update line only to text reports and respects opt-out",async()=>{
- const ctx=fakeCtx();mkdirSync(ctx.pacerHome,{recursive:true});
- writeFileSync(join(ctx.pacerHome,"strategy.yaml"),"planner: codex\nproviders:\n  codex: {}\n");
- const run=(args:string[])=>main(["status",...args],ctx);
- expect((await run([])).out).not.toContain("Update available:");
- await checkForUpdate(ctx,{fetch:async()=>response("99.0.0")});
- const text=await run([]);expect(text.code).toBe(0);expect(text.out).toContain("Update available: pacer 99.0.0");
- for(const flags of [["--line"],["--json"],["--hook","codex"]]){const result=await run(flags);expect(result.code).toBe(0);expect(result.out).not.toContain("Update available:");}
- ctx.env.PACER_NO_UPDATE_CHECK="1";expect((await run([])).out).not.toContain("Update available:");
-});
+
 
 const CLI_NIGHTLY = "https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/cli-nightly.json";
 const LATEST = "https://github.com/lamtuanvu/pacer/releases/latest/download/latest.json";

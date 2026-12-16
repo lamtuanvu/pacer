@@ -5,13 +5,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { validateStrategy } from "../src/config/strategy";
 import { callOp } from "../src/api/ops";
-import { cliDeps, main } from "../src/cli";
 import * as tasks from "../src/core/tasks";
 import { createMcpServer } from "../src/mcp/server";
 import { callerAlive, callerReach, type CallerReach } from "../src/messaging/caller-reach";
 import { readTask } from "../src/tasks/store";
 import type { Ctx } from "../src/types";
-import { fakeCtx, gitRepo, realRun, tmpDir, withLoginIndicators } from "./helpers";
+import { fakeCtx, tmpDir, withLoginIndicators } from "./helpers";
 
 const s = validateStrategy({ planner: "claude-code", providers: { "claude-code": {}, codex: {} } }, "/x");
 const ALL = {
@@ -77,20 +76,7 @@ test("reused pid is not the caller", async () => {
   expect(await callerAlive(ctx, { ...reach, process: undefined })).toBe("unknown");
 });
 
-test("the CLI delegate records the caller reach", async () => {
-  const ctx = await delegateCtx(ALL, { run: realRun });
-  const original = cliDeps.spawnRunner;
-  cliDeps.spawnRunner = () => 1;
-  try {
-    const r = await main(["delegate", "--goal", "g", "--repo", gitRepo(), "--json"], ctx);
-    expect(r.code).toBe(0);
-    const task = readTask(ctx, JSON.parse(r.out).id)!;
-    expect(task.callerReach).toMatchObject({
-      participant: PARTICIPANT, session: "ses-native", terminal: { kind: "orca", handle: "orca-1", paneKey: "pane-7" }, at: ctx.now,
-    });
-    expect(task.origin).toBe(PARTICIPANT);
-  } finally { cliDeps.spawnRunner = original; }
-});
+
 
 test("the MCP delegate records the caller reach", async () => {
   const ctx = await delegateCtx(ALL);

@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { main } from "../src/cli";
 import { migrateStrategy } from "../src/config/migrate";
 import { validateStrategy } from "../src/config/strategy";
 import { computeStatus } from "../src/engine/status";
@@ -95,16 +94,7 @@ routing:
     executors: [codex, local]
   - default: [codex, cursor, agy, byteplus, local]
 `;
-test("starter route JSON exposes labelled fallbacks and remains stable through migration", async () => {
-  const ctx = withLoginIndicators(fakeCtx({ now })); mkdirSync(ctx.pacerHome, { recursive: true });
-  const path = join(ctx.pacerHome, "strategy.yaml"); writeFileSync(path, starter);
-  const strip = (value: unknown): unknown => Array.isArray(value) ? value.map(strip) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== "account").map(([k, v]) => [k, strip(v)])) : value;
-  const before = JSON.parse((await main(["route", "--json"], ctx)).out);
-  const legacyIds = (value: unknown): unknown => typeof value === "string" && value.startsWith("opencode#") ? value.slice(9) : Array.isArray(value) ? value.map(legacyIds) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k,v]) => [k,legacyIds(v)])) : value;
-  expect(legacyIds(strip(before))).toMatchSnapshot();
-  migrateStrategy(path);
-  expect(JSON.parse((await main(["route", "--json"], ctx)).out)).toEqual(before);
-});
+
 
 test("migration omits redundant runners without trailing whitespace", () => {
   const path = join(tmpDir(), "strategy.yaml"); writeFileSync(path, starter);

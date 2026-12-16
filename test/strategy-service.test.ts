@@ -7,7 +7,6 @@ import * as s from "../src/strategy/service";
 import { build } from "../src/strategy/launcher";
 import { parseStrategyArgs } from "../src/commands/plan7";
 import { main } from "../src/cli";
-import { parseSnapshot, emptySnapshot } from "../src/link/envelope";
 import { pumpOnce } from "../src/link/pump";
 import { loadStrategy, validateStrategy } from "../src/config/strategy";
 const yaml=`planner: claude-code
@@ -134,13 +133,7 @@ test("active overwrite requires explicit approval with CLI-specific flags",async
  expect((await main(["strategy","save","live","--reason","approved","--overwrite"],ctx)).err).toContain("--allow-active");
  expect((await main(["strategy","save","live","--reason","approved","--overwrite","--allow-active"],ctx)).code).toBe(0);
 });
-test("existing strategy names remain selectable and starter comments are not descriptions",async()=>{
- const ctx=await setup();mkdirSync(join(ctx.pacerHome,"strategies"));writeFileSync(join(ctx.pacerHome,"strategies","Legacy_name.yaml"),yaml);
- expect((await main(["use","Legacy_name"],{...ctx,which:()=>null})).code).toBe(0);
- expect(s.show(ctx,"Legacy_name").active).toBe(true);
- writeFileSync(join(ctx.pacerHome,"strategy.yaml"),"# pacer starter strategy: edit me\n"+yaml);
- expect(s.list(ctx).find(x=>x.name==="default")?.description).toBe("");
-});
+
 test("launcher creates private briefs and prunes only expired session files",async()=>{
  const ctx=await setup(), dir=join(ctx.pacerHome,"link","sessions");mkdirSync(dir,{recursive:true});
  for(const file of ["old.md","recent.md","keep.txt"]){writeFileSync(join(dir,file),"private");utimesSync(join(dir,file),ctx.now-8*86400,ctx.now-8*86400);}

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -8,7 +8,6 @@ import { parseDelegateBrief, summarizeTask } from "../src/tasks/api";
 import { callOp } from "../src/api/ops";
 import { listTasks, readTask } from "../src/tasks/store";
 import { getWork } from "../src/dispatch/work";
-import { cliDeps, main } from "../src/cli";
 import { fakeCtx, gitRepo, realRun, withLoginIndicators } from "./helpers";
 
 async function setup() {
@@ -32,20 +31,7 @@ test("omission records unspecified and warns through API", async () => {
   expect(readTask(ctx, result.task_id)).toMatchObject({difficulty: "standard", difficultySource: "unspecified"});
   expect(getWork(ctx, result.task_id)?.options.difficulty).toBe("standard");
 });
-test("CLI flags override brief and omission warning goes to stderr", async () => {
-  const ctx = await setup(), repo = gitRepo(), file = join(ctx.home, "brief.json");
-  writeFileSync(file, JSON.stringify({goal: "g", repo, difficulty: "simple", model: "old"}));
-  const original = cliDeps.spawnRunner;
-  cliDeps.spawnRunner = () => 1;
-  try {
-    const result = await main(["delegate", "--brief-file", file, "--difficulty", "complex", "--model", "new", "--executor", "cursor", "--json"], ctx);
-    expect(result.code).toBe(0);
-    expect(JSON.parse(result.out)).toMatchObject({difficulty: "complex", model: "new"});
-    const omitted = await main(["delegate", "--goal", "g", "--repo", repo, "--json"], ctx);
-    expect(omitted.code).toBe(0);
-    expect(JSON.parse(omitted.err)).toEqual(warning);
-  } finally { cliDeps.spawnRunner = original; }
-});
+
 test("invalid declared model pin fails before task or worktree creation", async () => {
   const ctx = await setup(), repo = gitRepo();
   await Bun.write(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\naccounts:\n  anthropic: {kind: claude}\n  cursor: {kind: cursor}\nrunners:\n  claude-code: {}\n  cursor:\n    models: [{id: allowed, tier: small}]\n");

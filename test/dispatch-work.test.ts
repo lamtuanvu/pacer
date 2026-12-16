@@ -6,7 +6,6 @@ import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { registerWork, getWork, workOptionsSchema, workTree, workTotals, listWork, issueWorkGrant, authorizeWorkGrant, revokeWorkGrants, setWorkDependencies, waiveWorkDependency, pendingChildren, pendingDependencies, workEvents,beginChildWait,endChildWait } from "../src/dispatch/work";
 import {scopedWorkEvents} from "../src/core/work";
 import {appendWorkEvent,dispatchDatabase} from "../src/dispatch/store";
-import {main} from "../src/cli";
 import {retryWork,answerWork,reviewWork} from "../src/core/work";
 
 function root() {const ctx=fakeCtx();const task=createTask(ctx,{brief:{goal:"root",repo:tmpDir()},kind:"feature",requestedExecutor:null,timeoutS:600});registerWork(ctx,task.id,{allowDelegation:true});return {ctx,task};}
@@ -102,14 +101,7 @@ test("work list repository scope excludes another repository before paging",()=>
  expect(listWork(ctx,{repo:"repoA",limit:1}).tasks.map(t=>t.id)).toEqual([a.id]);
  expect(listWork(ctx,{repo:"repoB",limit:1}).tasks.map(t=>t.id)).toEqual([b.id]);
 });
-test("CLI work review honors an explicit stale revision",async()=>{
- const {ctx,task}=root();updateTask(ctx,task.id,t=>{t.state="done";});
- const rev=readTask(ctx,task.id)!.rev;
- const stale=await main(["dispatch","review","--id",task.id,"--accept","--expect-rev",String(rev-1)],ctx);
- expect(stale.code).toBe(2);expect(readTask(ctx,task.id)?.review).toBeUndefined();
- const current=await main(["dispatch","review","--id",task.id,"--accept","--expect-rev",String(rev)],ctx);
- expect(current.code).toBe(0);expect(readTask(ctx,task.id)?.review?.accepted).toBe(true);
-});
+
 test("managed retry keeps the task and work lineage and is idempotent",async()=>{
  const {ctx,task}=root();updateTask(ctx,task.id,t=>{t.state="failed";t.attempts.push({executor:"codex",model:null,startedAt:ctx.now-2,endedAt:ctx.now-1,exitCode:1,timedOut:false,limitHit:false,log:""});});
  const before=readTask(ctx,task.id)!,spawns:string[]=[];
@@ -180,14 +172,7 @@ test("a stopped child can only be restarted by its owner",async()=>{
  await expect(retryWork(scoped,child.id,{expectRev:readTask(ctx,child.id)!.rev,requestId:"stopped-scoped"},()=>1)).rejects.toThrow("Only the owner");
  expect((await retryWork(ctx,child.id,{expectRev:readTask(ctx,child.id)!.rev,requestId:"stopped-owner"},()=>1)).state).toBe("queued");
 });
-test("CLI managed retry and answer keep explicit revision preconditions",async()=>{
- const {ctx,task}=root();updateTask(ctx,task.id,t=>{t.state="failed";t.attempts.push({executor:"codex",model:null,startedAt:ctx.now-2,endedAt:ctx.now-1,exitCode:1,timedOut:false,limitHit:false,log:""});});
- const rev=readTask(ctx,task.id)!.rev;
- const stale=await main(["dispatch","retry","--id",task.id,"--request-id","cli-retry","--expect-rev",String(rev-1)],ctx);
- expect(stale.code).toBe(2);expect(readTask(ctx,task.id)?.state).toBe("failed");
- const missing=await main(["dispatch","answer","--id",task.id,"--request-id","cli-answer","--expect-rev",String(rev),"--text","Blue"],ctx);
- expect(missing.code).toBe(2);expect(readTask(ctx,task.id)?.state).toBe("failed");
-});
+
 test("dependency wait is measured from blocking until independent review",async()=>{
  const {ctx,task}=root();ctx.now=100;updateTask(ctx,task.id,t=>{t.state="running";});
  const blocked=createTask(ctx,{brief:{goal:"blocked",repo:task.brief.repo},kind:"debug",requestedExecutor:null,timeoutS:60});registerWork(ctx,blocked.id,{},task.id);

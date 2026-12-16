@@ -134,74 +134,7 @@ test("CLI question escalate|get|list are registered; ask accepts --artifact", as
   expect(askResult.out).toContain("path/to.md");
 });
 
-test("orchestrator/run-grant CLI allows answer and question escalate (turn prompt commands)", async () => {
-  // Live Q1: turn prompt tells the orchestrator to run `pacer answer q_…` / `pacer question escalate`,
-  // but the PACER_ROLE=orchestrator allow-list refused those commands before the op ran.
-  const ctx = fakeCtx({ now: NOW });
-  withStrategy(ctx);
-  const { runId, task } = setup(ctx);
-  const asked = await askQuestion(
-    { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: task.id } },
-    {
-      text: "Which DB?",
-      answerType: "single",
-      options: [{ value: "postgres" }, { value: "sqlite" }],
-      recommended: "postgres",
-      blocks: "step",
-    },
-  );
-  updateTask(ctx, task.id, t => { t.state = "needs_input"; });
-  const turnId = `turn_${runId.slice(-6)}`;
-  insertTurn(ctx, {
-    id: turnId,
-    runId,
-    planner: "claude-code",
-    status: "running",
-    startedAt: ctx.now,
-    deadline: ctx.now + 1200,
-  });
 
-  const { startServer } = await import("../src/serve/http");
-  const server = startServer(() => ({ ...ctx, now: NOW }), {
-    port: 0, listener: false, pumpMs: 0, backgroundWorker: false, supervisionWorker: false,
-  });
-  const { cliDeps } = await import("../src/cli");
-  const prev = cliDeps.spawnRunner;
-  try {
-    await Bun.sleep(20);
-    const bearer = issueRunGrant(ctx, { runId, turnId, deadline: ctx.now + 600 });
-    const orchEnv: Record<string, string | undefined> = {
-      ...ctx.env,
-      PACER_ROLE: "orchestrator",
-      PACER_RUN_GRANT: bearer,
-      PACER_PORT: String(server.port),
-    };
-    delete orchEnv.PACER_API;
-    const orchCtx = { ...ctx, env: orchEnv };
-    cliDeps.spawnRunner = () => 1;
-
-    const answered = await main(["answer", asked.id, "postgres", "--expect-rev", String(asked.rev)], orchCtx);
-    expect(answered.err).not.toMatch(/orchestrator role only allows/);
-    expect(answered.code).toBe(0);
-
-    // Separate open question for escalate (blocks:nothing so it does not require needs_input).
-    updateTask(ctx, task.id, t => { t.state = "running"; delete t.question; });
-    const toEscalate = await askQuestion(
-      { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: task.id } },
-      { text: "FYI?", answerType: "text", blocks: "nothing" },
-    );
-    const escalateCli = await main(
-      ["question", "escalate", toEscalate.id, "--suggested", "later", "--reason", "needs human", "--expect-rev", String(toEscalate.rev)],
-      orchCtx,
-    );
-    expect(escalateCli.err).not.toMatch(/orchestrator role only allows/);
-    expect(escalateCli.code).toBe(0);
-    expect(JSON.parse(escalateCli.out).answerer).toBe("person");
-  } finally {
-    cliDeps.spawnRunner = prev;
-    await server.stop();
-  }
-});
 
 test("orchestrator CLI ask requires --step and records a person-facing question", async () => {
   // Live Q4: api call question.ask fails (prg_ cannot GET /v3/hello); structured ask must carry --step.

@@ -1,6 +1,6 @@
 import {afterEach, expect, test} from "bun:test";
 import {join} from "node:path";
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import {tmpdir} from "node:os";
 import {DEFAULT_EXECUTION, type ExecutionCfg} from "../src/config/execution";
 import {validateStrategy} from "../src/config/strategy";
@@ -1280,15 +1280,7 @@ test("task.stop on a managed lane waiting on its question goes through stopWork 
   expect(readTask(x.ctx, asked.id)?.live).toBeUndefined();
 });
 
-test("pacer stop releases a kept-alive lane's worker before the command returns", async () => {
-  const {main} = await import("../src/cli");
-  const x = setup();
-  const asked = askedLane(x);
-  const result = await main(["stop", asked.id], x.ctx);
-  expect(result).toMatchObject({code: 0, out: `${asked.id} stopped`});
-  expect(workerStops(x)).toBe(1);
-  expect(readTask(x.ctx, asked.id)?.live).toBeUndefined();
-});
+
 
 test("the supervision pass retains an unanswered live worker beyond the former idle limit", async () => {
   const {LIVE_IDLE_S} = await import("../src/exec/live");
@@ -1436,25 +1428,7 @@ test("stopping a lane that holds work keeps its worktree and group parent for re
   expect(attemptLog(out)).toContain("it holds work");
 });
 
-test("pacer stop on a kept-alive group lane also removes its unused worktree and the empty group parent", async () => {
-  const {main} = await import("../src/cli");
-  const ref: {x?: ReturnType<typeof setup>} = {}, state = {lane: true};
-  const x = ref.x = setup(groupLaneShows(ref, state), {}, {}, laneGit(() => ref.x!.root, 0));
-  updateOrcaState(x.ctx, s => { s.groups["repo-1:feature-x"] = {selector: "path:/work/pacer-group-feature-x"}; });
-  const asked = askedLane(x);
-  updateTask(x.ctx, asked.id, t => {t.interactive = true; t.group = "feature-x";});
-  const recorded = readTask(x.ctx, asked.id)!.worktree!;
-  expect(await main(["stop", asked.id], x.ctx)).toMatchObject({code: 0});
-  expect(workerStops(x)).toBe(1);
-  expect(closes(x.f.calls)).toHaveLength(1);
-  const removes = x.f.calls.filter(a => a[1] === "worktree" && a[2] === "rm").map(a => arg(a, "--worktree"));
-  expect(removes).toEqual([`id:${x.wt}`, "id:repo-1::/work/pacer-group-feature-x"]);
-  expect(loadOrcaState(x.ctx).groups).toEqual({});
-  // The task forgets the removed path, so a later retry starts fresh instead of asking for a missing worktree.
-  expect(readTask(x.ctx, asked.id)?.worktree).toBeUndefined();
-  // and records that pacer removed it, so an answer may start from the lane's base.
-  expect(readTask(x.ctx, asked.id)?.worktreeReleased).toEqual({at: x.ctx.now, path: recorded});
-});
+
 
 for (const settled of ["done", "partial", "failed", "limit"] as const) {
   test(`a lane whose kept-alive worker is reaped after it settled ${settled} releases its unused worktree`, async () => {

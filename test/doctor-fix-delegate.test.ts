@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { readActivity } from "../src/activity/log";
 import { callOp } from "../src/api/ops";
 import { toApiError } from "../src/api/errors";
-import { main } from "../src/cli";
 import { pruneScratchRepos, readDoctorReport, recheckDiagnostic, saveDoctorReport, type DoctorReport } from "../src/core/doctor-fix";
 import type { Check } from "../src/install/doctor";
 import { remedies } from "../src/install/doctor-remedy";
@@ -258,17 +257,7 @@ test("a check missing from the rerun is not reported as fixed", async () => {
   expect(readTask(ctx, id)!.diagnosticRecheck).toMatchObject({ passed: false, level: null });
 });
 
-test("accepting from the CLI reruns the check too", async () => {
-  const ctx = await fixture();
-  const stub = doctorStub(ctx, () => [{ name: "Strategy", level: "fail", detail: "invalid strategy", remedy: remedies.agent("Strategy") }]);
-  const result = await callOp(ctx, "doctor.fix.delegate", { check: "Strategy", scope: "fix" }, deps(stub.doctor)) as { task: { task_id: string } };
-  const id = result.task.task_id;
-  updateTask(ctx, id, t => { t.state = "done"; });
-  const out = await main(["review", id, "--accept"], ctx);
-  expect(out).toMatchObject({ code: 0, err: "" });
-  // The CLI reruns the real doctor, which finds the fixture's strategy valid.
-  expect(readTask(ctx, id)!.diagnosticRecheck).toMatchObject({ passed: true, level: "ok" });
-});
+
 
 test("a failed recheck says so, and rejecting or ordinary tasks never recheck", async () => {
   const ctx = await fixture();

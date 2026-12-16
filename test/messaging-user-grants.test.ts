@@ -2,18 +2,16 @@ import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
-import { main, cliDeps } from "../src/cli";
+import { cliDeps } from "../src/cli";
 import { callOp } from "../src/api/ops";
 import { delegate, userStartedWork } from "../src/tasks/api";
-import { createTask, readTask, updateTask } from "../src/tasks/store";
-import { authorizeWorkGrant, getWork } from "../src/dispatch/work";
+import { createTask, readTask } from "../src/tasks/store";
+import { getWork } from "../src/dispatch/work";
 import { loadStrategy, validateStrategy } from "../src/config/strategy";
 import { runTask } from "../src/tasks/runner";
 import { defaultHooks } from "../src/classify/hooks";
 import { certifyExecutor, resolveEnforcementTarget } from "../src/dispatch/enforcement";
 import { resolvePolicyRepoInput } from "../src/core/project-policy";
-import { sendMessage } from "../src/messaging/send";
-import { userStartedGrants, parseMessagingConfig } from "../src/messaging/types";
 import type { Ctx } from "../src/types";
 import type { TaskRecord } from "../src/tasks/types";
 
@@ -41,24 +39,6 @@ async function certify(ctx: Ctx, repo: string, s = loadStrategy(ctx)) {
   await certifyExecutor(ctx, target, async () => ({ attempted: true, blocked: true, childStarted: false, entries: ["Agent", "Task"] }));
 }
 
-const cliDelegate = (ctx: Ctx, repo: string, ...flags: string[]) =>
-  asTTY(() => main(["delegate", "--goal", "do it", "--repo", repo, "--json", ...flags], ctx)).then(r => { expect(r.code).toBe(0); return JSON.parse(r.out) as TaskRecord; });
-
-test("a CLI delegate from a TTY human registers strict managed work that can delegate", async () => {
-  const { ctx, repo } = setup();
-  await certify(ctx, repo);
-  const t = await cliDelegate(ctx, repo);
-  expect(t.origin).toBe("human");
-  expect(getWork(ctx, t.id)).toMatchObject({ parentId: null, depth: 0, options: { allowDelegation: true, delegationEnforcement: "strict" } });
-});
-
-test("--no-grant keeps a human task unmanaged", async () => {
-  const { ctx, repo } = setup();
-  const t = await cliDelegate(ctx, repo, "--no-grant");
-  expect(t.origin).toBe("human");
-  expect(getWork(ctx, t.id)).toBeNull();
-});
-
 test("grant:false on task.delegate opts out; an app delegate is managed by default", async () => {
   const { ctx, repo } = setup();
   await certify(ctx, repo);
@@ -69,16 +49,7 @@ test("grant:false on task.delegate opts out; an app delegate is managed by defau
   expect(getWork(ctx, plain.task_id)).toBeNull();
 });
 
-test("a planner delegate is not managed", async () => {
-  const { ctx, repo } = setup();
-  const planner = { ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } };
-  const r = await callOp(planner, "task.delegate", { goal: "a", repo }, { spawnRunner: () => 1 }) as { task_id: string };
-  expect(readTask(ctx, r.task_id)!.origin).toMatch(/^external:/);
-  expect(getWork(ctx, r.task_id)).toBeNull();
-  // A non-TTY CLI caller is not the human either.
-  const r2 = await main(["delegate", "--goal", "x", "--repo", repo, "--json"], ctx);
-  expect(getWork(ctx, JSON.parse(r2.out).id)).toBeNull();
-});
+
 
 test("a conversation is not managed", () => {
   const { ctx, repo } = setup();
@@ -88,14 +59,7 @@ test("a conversation is not managed", () => {
   expect(userStartedWork(ctx, s, { brief: created.brief }, { ...created, interactionMode: "delegated" }, "human")).toBe(true);
 });
 
-test("config grants.user_started_tasks off registers no work", async () => {
-  const { ctx, repo } = setup("messaging: {grants: {user_started_tasks: \"off\"}}\n");
-  const t = await cliDelegate(ctx, repo);
-  expect(t.origin).toBe("human");
-  expect(getWork(ctx, t.id)).toBeNull();
-  expect(userStartedGrants(undefined)).toBe(true);
-  expect(userStartedGrants(parseMessagingConfig({ grants: { user_started_tasks: "off" } }))).toBe(false);
-});
+
 
 test("a retry keeps the original's choice", async () => {
   const { ctx, repo } = setup();
@@ -123,25 +87,4 @@ async function strictRun(ctx: Ctx, id: string, runAttempt: (runCtx: Ctx, cfg: { 
 }
 const ok = (ctx: Ctx, cfg: { id: string; model?: string | null }) => ({ exec: { code: 0, stdout: "ok", stderr: "", timedOut: false }, report: "ok", attempt: { executor: cfg.id, model: cfg.model ?? null, startedAt: ctx.now, endedAt: ctx.now + 1, exitCode: 0, timedOut: false, limitHit: false, log: "" } });
 
-test("a managed user task can dispatch.child with its grant during its run, and a message resumes it", async () => {
-  const { ctx, repo } = setup("", true);
-  await certify(ctx, repo);
-  const t = await cliDelegate(ctx, repo);
-  const children: string[] = [];
-  await strictRun(ctx, t.id, async (runCtx, cfg) => {
-    // The executor's own `pacer dispatch child` carries only its work grant.
-    const now = { ...runCtx, now: Date.now() / 1000, env: { PACER_ROLE: "executor", PACER_TASK_ID: t.id, PACER_WORK_GRANT: runCtx.env.PACER_WORK_GRANT! } };
-    expect(authorizeWorkGrant(now, runCtx.env.PACER_WORK_GRANT!).taskId).toBe(t.id);
-    const child = await callOp(now, "dispatch.child", { goal: "sub step", requestId: "c1" }, { spawnRunner: () => 1 }) as { task_id: string };
-    children.push(child.task_id);
-    return ok(ctx, cfg);
-  });
-  expect(children).toHaveLength(1);
-  expect(getWork(ctx, children[0])).toMatchObject({ parentId: t.id, rootId: t.id });
-  updateTask(ctx, t.id, x => { x.state = "done"; x.run = { dir: tmpDir(), attempt: 1, executor: "claude-code", startedAt: 1, mode: "new", workdir: repo, logFile: "/dev/null", agentSession: { id: "sid-u", source: "header" } }; });
-  const spawned: string[] = [];
-  const r = await sendMessage({ ...ctx, now: Date.now() / 1000 }, { to: `task:${t.id}`, body: "one more thing", requestId: "m1" }, { appAuthenticated: true, spawnRunner: (_c, id) => { spawned.push(id); return 1; } });
-  expect(r.delivery).toBe("turn_started");
-  expect(spawned).toEqual([t.id]);
-  expect(readTask(ctx, t.id)!.pendingTurn?.session?.id).toBe("sid-u");
-});
+

@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
-import { chmodSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { callOp } from "../src/api/ops";
-import { cliDeps, main } from "../src/cli";
-import { resolveRepo } from "../src/core/repos";
 import * as tasks from "../src/core/tasks";
 import { blockExecutor } from "../src/executors/blocked";
 import { markExhausted } from "../src/usage/reactive";
@@ -31,25 +28,7 @@ function executorCtx() {
 }
 const strategyText = "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n  cursor: {}\nexecution:\n  launch_mode: headless\n";
 
-test("explicit CLI repo preserves the real linked checkout despite registry aliases", async () => {
-  const ctx = fakeCtx({ run: realRun }), repo = gitRepo(), wt = join(tmpDir(), "linked"), link = join(tmpDir(), "alias");
-  await realRun(["git", "-C", repo, "worktree", "add", "-b", "linked", wt], 10000);
-  await resolveRepo(ctx, repo); await resolveRepo(ctx, wt);
-  symlinkSync(wt, link);
-  await Bun.write(join(ctx.pacerHome, "strategy.yaml"), strategyText);
-  const original = cliDeps.spawnRunner;
-  cliDeps.spawnRunner = () => 1;
-  try {
-    const r = await main(["delegate", "--goal", "g", "--repo", link, "--json"], ctx);
-    expect(r.code).toBe(0);
-    const t = JSON.parse(r.out);
-    expect(t.repo.path).toBe(realpathSync(wt));
-    expect(t.brief.repo).toBe(realpathSync(wt));
-    const api = await callOp(ctx, "task.delegate", { goal: "API path", repo: link }, { spawnRunner: () => 1 }) as { task_id: string };
-    expect(readTask(ctx, api.task_id)?.repo?.path).toBe(realpathSync(wt));
-    expect(readTask(ctx, api.task_id)?.brief.repo).toBe(realpathSync(wt));
-  } finally { cliDeps.spawnRunner = original; }
-});
+
 
 for (const mark of ["block", "exhausted"] as const) test(`fresh ${mark} during selection cannot launch or fall back to that executor`, async () => {
   const ctx = fakeCtx(), task = createTask(ctx, { brief: { goal: "g", repo: ctx.home }, kind: null, requestedExecutor: null, timeoutS: 60 });
@@ -95,32 +74,7 @@ test("review retry persists and executes in the original worktree with uncommitt
   expect(readTask(ctx, retry.id)?.worktree).toBe(wt);
 });
 
-test("new worktree fetches default remote tip instead of current feature HEAD and records SHA", async () => {
-  const ctx = executorCtx(), origin = gitRepo(), repo = join(tmpDir(), "checkout");
-  await realRun(["git", "clone", "-q", origin, repo], 10000);
-  const stale = (await realRun(["git", "-C", repo, "rev-parse", "HEAD"], 10000)).stdout.trim();
-  await realRun(["git", "-C", repo, "checkout", "-b", "stale-feature"], 10000);
-  await realRun(["git", "-C", origin, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "advance"], 10000);
-  const tip = (await realRun(["git", "-C", origin, "rev-parse", "HEAD"], 10000)).stdout.trim();
-  const task = createTask(ctx, { brief: { goal: "g", repo }, kind: null, requestedExecutor: null, timeoutS: 60 });
-  const out = await runAttempt(ctx, strategy.providers.cursor, task);
-  expect(out.exec.code).toBe(0);
-  const created = readTask(ctx, task.id)!.worktree!;
-  expect(created).toBeDefined();
-  expect((await realRun(["git", "-C", created, "rev-parse", "HEAD"], 10000)).stdout.trim()).toBe(tip);
-  expect(readTask(ctx, task.id)?.baseSha).toBe(tip);
-  const original = cliDeps.spawnRunner;
-  cliDeps.spawnRunner = () => 1;
-  await Bun.write(join(ctx.pacerHome, "strategy.yaml"), strategyText);
-  try {
-    const r = await main(["delegate", "--goal", "head opt in", "--repo", repo, "--worktree", "new", "--worktree-base", "head", "--json"], ctx);
-    expect(r.code).toBe(0);
-    const t = readTask(ctx, JSON.parse(r.out).id)!;
-    const headOut = await runAttempt(ctx, strategy.providers.cursor, t);
-    expect(headOut.exec.code).toBe(0);
-    expect((await realRun(["git", "-C", readTask(ctx, t.id)!.worktree!, "rev-parse", "HEAD"], 10000)).stdout.trim()).toBe(stale);
-  } finally { cliDeps.spawnRunner = original; }
-}, 30_000);
+
 
 for (const id of ["codex", "codex#codex"]) test(`explicit blocked alias ${id} fails without spawning`, async () => {
   const ctx = fakeCtx();

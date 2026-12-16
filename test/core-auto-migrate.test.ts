@@ -5,7 +5,6 @@ import { callOp } from "../src/api/ops";
 import { ensureAccounts } from "../src/core/accounts";
 import * as migrations from "../src/config/migrate";
 import { loadStrategy } from "../src/config/strategy";
-import { executorCommand } from "../src/executors/command";
 import { fakeCtx } from "./helpers";
 
 const legacy = "# original\nplanner: claude-code\nproviders: {codex: {usage: quota}}\n";
@@ -80,12 +79,7 @@ test("unmigratable settings return invalid_input and preserve both files", async
   expect(readFileSync(path + ".pre-accounts.bak", "utf8")).toBe("previous backup");
 });
 
-test("executor set prints the existing migration output once", async () => {
-  const {ctx} = fixture();
-  const result = await executorCommand(["set", "codex", "--max-tasks", "2"], ctx);
-  expect(result.code).toBe(0);
-  expect(result.out.match(/Backup:/g)).toHaveLength(1);
-});
+
 
 test("endpoint adoption edits an existing legacy provider and preserves the original", async () => {
   const text = legacy.replace("providers: {codex: {usage: quota}}", "providers: {codex: {usage: quota}, local: {via: opencode, model: external/model, usage: unmetered}}");

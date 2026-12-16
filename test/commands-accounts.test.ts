@@ -2,7 +2,6 @@ import {expect, test} from "bun:test";
 import {existsSync, mkdirSync, readFileSync, statSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {accountCmd, runnerCmd} from "../src/commands/accounts";
-import {main} from "../src/cli";
 import {loadStrategy} from "../src/config/strategy";
 import {fakeCtx} from "./helpers";
 import {shutdownPlugins} from "../src/plugins";
@@ -15,13 +14,7 @@ export function commandCtx() {
   writeFileSync(join(ctx.pacerHome,"strategy.yaml"), '# keep layout\naccounts:\n  personal: {kind: claude}\n  codex: {kind: codex}\n  spare: {kind: endpoint, usage: unmetered}\nplanner: claude-code\nrouting:\n  - default: [codex]\npacing: {order: [codex], policy: priority}\n');
   return ctx;
 }
-test("account list JSON and CLI dispatch show identities, sources and runners", async () => {
-  const ctx=commandCtx(); const r=await main(["account","list","--json"],ctx);
-  expect(r.code).toBe(0); const a=JSON.parse(r.out);
-  // No ~/.claude.json login in the test home, so the default account is signed out.
-  expect(a.find((x:any)=>x.name==='personal')).toMatchObject({kind:'claude',source:'default',runners:['claude-code'],signedIn:false});
-  expect(a.find((x:any)=>x.name==='spare')).toMatchObject({kind:'endpoint',signedIn:null});
-});
+
 for (const kind of ['claude','codex']) test(`${kind} add creates private home and uses injected interactive login`, async()=>{
   const ctx=commandCtx(); const calls:any[]=[];
   const r=await accountCmd(['add',kind,'work'],ctx,{login:async (argv,env)=>{calls.push({argv,env}); return 0;}});
@@ -42,19 +35,7 @@ test("no-login honors explicit home and removal keeps it unless confirmed",async
   expect((await accountCmd(['rm','work','--delete-home'],ctx,{confirm:async()=>true})).code).toBe(0);
   expect(existsSync(home)).toBe(false);
 });
-test("endpoint budgets and canonical runner addition/removal",async()=>{
-  const ctx=commandCtx();
-  for(const [name,flags] of [['acme',['--usage','metered','--weekly-tokens','50M']],['quota',['--usage','quota','--quota-source','arkcli']],['local',['--usage','unmetered']]] as const)
-    expect((await accountCmd(['add','endpoint',name,...flags],ctx)).code).toBe(0);
-  expect(loadStrategy(ctx).accounts.acme.weeklyTokens).toBe(50e6);
-  expect((await runnerCmd(['add','opencode#acme','--model','acme/gpt-x'],ctx)).code).toBe(0);
-  expect(loadStrategy(ctx).routing.at(-1)!.executors).toContain('opencode#acme');
-  const list=JSON.parse((await main(['runner','list','--json'],ctx)).out);
-  expect(list.find((x:any)=>x.id==='opencode#acme')).toMatchObject({agent:'opencode',account:'acme',model:'acme/gpt-x'});
-  expect((await runnerCmd(['rm','opencode#acme'],ctx)).code).toBe(0);
-  expect(loadStrategy(ctx).runners['opencode#acme']).toBeUndefined();
-  expect((await accountCmd(['rm','acme'],ctx)).code).toBe(0);
-});
+
 test("Orca links sanitized ids and labels and reports missing home as usage-only",async()=>{
   const ctx=commandCtx(); ctx.run=async()=>({code:0,stderr:'',stdout:JSON.stringify({claude:{accounts:[{id:'team-id',label:'Team',email:'secret@example.invalid'}]},rateLimits:{claude:{weekly:{usedPercent:30}}}})});
   expect((await accountCmd(['add','claude','team','--orca','team-id'],ctx)).code).toBe(0);

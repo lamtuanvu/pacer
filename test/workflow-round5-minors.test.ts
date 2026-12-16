@@ -22,7 +22,6 @@ import { executorEnv } from "../src/exec/process";
 import { defaultPumpDeps } from "../src/link/pump";
 import { snapshotTasks } from "../src/api/read-model/tasks";
 import { listActiveAndRecentTasks } from "../src/tasks/store";
-import { main } from "../src/cli";
 import type { WorkflowDef } from "../src/workflow/schema";
 
 const NOW = 1_700_000_000;
@@ -99,14 +98,6 @@ describe("round-5 A-M4: filter orchestrate from list/pump/host bridge", () => {
 
     const snap = snapshotTasks(ctx, listActiveAndRecentTasks(ctx));
     expect(snap.every(t => t.kind !== "orchestrate")).toBe(true);
-
-    const out = await main(["tasks", "--all", "--json"], ctx);
-    expect(out.code).toBe(0);
-    const rows = JSON.parse(out.out) as { id?: string; task_id?: string; kind?: string | null }[];
-    expect(rows.every(r => r.kind !== "orchestrate")).toBe(true);
-    const ids = rows.map(r => r.id ?? r.task_id);
-    expect(ids).toContain(plain.id);
-    expect(ids).not.toContain(orch.id);
   });
 });
 
