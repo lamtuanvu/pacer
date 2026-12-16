@@ -282,19 +282,41 @@ pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
 pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)
 }
+/// Opens (creating) a store file for writing with mode 0600. Never follows a
+/// symlink (`O_NOFOLLOW`) and refuses anything but a regular file, judged on
+/// the descriptor so a swap after the open cannot change the answer.
 fn private_file(path: &Path) -> io::Result<File> {
     let mut o = OpenOptions::new();
     o.write(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
+        o.mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let f = o.open(path)?;
+    let f = o.open(path).map_err(|error| {
+        if error.raw_os_error() == Some(libc::ELOOP) {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{} is a symbolic link; pacer will not follow it",
+                    path.display()
+                ),
+            )
+        } else {
+            error
+        }
+    })?;
+    if !f.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        f.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
     Ok(f)
 }

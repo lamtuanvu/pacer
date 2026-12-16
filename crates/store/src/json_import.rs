@@ -221,15 +221,19 @@ fn stop_recovered(task: &mut Value, at: f64) -> bool {
 /// the same annotation and `settledAt` as the imported copies and its `rev`
 /// bumped.
 fn stop_live(tx: &Connection, at: f64) -> Result<usize> {
+    repair_state_columns(tx)?;
     let live: Vec<(String, String)> = tx
         .prepare("SELECT id, record FROM tasks WHERE state IN ('queued','running')")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    let mut stopped = 0;
     for (id, text) in &live {
         let mut task = parse_record(text)?;
         let rev = revision(&task).ok_or(StoreError::InvalidRecord)?;
         let prior = field(&task, "state").unwrap_or_default().to_owned();
-        Transition::Stop.check(Some(&prior), "stopped")?;
+        Transition::Stop
+            .check(Some(&prior), "stopped")
+            .map_err(|error| StoreError::Admission(format!("task {id}: {error}")))?;
         stop_recovered(&mut task, at);
         task["rev"] = json!(rev + 1);
         if !valid(&task, id) {
@@ -249,8 +253,35 @@ fn stop_live(tx: &Connection, at: f64) -> Result<usize> {
         if changed != 1 {
             return Err(StoreError::Conflict);
         }
+        stopped += 1;
     }
-    Ok(live.len())
+    Ok(stopped)
+}
+
+/// The record is the truth; the `state` column only indexes it. A row whose column disagrees with
+/// its record is repaired from the record, and each one is named on stderr so the operator can see
+/// which task drifted.
+fn repair_state_columns(tx: &Connection) -> Result<()> {
+    let drifted: Vec<(String, Option<String>, Option<String>)> = tx
+        .prepare(
+            "SELECT id, state, json_extract(record, '$.state') FROM tasks \
+             WHERE state IS NOT json_extract(record, '$.state')",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, column, record) in drifted {
+        let Some(record) = record else {
+            return Err(StoreError::Admission(format!(
+                "task {id}: its record has no state, so the state column cannot be repaired"
+            )));
+        };
+        eprintln!(
+            "pacer: task recovery: {id}: state column {} disagreed with its record ({record}); column repaired",
+            column.as_deref().unwrap_or("(null)")
+        );
+        tx.execute("UPDATE tasks SET state=? WHERE id=?", params![record, id])?;
+    }
+    Ok(())
 }
 
 /// One pass. `finish` sets `user_version` inside the last transaction (an
@@ -481,10 +512,10 @@ fn write_record(home: &Path, name: &str, report: &ImportReport, kind: Record) ->
     Ok(())
 }
 
-/// F3's crash seam: a debug build aborts the process mid-import when
-/// `PACER_TEST_SEAM_IMPORT_ABORT_AFTER` names how many rows to write first.
-/// Release builds compile it out.
-#[cfg(debug_assertions)]
+/// F3's crash seam: a build with the `test-seams` feature aborts the process
+/// mid-import when `PACER_TEST_SEAM_IMPORT_ABORT_AFTER` names how many rows to
+/// write first. Every other build compiles it out, debug builds included.
+#[cfg(feature = "test-seams")]
 fn crash_seam(seen: usize) {
     if std::env::var("PACER_TEST_SEAM_IMPORT_ABORT_AFTER")
         .ok()
@@ -494,17 +525,17 @@ fn crash_seam(seen: usize) {
         std::process::abort();
     }
 }
-#[cfg(not(debug_assertions))]
+#[cfg(not(feature = "test-seams"))]
 fn crash_seam(_: usize) {}
 
-/// Whether this build carries the crash seam: true exactly when
-/// `debug_assertions` is on, so no release build can read the variable.
-#[cfg(debug_assertions)]
+/// Whether this build carries the crash seam: true exactly when the
+/// `test-seams` feature is on, so no other build can read the variable.
+#[cfg(feature = "test-seams")]
 pub(crate) const CRASH_SEAM: bool = true;
-#[cfg(not(debug_assertions))]
+#[cfg(not(feature = "test-seams"))]
 pub(crate) const CRASH_SEAM: bool = false;
-// A release build that still had the seam would fail to compile here.
-const _: () = assert!(CRASH_SEAM == cfg!(debug_assertions));
+// A build that still had the seam without the feature would fail to compile here.
+const _: () = assert!(CRASH_SEAM == cfg!(feature = "test-seams"));
 
 #[cfg(test)]
 #[path = "json_import/tests.rs"]
