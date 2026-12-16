@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 const UNREACHABLE_FOR: Duration = Duration::from_secs(30);
 /// Most remembered paths; the oldest goes first.
 const MEMO_CAP: usize = 256;
+/// A git read with a bound below this is a short (summary) read. Only a read at or above it
+/// speaks for the whole path; a short read that misses its bound marks the short-read memo only,
+/// so a 250 ms `task.get` miss cannot make a 10 s `task.diff` answer "unreachable".
+pub(crate) const FULL_READ_BOUND_MS: u64 = 10_000;
 /// Wait for the output pipes after the child exits; a grandchild that kept one open is left.
 const PIPE_GRACE: Duration = Duration::from_millis(200);
 
@@ -26,12 +30,36 @@ struct Memo {
     stat_stuck: HashMap<String, usize>,
     /// Paths with a killed git not yet reaped (it may be stuck in the kernel), counted.
     git_unreaped: HashMap<String, usize>,
+    /// Paths where a short read missed its bound, with when. Only short reads consult it.
+    slow: HashMap<String, Instant>,
+    /// Paths with a killed short-read git not yet reaped, counted. Only short reads consult it.
+    short_unreaped: HashMap<String, usize>,
 }
 
 impl Memo {
     fn sweep(&mut self) {
         self.unreachable
             .retain(|_, at| at.elapsed() < UNREACHABLE_FOR);
+        self.slow.retain(|_, at| at.elapsed() < UNREACHABLE_FOR);
+    }
+
+    /// `blocked`, and also a short-read miss: what a short read must not start on.
+    fn blocked_short(&mut self, path: &str) -> bool {
+        self.blocked(path) || self.slow.contains_key(path) || self.short_unreaped.contains_key(path)
+    }
+
+    fn mark_slow(&mut self, path: &str) {
+        self.sweep();
+        if self.slow.len() >= MEMO_CAP
+            && let Some(oldest) = self
+                .slow
+                .iter()
+                .min_by_key(|(_, at)| **at)
+                .map(|(path, _)| path.clone())
+        {
+            self.slow.remove(&oldest);
+        }
+        self.slow.insert(path.to_owned(), Instant::now());
     }
 
     /// Nothing may start on `path`: it missed a bound lately, or something stuck is still there.
@@ -70,13 +98,19 @@ pub(crate) fn git_path(argv: &[String]) -> Option<&str> {
     argv.get(at + 1).map(String::as_str)
 }
 
-/// True when nothing may start on `path`: it missed a bound lately, or something stuck of its own
-/// is still there.
-pub(crate) fn path_blocked(path: &str) -> bool {
-    memo().blocked(path)
+/// True when a short read may not start on `path`: as `path_blocked`, or a short read missed its
+/// bound lately.
+pub(crate) fn path_blocked_short(path: &str) -> bool {
+    memo().blocked_short(path)
+}
+
+/// Remembers that a short read of `path` missed its bound. Full reads and stats are not affected.
+pub(crate) fn mark_slow(path: &str) {
+    memo().mark_slow(path);
 }
 
 /// Remembers `path` as unreachable, as TypeScript's `markPathUnreachable`.
+#[cfg(test)]
 pub(crate) fn mark_unreachable(path: &str) {
     memo().mark(path);
 }
@@ -193,9 +227,11 @@ pub(crate) fn forget_unreachable(path: &str) {
     memo.unreachable.remove(path);
     memo.stat_stuck.remove(path);
     memo.git_unreaped.remove(path);
+    memo.slow.remove(path);
+    memo.short_unreaped.remove(path);
 }
 
-fn kill_group_and_reap(child: std::process::Child, key: Option<String>) {
+fn kill_group_and_reap(child: std::process::Child, key: Option<UnreapedKey>) {
     kill_group_and_reap_with(child, key, |job| {
         std::thread::Builder::new()
             .name("pacer-git-reaper".into())
@@ -208,7 +244,7 @@ fn kill_group_and_reap(child: std::process::Child, key: Option<String>) {
 /// because nothing would ever clear it, and the child gets one non-blocking reap.
 fn kill_group_and_reap_with(
     mut child: std::process::Child,
-    key: Option<String>,
+    key: Option<UnreapedKey>,
     spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
 ) {
     #[cfg(unix)]
@@ -225,7 +261,7 @@ fn kill_group_and_reap_with(
     let reaper = move || {
         let _ = child.wait();
         if let Some(key) = key {
-            release(&mut memo().git_unreaped, &key);
+            release_unreaped(&key);
         }
     };
     // The job is moved into `spawn`; keep the child reachable for the failure path.
@@ -238,7 +274,7 @@ fn kill_group_and_reap_with(
     }));
     if spawned.is_err() {
         if let Some(key) = release_key {
-            release(&mut memo().git_unreaped, &key);
+            release_unreaped(&key);
         }
         // Dropping the unrun job drops the child without waiting; the group is already killed.
         drop(shared);
@@ -275,12 +311,39 @@ fn text(buffer: &Buffer) -> String {
         .unwrap_or_default()
 }
 
-/// Records a git killed on `path` as not yet reaped, and the path as unreachable.
-fn unreaped(path: &str) -> String {
+/// A killed git not yet reaped: its path and the class of its read.
+#[derive(Clone)]
+struct UnreapedKey {
+    path: String,
+    short: bool,
+}
+
+fn release_unreaped(key: &UnreapedKey) {
     let mut memo = memo();
-    memo.mark(path);
-    *memo.git_unreaped.entry(path.to_owned()).or_default() += 1;
-    path.to_owned()
+    let counts = if key.short {
+        &mut memo.short_unreaped
+    } else {
+        &mut memo.git_unreaped
+    };
+    release(counts, &key.path);
+}
+
+/// Records a git killed on `path` as not yet reaped. A full read also marks the path unreachable;
+/// a short read marks the short-read memo only.
+fn unreaped(path: &str, timeout_ms: u64) -> UnreapedKey {
+    let short = timeout_ms < FULL_READ_BOUND_MS;
+    let mut memo = memo();
+    if short {
+        memo.mark_slow(path);
+        *memo.short_unreaped.entry(path.to_owned()).or_default() += 1;
+    } else {
+        memo.mark(path);
+        *memo.git_unreaped.entry(path.to_owned()).or_default() += 1;
+    }
+    UnreapedKey {
+        path: path.to_owned(),
+        short,
+    }
 }
 
 /// Runs `program` in its own process group and kills the group once `timeout_ms` passes.
@@ -293,7 +356,11 @@ pub(crate) fn run_bounded(
     use std::process::{Command, Stdio};
     // A path that missed a bound, or still holds a stuck stat or git, starts nothing new.
     if let Some(path) = path
-        && memo().blocked(path)
+        && (if timeout_ms < FULL_READ_BOUND_MS {
+            memo().blocked_short(path)
+        } else {
+            memo().blocked(path)
+        })
     {
         return Err(TaskDiffError::Git(
             "cannot read: path is unreachable".into(),
@@ -317,13 +384,13 @@ pub(crate) fn run_bounded(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
-                let key = path.map(unreaped);
+                let key = path.map(|p| unreaped(p, timeout_ms));
                 kill_group_and_reap(child, key);
                 return Err(error.into());
             }
         }
         if Instant::now() >= deadline {
-            let key = path.map(unreaped);
+            let key = path.map(|p| unreaped(p, timeout_ms));
             kill_group_and_reap(child, key);
             return Err(TaskDiffError::Git("git read timed out".into()));
         }
@@ -354,12 +421,30 @@ mod tests {
             .arg("60")
             .spawn()
             .unwrap();
-        let key = unreaped(path);
+        let key = unreaped(path, FULL_READ_BOUND_MS);
         assert!(memo().blocked(path));
         kill_group_and_reap_with(child, Some(key), |_| {
             Err(std::io::Error::other("no threads"))
         });
         assert!(!memo().git_unreaped.contains_key(path));
+        forget_unreachable(path);
+    }
+
+    #[test]
+    fn a_short_read_miss_blocks_short_reads_only() {
+        let path = "/pacer-test/short-miss";
+        forget_unreachable(path);
+        let args = ["-c".to_owned(), "sleep 30".to_owned()];
+        let first = run_bounded("sh", &args, 100, Some(path));
+        assert!(matches!(first, Err(TaskDiffError::Git(m)) if m.contains("timed out")));
+        assert!(memo().blocked_short(path));
+        // The shared memo is untouched, even before the killed child is reaped.
+        assert!(!memo().blocked(path));
+        let again = run_bounded("sh", &args, 100, Some(path));
+        assert!(matches!(again, Err(TaskDiffError::Git(m)) if m.contains("unreachable")));
+        // A full-bound read still starts.
+        let full = run_bounded("echo", &["ok".to_owned()], FULL_READ_BOUND_MS, Some(path));
+        assert_eq!(full.unwrap().stdout.trim(), "ok");
         forget_unreachable(path);
     }
 

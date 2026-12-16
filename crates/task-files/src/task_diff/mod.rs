@@ -5,8 +5,11 @@ use thiserror::Error;
 
 mod bounded;
 mod parse;
+use bounded::FULL_READ_BOUND_MS;
+#[cfg(test)]
+pub(crate) use bounded::mark_unreachable;
 use bounded::{Probe, probe_dir, run_bounded};
-pub(crate) use bounded::{mark_unreachable, path_blocked};
+pub(crate) use bounded::{mark_slow, path_blocked_short};
 pub use parse::{DiffFile, cap_patch, parse_name_status, parse_numstat, select_patch_section};
 
 #[derive(Debug, Error)]
@@ -232,7 +235,11 @@ pub fn task_diff<G: GitRun>(
             worktree.clone(),
         ];
         argv.extend(args.into_iter().map(str::to_owned));
-        let timeout = if options.summary_only { 250 } else { 10_000 };
+        let timeout = if options.summary_only {
+            250
+        } else {
+            FULL_READ_BOUND_MS
+        };
         let result = git.run(&argv, timeout)?;
         if result.code != 0 {
             let line = result.stderr.lines().next().unwrap_or("").trim();
@@ -368,6 +375,66 @@ mod tests {
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
         let fast = run_bounded("echo", &["ok".to_owned()], 5_000, None).unwrap();
         assert_eq!((fast.code, fast.stdout.trim()), (0, "ok"));
+    }
+
+    /// Sleeps on its first short read, as a cold repo that misses the 250 ms bound; every other
+    /// read is the real git.
+    struct SlowFirstSummary(std::sync::atomic::AtomicBool);
+
+    impl GitRun for SlowFirstSummary {
+        fn run(&self, argv: &[String], timeout_ms: u64) -> Result<GitRunResult, TaskDiffError> {
+            use std::sync::atomic::Ordering;
+            if timeout_ms < FULL_READ_BOUND_MS && !self.0.swap(true, Ordering::SeqCst) {
+                let slow = ["-c".to_owned(), "sleep 30".to_owned()];
+                return run_bounded("sh", &slow, timeout_ms, bounded::git_path(argv));
+            }
+            CommandGit.run(argv, timeout_ms)
+        }
+    }
+
+    #[test]
+    fn a_timed_out_summary_read_does_not_make_the_full_diff_unreachable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let sh = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(path)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+        };
+        sh(&["init", "-q"]);
+        std::fs::write(path.join("a.txt"), "one\n").unwrap();
+        sh(&["add", "."]);
+        sh(&["commit", "-qm", "init"]);
+        std::fs::write(path.join("a.txt"), "two\n").unwrap();
+        let task = json!({"id":"t-f1","state":"review","run":{"mode":"current","workdir":path},
+            "brief":{"repo":path}});
+        let home = tempfile::tempdir().unwrap();
+        let git = SlowFirstSummary(false.into());
+        let summary = || DiffOptions {
+            path: None,
+            summary_only: true,
+            snapshot: false,
+        };
+        let full = DiffOptions {
+            path: None,
+            summary_only: false,
+            snapshot: false,
+        };
+        let missed = task_diff(home.path(), &task, summary(), &git);
+        assert!(matches!(missed, Err(TaskDiffError::Git(m)) if m.contains("timed out")));
+        // The very next summary read is refused without starting git (the hung-path guarantee)...
+        let again = task_diff(home.path(), &task, summary(), &git);
+        assert!(matches!(again, Err(TaskDiffError::Git(m)) if m.contains("unreachable")));
+        // ...while the full read, with its own bound, still answers.
+        let diff = task_diff(home.path(), &task, full, &git).unwrap();
+        assert_eq!(diff.files.len(), 1);
+        assert!(diff.patch.contains("+two"));
+        bounded::forget_unreachable(&path.to_string_lossy());
     }
 
     #[test]
