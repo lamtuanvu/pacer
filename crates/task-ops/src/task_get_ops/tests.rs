@@ -240,3 +240,77 @@ async fn retry_options_come_from_the_cached_broker_parts() {
     assert_eq!(failed["policyError"], "no reading");
     assert_eq!(failed["retryOptions"], json!([]));
 }
+
+const TAIL_ID: &str = "t-20260101-000001-aaac";
+
+/// A settled task whose only store row is `done` at 20, and the log lines to read beside it.
+async fn timeline_with(lines: &[String], torn: &str) -> Vec<(f64, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        dir.path().to_path_buf(),
+        dir.path().to_path_buf(),
+        Default::default(),
+        100.,
+    );
+    TaskStore::open(dir.path()).unwrap().insert(&json!({"id":TAIL_ID,"rev":1,"state":"done","createdAt":1,"brief":{"repo":"/repo"},"attempts":[{"startedAt":10,"endedAt":20}]}),1.).unwrap();
+    let mut log = lines.concat();
+    log.push_str(torn);
+    std::fs::write(dir.path().join("state/activity.jsonl"), log).unwrap();
+    let detail = task_get(&ctx, json!({"id": TAIL_ID})).await.unwrap();
+    detail["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["at"].as_f64().unwrap(),
+                e["text"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn entry(n: u32, at: f64, task: &str) -> String {
+    format!(
+        "{}\n",
+        json!({"id":format!("a{n}"),"at":at,"kind":"message","level":"info","text":format!("e{n}"),"taskId":task})
+    )
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_activity_tail_follows_the_store_row_on_equal_times_newest_log_entry_first() {
+    let lines = [
+        entry(1, 30.0, TAIL_ID),
+        entry(2, 20.0, TAIL_ID),
+        entry(3, 5.0, TAIL_ID),
+        entry(4, 20.0, TAIL_ID),
+        entry(5, 20.0, "t-20260101-000001-ffff"),
+    ];
+    // `readActivity` returns the newest entry first, and the sort is stable, as TypeScript's.
+    let timeline = timeline_with(&lines, "").await;
+    let texts: Vec<&str> = timeline.iter().map(|(_, t)| t.as_str()).collect();
+    assert_eq!(texts, ["e3", "done", "e4", "e2", "e1"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_activity_tail_is_the_newest_500_entries_of_the_task() {
+    let lines: Vec<String> = (0..600)
+        .map(|n| entry(n, 1000.0 + f64::from(n), TAIL_ID))
+        .collect();
+    let timeline = timeline_with(&lines, "").await;
+    assert_eq!(timeline.len(), 501);
+    assert_eq!(timeline[0].1, "done");
+    assert_eq!(timeline[1].1, "e100");
+    assert_eq!(timeline[500].1, "e599");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_torn_last_log_line_is_skipped_and_the_rest_is_read() {
+    let lines = [entry(1, 30.0, TAIL_ID), entry(2, 31.0, TAIL_ID)];
+    let torn = format!(
+        "{{\"id\":\"a3\",\"at\":32,\"kind\":\"message\",\"level\":\"info\",\"text\":\"e3\",\"taskId\":\"{TAIL_ID}\""
+    );
+    let timeline = timeline_with(&lines, &torn).await;
+    let texts: Vec<&str> = timeline.iter().map(|(_, t)| t.as_str()).collect();
+    assert_eq!(texts, ["done", "e1", "e2"]);
+}
