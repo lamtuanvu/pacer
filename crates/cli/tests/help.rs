@@ -118,31 +118,38 @@ fn entries(help: &str) -> std::collections::BTreeMap<String, std::collections::B
 }
 
 /// Commands and options the TypeScript usage listed that the Rust help does not, each with the
-/// reason. Anything else missing is a regression of the help (`docs/testing/s1-divergences.md`,
-/// "Help and usage").
-const NOT_LISTED: &[(&str, &str)] = &[
+/// reason. `None` excuses a whole command that the help no longer lists; `Some(option)` excuses
+/// that one option of a command that is still listed. Anything else missing is a regression of
+/// the help (`docs/testing/s1-divergences.md`, "Help and usage").
+const NOT_LISTED: &[(&str, Option<&str>, &str)] = &[
     (
         "--version",
+        None,
         "hidden alias of `version` (the table row is hidden)",
     ),
     (
         "bench",
+        None,
         "retired (command-line design, A7); the table row prints the retirement",
     ),
     (
         "orca",
+        None,
         "retired (command-line design, A2); the table row prints the retirement",
     ),
     (
         "serve",
+        Some("--internal"),
         "`--internal` is the core's own supervised-child flag, not a user form",
     ),
     (
         "account",
+        Some("--allow-paid"),
         "`account set --allow-paid` became `account edit` in S2",
     ),
     (
         "_activity",
+        None,
         "hidden maintenance worker (the TypeScript usage marks it internal)",
     ),
 ];
@@ -154,24 +161,46 @@ fn every_command_and_option_the_typescript_usage_listed_is_in_the_help() {
     assert!(ts.len() > 40, "fixture parsed to {} commands", ts.len());
     let mut missing = Vec::new();
     for (command, options) in &ts {
-        if NOT_LISTED.iter().any(|(c, _)| c == command) && !rust.contains_key(command) {
-            continue;
-        }
+        let command_excused = NOT_LISTED
+            .iter()
+            .any(|(c, option, _)| c == command && option.is_none());
         let Some(listed) = rust.get(command) else {
-            missing.push(format!("command {command}"));
+            if !command_excused {
+                missing.push(format!("command {command}"));
+            }
             continue;
         };
         for option in options {
-            let excused = NOT_LISTED.iter().any(|(c, _)| c == command);
+            let excused = NOT_LISTED
+                .iter()
+                .any(|(c, o, _)| c == command && o.is_none_or(|o| o == option));
             if !listed.contains(option) && !excused {
                 missing.push(format!("{command} {option}"));
             }
         }
     }
     assert!(missing.is_empty(), "the help dropped: {missing:?}");
-    // Every excuse still describes something the TypeScript usage had.
-    for (command, _) in NOT_LISTED {
-        assert!(ts.contains_key(*command), "stale excuse for {command}");
+    // Every excuse still describes something the TypeScript usage had, and something the Rust
+    // help really lacks (a stale option excuse would hide a later regression).
+    for (command, option, _) in NOT_LISTED {
+        let options = ts.get(*command);
+        assert!(options.is_some(), "stale excuse for {command}");
+        match (option, rust.get(*command)) {
+            (Some(option), Some(listed)) => {
+                assert!(
+                    options.unwrap().contains(*option),
+                    "stale excuse {command} {option}"
+                );
+                assert!(
+                    !listed.contains(*option),
+                    "{command} {option} is listed now: drop the excuse"
+                );
+            }
+            (Some(option), None) => {
+                panic!("{command} {option}: the command is gone, excuse the command")
+            }
+            (None, _) => {}
+        }
     }
 }
 

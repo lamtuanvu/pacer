@@ -92,6 +92,35 @@ fn executor_role_cannot_delegate_onward_by_role_or_by_cwd() {
     check(&Fake::default(), &env(&[]), "task.delegate", json!({})).unwrap();
 }
 
+/// `task.clean` and `task.prune` delete worktrees and archives: for the person, never an executor
+/// session (by role or by working directory), as in the TypeScript caller policy.
+#[test]
+fn executor_sessions_cannot_clean_or_prune_tasks() {
+    for fake in [
+        Fake::default(),
+        Fake {
+            executor: true,
+            ..Fake::default()
+        },
+    ] {
+        let e = if fake.executor {
+            env(&[])
+        } else {
+            env(&[("PACER_ROLE", "executor")])
+        };
+        for op in ["task.clean", "task.prune"] {
+            let message = refused(check(&fake, &e, op, json!({"dry_run": true})));
+            assert!(
+                message.contains("cleaning or pruning tasks"),
+                "{op}: {message}"
+            );
+        }
+    }
+    for op in ["task.clean", "task.prune"] {
+        check(&Fake::default(), &env(&[]), op, json!({"dry_run": true})).unwrap();
+    }
+}
+
 #[test]
 fn executor_review_is_limited_and_ask_is_its_own_task() {
     let fake = Fake {

@@ -868,6 +868,23 @@ impl Sandbox {
     }
 
     /// Runs one CLI invocation to completion from `cwd`.
+    /// Runs the CLI with extra variables for this call only (for example `PACER_PORT`, so a test
+    /// never depends on what answers on the default port).
+    pub fn cli_with_env(&self, extra: &[(&str, &str)], args: &[&str]) -> Output {
+        let output = self
+            .command(args)
+            .envs(extra.iter().copied())
+            .current_dir(self.repo())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap_or_else(|e| panic!("cannot run pacer {args:?}: {e}"));
+        Output {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
     pub fn cli_in(&self, cwd: &Path, args: &[&str]) -> Output {
         let output = self
             .command(args)

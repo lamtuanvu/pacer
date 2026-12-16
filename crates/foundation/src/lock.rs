@@ -52,58 +52,87 @@ enum Probe {
 /// two namespaces or uids sharing one home, which is not supported. macOS `ps` is setuid and
 /// sees every process.
 fn probe(pid: u32) -> Probe {
+    // One answer of "no such process" is not proof: under extreme load `ps` has been seen to exit
+    // 1 with nothing to say, and a `/proc` read can fail the same way. Gone needs a second,
+    // independent answer on every platform.
+    confirm_gone(probe_once(pid), || {
+        std::thread::sleep(CONFIRM_DELAY);
+        probe_once(pid)
+    })
+}
+
+/// One probe of `pid` (see [`probe`]).
+fn probe_once(pid: u32) -> Probe {
     #[cfg(target_os = "linux")]
     {
-        match fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Ok(stat) => {
-                // `pid (comm) S ...`: the command may hold spaces and parentheses, so split after
-                // the last `)`. Field 22 is the start time in clock ticks since boot.
-                let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else {
-                    return Probe::Alive(None);
-                };
-                let fields: Vec<&str> = rest.split_whitespace().collect();
-                if fields.first().is_some_and(|s| s.starts_with('Z')) {
-                    return Probe::Gone;
-                }
-                let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")
-                    .map(|b| b.trim().to_owned())
-                    .unwrap_or_default();
-                // After `)` the fields start at 3 (state), so field 22 is index 19.
-                match fields.get(19) {
-                    Some(ticks) if !boot.is_empty() => {
-                        Probe::Alive(Some(format!("{boot}:{ticks}")))
-                    }
-                    _ => Probe::Alive(None),
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Probe::Gone,
-            Err(_) => Probe::Alive(None),
-        }
+        probe_proc(pid)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        // One `ps` answer of "no such process" is not proof: under extreme load `ps` has been
-        // seen to exit 1 with nothing to say. Gone needs a second, independent answer.
-        confirm_gone(probe_ps(pid), || {
-            std::thread::sleep(CONFIRM_DELAY);
-            probe_ps(pid)
-        })
+        probe_ps(pid)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_proc(pid: u32) -> Probe {
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => {
+            // `pid (comm) S ...`: the command may hold spaces and parentheses, so split after
+            // the last `)`. Field 22 is the start time in clock ticks since boot.
+            let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else {
+                return Probe::Alive(None);
+            };
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            if fields.first().is_some_and(|s| s.starts_with('Z')) {
+                return Probe::Gone;
+            }
+            let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")
+                .map(|b| b.trim().to_owned())
+                .unwrap_or_default();
+            // After `)` the fields start at 3 (state), so field 22 is index 19.
+            match fields.get(19) {
+                Some(ticks) if !boot.is_empty() => Probe::Alive(Some(format!("{boot}:{ticks}"))),
+                _ => Probe::Alive(None),
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Probe::Gone,
+        Err(_) => Probe::Alive(None),
     }
 }
 
 /// Pause before the confirming probe of a "gone" answer.
-#[cfg(not(target_os = "linux"))]
 const CONFIRM_DELAY: Duration = Duration::from_millis(5);
 
 /// Combines a first probe with a lazily taken second one. Only a first `Gone` is re-checked, and
 /// the result is `Gone` only when the second probe agrees; any other second answer wins, so an
 /// ambiguous or disagreeing pair reads as alive and a takeover never rests on one probe.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn confirm_gone(first: Probe, second: impl FnOnce() -> Probe) -> Probe {
     match first {
         Probe::Gone => second(),
         alive => alive,
     }
+}
+
+/// Whether `text` has the shape of `ps -o lstart=` under `LC_ALL=C`: `Mon Dec 16 10:00:00 2026`
+/// (weekday, month, day, time, year). A garbled or truncated line has some other shape and must
+/// never be compared with a recorded start time.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn is_lstart(text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let [weekday, month, day, time, year] = words.as_slice() else {
+        return false;
+    };
+    let word = |w: &str| w.len() == 3 && w.bytes().all(|b| b.is_ascii_alphabetic());
+    let digits = |w: &str, len: std::ops::RangeInclusive<usize>| {
+        len.contains(&w.len()) && w.bytes().all(|b| b.is_ascii_digit())
+    };
+    let clock: Vec<&str> = time.split(':').collect();
+    word(weekday)
+        && word(month)
+        && digits(day, 1..=2)
+        && clock.len() == 3
+        && clock.iter().all(|part| digits(part, 2..=2))
+        && digits(year, 4..=4)
 }
 
 /// Classifies one `ps -o stat=,lstart= -p <pid>` run. Only a clean "no such process" (exit 1, no
@@ -130,7 +159,9 @@ fn classify_ps(code: Option<i32>, stdout: &str, stderr_empty: bool) -> Probe {
     if stat.starts_with('Z') {
         return Probe::Gone;
     }
-    Probe::Alive(start.filter(|s| !s.is_empty()))
+    // An unparseable start time is no start time: a garbled line must never read as a different
+    // process (pid reuse), so it is plain "alive".
+    Probe::Alive(start.filter(|s| is_lstart(s)))
 }
 
 #[cfg(not(target_os = "linux"))]

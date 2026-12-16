@@ -90,7 +90,9 @@ impl Loop for ObservationsLoop {
         let Ok(status) = parts.handle.block_on(parts.cache.get()) else {
             return Ok(TickReport::done());
         };
-        pacer_dispatch_ops::planning_ops::refresh_observations(&parts.now(), &status, None, false)
+        // The clock at the resolution the refresh reads it, as every other refresh caller does.
+        let at = pacer_dispatch_ops::planning_ops::refresh_ctx(&parts.now());
+        pacer_dispatch_ops::planning_ops::refresh_observations(&at, &status, None, false)
             .map(|_| TickReport::done())
             .map_err(|error| LoopError::msg(error.message))
     }

@@ -59,6 +59,12 @@ pub static VERBS: &[Verb] = &[
     pacer_cli_loop::rows::WAIT,
     pacer_cli_loop::rows::REVIEW,
     pacer_cli_loop::rows::REQUEST_REVIEW,
+    Verb::new(&["task"], CoreLoop, "task commands", P)
+        .text("<subcommand>")
+        .hidden()
+        .args(verbs::run::WORDS)
+        .raw_args()
+        .native(verbs::help::whole_usage),
     pacer_cli_loop::rows::DISMISS,
     pacer_cli_loop::rows::PRUNE,
     pacer_cli_loop::rows::RESTORE,
@@ -159,6 +165,12 @@ pub static VERBS: &[Verb] = &[
         .text("[--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]")
         .answered_elsewhere()
         .exit(&[exit("failure during the run", 1)]),
+    Verb::new(&["store"], Install, "rebuild a lost task database from the frozen task JSON (stop pacer first, set PACER_PORT if it is not on the default port; stopped tasks are not killed)", P)
+        .text("recover")
+        .args(verbs::store::ARGS)
+        .op(Op::Local)
+        .native(verbs::store::store)
+        .exit(&[exit("refused (nothing to recover, or pacer is running on this home) or failed", 1), exit("an executor session", 2)]),
     Verb::new(&["doctor"], Install, "check strategy, CLIs, usage and installed integrations", P)
         .text("[--json]")
         .exit(&[exit("check failed", 1)]),
@@ -342,6 +354,7 @@ pub static VERBS: &[Verb] = &[
         .args(&[])
         .flags(&[Flag::boolean("json", "print JSON")])
         .native(verbs::run::run)
+        .op(Op::Local)
         .strict_sub(),
     Verb::new(&["step", "result"], Workflow, "report a step’s result", P.or(RUN).or(S))
         .args(&[])
@@ -388,6 +401,7 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["step"], Workflow, "report or resolve a workflow step", P)
         .args(&[])
         .flags(&[Flag::boolean("json", "print JSON")])
+        .op(Op::Local)
         .native(verbs::run::step)
         .strict_sub(),
     Verb::new(&["workflow", "list"], Workflow, "list workflow files", P.or(RUN).or(PA))
@@ -411,6 +425,7 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["workflow"], Workflow, "check, install and list workflow files", P)
         .args(&[])
         .flags(&[Flag::boolean("json", "print JSON")])
+        .op(Op::Local)
         .native(verbs::run::workflow)
         .strict_sub(),
     Verb::new(&["canvas"], Workflow, "design canvas projects, boards and comments", P.or(W))

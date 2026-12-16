@@ -119,13 +119,17 @@ fn a_lost_database_is_refused_and_never_rebuilt_from_json() {
         matches!(error, StoreError::ImportRecoveryRequired),
         "{error}"
     );
-    // Users have only `pacer` and `pacer-core`: the message names the backup
-    // restore, never the internal recovery binary.
+    // The message names the backup restore and the shipped `pacer store recover`, never the
+    // crate's internal test binary.
     assert!(
         !error.to_string().contains("pacer-store-recover"),
         "{error}"
     );
     assert!(error.to_string().contains("backup"), "{error}");
+    assert!(
+        error.to_string().contains("`pacer store recover`"),
+        "{error}"
+    );
     // Every later open refuses too, and nothing was imported.
     assert!(matches!(
         TaskStore::open(h).err().unwrap(),
@@ -596,7 +600,10 @@ fn recovery_refuses_while_a_store_owner_holds_the_home() {
     let owner = crate::StoreOwner::open(h).unwrap();
     remove_database(h);
     let error = recover(h, 1793300000.5).err().unwrap();
-    assert!(error.to_string().contains("pacer is running"), "{error}");
+    assert!(
+        error.to_string().contains("holds state/tasks.lock"),
+        "{error}"
+    );
     // Nothing was imported or recorded.
     assert_eq!(user_version(h), 0);
     assert!(fs::read_dir(h.join("state")).unwrap().all(|e| {

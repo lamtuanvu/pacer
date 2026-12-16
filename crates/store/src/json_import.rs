@@ -12,9 +12,8 @@
 //! moved aside or replaced) is refused with
 //! [`StoreError::ImportRecoveryRequired`], never re-imported implicitly.
 //!
-//! Recovery is an explicit operator step: [`recover`], run by the internal
-//! `pacer-store-recover <PACER_HOME>` binary of this crate while pacer is
-//! stopped (it refuses while a service's store owner holds
+//! Recovery is an explicit operator step: [`recover`], run by `pacer store recover` while pacer is
+//! stopped and only once the import marker exists (it refuses while a service's store owner holds
 //! `state/tasks.lock`). It imports the frozen copies, then forces every task
 //! still queued or running, imported or already in the database, to `stopped`
 //! (nothing is dispatched again), records itself in
@@ -89,7 +88,7 @@ fn recovery_lease(home: &Path) -> Result<File> {
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(fs::TryLockError::WouldBlock) => Err(StoreError::Admission(format!(
-            "pacer is running on this home (its service holds {OWNER_LOCK}); stop pacer, then run the recovery again"
+            "another pacer process holds {OWNER_LOCK} on this home; stop pacer, then run the recovery again"
         ))),
         Err(fs::TryLockError::Error(error)) => Err(error.into()),
     }
@@ -170,6 +169,17 @@ pub const RECOVERY_PREFIX: &str = "state/json-recovery-";
 /// leaves `state/json-import.json` as it is. Refuses a database that already
 /// records the import, and refuses while a service owns the home.
 pub fn recover(home: &Path, now: f64) -> Result<ImportReport> {
+    // Only the state `ensure` refuses with `ImportRecoveryRequired` is recoverable: the import
+    // marker exists and the database lacks the import. A home with no marker is a fresh one or a
+    // TypeScript-owned one whose live tasks this must never stop. Checked before anything is
+    // created.
+    if fs::symlink_metadata(home.join(MARKER)).is_err() {
+        return Err(StoreError::Admission(
+            "nothing to recover: state/json-import.json does not exist, so this home never \
+recorded the one-time task import (a fresh home, or one the TypeScript core owns)"
+                .into(),
+        ));
+    }
     let _lease = recovery_lease(home)?;
     let mut store = TaskStore::open_with(home, false)?;
     let db = &mut store.db;

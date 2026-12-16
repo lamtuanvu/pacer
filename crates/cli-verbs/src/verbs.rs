@@ -25,6 +25,7 @@ pub mod question;
 pub mod runners;
 pub mod s2;
 pub mod session;
+pub mod store;
 pub mod strategy;
 pub mod takeover;
 pub mod update;

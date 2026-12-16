@@ -46,7 +46,7 @@ type Object = Map<String, Value>;
 pub trait Bridge: Send {
     /// Usage-broker parts (`src/api/status-broker-bridge.ts`).
     fn status(&mut self, params: Value) -> OpFuture<'_>;
-    /// Dispatch parts (`src/api/dispatch-parts-bridge.ts`).
+    /// Dispatch parts, answered natively by `pacer_dispatch_ops::guards::native_parts`.
     fn parts(&mut self, params: Value) -> OpFuture<'_>;
 }
 

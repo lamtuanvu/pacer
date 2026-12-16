@@ -31,3 +31,11 @@ pub fn help(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     inv.io.line(help::top_level(VERBS).trim_end_matches('\n'));
     Ok(0)
 }
+
+/// `pacer task` alone or with a word that is not `request-review`: the whole usage on stderr and
+/// exit 2, as the TypeScript CLI printed its `USAGE` for it.
+pub fn whole_usage(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
+    inv.io
+        .error_line(help::top_level(VERBS).trim_end_matches('\n'));
+    Ok(2)
+}

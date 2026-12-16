@@ -278,11 +278,10 @@ fn field_issues(name: &str, field: Field, value: &Value, issues: &mut Vec<String
             Some(n) => number_issues(name, n, min, max, issues),
             None => issues.push(expected(name, "number", value)),
         },
+        // `z.number().int().positive()`: a fraction is not an int and stops the checks that follow
+        // (so -1.5 is only "expected int"); past 2^53 - 1 it is not safe; the range and the
+        // positive check both report.
         Field::PositiveInt => match value.as_f64() {
-            Some(n) if n <= 0.0 => {
-                issues.push(format!("{name}: Too small: expected number to be >0"));
-            }
-            // `z.number().int().positive()`: a fraction is not an int, and past 2^53 - 1 it is not safe.
             Some(n) if n.fract() != 0.0 => {
                 issues.push(format!("{name}: Invalid input: expected int, received number"));
             }
@@ -291,7 +290,16 @@ fn field_issues(name: &str, field: Field, value: &Value, issues: &mut Vec<String
                     "{name}: Too big: expected int to be <=9007199254740991"
                 ));
             }
-            Some(_) => {}
+            Some(n) => {
+                if n < -9_007_199_254_740_991.0 {
+                    issues.push(format!(
+                        "{name}: Too small: expected int to be >=-9007199254740991"
+                    ));
+                }
+                if n <= 0.0 {
+                    issues.push(format!("{name}: Too small: expected number to be >0"));
+                }
+            }
             None => issues.push(expected(name, "number", value)),
         },
         Field::Bool if value.is_boolean() => {}

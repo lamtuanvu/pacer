@@ -185,10 +185,9 @@ fn f1_the_first_core_off_start_imports_a_typescript_home_once() {
 /// After the import, a lost `tasks.db` stops the core-off start instead of
 /// rebuilding from the JSON frozen at the cutover (which would bring finished
 /// tasks back as queued or running). The explicit recovery
-/// (`pacer_store::recover_from_json`, the internal `pacer-store-recover`
-/// command) refuses while the service runs, then rebuilds the database with
-/// live tasks stopped, and the next start serves it. The refusal names only
-/// the backup restore: users do not have the internal command.
+/// (`pacer store recover`) refuses while the service runs, then rebuilds the
+/// database with live tasks stopped, and the next start serves it. The refusal
+/// names both the backup restore and that command.
 #[test]
 fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
     let sb = off();
@@ -210,8 +209,18 @@ fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
         for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
             let _ = fs::remove_file(home.join("state").join(name));
         }
-        let error = pacer_store::recover_from_json(&home, now()).unwrap_err();
-        assert!(error.to_string().contains("pacer is running"), "{error}");
+        // Name the service's own port: the default one may belong to a real pacer.
+        let port = service.port.to_string();
+        let refused = sb.cli_with_env(&[("PACER_PORT", &port)], &["store", "recover"]);
+        assert_eq!(
+            refused.code, 1,
+            "recover ran while the service owned the home"
+        );
+        assert!(
+            refused.stderr.contains("pacer is running"),
+            "{}",
+            refused.stderr
+        );
         first
     };
     for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
@@ -223,6 +232,7 @@ fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
         refused
             .stderr
             .contains("restore state/tasks.db from a backup")
+            && refused.stderr.contains("`pacer store recover`")
             && !refused.stderr.contains("pacer-store-recover"),
         "{}",
         refused.stderr
@@ -230,11 +240,34 @@ fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
 
     // The recovery refuses a database that records the import, so its
     // success also shows the refused start imported nothing.
-    let report = pacer_store::recover_from_json(&home, now()).unwrap();
-    assert_eq!(
-        (report.imported, report.rows, report.stopped),
-        (2, 2, 1),
-        "{report:?}"
+    // The stopped service's home still has its token; point the CLI at a port nothing answers on
+    // (the default one may belong to a real pacer on this machine).
+    let idle = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let idle = idle.to_string();
+    let recovered = sb.cli_with_env(&[("PACER_PORT", &idle)], &["store", "recover"]);
+    assert_eq!(recovered.code, 0, "{}", recovered.stderr);
+    assert!(
+        recovered.stderr.contains("not touched"),
+        "{}",
+        recovered.stderr
+    );
+    assert!(
+        recovered.stdout.contains(
+            "recovered 2 task rows from 2 JSON copies (2 imported, 0 corrupt); stopped 1 queued or running tasks"
+        ),
+        "{}",
+        recovered.stdout
+    );
+    let again = sb.cli_with_env(&[("PACER_PORT", &idle)], &["store", "recover"]);
+    assert_eq!(again.code, 1, "a second recovery ran");
+    assert!(
+        again.stderr.contains("nothing to recover"),
+        "{}",
+        again.stderr
     );
     assert_eq!(
         fs::read(home.join("state/json-import.json")).unwrap(),
@@ -386,4 +419,108 @@ fn k2_prune_archives_a_reviewed_settled_task_and_restore_reverses_it() {
     assert_ne!(detail["archived"], true, "{detail}");
     assert_eq!(detail["state"], "done");
     assert!(!sb.marker_present());
+}
+
+/// `pacer store recover` only rebuilds a home in the lost-database state (the import marker
+/// exists, the database lacks the import). A home with no marker is a fresh one or one the
+/// TypeScript core owns: nothing is created, imported or stopped there.
+#[test]
+fn store_recover_refuses_a_home_with_no_import_record() {
+    let sb = off();
+    let home = sb.pacer_home();
+    put(
+        &home.join(format!("tasks/{}.json", id(1))),
+        &record(&sb, 1, 1, "running"),
+    );
+    // JSON copies only: no database, no marker.
+    let out = recover_on_idle_port(&sb);
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("nothing to recover"), "{}", out.stderr);
+    assert!(
+        !home.join("state/tasks.db").exists(),
+        "a database was created"
+    );
+    assert!(!sb.marker_present());
+
+    // A TypeScript-style database: no import version, a running row.
+    fs::create_dir_all(home.join("state")).unwrap();
+    let db = rusqlite::Connection::open(home.join("state/tasks.db")).unwrap();
+    db.execute_batch("CREATE TABLE tasks(id TEXT PRIMARY KEY, state TEXT, record TEXT);")
+        .unwrap();
+    let task = record(&sb, 2, 1, "running");
+    db.execute(
+        "INSERT INTO tasks(id, state, record) VALUES (?1, 'running', ?2)",
+        rusqlite::params![id(2), task.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let out = recover_on_idle_port(&sb);
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("nothing to recover"), "{}", out.stderr);
+    let db = rusqlite::Connection::open(home.join("state/tasks.db")).unwrap();
+    let (state, version): (String, i64) = (
+        db.query_row("SELECT state FROM tasks", [], |r| r.get(0))
+            .unwrap(),
+        db.query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap(),
+    );
+    assert_eq!((state.as_str(), version), ("running", 0));
+    assert!(!sb.marker_present());
+}
+
+/// A delegated task never rebuilds the task store.
+#[test]
+fn store_recover_is_refused_to_an_executor_session() {
+    let mut sb = off();
+    sb.set_env("PACER_ROLE", "executor");
+    let out = recover_on_idle_port(&sb);
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("PACER_ROLE=executor"), "{}", out.stderr);
+}
+
+/// A listener on the selected port that is not a pacer, and a pacer of another home, never block
+/// the recovery of this one: only a service that accepts this home's token does.
+#[test]
+fn store_recover_ignores_a_service_that_is_not_this_homes() {
+    let sb = off();
+    let home = sb.pacer_home();
+    put(
+        &home.join(format!("tasks/{}.json", id(1))),
+        &record(&sb, 1, 1, "running"),
+    );
+    // Import once (a service start), then lose the database.
+    drop(sb.serve());
+    for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
+        let _ = fs::remove_file(home.join("state").join(name));
+    }
+    assert!(home.join("token").exists(), "the service left no token");
+
+    // A non-pacer listener on the selected port.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let out = sb.cli_with_env(&[("PACER_PORT", &port)], &["store", "recover"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    drop(listener);
+
+    // Another home's pacer on the selected port: lose the database again and recover.
+    let other = off();
+    let service = other.serve();
+    for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
+        let _ = fs::remove_file(home.join("state").join(name));
+    }
+    let port = service.port.to_string();
+    let out = sb.cli_with_env(&[("PACER_PORT", &port)], &["store", "recover"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+}
+
+/// `store recover` with `PACER_PORT` on a port nothing listens on, so a test never reaches the
+/// default port (a real pacer may answer there).
+fn recover_on_idle_port(sb: &Sandbox) -> pacer_acceptance::Output {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+        .to_string();
+    sb.cli_with_env(&[("PACER_PORT", &port)], &["store", "recover"])
 }

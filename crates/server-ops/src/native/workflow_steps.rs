@@ -133,9 +133,31 @@ pub fn install() {
     pacer_workflow_run::install_step_tasks(Arc::new(NativeStepTasks));
 }
 
+/// Whether `state/tasks.db` already holds the workflow tables; false when it is missing or
+/// unreadable. Never creates or changes anything.
+fn workflow_tables_present(ctx: &Ctx) -> bool {
+    let Ok(db) = rusqlite::Connection::open_with_flags(
+        ctx.pacer_home.join("state/tasks.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return false;
+    };
+    db.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('workflow_runs','workflow_steps')",
+        [],
+        |row| row.get::<_, i64>(0),
+    )
+    .is_ok_and(|n| n == 2)
+}
+
 struct NativeRunReview;
 impl workflow_step_ops::RunReview for NativeRunReview {
     fn retry_base(&self, ctx: &Ctx, id: &str) -> Result<Option<String>, CoreError> {
+        // A home that never held a workflow has no run to continue from, and `db::open` would
+        // create the workflow schema in it (a TS-owned home included): look read-only first.
+        if !workflow_tables_present(ctx) {
+            return Ok(None);
+        }
         Ok(
             pacer_workflow_run::branch::task_run(&pacer_workflow_run::db::open(ctx)?, id)?
                 .and_then(|r| r.branch),
@@ -206,3 +228,43 @@ pub fn admit(
 
 #[path = "workflow_steps/live_answer.rs"]
 mod live_answer;
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use pacer_task_ops::workflow_step_ops::RunReview;
+
+    /// A home that never held a workflow (a TS-owned one) answers no retry base and is left
+    /// without workflow tables: `retry_base` must not run the schema DDL.
+    #[test]
+    fn retry_base_leaves_a_home_without_a_workflow_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let pacer_home = dir.path().join(".pacer");
+        std::fs::create_dir_all(&pacer_home).unwrap();
+        drop(pacer_store::TaskStore::open(&pacer_home).unwrap());
+        let ctx = Ctx::with(
+            dir.path().to_path_buf(),
+            pacer_home.clone(),
+            Default::default(),
+            10.0,
+        );
+        let tables = |ctx: &Ctx| {
+            let db = rusqlite::Connection::open(ctx.pacer_home.join("state/tasks.db")).unwrap();
+            db.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name LIKE 'workflow%'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(tables(&ctx), 0);
+        assert_eq!(
+            NativeRunReview
+                .retry_base(&ctx, "t-20261119-000000-abcd")
+                .unwrap(),
+            None
+        );
+        assert_eq!(tables(&ctx), 0, "retry_base created the workflow schema");
+    }
+}

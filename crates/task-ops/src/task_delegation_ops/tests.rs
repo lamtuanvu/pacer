@@ -90,6 +90,40 @@ fn issues_follow_schema_key_order() {
     );
 }
 
+/// `z.number().int().positive()`: a fraction stops the checks after it, so a negative fraction
+/// reports only "expected int", and a huge negative number reports the range and the sign.
+#[test]
+fn expect_rev_reports_the_zod_issues_of_an_int_positive() {
+    let (_dir, ctx) = ctx_with(&[]);
+    let id = "t-20261119-000000-abcd";
+    for (value, want) in [
+        (
+            json!(-1.5),
+            "expect_rev: Invalid input: expected int, received number",
+        ),
+        (
+            json!(1.5),
+            "expect_rev: Invalid input: expected int, received number",
+        ),
+        (json!(0), "expect_rev: Too small: expected number to be >0"),
+        (json!(-2), "expect_rev: Too small: expected number to be >0"),
+        (
+            json!(-1e300),
+            "expect_rev: Too small: expected int to be >=-9007199254740991; expect_rev: Too small: expected number to be >0",
+        ),
+        (
+            json!(1e300),
+            "expect_rev: Too big: expected int to be <=9007199254740991",
+        ),
+    ] {
+        assert_eq!(
+            message(&ctx, "task.retry", json!({"id": id, "expect_rev": value})),
+            want,
+            "{value}"
+        );
+    }
+}
+
 #[test]
 fn inputs_core_used_to_validate_are_answered_natively() {
     let (_dir, ctx) = ctx_with(&[]);

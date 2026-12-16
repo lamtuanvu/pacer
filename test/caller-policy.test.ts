@@ -108,6 +108,15 @@ test("task.hand_back is denied to executors", () => {
   expect(() => assertCallerCanInvoke(base, "task.hand_back", { id: parent.id })).not.toThrow();
 });
 
+test("task.clean and task.prune are denied to executors", () => {
+  const { ctx: base } = work();
+  const ctx = executor(base);
+  for (const op of ["task.clean", "task.prune"]) {
+    expect(() => assertCallerCanInvoke(ctx, op, { dry_run: true })).toThrow(expect.objectContaining({ code: "not_allowed" }));
+    expect(() => assertCallerCanInvoke(base, op, { dry_run: true })).not.toThrow();
+  }
+});
+
 /** A settled plain task in a usable strategy home, for driving the `pacer review` CLI. */
 function cliFixture() {
   const ctx = fakeCtx();

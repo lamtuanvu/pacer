@@ -137,6 +137,19 @@ pub(crate) fn refuse_symlinked_named(path: &Path, name: &str) -> Result<(), Stra
     Ok(())
 }
 
+/// Refuse a `strategies` directory that is a symlink (N17): `config.set` and `strategy save`
+/// chmod it to 0700 and write below it, so a link would carry both out of the pacer home.
+pub fn refuse_symlinked_dir(home: &Path) -> Result<(), StrategyError> {
+    let dir = home.join("strategies");
+    if fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(invalid(&dir, vec![SYMLINKED_DIR_PROBLEM.to_owned()]));
+    }
+    Ok(())
+}
+
+/// What a symlinked `strategies` directory is refused with.
+pub const SYMLINKED_DIR_PROBLEM: &str = "the strategies directory is a symbolic link; it must be a real directory inside the pacer home";
+
 pub fn strategy_path(home: &Path) -> Result<(PathBuf, String), StrategyError> {
     let active = home.join("active");
     let name = if active.exists() {
@@ -148,6 +161,7 @@ pub fn strategy_path(home: &Path) -> Result<(PathBuf, String), StrategyError> {
         Ok((home.join("strategy.yaml"), "default".into()))
     } else {
         let path = named_strategy_path(home, &name)?;
+        refuse_symlinked_dir(home)?;
         refuse_symlinked_named(&path, &name)?;
         Ok((path, name))
     }
@@ -175,6 +189,7 @@ pub fn default_messaging_config() -> Value {
 }
 pub fn list_strategies(home: &Path) -> Result<Vec<String>, StrategyError> {
     let mut names = vec!["default".to_owned()];
+    refuse_symlinked_dir(home)?;
     match fs::read_dir(home.join("strategies")) {
         Ok(entries) => {
             for entry in entries {
@@ -257,7 +272,9 @@ pub(crate) fn summary_yaml(strategy: &crate::yaml_value::Value) -> String {
     out
 }
 pub fn show_strategy(home: &Path, name: &str) -> Result<Value, StrategyError> {
-    if !list_strategies(home)?.iter().any(|n| n == name) {
+    // `default` lives outside the strategies directory, so it stays readable (and `strategy use
+    // default` stays possible) while that directory is refused.
+    if name != "default" && !list_strategies(home)?.iter().any(|n| n == name) {
         return Err(StrategyError::Other(format!("unknown strategy \"{name}\"")));
     }
     let path = named_strategy_path(home, name)?;
@@ -266,9 +283,13 @@ pub fn show_strategy(home: &Path, name: &str) -> Result<Value, StrategyError> {
     let raw = parse_yaml_value(&yaml)
         .map_err(|e| invalid(&path, vec![format!("YAML syntax error: {e}")]))?;
     let strategy = crate::strategy_validation::validate_strategy(&raw, &path, name)?;
-    Ok(
-        json!({"yaml":yaml,"summary":summary_yaml(&strategy),"active":load_strategy(home)?["name"] == name}),
-    )
+    // Reading `default` must not depend on the active strategy being loadable.
+    let active = match load_strategy(home) {
+        Ok(loaded) => loaded["name"] == name,
+        Err(_) if name == "default" => false,
+        Err(error) => return Err(error),
+    };
+    Ok(json!({"yaml":yaml,"summary":summary_yaml(&strategy),"active":active}))
 }
 pub fn list_strategy_reads(home: &Path) -> Result<Value, StrategyError> {
     let mut out = Vec::new();
