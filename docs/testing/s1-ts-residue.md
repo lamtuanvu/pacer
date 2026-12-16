@@ -7,8 +7,8 @@
 | --- | ---: | --- |
 | `plugins/pacer-exec-direct/index.ts` | 215 | plugins 1, tests 5 |
 | `plugins/pacer-exec-direct/manifest.ts` | 15 | plugins 2, tests 6 |
-| `src/api/caller-policy.ts` | 94 | S1 (TS doors) 1, S5 sessions, hosts, messaging 1, tests 14, TS core 12 |
-| `src/api/dispatch-parts-bridge.ts` | 66 | tests 1 |
+| `src/api/caller-policy.ts` | 94 | S1 (TS doors) 1, S5 sessions, hosts, messaging 1, scripts 1, tests 14, TS core 12 |
+| `src/api/dispatch-parts-bridge.ts` | 66 | scripts 1, tests 1 |
 | `src/classify/active.ts` | 5 | S1 (same slice) 2, tests 3, TS core 1 |
 | `src/classify/classifier-hooks.ts` | 135 | S1 (same slice) 1, tests 1 |
 | `src/classify/decide.ts` | 102 | S1 (same slice) 1, tests 2, TS core 1 |
@@ -18,7 +18,7 @@
 | `src/classify/secrets.ts` | 33 | plugins 1, tests 1 |
 | `src/classify/state.ts` | 98 | S1 (same slice) 3, tests 5, TS core 2 |
 | `src/classify/types.ts` | 43 | plugins 2, S1 (same slice) 6, tests 5 |
-| `src/commands/accounts.ts` | 529 | tests 9, TS core 6 |
+| `src/commands/accounts.ts` | 529 | scripts 1, tests 9, TS core 6 |
 | `src/config/accounts.ts` | 298 | assistant 3, other 8, plugins 4, S1 (same slice) 14, S4 install, update, setup 7, S5 sessions, hosts, messaging 1, tests 10, TS core 9 |
 | `src/config/agent-id.ts` | 10 | S1 (same slice) 2 |
 | `src/config/classifier.ts` | 153 | plugins 2, S1 (same slice) 3, tests 8, TS core 4 |
@@ -128,9 +128,9 @@
 | `src/link/strategies.ts` | 9 | S1 (same slice) 1 |
 | `src/pace/activity.ts` | 254 | S1 (same slice) 3, S4 install, update, setup 1, tests 5, TS core 2 |
 | `src/pace/clock.ts` | 33 | S1 (same slice) 2, S4 install, update, setup 1, tests 2 |
-| `src/plugins/executor-launch-plan.ts` | 200 | plugins 1, tests 5 |
-| `src/plugins/executor-production.ts` | 582 | S1 (same slice) 1, tests 6 |
-| `src/serve/background-worker.ts` | 188 | scripts 1, tests 1, TS core 1 |
+| `src/plugins/executor-launch-plan.ts` | 200 | plugins 1, scripts 1, tests 5 |
+| `src/plugins/executor-production.ts` | 582 | S1 (same slice) 1, scripts 1, tests 6 |
+| `src/serve/background-worker.ts` | 188 | scripts 2, tests 1, TS core 1 |
 | `src/strategy/launcher.ts` | 71 | S1 (TS doors) 1, tests 2, TS core 2 |
 | `src/strategy/paths.ts` | 32 | S1 (same slice) 1 |
 | `src/strategy/service.ts` | 94 | S1 (same slice) 3, S1 (TS doors) 1, S5 sessions, hosts, messaging 1, tests 6, TS core 3 |
@@ -140,7 +140,7 @@
 | `src/supervisor/progress.ts` | 38 | S1 (same slice) 2, tests 1 |
 | `src/supervisor/run.ts` | 349 | other 1, plugins 7, S1 (same slice) 5, S4 install, update, setup 1, S5 sessions, hosts, messaging 10, tests 45, TS core 1 |
 | `src/supervisor/supervise.ts` | 58 | S1 (same slice) 1, tests 4 |
-| `src/supervisor/worktree.ts` | 90 | other 2, plugins 4, S1 (same slice) 4, S5 sessions, hosts, messaging 1, S6 workflow 2, tests 18, TS core 1 |
+| `src/supervisor/worktree.ts` | 90 | other 2, plugins 4, S1 (same slice) 4, S5 sessions, hosts, messaging 1, S6 workflow 2, tests 17, TS core 1 |
 | `src/supervisor/wrapper.ts` | 34 | other 1, S1 (same slice) 1, tests 2 |
 | `src/tasks/account-model.ts` | 24 | S1 (same slice) 2, TS core 1 |
 | `src/tasks/activity.ts` | 11 | S1 (same slice) 1, TS core 1 |

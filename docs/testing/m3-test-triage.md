@@ -18,16 +18,16 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
-| `binary-e2e` | 22 | 15 | 7 | 4880 |
+| `binary-e2e` | 18 | 15 | 3 | 4477 |
 | `src-unit` | 1085 | 986 | 99 | 180824 |
-| `kept` | 405 | 286 | 119 | 44199 |
+| `kept` | 406 | 287 | 119 | 44213 |
 | `parity` | 157 | 144 | 13 | 33039 |
 | `plugin` | 48 | 41 | 7 | 10061 |
-| **Total** | 1717 | 1472 | 245 | 273003 |
+| **Total** | 1714 | 1473 | 241 | 272614 |
 
-Data files: 356 in 72 groups. 4 groups have no referencing file; 10 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
+Data files: 356 in 72 groups. 4 groups have no referencing file; 14 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
-Code files that reach `src/` transitively: 1355, of which 82 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
+Code files that reach `src/` transitively: 1354, of which 82 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
 
 ## Code files
 
@@ -629,10 +629,6 @@ Code files that reach `src/` transitively: 1355, of which 82 are `kept` (direct 
 | `test/fixtures/balance-pair.ts` | support | `src-unit` | src | 13 | 1 | yes | balance |
 | `test/fixtures/canvas-check-plugins.ts` | support | `src-unit` | src | 68 | 2 | yes | canvas |
 | `test/fixtures/classifier-generation/peer.ts` | support | `plugin` | plugin | 21 | 0 | no | peer |
-| `test/fixtures/cli-dispatch/capture.ts` | support | `binary-e2e` | e2e | 127 | 0 | no | capture |
-| `test/fixtures/cli-exit/capture.ts` | support | `binary-e2e` | e2e | 84 | 0 | no | capture |
-| `test/fixtures/cli-housekeeping/capture.ts` | support | `binary-e2e` | e2e | 107 | 1 | yes | capture |
-| `test/fixtures/cli-review/capture.ts` | support | `binary-e2e` | e2e | 85 | 0 | no | capture |
 | `test/fixtures/core-discover-plan.ts` | support | `src-unit` | src | 28 | 1 | yes | core |
 | `test/fixtures/core-stdin-proxy.ts` | support | `kept` | none | 38 | 0 | yes | core |
 | `test/fixtures/dashboard-frame/cases.ts` | support | `src-unit` | src | 284 | 9 | yes | cases |
@@ -1389,6 +1385,7 @@ Code files that reach `src/` transitively: 1355, of which 82 are `kept` (direct 
 | `test/runner.test.ts` | test | `src-unit` | src | 736 | 21 | yes | runner |
 | `test/runners-config-model.test.ts` | test | `src-unit` | src | 114 | 3 | yes | runners |
 | `test/runners-config.test.ts` | test | `src-unit` | src | 59 | 3 | yes | runners |
+| `test/s1-ts-residue.test.ts` | test | `kept` | none | 14 | 0 | no | s1 |
 | `test/scripts-no-src-imports.test.ts` | test | `src-unit` | src | 62 | 6 | yes | scripts |
 | `test/self-signing-cert.test.ts` | test | `kept` | none | 27 | 0 | yes | self |
 | `test/send.test.ts` | test | `src-unit` | src | 372 | 14 | yes | send |
@@ -1765,12 +1762,12 @@ Code files that reach `src/` transitively: 1355, of which 82 are `kept` (direct 
 | `test/fixtures/bin` | 3 | `binary-e2e`, `src-unit`, `parity` |
 | `test/fixtures/canvas-preview` | 10 | `kept` |
 | `test/fixtures/claude-weekly-limit.txt` | 1 | `binary-e2e`, `src-unit` |
-| `test/fixtures/cli-dispatch` | 1 | `binary-e2e` |
-| `test/fixtures/cli-exit` | 1 | `binary-e2e` |
+| `test/fixtures/cli-dispatch` | 1 | outside-test |
+| `test/fixtures/cli-exit` | 1 | outside-test |
 | `test/fixtures/cli-help` | 1 | outside-test |
-| `test/fixtures/cli-housekeeping` | 1 | `binary-e2e` |
+| `test/fixtures/cli-housekeeping` | 1 | outside-test |
 | `test/fixtures/cli-loop` | 3 | outside-test |
-| `test/fixtures/cli-review` | 2 | `binary-e2e` |
+| `test/fixtures/cli-review` | 2 | outside-test |
 | `test/fixtures/codex` | 1 | `src-unit`, `parity` |
 | `test/fixtures/codex-app-server.mjs` | 1 | `src-unit`, `plugin` |
 | `test/fixtures/codex-team-limit.txt` | 1 | `binary-e2e`, `src-unit` |
