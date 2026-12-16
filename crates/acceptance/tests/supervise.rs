@@ -492,6 +492,23 @@ fn v6_a_turn_with_no_output_for_the_window_is_marked_stalled() {
     // The tracker's phase is on the record every surface reads, the list included.
     let list = sb.http(&service, "task.list", json!({})).json()["result"].clone();
     assert_eq!(list["tasks"][0]["progress"]["phase"], "stalled", "{list}");
+    // FIX13: the attention rules raise a `stalled` item for it, in the snapshot every surface
+    // reads, with the task's own actions.
+    let snapshot =
+        sb.http(&service, "snapshot.get", json!({})).json()["result"]["snapshot"].clone();
+    let item = snapshot["attention"]
+        .as_array()
+        .and_then(|items| items.iter().find(|i| i["id"] == format!("stalled:{id}")))
+        .unwrap_or_else(|| panic!("no stalled item: {}", snapshot["attention"]));
+    assert_eq!(item["kind"], "stalled", "{item}");
+    assert_eq!(item["taskId"], id.as_str(), "{item}");
+    assert!(
+        item["detail"]
+            .as_str()
+            .is_some_and(|d| d.starts_with("No progress for ")),
+        "{item}"
+    );
+    assert_eq!(item["actions"][1]["op"], "task.stop", "{item}");
     let t = settled(&sb, &service, &id);
     assert_eq!(t["state"], "done", "{t}");
     drop(service);
@@ -567,6 +584,213 @@ fn v1_a_crash_while_holding_the_task_lock_does_not_stall_the_restart() {
     );
     assert!(began.elapsed() < Duration::from_secs(40));
     assert_eq!(starts(&log), 1);
+    no_lease(&sb);
+    drop(service);
+    quiet(&sb);
+}
+
+/// X3: the wrapper is killed after it spawned `_attempt-exec` and before it
+/// released the gate, while the service that launched it is alive. `_attempt-exec` leaves
+/// without running the agent, the attempt is launched again, and exactly one agent ever ran.
+/// (A service that dies in the same window is X2 above: the wrapper never depends on it, and
+/// the seam cannot hold the wrapper before `pid`.)
+#[test]
+fn x3_a_wrapper_killed_at_the_gate_means_no_agent_ran_and_the_attempt_relaunches() {
+    let sb = setup(&[("PACER_TEST_BEFORE_GATE_MS", "8000")]);
+    let log = claude(&sb, &long_turn(1500));
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let dir = run_dir(&sb, &id);
+    assert!(
+        sb.wait_until(WAIT, || dir.join("child").exists()),
+        "the agent never reached the gate: {}",
+        service_logs(&sb)
+    );
+    let wrapper = pid_of(&dir, "pid").expect("the wrapper's pid");
+    let pgid = child_pgid(&dir).expect("the agent's group");
+    sigkill(wrapper);
+    assert!(
+        sb.wait_until(Duration::from_secs(20), || group_left(pgid).is_empty()),
+        "_attempt-exec stayed: {:?}",
+        group_left(pgid)
+    );
+    assert_eq!(starts(&log), 0, "the agent ran without the gate opening");
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    assert_eq!(starts(&log), 1, "exactly one agent may have run: {t}");
+    no_lease(&sb);
+    drop(service);
+    quiet(&sb);
+}
+
+/// X3 with the service gone too: the service dies and the wrapper is killed while the agent
+/// waits at the gate. The next service finds no wrapper, no receipt and the gate's marker, so
+/// no agent ran: it launches the attempt again, and exactly one agent ever ran.
+#[test]
+fn x3_a_service_and_wrapper_lost_at_the_gate_relaunch_with_one_agent() {
+    let mut sb = setup(&[("PACER_TEST_BEFORE_GATE_MS", "8000")]);
+    let log = claude(&sb, &long_turn(1500));
+    let mut service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let dir = run_dir(&sb, &id);
+    assert!(
+        sb.wait_until(WAIT, || dir.join("child").exists()),
+        "the agent never reached the gate: {}",
+        service_logs(&sb)
+    );
+    let wrapper = pid_of(&dir, "pid").expect("the wrapper's pid");
+    let pgid = child_pgid(&dir).expect("the agent's group");
+    crash(&mut service);
+    drop(service);
+    sigkill(wrapper);
+    assert!(
+        sb.wait_until(Duration::from_secs(20), || group_left(pgid).is_empty()),
+        "_attempt-exec stayed: {:?}",
+        group_left(pgid)
+    );
+    assert_eq!(starts(&log), 0, "the agent ran without the gate opening");
+    sb.unset_env("PACER_TEST_BEFORE_GATE_MS");
+    let service = sb.serve();
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    assert_eq!(starts(&log), 1, "exactly one agent may have run: {t}");
+    no_lease(&sb);
+    drop(service);
+    quiet(&sb);
+}
+
+/// X6, torn tail: a crash in the middle of a journal write leaves a partial last line. The next
+/// service folds the journal without it, counts it, and settles the task `done`.
+#[test]
+fn x6_a_torn_journal_tail_is_skipped_and_counted_and_the_task_settles_done() {
+    let sb = setup(&[]);
+    let log = claude(&sb, &long_turn(1500));
+    let mut service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let dir = run_dir(&sb, &id);
+    assert!(
+        sb.wait_until(WAIT, || fs::read_to_string(dir.join("protocol.jsonl"))
+            .is_ok_and(|j| j.contains("\"user\""))),
+        "the turn was never sent"
+    );
+    crash(&mut service);
+    drop(service);
+    // The wrapper outlives the service and finishes the turn; it then waits for its input to
+    // close. The tail is torn as if the process had died halfway through one more line.
+    let journal = dir.join("protocol.jsonl");
+    assert!(
+        sb.wait_until(WAIT, || fs::read_to_string(&journal)
+            .is_ok_and(|j| j.contains("\"result\""))),
+        "the turn never ended"
+    );
+    let clean = pacer_exec::journal::read_from(&dir, 0).unwrap();
+    assert_eq!(clean.torn, 0);
+    {
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new().append(true).open(&journal).unwrap();
+        f.write_all(br#"{"seq":99999,"dir":"out","at":1,"msg":{"type":"ass"#)
+            .unwrap();
+    }
+    let torn = pacer_exec::journal::read_from(&dir, 0).unwrap();
+    assert_eq!(torn.torn, 1, "journal_torn");
+    assert_eq!(torn.lines.len(), clean.lines.len());
+    let service = sb.serve();
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    assert!(t.to_string().contains("all done"), "{t}");
+    assert!(
+        pacer_exec::journal::read_from(&dir, 0).unwrap().torn >= 1,
+        "the damaged line was repaired away"
+    );
+    assert_eq!(starts(&log), 1, "{t}");
+    no_lease(&sb);
+    drop(service);
+    quiet(&sb);
+}
+
+/// X6, the cap: a journal that would pass its cap fails the attempt `protocol_journal_full`,
+/// with the cap in the task's report, and the agent's group is gone.
+#[test]
+fn x6_a_journal_past_the_cap_fails_the_task_with_the_cap_in_task_get() {
+    let sb = setup(&[("PACER_TEST_JOURNAL_CAP", "4096")]);
+    let chatty: Vec<Act> = (0..60)
+        .map(|n| Act::text(&format!("line {n} {}", "x".repeat(200))))
+        .chain([Act::ok("all done")])
+        .collect();
+    let _log = claude(
+        &sb,
+        &Scenario {
+            turns: vec![chatty],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let dir = run_dir(&sb, &id);
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "failed", "{t}");
+    let shown = t.to_string();
+    assert!(shown.contains("protocol_journal_full"), "{shown}");
+    assert!(
+        shown.contains("protocol journal full (4096 bytes)"),
+        "{shown}"
+    );
+    assert!(
+        fs::metadata(dir.join("protocol.jsonl")).unwrap().len() <= 4096,
+        "the journal grew past its cap"
+    );
+    if let Some(pgid) = child_pgid(&dir) {
+        assert_group_gone(&sb, pgid, "agent");
+    }
+    no_lease(&sb);
+    drop(service);
+    quiet(&sb);
+}
+
+/// E3: `timeout_min` 1 with a turn that would run two minutes. The tracker sends the interrupt
+/// first, and it is journaled; the task settles failed as timed out, and the agent's group is gone.
+#[test]
+fn e3_the_timeout_interrupts_first_then_settles_with_the_agent_group_gone() {
+    let sb = setup(&[]);
+    let log = claude(&sb, &long_turn(120_000));
+    let service = sb.serve();
+    let reply = sb.http(
+        &service,
+        "task.delegate",
+        json!({"goal": "write a note", "repo": sb.repo().display().to_string(),
+            "difficulty": "simple", "force": true, "timeout_min": 1}),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let id = reply.json()["result"]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dir = run_dir(&sb, &id);
+    assert!(
+        sb.wait_until(WAIT, || child_pgid(&dir).is_some()),
+        "the agent never started"
+    );
+    let pgid = child_pgid(&dir).unwrap();
+    let wrapper = pid_of(&dir, "pid").unwrap();
+    let started = std::time::Instant::now();
+    let t = settled(&sb, &service, &id);
+    assert!(
+        started.elapsed() >= Duration::from_secs(45),
+        "settled before the timeout: {t}"
+    );
+    assert_eq!(t["state"], "failed", "{t}");
+    assert!(t.to_string().contains("timed out after 1 min"), "{t}");
+    assert_eq!(t["attempts"][0]["timedOut"], true, "{t}");
+    let journal = fs::read_to_string(dir.join("protocol.jsonl")).unwrap_or_default();
+    assert!(journal.contains("interrupt"), "no interrupt was journaled");
+    assert_group_gone(&sb, wrapper, "wrapper");
+    assert_group_gone(&sb, pgid, "agent");
+    use nix::unistd::Pid;
+    assert!(
+        nix::sys::signal::killpg(Pid::from_raw(pgid as i32), None).is_err(),
+        "kill -0 -{pgid} still succeeds"
+    );
+    assert_eq!(starts(&log), 1, "{t}");
     no_lease(&sb);
     drop(service);
     quiet(&sb);

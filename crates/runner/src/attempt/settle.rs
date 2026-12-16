@@ -37,6 +37,29 @@ fn last_line_asks(text: &str) -> bool {
 
 /// Settles the attempt. Returns true once the outcome is committed; false leaves the task as
 /// it is (the lease stays held) so nothing is freed while the record still says `running`.
+/// The wrapper's journal failure (`protocol_journal_full`, `protocol_journal_error`), as its
+/// code and message. The exit frame carries the code; the message is in the `failure` file.
+fn journal_failure(failure: Option<&str>, dir: &std::path::Path) -> Option<(String, String)> {
+    let file: Option<Value> = std::fs::read(dir.join("failure"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let code = failure
+        .map(|f| {
+            serde_json::from_str::<Value>(f)
+                .ok()
+                .and_then(|v| v["code"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| f.to_owned())
+        })
+        .or_else(|| {
+            file.as_ref()
+                .and_then(|v| v["code"].as_str().map(str::to_owned))
+        })?;
+    code.starts_with("protocol_journal").then(|| {
+        let message = file.as_ref().and_then(|v| v["message"].as_str());
+        (code, message.unwrap_or_default().to_owned())
+    })
+}
+
 pub(crate) fn settle(
     inner: &Inner,
     ctx: &Ctx,
@@ -209,6 +232,12 @@ pub(crate) fn settle(
                     "timed out after {} min\n{report}",
                     (r.timeout_s / 60.0).round()
                 );
+            }
+            // The wrapper's own protocol-journal failure (X6: the cap) is the reason, said first.
+            if !matches!(status, "done" | "stopped")
+                && let Some((code, message)) = journal_failure(failure, &r.dir)
+            {
+                report = format!("{code}: {message}\n\n{report}");
             }
             let note = t["runNote"].as_str().unwrap_or("").to_owned();
             let why = t["placement"]["why"].as_str().unwrap_or("").to_owned();
@@ -408,6 +437,30 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use pacer_lifecycle::AdmissionState;
+
+    #[test]
+    fn only_a_protocol_journal_failure_is_reported_as_the_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("failure"),
+            json!({"code": "protocol_journal_full", "message": "protocol journal full (256 MiB)"})
+                .to_string(),
+        )
+        .unwrap();
+        let expected = Some((
+            "protocol_journal_full".to_owned(),
+            "protocol journal full (256 MiB)".to_owned(),
+        ));
+        // The exit frame carries the code alone; the file may be all that is left.
+        assert_eq!(
+            journal_failure(Some("protocol_journal_full"), dir.path()),
+            expected
+        );
+        assert_eq!(journal_failure(None, dir.path()), expected);
+        assert_eq!(journal_failure(Some("handshake_failed"), dir.path()), None);
+        let other = tempfile::tempdir().unwrap();
+        assert_eq!(journal_failure(None, other.path()), None);
+    }
 
     #[test]
     fn a_stop_that_lands_mid_settle_is_seen_on_the_retry() {

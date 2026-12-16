@@ -63,7 +63,7 @@ fn connect(dir: &Path) -> Option<AttemptClient> {
         match AttemptClient::connect(&socket) {
             Ok(c) => return Some(c),
             Err(_) if start.elapsed() < Duration::from_secs(60) => {
-                if dir.join("exit").exists() {
+                if dir.join("exit").exists() || gate_closed(dir) {
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(50));
@@ -73,9 +73,28 @@ fn connect(dir: &Path) -> Option<AttemptClient> {
     }
 }
 
-/// Runs the attempt to its settle. Returns true when the outcome is committed and the slot and
-/// lease may be released; false when the wrapper could not be confirmed gone or the settle write
-/// failed (the task stays as it is, and supervision takes it up again).
+/// `_attempt-exec` left its marker: the wrapper died before it released the gate, so the agent
+/// never ran (X3). `started` is written only after the gate opened, so it wins over the marker.
+pub(crate) fn gate_closed(dir: &Path) -> bool {
+    !dir.join("started").exists()
+        && std::fs::read_to_string(dir.join("stderr"))
+            .is_ok_and(|s| s.contains("gate closed before release"))
+}
+
+/// How a tracker ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ended {
+    /// The outcome is committed: the slot and lease may be released.
+    Committed,
+    /// The wrapper could not be confirmed gone or the settle write failed: the task stays as it
+    /// is, with its slot, and supervision takes it up again.
+    Kept,
+    /// The wrapper died at the gate and no agent ran: the lease is freed and the task stays
+    /// `running` for supervision, which launches the same attempt again (R45).
+    NoAgentRan,
+}
+
+/// Runs the attempt to its settle.
 pub(crate) fn run(
     inner: Arc<Inner>,
     ctx: Ctx,
@@ -83,7 +102,7 @@ pub(crate) fn run(
     ready: Ready,
     client: Option<AttemptClient>,
     start: Start,
-) -> bool {
+) -> Ended {
     let driver = pacer_agents::registry().get(&ready.driver);
     let mut seen = Seen::default();
     let mut exit: Option<i32> = None;
@@ -115,7 +134,10 @@ pub(crate) fn run(
     }
     if !ensure_stopped(&inner, &ready) || !stop_agent_group(&inner, &ready.dir, ready.pid) {
         stuck(&inner, &ctx, &ready);
-        return false;
+        return Ended::Kept;
+    }
+    if exit.is_none() && gate_closed(&ready.dir) && !seen.stopped {
+        return Ended::NoAgentRan;
     }
     if exit.is_none() {
         seen.lost = read(&ready.dir, "exit").trim().parse::<i32>().is_err();
@@ -138,7 +160,11 @@ pub(crate) fn run(
     if committed {
         close_receipt(&ready.dir);
     }
-    committed
+    if committed {
+        Ended::Committed
+    } else {
+        Ended::Kept
+    }
 }
 
 /// Called once the wrapper and the agent's group are confirmed gone and the attempt's outcome

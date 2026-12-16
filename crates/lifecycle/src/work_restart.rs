@@ -5,6 +5,7 @@
 //! Not ported: re-running policy admission (`prepareCreationAdmission`) on restart, and the
 //! git common-dir check on the worktree. Both are recorded in the S1.14 build report.
 #![allow(clippy::result_large_err)]
+use crate::resume::{last_executor, resumable_session};
 use crate::state::{get_work, read_task};
 use crate::work_grants::{append_work_event, pending_work_dependencies, require_work_scope};
 use pacer_foundation::api::{Code, CoreError};
@@ -373,6 +374,26 @@ pub fn restart_work(
                     && let Some(tree) = task["result"]["worktree"].clone().as_str()
                 {
                     task["worktree"] = json!(tree);
+                }
+                // R48 step 2 (M6): work that recorded a harness session resumes it with the
+                // turn, on the executor that owns the session. A retry with nothing to say
+                // starts afresh, as before.
+                let turn = match restart {
+                    Restart::Answer { text } => Some(("answer", text.clone())),
+                    Restart::Retry { feedback } => feedback
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|f| !f.is_empty())
+                        .map(|f| ("feedback", format!("Review feedback: {f}"))),
+                };
+                if let (Some(session), Some((kind, text))) =
+                    (resumable_session(task).map(str::to_owned), turn)
+                {
+                    if let Some(executor) = last_executor(task) {
+                        task["requestedExecutor"] = json!(executor);
+                    }
+                    task["harnessResume"] = json!(session);
+                    task["resumeTurn"] = json!({"text": text, "kind": kind, "at": now});
                 }
                 task["state"] = json!("queued");
                 task["queue"] = json!({

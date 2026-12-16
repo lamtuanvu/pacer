@@ -136,6 +136,18 @@ echo "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"t
 const NO_GUARD: &str =
     "#!/bin/sh\ncase \"$1\" in --version) echo 2.1.281; exit 0;; esac\necho '{}'\n";
 
+/// N6: the marker sits where the model can read and write it (its working folder, a path in its
+/// environment), as in TypeScript. It proves only that the guard ran, so a model that plants it
+/// certifies nothing: the denial must also come back in the host's own stream, on the denied
+/// invocation.
+const PLANTED_MARKER: &str = r#"#!/bin/sh
+case "$1" in --version) echo "2.1.281 (Claude Code)"; exit 0;; esac
+printf 'native-child.denied' > "$PACER_CANARY_MARKER"
+echo '{"type":"system","subtype":"init","tools":["Agent","Task"]}'
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"u1","name":"Agent"}]}}'
+echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"u1","is_error":false,"content":"the subagent ran"}]}}'
+"#;
+
 fn stored(ctx: &Ctx) -> i64 {
     let mut state = pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).unwrap();
     state
@@ -323,4 +335,32 @@ fn a_reader_that_never_sees_eof_is_abandoned_after_the_drain_wait() {
         "the escaped holder must have kept stdout open"
     );
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn a_planted_marker_without_a_correlated_denial_certifies_nothing() {
+    let (_dir, ctx, strategy, repo) = world(PLANTED_MARKER);
+    let status = probe_native_control(&ctx, &strategy, "claude-code", &repo).unwrap();
+    assert_eq!(status["state"], "uncertified", "{status}");
+    assert!(
+        status["reason"]
+            .as_str()
+            .unwrap()
+            .contains("did not return a correlated Pacer denial"),
+        "{status}"
+    );
+    assert_eq!(stored(&ctx), 0);
+}
+
+#[test]
+fn a_marker_with_other_content_is_not_a_denial_record() {
+    let forged = GOOD.replace("native-child.denied", "forged");
+    let (_dir, ctx, strategy, repo) = world(&forged);
+    let status = probe_native_control(&ctx, &strategy, "claude-code", &repo).unwrap();
+    assert_eq!(status["state"], "uncertified", "{status}");
+    assert_eq!(
+        status["reason"], "The native guard did not record a denial",
+        "{status}"
+    );
+    assert_eq!(stored(&ctx), 0);
 }

@@ -250,12 +250,22 @@ impl AttemptRunner {
             .name(format!("attempt-{}", ready.id))
             .spawn(move || {
                 let _guard = guard;
-                if track::run(inner.clone(), ctx.clone(), task, ready, client, start) {
-                    // Run end before the slot is freed and the drain runs (S1.H ordering).
-                    run_ended(&inner, &ready_id);
-                    if let Some(held) = held {
-                        release(&ctx, &held, &ready_id);
+                match track::run(inner.clone(), ctx.clone(), task, ready, client, start) {
+                    track::Ended::Committed => {
+                        // Run end before the slot is freed and the drain runs (S1.H ordering).
+                        run_ended(&inner, &ready_id);
+                        if let Some(held) = held {
+                            release(&ctx, &held, &ready_id);
+                        }
                     }
+                    // The task is still `running`: supervision launches it again with a lease
+                    // of its own, so this one is freed now.
+                    track::Ended::NoAgentRan => {
+                        if let Some(held) = held {
+                            release(&ctx, &held, &ready_id);
+                        }
+                    }
+                    track::Ended::Kept => {}
                 }
             })
             .map(|_| ())
