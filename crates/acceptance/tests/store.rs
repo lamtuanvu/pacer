@@ -190,7 +190,7 @@ fn f1_the_first_core_off_start_imports_a_typescript_home_once() {
 /// names both the backup restore and that command.
 #[test]
 fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
-    let sb = off();
+    let mut sb = off();
     let home = sb.pacer_home();
     put(
         &home.join(format!("tasks/{}.json", id(1))),
@@ -238,8 +238,21 @@ fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
 
     // The recovery refuses a database that records the import, so its
     // success also shows the refused start imported nothing.
+    // The stopped service's home still has its token; point the CLI at a port nothing answers on
+    // (the default one may belong to a real pacer on this machine).
+    let idle = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    sb.set_env("PACER_PORT", &idle.to_string());
     let recovered = sb.cli(&["store", "recover"]);
     assert_eq!(recovered.code, 0, "{}", recovered.stderr);
+    assert!(
+        recovered.stderr.contains("not touched"),
+        "{}",
+        recovered.stderr
+    );
     assert!(
         recovered.stdout.contains(
             "recovered 2 task rows from 2 JSON copies (2 imported, 0 corrupt); stopped 1 queued or running tasks"
@@ -248,7 +261,7 @@ fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
         recovered.stdout
     );
     let again = sb.cli(&["store", "recover"]);
-    assert_ne!(again.code, 0, "a second recovery ran");
+    assert_eq!(again.code, 1, "a second recovery ran");
     assert!(
         again.stderr.contains("nothing to recover"),
         "{}",
@@ -404,4 +417,61 @@ fn k2_prune_archives_a_reviewed_settled_task_and_restore_reverses_it() {
     assert_ne!(detail["archived"], true, "{detail}");
     assert_eq!(detail["state"], "done");
     assert!(!sb.marker_present());
+}
+
+/// `pacer store recover` only rebuilds a home in the lost-database state (the import marker
+/// exists, the database lacks the import). A home with no marker is a fresh one or one the
+/// TypeScript core owns: nothing is created, imported or stopped there.
+#[test]
+fn store_recover_refuses_a_home_with_no_import_record() {
+    let sb = off();
+    let home = sb.pacer_home();
+    put(
+        &home.join(format!("tasks/{}.json", id(1))),
+        &record(&sb, 1, 1, "running"),
+    );
+    // JSON copies only: no database, no marker.
+    let out = sb.cli(&["store", "recover"]);
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("nothing to recover"), "{}", out.stderr);
+    assert!(
+        !home.join("state/tasks.db").exists(),
+        "a database was created"
+    );
+    assert!(!sb.marker_present());
+
+    // A TypeScript-style database: no import version, a running row.
+    fs::create_dir_all(home.join("state")).unwrap();
+    let db = rusqlite::Connection::open(home.join("state/tasks.db")).unwrap();
+    db.execute_batch("CREATE TABLE tasks(id TEXT PRIMARY KEY, state TEXT, record TEXT);")
+        .unwrap();
+    let task = record(&sb, 2, 1, "running");
+    db.execute(
+        "INSERT INTO tasks(id, state, record) VALUES (?1, 'running', ?2)",
+        rusqlite::params![id(2), task.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let out = sb.cli(&["store", "recover"]);
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("nothing to recover"), "{}", out.stderr);
+    let db = rusqlite::Connection::open(home.join("state/tasks.db")).unwrap();
+    let (state, version): (String, i64) = (
+        db.query_row("SELECT state FROM tasks", [], |r| r.get(0))
+            .unwrap(),
+        db.query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap(),
+    );
+    assert_eq!((state.as_str(), version), ("running", 0));
+    assert!(!sb.marker_present());
+}
+
+/// A delegated task never rebuilds the task store.
+#[test]
+fn store_recover_is_refused_to_an_executor_session() {
+    let mut sb = off();
+    sb.set_env("PACER_ROLE", "executor");
+    let out = sb.cli(&["store", "recover"]);
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("PACER_ROLE=executor"), "{}", out.stderr);
 }

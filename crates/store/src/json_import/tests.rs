@@ -600,7 +600,10 @@ fn recovery_refuses_while_a_store_owner_holds_the_home() {
     let owner = crate::StoreOwner::open(h).unwrap();
     remove_database(h);
     let error = recover(h, 1793300000.5).err().unwrap();
-    assert!(error.to_string().contains("pacer is running"), "{error}");
+    assert!(
+        error.to_string().contains("holds state/tasks.lock"),
+        "{error}"
+    );
     // Nothing was imported or recorded.
     assert_eq!(user_version(h), 0);
     assert!(fs::read_dir(h.join("state")).unwrap().all(|e| {

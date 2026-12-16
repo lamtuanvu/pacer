@@ -62,7 +62,7 @@ generated from the command table and checked against it in CI.
 - `uninstall <planner> | --all [--yes] [--binary]`: undo pacer install (restores backups); --all removes everything
 - `init [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]`: set up strategy, service and agents
 - `setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]`: connect detected agent CLIs
-- `store recover`: rebuild a lost task database from the frozen task JSON (stop pacer first)
+- `store recover`: rebuild a lost task database from the frozen task JSON (stop pacer first; stopped tasks are not killed)
 - `doctor [--json]`: check strategy, CLIs, usage and installed integrations
 - `integrations refresh [--json]`: refresh previously connected agent integrations
 - `update [--check [--json]] [--to <v>] [--base <url>] [--no-restart] [--no-reinstall] [--release-ownership [--force]]`: update binary, refresh integrations, restart the service

@@ -165,12 +165,12 @@ pub static VERBS: &[Verb] = &[
         .text("[--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]")
         .answered_elsewhere()
         .exit(&[exit("failure during the run", 1)]),
-    Verb::new(&["store"], Install, "rebuild a lost task database from the frozen task JSON (stop pacer first)", P)
+    Verb::new(&["store"], Install, "rebuild a lost task database from the frozen task JSON (stop pacer first; stopped tasks are not killed)", P)
         .text("recover")
         .args(verbs::store::ARGS)
         .op(Op::Local)
         .native(verbs::store::store)
-        .exit(&[exit("failure, or pacer is running on this home", 1)]),
+        .exit(&[exit("refused (nothing to recover, or pacer is running on this home) or failed", 1), exit("an executor session", 2)]),
     Verb::new(&["doctor"], Install, "check strategy, CLIs, usage and installed integrations", P)
         .text("[--json]")
         .exit(&[exit("check failed", 1)]),
