@@ -60,7 +60,7 @@ impl GitRun for CommandGit {
                 "argv must start with git".into(),
             ));
         }
-        run_bounded(&argv[0], &argv[1..], timeout_ms)
+        run_bounded(&argv[0], &argv[1..], timeout_ms, bounded::git_path(argv))
     }
 }
 
@@ -362,10 +362,10 @@ mod tests {
     #[test]
     fn a_slow_command_is_killed_at_its_timeout() {
         let start = std::time::Instant::now();
-        let slow = run_bounded("sleep", &["30".to_owned()], 100);
+        let slow = run_bounded("sleep", &["30".to_owned()], 100, None);
         assert!(matches!(slow, Err(TaskDiffError::Git(m)) if m.contains("timed out")));
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
-        let fast = run_bounded("echo", &["ok".to_owned()], 5_000).unwrap();
+        let fast = run_bounded("echo", &["ok".to_owned()], 5_000, None).unwrap();
         assert_eq!((fast.code, fast.stdout.trim()), (0, "ok"));
     }
 

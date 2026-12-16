@@ -3,16 +3,72 @@
 //! `boundedGitRead` and `withTimeout` resolve on a timer and never wait for what they started;
 //! so do these.
 use super::{GitRunResult, TaskDiffError};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 /// How long a path that did not answer is answered "unreachable" without asking again, as
-/// TypeScript's `markPathUnreachable`. It stops a hung mount from pinning one thread per call.
+/// TypeScript's `markPathUnreachable`. It stops a hung mount from costing a thread or a process
+/// per call.
 const UNREACHABLE_FOR: Duration = Duration::from_secs(30);
+/// Most remembered paths; the oldest goes first.
+const MEMO_CAP: usize = 256;
 /// Wait for the output pipes after the child exits; a grandchild that kept one open is left.
 const PIPE_GRACE: Duration = Duration::from_millis(200);
+
+/// What the service remembers about paths that stopped answering.
+#[derive(Default)]
+struct Memo {
+    /// Paths that missed a bound, with when.
+    unreachable: HashMap<String, Instant>,
+    /// Paths with a stat still running (it may be stuck in the kernel).
+    stat_inflight: HashSet<String>,
+    /// Paths with a killed git not yet reaped (it may be stuck in the kernel).
+    git_unreaped: HashSet<String>,
+}
+
+impl Memo {
+    fn sweep(&mut self) {
+        self.unreachable
+            .retain(|_, at| at.elapsed() < UNREACHABLE_FOR);
+    }
+
+    /// Nothing may start on `path`: it missed a bound lately, or something stuck is still there.
+    fn blocked(&mut self, path: &str) -> bool {
+        self.sweep();
+        self.unreachable.contains_key(path)
+            || self.stat_inflight.contains(path)
+            || self.git_unreaped.contains(path)
+    }
+
+    fn mark(&mut self, path: &str) {
+        self.sweep();
+        if self.unreachable.len() >= MEMO_CAP
+            && let Some(oldest) = self
+                .unreachable
+                .iter()
+                .min_by_key(|(_, at)| **at)
+                .map(|(path, _)| path.clone())
+        {
+            self.unreachable.remove(&oldest);
+        }
+        self.unreachable.insert(path.to_owned(), Instant::now());
+    }
+}
+
+fn memo() -> std::sync::MutexGuard<'static, Memo> {
+    static MEMO: OnceLock<Mutex<Memo>> = OnceLock::new();
+    MEMO.get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The path after `-C` in a git argv: what its read depends on.
+pub(crate) fn git_path(argv: &[String]) -> Option<&str> {
+    let at = argv.iter().position(|a| a == "-C")?;
+    argv.get(at + 1).map(String::as_str)
+}
 
 /// Runs `f` on a helper thread and waits at most `timeout`. `None` when it did not finish; the
 /// helper is left to finish (or hang) by itself.
@@ -39,15 +95,19 @@ pub(crate) enum Probe {
     Unreachable,
 }
 
-fn unreachable_paths() -> &'static Mutex<HashMap<String, Instant>> {
-    static PATHS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
-    PATHS.get_or_init(Mutex::default)
-}
-
 pub(crate) fn probe_dir(path: &str, timeout: Duration) -> Probe {
     probe_with(path, timeout, |p| {
         std::fs::metadata(p).map(|m| m.is_dir()).unwrap_or(false)
     })
+}
+
+/// Clears the in-flight mark of a stat when it ends, however it ends.
+struct StatGuard(String);
+
+impl Drop for StatGuard {
+    fn drop(&mut self) {
+        memo().stat_inflight.remove(&self.0);
+    }
 }
 
 pub(crate) fn probe_with(
@@ -58,23 +118,25 @@ pub(crate) fn probe_with(
     if path.is_empty() {
         return Probe::Missing;
     }
-    if let Ok(mut paths) = unreachable_paths().lock() {
-        match paths.get(path) {
-            Some(at) if at.elapsed() < UNREACHABLE_FOR => return Probe::Unreachable,
-            Some(_) => {
-                paths.remove(path);
-            }
-            None => {}
+    {
+        let mut memo = memo();
+        // A stat that is still running is the answer: a hung mount gets one stuck thread, not
+        // one per probe.
+        if memo.blocked(path) {
+            return Probe::Unreachable;
         }
+        memo.stat_inflight.insert(path.to_owned());
     }
     let owned = path.to_owned();
-    match bounded(timeout, move || stat(owned)) {
+    let guard = StatGuard(path.to_owned());
+    match bounded(timeout, move || {
+        let _guard = guard;
+        stat(owned)
+    }) {
         Some(true) => Probe::Dir,
         Some(false) => Probe::Missing,
         None => {
-            if let Ok(mut paths) = unreachable_paths().lock() {
-                paths.insert(path.to_owned(), Instant::now());
-            }
+            memo().mark(path);
             Probe::Unreachable
         }
     }
@@ -82,12 +144,13 @@ pub(crate) fn probe_with(
 
 #[cfg(test)]
 pub(crate) fn forget_unreachable(path: &str) {
-    if let Ok(mut paths) = unreachable_paths().lock() {
-        paths.remove(path);
-    }
+    let mut memo = memo();
+    memo.unreachable.remove(path);
+    memo.stat_inflight.remove(path);
+    memo.git_unreaped.remove(path);
 }
 
-fn kill_group_and_reap(mut child: std::process::Child) {
+fn kill_group_and_reap(mut child: std::process::Child, key: Option<String>) {
     #[cfg(unix)]
     {
         use nix::sys::signal::{Signal, killpg};
@@ -102,6 +165,9 @@ fn kill_group_and_reap(mut child: std::process::Child) {
         .name("pacer-git-reaper".into())
         .spawn(move || {
             let _ = child.wait();
+            if let Some(key) = key {
+                memo().git_unreaped.remove(&key);
+            }
         });
 }
 
@@ -135,13 +201,30 @@ fn text(buffer: &Buffer) -> String {
         .unwrap_or_default()
 }
 
+/// Records a git killed on `path` as not yet reaped, and the path as unreachable.
+fn unreaped(path: &str) -> String {
+    let mut memo = memo();
+    memo.mark(path);
+    memo.git_unreaped.insert(path.to_owned());
+    path.to_owned()
+}
+
 /// Runs `program` in its own process group and kills the group once `timeout_ms` passes.
 pub(crate) fn run_bounded(
     program: &str,
     args: &[String],
     timeout_ms: u64,
+    path: Option<&str>,
 ) -> Result<GitRunResult, TaskDiffError> {
     use std::process::{Command, Stdio};
+    // A path that missed a bound, or still holds a stuck stat or git, starts nothing new.
+    if let Some(path) = path
+        && memo().blocked(path)
+    {
+        return Err(TaskDiffError::Git(
+            "cannot read: path is unreachable".into(),
+        ));
+    }
     let mut command = Command::new(program);
     command
         .args(args)
@@ -160,12 +243,14 @@ pub(crate) fn run_bounded(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
-                kill_group_and_reap(child);
+                let key = path.map(|p| unreaped(p));
+                kill_group_and_reap(child, key);
                 return Err(error.into());
             }
         }
         if Instant::now() >= deadline {
-            kill_group_and_reap(child);
+            let key = path.map(|p| unreaped(p));
+            kill_group_and_reap(child, key);
             return Err(TaskDiffError::Git("git read timed out".into()));
         }
         std::thread::sleep(pause);
@@ -214,7 +299,7 @@ mod tests {
             "trap '' TERM; sleep 30 & sleep 30".to_owned(),
         ];
         let start = Instant::now();
-        let result = run_bounded("sh", &args, 150);
+        let result = run_bounded("sh", &args, 150, None);
         assert!(matches!(result, Err(TaskDiffError::Git(m)) if m.contains("timed out")));
         assert!(
             start.elapsed() < Duration::from_secs(3),
@@ -227,12 +312,72 @@ mod tests {
     fn a_surviving_grandchild_cannot_block_the_output_of_a_finished_child() {
         let args = ["-c".to_owned(), "echo out; sleep 30 & exit 0".to_owned()];
         let start = Instant::now();
-        let result = run_bounded("sh", &args, 5_000).unwrap();
+        let result = run_bounded("sh", &args, 5_000, None).unwrap();
         assert_eq!((result.code, result.stdout.trim()), (0, "out"));
         assert!(
             start.elapsed() < Duration::from_secs(3),
             "{:?}",
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn a_path_that_timed_out_starts_no_more_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let counter = dir.path().join("spawns");
+        let path = "/pacer-test/hung-git-path";
+        forget_unreachable(path);
+        let args = [
+            "-c".to_owned(),
+            format!("echo x >> '{}'; sleep 30", counter.display()),
+        ];
+        let first = run_bounded("sh", &args, 150, Some(path));
+        assert!(matches!(first, Err(TaskDiffError::Git(m)) if m.contains("timed out")));
+        // Twenty more calls, as twenty `task.get` re-reads, spawn nothing.
+        for _ in 0..20 {
+            let again = Instant::now();
+            let refused = run_bounded("sh", &args, 150, Some(path));
+            assert!(matches!(refused, Err(TaskDiffError::Git(m)) if m.contains("unreachable")));
+            assert!(again.elapsed() < Duration::from_millis(50));
+        }
+        assert_eq!(
+            std::fs::read_to_string(&counter).unwrap().lines().count(),
+            1
+        );
+        forget_unreachable(path);
+    }
+
+    #[test]
+    fn a_stat_still_running_is_not_started_again_and_the_memo_is_capped() {
+        let path = "/pacer-test/stuck-stat";
+        forget_unreachable(path);
+        let started = Arc::new(Mutex::new(0u32));
+        for _ in 0..5 {
+            let started = Arc::clone(&started);
+            let probe = probe_with(path, Duration::from_millis(50), move |_| {
+                *started.lock().unwrap() += 1;
+                std::thread::sleep(Duration::from_secs(2));
+                true
+            });
+            assert_eq!(probe, Probe::Unreachable);
+        }
+        assert_eq!(*started.lock().unwrap(), 1);
+        forget_unreachable(path);
+        for n in 0..(MEMO_CAP + 40) {
+            memo().mark(&format!("/pacer-test/cap/{n}"));
+        }
+        assert!(memo().unreachable.len() <= MEMO_CAP);
+        memo()
+            .unreachable
+            .retain(|p, _| !p.starts_with("/pacer-test/cap/"));
+    }
+
+    #[test]
+    fn the_git_path_is_the_one_after_dash_c() {
+        let argv: Vec<String> = ["git", "--literal-pathspecs", "-C", "/w", "diff"]
+            .map(str::to_owned)
+            .into();
+        assert_eq!(git_path(&argv), Some("/w"));
+        assert_eq!(git_path(&argv[..2]), None);
     }
 }

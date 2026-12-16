@@ -74,17 +74,20 @@ fn get(sb: &Sandbox, service: &Service, task: &str) -> Value {
     reply.json()["result"].clone()
 }
 
-/// `get` until the 250 ms git reads both answered: on a loaded machine a read may time out,
-/// which is the documented `unavailable` answer, not what these cases pin.
+/// Both git reads answer within their 250 ms bound on a small repository, so one retry is the
+/// most a scheduling hiccup earns. Both parts are read from the same response, and the miss is
+/// printed so a creeping latency shows (a bound the host routinely misses is a finding).
 fn get_ready(sb: &Sandbox, service: &Service, task: &str) -> Value {
-    let mut detail = get(sb, service, task);
-    for _ in 0..8 {
-        if detail["derived"]["files"] == "ready" && detail["derived"]["branch"] == "ready" {
-            break;
-        }
-        detail = get(sb, service, task);
+    let ready = |d: &Value| d["derived"]["files"] == "ready" && d["derived"]["branch"] == "ready";
+    let detail = get(sb, service, task);
+    if ready(&detail) {
+        return detail;
     }
-    detail
+    eprintln!(
+        "MISS: {task} was not ready on the first read: {}",
+        detail["derived"]
+    );
+    get(sb, service, task)
 }
 
 fn open_state(sb: &Sandbox) -> AdmissionState {
@@ -399,6 +402,39 @@ fn a_host_task_has_no_local_branch() {
     assert_eq!(detail["derived"]["branch"], "unavailable");
 }
 
+/// While a path is remembered as unreachable, `task.get` starts no git at all: a hung mount
+/// costs the one stuck git of the first read, not one per re-read.
+#[test]
+fn a_hung_path_is_not_asked_again() {
+    let sb = sandbox();
+    seed_failed(
+        &sb,
+        11,
+        json!({"mode": "current", "workdir": sb.repo()}),
+        json!({}),
+    );
+    let count = sb.scratch("git-spawns").join("count");
+    sb.stub_script(
+        "git",
+        &format!(
+            "#!/bin/sh\necho x >> '{}'\ntrap '' TERM INT\nsleep 60\n",
+            count.display()
+        ),
+    );
+    let service = sb.serve();
+    let spawns = || fs::read_to_string(&count).map_or(0, |t| t.lines().count());
+    get(&sb, &service, &id(11));
+    let after_first = spawns();
+    // The diff read and the branch read start together, so at most two.
+    assert!((1..=2).contains(&after_first), "{after_first}");
+    for _ in 0..10 {
+        let detail = get(&sb, &service, &id(11));
+        assert_eq!(detail["derived"]["files"], "unavailable");
+        assert_eq!(detail["derived"]["branch"], "unavailable");
+    }
+    assert_eq!(spawns(), after_first, "a remembered path started a git");
+}
+
 /// A git that ignores TERM and never answers, and a worktree that is a real directory: the call
 /// still answers inside its budget, with the parts marked unavailable.
 #[test]
@@ -438,11 +474,12 @@ fn the_stdio_door_answers_the_same_detail() {
         json!({}),
     );
     let mut rpc = hello(&sb);
+    let ready = |r: &Value| {
+        r["result"]["derived"]["files"] == "ready" && r["result"]["derived"]["branch"] == "ready"
+    };
     let mut reply = rpc.call("task.get", json!({"id": id(10)}));
-    for _ in 0..8 {
-        if reply["result"]["derived"]["branch"] == "ready" {
-            break;
-        }
+    if !ready(&reply) {
+        eprintln!("MISS: stdio read not ready: {}", reply["result"]["derived"]);
         reply = rpc.call("task.get", json!({"id": id(10)}));
     }
     let detail = &reply["result"];
