@@ -352,10 +352,10 @@ pub fn project_strategy_list(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 pub fn project_strategy_get(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = parse("project.strategy.get", &params)?;
-        // The strategy is refused first: a legacy file must not depend on a repo probe.
-        let strategy = strategy(ctx)?;
+        // The TypeScript order: the repo, the stored policies, then the strategy.
         let repo = resolve(ctx, &p.repo)?;
         let data = policies(ctx)?;
+        let strategy = strategy(ctx)?;
         let key = repo["key"].as_str().unwrap_or("");
         Ok(view(&strategy, repo.clone(), data["projects"].get(key)))
     })

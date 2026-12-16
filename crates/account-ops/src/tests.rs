@@ -201,6 +201,11 @@ async fn a_legacy_providers_strategy_is_refused_like_config_get() {
         account_add(&ctx, endpoint).await,
         account_edit(&ctx, json!({"name": "ep", "usage": "metered"})).await,
         account_remove(&ctx, json!({"name": "codex"})).await,
+        account_adopt(
+            &ctx,
+            json!({"name": "ext", "key_source": "file", "key": "sk-test-key"}),
+        )
+        .await,
         account_models(&ctx, json!({"name": "ep"})).await,
         account_test(&ctx, json!({"name": "ep"})).await,
     ];

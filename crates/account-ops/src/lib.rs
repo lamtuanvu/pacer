@@ -114,7 +114,9 @@ pub fn account_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
         "account.remove" => remove::stays_forwarded(ctx, params),
         "account.add" if params::orca_requested(params) => false,
-        "account.add" if params["source"] == "opencode" => false,
+        "account.add" if params["source"] == "opencode" => !strategy_loads(ctx),
+        // The core migrates a legacy strategy before it saves; the native write refuses it (R7a).
+        "account.set" => params["name"].is_string() && !strategy_loads(ctx),
         "account.add" if let Some(p) = params::subscription(params) => {
             prototype_key(&p.name) || !strategy_loads(ctx)
         }

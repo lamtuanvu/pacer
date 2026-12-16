@@ -166,7 +166,9 @@ test.skipIf(!front)("legacy strategies migrate in the core while it is on, never
   const legacy = "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n";
   const cases: [string, unknown][] = [["account.add", endpoint("new1")]];
   const removal: [string, unknown][] = [["account.remove", { name: "codex" }]];
-  for (const steps of [cases, removal]) {
+  const setting: [string, unknown][] = [["account.set", { name: "codex", allow_paid: true }]];
+  const opencode: [string, unknown][] = [["account.add", { source: "opencode", provider: "groq", model: "m" }]];
+  for (const steps of [cases, removal, setting, opencode]) {
     const homes = [home(), home()];
     for (const dir of homes) writeFileSync(join(dir, ".pacer", "strategy.yaml"), legacy);
     const native = await exchange(homes[0]!, requests(steps), false, {}, false);

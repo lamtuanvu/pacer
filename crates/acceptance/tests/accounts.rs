@@ -507,6 +507,10 @@ fn a_legacy_providers_strategy_is_refused_like_config_get_with_the_core_off() {
         ("account.add", endpoint),
         ("account.edit", json!({"name": "ep", "usage": "metered"})),
         ("account.remove", json!({"name": "codex"})),
+        (
+            "account.adopt",
+            json!({"name": "ext", "key_source": "file", "key": "sk-test-key"}),
+        ),
         ("account.models", json!({"name": "ep"})),
         ("account.test", json!({"name": "ep"})),
         ("account.set", json!({"name": "codex", "allow_paid": true})),
