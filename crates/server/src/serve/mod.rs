@@ -400,9 +400,10 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             );
             // `pacer mcp` routes a message here as the planner session it runs in; only the
             // owner bearer may say so.
-            let planner = (auth == auth::AuthKind::Bearer && !human_session)
-                .then(|| header_value(req.headers(), "x-pacer-planner-session"))
-                .flatten();
+            let planner =
+                (auth == auth::AuthKind::Bearer && !human_session && op.name == "msg.send")
+                    .then(|| header_value(req.headers(), "x-pacer-planner-session"))
+                    .flatten();
             crate::native::msg_ops::with_planner_header(ctx, planner.as_deref())
         } else {
             ctx

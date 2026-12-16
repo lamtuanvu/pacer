@@ -538,3 +538,170 @@ fn the_cli_without_a_service_refuses_what_a_policy_could_veto() {
         );
     }
 }
+
+/// A delegate is sent as given, with no key of the door's own: the same brief asked again after
+/// the first task settled is a new task, as in TypeScript.
+#[test]
+fn identical_delegates_after_the_first_settled_create_two_tasks() {
+    let mut sb = sandbox(Opts::core_off(), "");
+    let service = sb.serve_ready();
+    sb.set_env("PACER_PORT", &service.port.to_string());
+    let mut rpc = sb.mcp();
+    rpc.call("initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"acceptance","version":"1"}}));
+    let repo = sb.repo().display().to_string();
+    let args = json!({"goal": "same brief", "repo": repo, "difficulty": "simple"});
+    let first = tool(&mut rpc, "delegate", args.clone())["structuredContent"]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    tool(&mut rpc, "task_stop", json!({"task_id": first}));
+    let second = tool(&mut rpc, "delegate", args)["structuredContent"]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(first, second);
+    assert_eq!(queued(&sb, &service), 2);
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// One request over a raw socket: headers as given, the owner token is not added.
+fn raw_post(port: u16, path: &str, headers: &[(String, String)], body: &str) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut head = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\ncontent-length: {}\r\n",
+        body.len()
+    );
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    write!(stream, "{head}\r\n{body}").unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+/// The planner header speaks for the owner bearer's `msg.send` and nothing else: not another
+/// message operation, not a human session, a cookie or a task grant.
+#[test]
+fn the_planner_header_is_honoured_only_for_the_owner_bearers_msg_send() {
+    use sha2::{Digest, Sha256};
+    let sb = sandbox(Opts::core_off(), "");
+    let id = "t-20261215-130000-bbbb";
+    seed_done(&sb, id);
+    let service = sb.serve_ready();
+    let (session, cookie) = ("ab".repeat(32), "cd".repeat(32));
+    fs::create_dir_all(sb.pacer_home().join("app")).unwrap();
+    let rows: Vec<Value> = [&session, &cookie]
+        .iter()
+        .map(|v| json!({"hash": format!("{:x}", Sha256::digest(v.as_bytes())), "expiresAt": 4102444800.0}))
+        .collect();
+    fs::write(
+        sb.pacer_home().join("app/sessions.json"),
+        json!(rows).to_string(),
+    )
+    .unwrap();
+    let send = |extra: &[(&str, &str)]| -> Value {
+        let mut headers = vec![
+            ("content-type", "application/json"),
+            ("x-pacer-planner-session", "hdr-planner"),
+        ];
+        headers.extend_from_slice(extra);
+        let body = json!({"to": format!("task:{id}"), "body": "hello"}).to_string();
+        sb.http_request(
+            &service,
+            "POST",
+            "/v3/ops/msg.send",
+            &headers,
+            Some(body.as_bytes()),
+        )
+        .json()
+    };
+    // The owner bearer: sent as the named planner.
+    assert_eq!(
+        send(&[])["result"]["message"]["from"],
+        "external:hdr-planner"
+    );
+    // A human session on the same bearer: still the human.
+    assert_eq!(
+        send(&[("x-pacer-session", &session)])["result"]["message"]["from"],
+        "human"
+    );
+    // Another message operation does not take the header.
+    let body = b"{}";
+    let inbox = sb
+        .http_request(
+            &service,
+            "POST",
+            "/v3/ops/msg.inbox",
+            &[
+                ("content-type", "application/json"),
+                ("x-pacer-planner-session", "hdr-planner"),
+            ],
+            Some(body),
+        )
+        .json();
+    assert_ne!(
+        inbox["result"]["participant"], "external:hdr-planner",
+        "{inbox}"
+    );
+    // A cookie caller and a task-grant bearer, over a raw socket.
+    let port = service.port;
+    let base = |auth: (String, String)| {
+        vec![
+            auth,
+            ("origin".into(), format!("http://127.0.0.1:{port}")),
+            ("x-pacer-client".into(), "app".into()),
+            ("content-type".into(), "application/json".into()),
+            ("x-pacer-planner-session".into(), "hdr-planner".into()),
+        ]
+    };
+    let payload = json!({"to": format!("task:{id}"), "body": "from the cookie"}).to_string();
+    let reply = raw_post(
+        port,
+        "/v3/ops/msg.send",
+        &base(("cookie".into(), format!("pacer_session={cookie}"))),
+        &payload,
+    );
+    assert!(reply.contains("\"from\":\"human\""), "{reply}");
+    assert!(!reply.contains("hdr-planner"), "{reply}");
+    for prefix in ["pwg_", "prg_"] {
+        let bearer = format!("{prefix}{}", "0".repeat(64));
+        let reply = raw_post(
+            port,
+            "/v3/ops/msg.send",
+            &base(("authorization".into(), format!("Bearer {bearer}"))),
+            &payload,
+        );
+        assert!(
+            !reply.contains("hdr-planner") && !reply.contains("\"result\""),
+            "{prefix}: {reply}"
+        );
+    }
+}
+
+/// An executor session with no grant cannot speak through the service as itself: with a policy
+/// plugin enabled its message to a task is refused in words that say so, a service or not.
+#[test]
+fn an_executor_message_to_a_task_is_refused_with_its_own_wording_under_a_plugin() {
+    let mut sb = sandbox(Opts::core_off(), GRANT);
+    let id = "t-20261215-130000-bbbb";
+    seed_done(&sb, id);
+    let service = sb.serve_ready();
+    sb.set_env("PACER_PORT", &service.port.to_string());
+    sb.set_env("PACER_ROLE", "executor");
+    sb.set_env("PACER_TASK_ID", "t-20261215-120000-aaaa");
+    let mut rpc = sb.mcp();
+    rpc.call("initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"acceptance","version":"1"}}));
+    let result = tool(
+        &mut rpc,
+        "msg_send",
+        json!({"to": format!("task:{id}"), "body": "hi"}),
+    );
+    let text = result.to_string();
+    assert!(!text.contains("no service answers"), "{text}");
+    assert_eq!(rpc.finish(), Some(0));
+}

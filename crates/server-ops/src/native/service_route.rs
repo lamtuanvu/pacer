@@ -112,25 +112,8 @@ pub fn refuse_unasked(ctx: &Ctx, op: &str, params: &Value) -> Option<CoreError> 
     })
 }
 
-/// A stable idempotency key for a delegate that names none, so asking again after a timeout finds
-/// the task the service admitted.
-fn keyed(op: &str, params: &Value) -> Value {
-    use sha2::{Digest, Sha256};
-    let mut params = params.clone();
-    if op == "task.delegate"
-        && params.get("request_id").is_none()
-        && params.get("requestId").is_none()
-        && let Some(map) = params.as_object_mut()
-    {
-        let digest = hex::encode(Sha256::digest(params_text(map).as_bytes()));
-        map.insert("request_id".into(), format!("mcp-{}", &digest[..32]).into());
-    }
-    params
-}
-
-fn params_text(map: &serde_json::Map<String, Value>) -> String {
-    Value::Object(map.clone()).to_string()
-}
+// A delegate is sent as given. The caller's own `request_id` is the only idempotency key: a
+// timeout followed by the caller asking again may create a second task, as the TypeScript door did.
 
 /// The service's answer to a gated `op`, or `None` when this process answers it. With a service
 /// the request is the service's to apply. Without one, a request a policy plugin could veto is
@@ -144,6 +127,16 @@ pub async fn through_service(
     planner: Option<&str>,
 ) -> Option<Result<Value, CoreError>> {
     let msg = message_to_task(op, params) && planner.is_some();
+    if message_to_task(op, params)
+        && planner.is_none()
+        && pacer_task_ops::core_on::policy_plugins(ctx)
+    {
+        return Some(Err(CoreError::new(
+            Code::NotAllowed,
+            "A policy plugin is enabled: an executor session's message to a task cannot be sent as itself through the service, so it is refused rather than admitted unasked.",
+        )
+        .hint("Message the task from the planner, or disable the policy plugin.")));
+    }
     if !pacer_task_ops::core_on::is_gated(op) && !msg {
         return refuse_unasked(ctx, op, params).map(Err);
     }
@@ -161,7 +154,7 @@ pub async fn through_service(
             if let (true, Some(session)) = (msg, session) {
                 extra.push(("x-pacer-planner-session", session));
             }
-            let call = service_call(ctx, &token, op, keyed(op, params), &extra);
+            let call = service_call(ctx, &token, op, params.clone(), &extra);
             return Some(
                 tokio::time::timeout(CALL, call)
                     .await
