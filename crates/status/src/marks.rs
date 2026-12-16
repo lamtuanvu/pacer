@@ -202,6 +202,33 @@ pub fn active_limit_observations(ctx: &Ctx) -> Vec<LimitObservation> {
         .collect()
 }
 
+/// Whether `executor` can take work now by the router's own marks (`status.ts:196-201`): the
+/// runner is configured, and no active limit mark names its account (which constrains every
+/// runner on it) or the runner itself, and no broken mark names it. Used where work is pinned
+/// to an executor only while the router would still pick it (M6 resume).
+pub fn executor_usable(ctx: &Ctx, strategy: &Value, executor: &str) -> bool {
+    let Some(runner) = pacer_config::config_writes::resolve(strategy, executor) else {
+        return false;
+    };
+    let name = runner["name"]
+        .as_str()
+        .or_else(|| runner["id"].as_str())
+        .unwrap_or(executor);
+    let account = runner["account"].as_str().unwrap_or("");
+    let is_runner = |key: &str| {
+        key == name
+            || key == executor
+            || pacer_config::config_writes::resolve(strategy, key)
+                .and_then(|r| r["name"].as_str().or_else(|| r["id"].as_str()))
+                == Some(name)
+    };
+    let limited = active_limit_observations(ctx)
+        .iter()
+        .any(|m| (!account.is_empty() && m.key == account) || is_runner(&m.key));
+    let broken = read_broken(ctx).keys().any(|k| is_runner(k));
+    !limited && !broken
+}
+
 /// `readBlocked` (blocked.ts): current block reasons (`blocked.json`).
 pub fn read_blocked(ctx: &Ctx) -> Map<String, Value> {
     let raw: Map<String, Value> =
@@ -237,5 +264,78 @@ fn js_number(v: f64) -> Value {
         Value::Number(serde_json::Number::from(v as i64))
     } else {
         Value::from(v)
+    }
+}
+
+#[cfg(test)]
+mod usable_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn strategy() -> Value {
+        json!({
+            "accounts": {"main": {"name": "main", "kind": "claude"},
+                         "work": {"name": "work", "kind": "claude"}},
+            "runners": {
+                "claude-code": {"id": "claude-code", "name": "claude-code", "account": "main"},
+                "claude-code#work": {"id": "claude-code#work", "name": "claude-code#work", "account": "work"},
+            },
+        })
+    }
+
+    fn ctx(dir: &std::path::Path, files: &[(&str, Value)]) -> Ctx {
+        for (name, body) in files {
+            std::fs::write(dir.join(name), body.to_string()).unwrap();
+        }
+        Ctx::with(dir.to_path_buf(), dir.to_path_buf(), HashMap::new(), 100.0)
+    }
+
+    #[test]
+    fn a_configured_executor_with_no_marks_is_usable() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(dir.path(), &[]);
+        assert!(executor_usable(&ctx, &strategy(), "claude-code"));
+        assert!(!executor_usable(&ctx, &strategy(), "claude-code#gone"));
+    }
+
+    #[test]
+    fn an_account_mark_constrains_every_runner_on_that_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(dir.path(), &[("exhausted.json", json!({"main": 500.0}))]);
+        assert!(!executor_usable(&ctx, &strategy(), "claude-code"));
+        assert!(executor_usable(&ctx, &strategy(), "claude-code#work"));
+    }
+
+    #[test]
+    fn a_runner_mark_and_a_broken_mark_constrain_that_runner_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(
+            dir.path(),
+            &[
+                ("exhausted.json", json!({"claude-code#work": 500.0})),
+                (
+                    "broken.json",
+                    json!({"claude-code": {"until": 900.0, "reason": "x"}}),
+                ),
+            ],
+        );
+        assert!(!executor_usable(&ctx, &strategy(), "claude-code#work"));
+        assert!(!executor_usable(&ctx, &strategy(), "claude-code"));
+    }
+
+    #[test]
+    fn expired_marks_do_not_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(
+            dir.path(),
+            &[
+                ("exhausted.json", json!({"main": 50.0})),
+                (
+                    "broken.json",
+                    json!({"claude-code": {"until": 60.0, "reason": "x"}}),
+                ),
+            ],
+        );
+        assert!(executor_usable(&ctx, &strategy(), "claude-code"));
     }
 }

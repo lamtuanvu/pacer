@@ -5,6 +5,7 @@
 //! Not ported: re-running policy admission (`prepareCreationAdmission`) on restart, and the
 //! git common-dir check on the worktree. Both are recorded in the S1.14 build report.
 #![allow(clippy::result_large_err)]
+use crate::resume::{last_executor, resumable_session};
 use crate::state::{get_work, read_task};
 use crate::work_grants::{append_work_event, pending_work_dependencies, require_work_scope};
 use pacer_foundation::api::{Code, CoreError};
@@ -40,6 +41,9 @@ pub struct RestartRequest<'a> {
     /// The request body as received, for the idempotency fingerprint.
     pub input: &'a Value,
     pub now: f64,
+    /// Whether an executor can take work now: configured, not limited, not broken. A resume is
+    /// pinned to its session's executor only while this holds.
+    pub executor_usable: &'a dyn Fn(&str) -> bool,
 }
 
 fn err(code: Code, message: impl Into<String>) -> CoreError {
@@ -138,6 +142,7 @@ pub fn restart_work(
 ) -> Result<Value, CoreError> {
     let kind = restart.name();
     let now = request.now;
+    let usable = request.executor_usable;
     if !request_id_ok(request.request_id) {
         return Err(err(
             Code::InvalidInput,
@@ -373,6 +378,30 @@ pub fn restart_work(
                     && let Some(tree) = task["result"]["worktree"].clone().as_str()
                 {
                     task["worktree"] = json!(tree);
+                }
+                // R48 step 2 (M6): work that recorded a harness session resumes it with the
+                // turn, on the executor that owns the session. A retry with nothing to say
+                // starts afresh, as before.
+                let turn = match restart {
+                    Restart::Answer { text } => Some(("answer", text.clone())),
+                    Restart::Retry { feedback } => feedback
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|f| !f.is_empty())
+                        .map(|f| ("feedback", format!("Review feedback: {f}"))),
+                };
+                // The session belongs to the executor that ran it, so the resume pins that
+                // executor, and only while it can take work; otherwise the work routes anew
+                // from the brief, which carries the turn, as TS did. `restartResume` lets one
+                // refused resume fall back to a fresh attempt (settle), never a second one.
+                if let (Some(session), Some((kind, text))) =
+                    (resumable_session(task).map(str::to_owned), turn)
+                    && let Some(executor) = last_executor(task).filter(|e| (usable)(e))
+                {
+                    task["requestedExecutor"] = json!(executor);
+                    task["harnessResume"] = json!(session);
+                    task["restartResume"] = json!(true);
+                    task["resumeTurn"] = json!({"text": text, "kind": kind, "at": now});
                 }
                 task["state"] = json!("queued");
                 task["queue"] = json!({

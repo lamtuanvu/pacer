@@ -140,7 +140,12 @@ fn takeover_stop(
                     t["takeover"]["state"] = json!("ended");
                     t["result"] = json!({"status":"stopped","report":"Stopped by user"});
                     if let Some(object) = t.as_object_mut() {
-                        for key in ["stopPending", "resumeTurn", "harnessResume"] {
+                        for key in [
+                            "stopPending",
+                            "resumeTurn",
+                            "harnessResume",
+                            "restartResume",
+                        ] {
                             object.remove(key);
                         }
                     }

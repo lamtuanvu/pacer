@@ -52,9 +52,7 @@ fn gather(task: &Value, dir: &Path, rows: &[Proc], now: f64) -> (Facts, Option<i
         group_alive: pgid.is_some_and(group_exists)
             && pacer_exec::orphan::run_group_alive(dir, rows),
         turn_sent: track::journal_has_turn(dir),
-        gate_closed: !dir.join("started").exists()
-            && std::fs::read_to_string(dir.join("stderr"))
-                .is_ok_and(|s| s.contains("gate closed before release")),
+        gate_closed: track::gate_closed(dir),
         relaunched: task["relaunch"]["attempt"] == task["run"]["attempt"]
             && !task["relaunch"].is_null(),
         stop_pending: !task["stopPending"].is_null(),
@@ -123,7 +121,10 @@ fn ready_from(
 
 /// What the finished journal says, for an attempt that no tracker watched end.
 fn offline_seen(runner: &AttemptRunner, ready: &Ready, driver: &dyn AgentDriver) -> track::Seen {
-    let mut seen = track::Seen::default();
+    let mut seen = track::Seen {
+        timed_out: ready.dir.join(track::TIMED_OUT).exists(),
+        ..track::Seen::default()
+    };
     let mut state = DriverState(Value::Null);
     let mut question_since = None;
     let mut torn = 0;
@@ -261,6 +262,9 @@ pub(super) fn task(runner: &AttemptRunner, ctx: &Ctx, task: &Value, report: &mut
                 return;
             }
             archive_closed(&dir, ctx.now);
+            if let Some(lease) = inner.take_kept_lease(&id) {
+                crate::attempt::release(ctx, &lease, &id);
+            }
             match plan {
                 Plan::StoppedBeforeRun => {
                     match settle::settle_stopped_without_run(&inner.home, &id, None) {
@@ -399,7 +403,9 @@ fn attach(
             }
         });
     }
-    let held = lease_for(&inner.home, &id, dir);
+    let held = inner
+        .take_kept_lease(&id)
+        .or_else(|| lease_for(&inner.home, &id, dir));
     let task = store::read(&inner.home, &id).unwrap_or_else(|| task.clone());
     match runner.track(
         ctx,
@@ -476,6 +482,11 @@ fn settle_gone(
     // After the commit only, and never for an unverified stop (R46; see `close_receipt`).
     if ok && plan != Plan::Unverified {
         track::close_receipt(dir);
+        // The lease a tracker that could not finish left with supervision goes with the
+        // committed outcome. An unverified stop keeps it (R46).
+        if let Some(lease) = inner.take_kept_lease(&id) {
+            crate::attempt::release(ctx, &lease, &id);
+        }
     }
     drop(guard);
     if ok {

@@ -744,6 +744,32 @@ fn rule_items(
                 extra.clone(),
                 Some(&t),
             ));
+        } else if t["state"] == "running"
+            && t["progress"]["phase"] == "stalled"
+            && t["liveness"]["stalled"] != true
+        {
+            // The attempt tracker's no-progress window (`no_progress_min`, FIX13): the same
+            // `stalled` item the conversation liveness raises, counted from the last output, else from the attempt's start.
+            let since = t["progress"]["lastOutputAt"]
+                .as_f64()
+                .or_else(|| t["attemptStartedAt"].as_f64())
+                .or_else(|| t["progress"]["stalledAt"].as_f64())
+                .unwrap_or(now);
+            let mut e = extra.clone();
+            e["since"] = json!(since);
+            e["raisedAt"] = json!(since);
+            let mut stop = action("Stop it", "task.stop", json!({"id":id}));
+            stop["style"] = json!("danger");
+            items.push(task_item_for(
+                TaskRule::Stalled,
+                id,
+                title,
+                &stalled_detail(&json!({"reason":"no_progress","since":since}), now),
+                vec![open("Open task", params.clone()), stop],
+                now,
+                e,
+                Some(&t),
+            ));
         }
         // prompt_wait:<taskId> — Convert to question (I-3). Id prefix is not the kind.
         // Field order matches TS attention/rules.ts for byte-identical wire JSON.
@@ -1401,6 +1427,68 @@ mod planner_message_tests {
             .map(|item| item["actions"][0]["label"].clone());
         assert_eq!(label, Some(json!("Open task")));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tracker_stalled_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn running(progress: Value) -> Value {
+        json!({"id":"t-1","title":"write","goal":"write","state":"running","updatedAt":10,
+            "executor":"claude-code","progress":progress})
+    }
+
+    fn stalled(tasks: &[Value], now: f64) -> Vec<Value> {
+        from_snapshot(&json!({"tasks":tasks}), now)
+            .into_iter()
+            .filter(|i| i["kind"] == "stalled")
+            .collect()
+    }
+
+    #[test]
+    fn a_running_task_the_tracker_marked_stalled_raises_a_stalled_item() {
+        let task = running(json!({"phase":"stalled","lastOutputAt":1000.0,"stalledAt":1130.0}));
+        let items = stalled(&[task], 1190.0);
+        assert_eq!(items.len(), 1, "{items:?}");
+        let item = &items[0];
+        assert_eq!(item["id"], "stalled:t-1");
+        assert_eq!(item["severity"], "blocked");
+        assert_eq!(item["detail"], "No progress for 3 min");
+        assert_eq!(item["since"], 1000.0);
+        assert_eq!(item["notify"], "all");
+        assert_eq!(item["actions"][0]["label"], "Open task");
+        assert_eq!(item["actions"][1]["op"], "task.stop");
+    }
+
+    #[test]
+    fn a_stall_with_no_output_counts_from_the_attempt_start() {
+        let mut task = running(json!({"phase":"stalled","lastOutputAt":null,"stalledAt":1120.0}));
+        task["attemptStartedAt"] = json!(1000.0);
+        let items = stalled(&[task], 1130.0);
+        assert_eq!(items[0]["detail"], "No progress for 2 min");
+        assert_eq!(items[0]["since"], 1000.0);
+        // With no attempt start recorded, it counts from the mark.
+        let task = running(json!({"phase":"stalled","lastOutputAt":null,"stalledAt":1000.0}));
+        assert_eq!(stalled(&[task], 1010.0)[0]["since"], 1000.0);
+    }
+
+    #[test]
+    fn working_needs_input_and_settled_tasks_raise_no_stalled_item() {
+        let working = running(json!({"phase":"working"}));
+        let mut done = running(json!({"phase":"stalled","stalledAt":1000.0}));
+        done["state"] = json!("done");
+        assert!(stalled(&[working, done], 1500.0).is_empty());
+    }
+
+    #[test]
+    fn a_liveness_stall_and_a_tracker_stall_make_one_item() {
+        let mut task = running(json!({"phase":"stalled","stalledAt":1000.0}));
+        task["liveness"] = json!({"stalled":true,"reason":"no_progress","since":900.0});
+        let items = stalled(&[task], 1500.0);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0]["since"], 900.0);
     }
 }
 

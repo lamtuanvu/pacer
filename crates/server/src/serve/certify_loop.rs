@@ -43,6 +43,13 @@ fn used_pct(status: &Value, account: &str) -> Option<f64> {
     max
 }
 
+/// Whether `start` created this job for the call made at `now`: a job it created carries
+/// exactly that time, and one it found already running carries its own start. (A tolerance
+/// window cannot tell a probe started a moment earlier by someone else from ours: N8.)
+fn started_by(job: &Value, now: f64) -> bool {
+    job["startedAt"] == pacer_jobs::store::num(now)
+}
+
 impl TickHost for Host<'_> {
     fn planner_used_pct(&self, ctx: &Ctx, strategy: &Value, account: &str) -> Option<f64> {
         let parts = self.0;
@@ -66,10 +73,7 @@ impl TickHost for Host<'_> {
             .block_on(engine.start(ctx, "enforcement.probe", &target, params))?;
         // `start` hands back a running job of the same kind and target without running ours:
         // somebody else owns this probe, and the daily charge is not ours to keep.
-        if job["startedAt"]
-            .as_f64()
-            .is_some_and(|at| at < ctx.now - 1.0)
-        {
+        if !started_by(&job, ctx.now) {
             return Ok(None);
         }
         let id = job["id"].as_str().unwrap_or_default().to_owned();
@@ -106,5 +110,31 @@ impl Loop for CertifyLoop {
         let ctx = self.0.ctx.at_now();
         certify::tick(&ctx, &Host(&self.0));
         Ok(TickReport::done())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::started_by;
+    use serde_json::json;
+
+    #[test]
+    fn a_job_is_ours_only_when_it_carries_the_time_of_our_call() {
+        let now = 1_700_000_000.25;
+        assert!(started_by(&json!({"startedAt": 1_700_000_000.25}), now));
+        assert!(started_by(
+            &json!({"startedAt": 1_700_000_000}),
+            1_700_000_000.0
+        ));
+    }
+
+    #[test]
+    fn a_probe_somebody_started_a_moment_ago_is_not_ours() {
+        let now = 1_700_000_000.25;
+        // Inside the old one-second window, and a whole second apart.
+        assert!(!started_by(&json!({"startedAt": 1_699_999_999.75}), now));
+        assert!(!started_by(&json!({"startedAt": 1_700_000_000.0}), now));
+        assert!(!started_by(&json!({"startedAt": 1_700_000_000.5}), now));
+        assert!(!started_by(&json!({}), now));
     }
 }

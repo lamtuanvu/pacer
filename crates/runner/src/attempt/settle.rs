@@ -35,6 +35,41 @@ fn last_line_asks(text: &str) -> bool {
         .is_some_and(|l| l.trim_end().ends_with('?'))
 }
 
+/// The wrapper's journal failure (`protocol_journal_full`, `protocol_journal_error`), as its
+/// code and message. The exit frame carries the code; the message is in the `failure` file,
+/// read as a regular file (never through a link), at most 4 KiB, and cut to 500 characters.
+fn journal_failure(failure: Option<&str>, dir: &std::path::Path) -> Option<(String, String)> {
+    use std::io::Read;
+    let path = dir.join("failure");
+    let file: Option<Value> = std::fs::symlink_metadata(&path)
+        .ok()
+        .filter(|m| m.is_file())
+        .and_then(|_| std::fs::File::open(&path).ok())
+        .and_then(|f| {
+            let mut bytes = Vec::new();
+            f.take(4096).read_to_end(&mut bytes).ok()?;
+            serde_json::from_slice(&bytes).ok()
+        });
+    let code = failure
+        .map(|f| {
+            serde_json::from_str::<Value>(f)
+                .ok()
+                .and_then(|v| v["code"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| f.to_owned())
+        })
+        .or_else(|| {
+            file.as_ref()
+                .and_then(|v| v["code"].as_str().map(str::to_owned))
+        })?;
+    code.starts_with("protocol_journal").then(|| {
+        let message = file.as_ref().and_then(|v| v["message"].as_str());
+        (
+            code,
+            message.unwrap_or_default().chars().take(500).collect(),
+        )
+    })
+}
+
 /// Settles the attempt. Returns true once the outcome is committed; false leaves the task as
 /// it is (the lease stays held) so nothing is freed while the record still says `running`.
 pub(crate) fn settle(
@@ -141,12 +176,38 @@ pub(crate) fn settle(
                 // The turn this attempt resumed with is delivered or lost with it.
                 "harnessResume",
                 "resumeTurn",
+                "restartResume",
             ] {
                 m.remove(k);
             }
         }
         let retry = (limit || broken.is_some()) && !stop_pending && tried.len() < MAX_ATTEMPTS;
-        let status = if retry {
+        // M6: a retry or answer that resumed a session the harness refused starts once more as
+        // a fresh attempt, as TS did. `restartResume` is gone after this settle, so it is once.
+        let refused = !limit
+            && !seen.timed_out
+            && code != 0
+            && !stop_pending
+            && task["restartResume"] == true
+            && task["harnessResume"].as_str().is_some_and(|id| {
+                seen.resume_refused.as_deref() == Some(id)
+                    || (r.driver == pacer_agents::claude::DRIVER_ID && stderr_refused(&stderr, id))
+            });
+        let fresh = refused && !retry && tried.len() < MAX_ATTEMPTS;
+        let status = if fresh {
+            t["state"] = json!("queued");
+            t["queue"] = json!({
+                "reason": "waiting_retry",
+                "detail": "The session could not be resumed; starting afresh",
+                "since": now, "position": 1, "nextAt": now,
+            });
+            if let Some(m) = t.as_object_mut() {
+                for k in ["executor", "run", "result"] {
+                    m.remove(k);
+                }
+            }
+            "resume_refused"
+        } else if retry {
             t["state"] = json!("queued");
             t["queue"] = json!({"reason": "no_slot", "since": now});
             t["fallbackPending"] = json!(true);
@@ -204,11 +265,23 @@ pub(crate) fn settle(
                 }
             } else if let Some(reason) = &broken {
                 report = format!("executor not working: {reason}");
+            } else if refused {
+                // The one fresh attempt would pass the budget: the refusal is the reason.
+                report = format!(
+                    "the harness refused to resume its session and the attempt limit \
+                     ({MAX_ATTEMPTS}) is reached\n\n{report}"
+                );
             } else if seen.timed_out {
                 report = format!(
                     "timed out after {} min\n{report}",
                     (r.timeout_s / 60.0).round()
                 );
+            }
+            // The wrapper's own protocol-journal failure (X6: the cap) is the reason, said first.
+            if !matches!(status, "done" | "stopped")
+                && let Some((code, message)) = journal_failure(failure, &r.dir)
+            {
+                report = format!("{code}: {message}\n\n{report}");
             }
             let note = t["runNote"].as_str().unwrap_or("").to_owned();
             let why = t["placement"]["why"].as_str().unwrap_or("").to_owned();
@@ -310,6 +383,9 @@ pub(crate) fn settle_stopped_without_run(
                 "queue",
                 "fallbackPending",
                 "stopPending",
+                "harnessResume",
+                "resumeTurn",
+                "restartResume",
             ] {
                 m.remove(k);
             }
@@ -362,6 +438,7 @@ pub(crate) fn refuse(
                 "queue",
                 "harnessResume",
                 "resumeTurn",
+                "restartResume",
             ] {
                 m.remove(k);
             }
@@ -408,6 +485,64 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use pacer_lifecycle::AdmissionState;
+
+    #[test]
+    fn only_a_protocol_journal_failure_is_reported_as_the_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("failure"),
+            json!({"code": "protocol_journal_full", "message": "protocol journal full (256 MiB)"})
+                .to_string(),
+        )
+        .unwrap();
+        let expected = Some((
+            "protocol_journal_full".to_owned(),
+            "protocol journal full (256 MiB)".to_owned(),
+        ));
+        // The exit frame carries the code alone; the file may be all that is left.
+        assert_eq!(
+            journal_failure(Some("protocol_journal_full"), dir.path()),
+            expected
+        );
+        assert_eq!(journal_failure(None, dir.path()), expected);
+        assert_eq!(journal_failure(Some("handshake_failed"), dir.path()), None);
+        let other = tempfile::tempdir().unwrap();
+        assert_eq!(journal_failure(None, other.path()), None);
+    }
+
+    #[test]
+    fn the_failure_file_is_bounded_and_never_read_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = "x".repeat(900);
+        std::fs::write(
+            dir.path().join("failure"),
+            json!({"code": "protocol_journal_error", "message": long}).to_string(),
+        )
+        .unwrap();
+        let (_, message) = journal_failure(None, dir.path()).unwrap();
+        assert_eq!(message.chars().count(), 500);
+        // Past 4 KiB the file no longer parses: nothing is taken from it.
+        std::fs::write(
+            dir.path().join("failure"),
+            json!({"code": "protocol_journal_error", "message": "y".repeat(5000)}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            journal_failure(Some("protocol_journal_error"), dir.path())
+                .unwrap()
+                .1,
+            ""
+        );
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(
+            other.path().join("real"),
+            json!({"code": "protocol_journal_full", "message": "m"}).to_string(),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(other.path().join("real"), other.path().join("failure"))
+            .unwrap();
+        assert_eq!(journal_failure(None, other.path()), None);
+    }
 
     #[test]
     fn a_stop_that_lands_mid_settle_is_seen_on_the_retry() {

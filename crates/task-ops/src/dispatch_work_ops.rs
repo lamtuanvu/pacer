@@ -661,12 +661,20 @@ fn restart(ctx: &Ctx, op: &str, p: &Value, answer: bool) -> Result<Value, CoreEr
                 grant: grant(ctx),
                 input: &input,
                 now: ctx.now,
+                executor_usable: &|executor| executor_usable(ctx, executor),
             },
             &pid_alive,
         )
         .map(|task| summary(&task))
     })
     .map_err(|e| internal(e.to_string()))?
+}
+
+/// Whether `executor` can take work now, by the router's own marks (`pacer_status::marks`). A
+/// resume pins the executor that owns its session only while this holds (M6).
+fn executor_usable(ctx: &Ctx, executor: &str) -> bool {
+    load_strategy(&ctx.pacer_home)
+        .is_ok_and(|strategy| pacer_status::marks::executor_usable(ctx, &strategy, executor))
 }
 
 /// `dispatch.answer` for work whose attempt is waiting on its question (R48 step 1): the answer

@@ -50,6 +50,7 @@ fn retry(
             grant: None,
             input,
             now: 10.0,
+            executor_usable: &|_| true,
         },
         &|_| false,
     )
@@ -126,6 +127,7 @@ fn an_answer_needs_an_unanswered_question() {
             grant: None,
             input: &json!({}),
             now: 10.0,
+            executor_usable: &|_| true,
         },
         &|_| false,
     )
@@ -144,10 +146,126 @@ fn an_answer_needs_an_unanswered_question() {
             grant: None,
             input: &json!({}),
             now: 10.0,
+            executor_usable: &|_| true,
         },
         &|_| false,
     )
     .unwrap_err();
     assert_eq!(error.message, "Work is not waiting for an answer");
     let _ = r;
+}
+
+fn restart(
+    state: &mut AdmissionState,
+    restart: &Restart,
+    rev: i64,
+) -> Result<Value, pacer_foundation::api::CoreError> {
+    restart_with(state, restart, rev, &|_| true)
+}
+
+fn restart_with(
+    state: &mut AdmissionState,
+    restart: &Restart,
+    rev: i64,
+    usable: &dyn Fn(&str) -> bool,
+) -> Result<Value, pacer_foundation::api::CoreError> {
+    restart_work(
+        &mut state.tasks,
+        ID,
+        restart,
+        &RestartRequest {
+            request_id: "r1",
+            expect_rev: rev,
+            grant: None,
+            input: &json!({"id": ID}),
+            now: 10.0,
+            executor_usable: usable,
+        },
+        &|_| false,
+    )
+}
+
+#[test]
+fn a_retry_with_feedback_resumes_the_recorded_harness_session_on_its_executor() {
+    let (_d, mut state) = seed(json!({}), |t| {
+        t["harnessSession"] = json!("sess-1");
+        t["result"] = json!({"status": "failed", "executor": "codex"});
+    });
+    let r = rev(&mut state);
+    let task = restart(
+        &mut state,
+        &Restart::Retry {
+            feedback: Some(" tighten it ".into()),
+        },
+        r,
+    )
+    .unwrap();
+    assert_eq!(task["state"], "queued");
+    assert_eq!(task["queue"]["detail"], "Restart requested");
+    assert_eq!(task["harnessResume"], "sess-1");
+    assert_eq!(task["resumeTurn"]["text"], "Review feedback: tighten it");
+    assert_eq!(task["resumeTurn"]["kind"], "feedback");
+    assert_eq!(task["requestedExecutor"], "codex");
+}
+
+#[test]
+fn a_retry_with_nothing_to_say_or_no_session_starts_afresh() {
+    let (_d, mut state) = seed(json!({}), |t| {
+        t["harnessSession"] = json!("sess-1");
+    });
+    let r = rev(&mut state);
+    let task = restart(&mut state, &Restart::Retry { feedback: None }, r).unwrap();
+    assert!(task["harnessResume"].is_null() && task["resumeTurn"].is_null());
+    let (_d, mut state) = seed(json!({}), |_| {});
+    let r = rev(&mut state);
+    let task = restart(
+        &mut state,
+        &Restart::Retry {
+            feedback: Some("again".into()),
+        },
+        r,
+    )
+    .unwrap();
+    assert!(task["harnessResume"].is_null() && task["resumeTurn"].is_null());
+}
+
+#[test]
+fn a_resume_is_dropped_and_the_work_routes_anew_while_its_executor_cannot_take_work() {
+    let (_d, mut state) = seed(json!({}), |t| {
+        t["harnessSession"] = json!("sess-1");
+        t["result"] = json!({"status": "failed", "executor": "codex"});
+    });
+    let r = rev(&mut state);
+    let task = restart_with(
+        &mut state,
+        &Restart::Retry {
+            feedback: Some("again".into()),
+        },
+        r,
+        &|executor| executor != "codex",
+    )
+    .unwrap();
+    assert_eq!(task["state"], "queued");
+    assert!(task["harnessResume"].is_null() && task["resumeTurn"].is_null());
+    assert!(task["restartResume"].is_null());
+    assert!(task["requestedExecutor"].is_null());
+    assert_eq!(task["brief"]["feedback"], "again");
+}
+
+#[test]
+fn a_resume_marks_the_restart_so_a_refusal_can_fall_back_once() {
+    let (_d, mut state) = seed(json!({}), |t| {
+        t["harnessSession"] = json!("sess-1");
+        t["result"] = json!({"status": "failed", "executor": "codex"});
+    });
+    let r = rev(&mut state);
+    let task = restart(
+        &mut state,
+        &Restart::Retry {
+            feedback: Some("again".into()),
+        },
+        r,
+    )
+    .unwrap();
+    assert_eq!(task["restartResume"], true);
 }

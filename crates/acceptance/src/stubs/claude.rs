@@ -498,6 +498,19 @@ impl Stub {
                     self.control(&msg);
                 }
                 Some("user") => {
+                    // A resume the CLI refuses as a run does: the error result names the
+                    // session, and the process exits non-zero.
+                    if self.scenario["refuse_resume_session"] == true
+                        && let Some(id) = flag(&std::env::args().collect::<Vec<_>>(), "--resume")
+                    {
+                        let session = self.session.clone();
+                        self.emit(json!({
+                            "type": "result", "subtype": "error_during_execution",
+                            "is_error": true, "session_id": session, "num_turns": 0,
+                            "errors": [format!("No conversation found with session ID: {id}")],
+                        }));
+                        return 1;
+                    }
                     if self.scenario["ask_refuse_resume"] == true
                         && std::env::args().any(|a| a.starts_with("--resume"))
                     {
