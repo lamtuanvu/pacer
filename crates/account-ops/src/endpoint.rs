@@ -36,6 +36,10 @@ fn invalid(message: impl AsRef<str>) -> CoreError {
 }
 
 fn strategy_error(error: StrategyError, key: Option<&Secret>) -> CoreError {
+    // Refused like `config get|set` (R7a): the same code, text and migration hint.
+    if matches!(error, StrategyError::Legacy(_)) {
+        return error.into();
+    }
     let message = error.to_string();
     if message == SETTINGS_CONFLICT || message.contains("changed during edit") {
         return fail(Code::Conflict, SETTINGS_CONFLICT, key);
@@ -161,7 +165,7 @@ fn input(ctx: &Ctx, op: &str, p: Endpoint) -> Result<Input, CoreError> {
             test: p.test != Some(false),
         });
     }
-    let s = load_strategy(&ctx.pacer_home).map_err(|e| invalid(e.to_string()))?;
+    let s = load_strategy(&ctx.pacer_home).map_err(|e| strategy_error(e, None))?;
     let account = endpoint_account(&s, &p.name)?;
     let known = |v: &Value| (!v.is_null()).then(|| v.clone());
     let weekly = p
@@ -404,9 +408,14 @@ async fn write_key(ctx: &Ctx, name: &str, source: &str, key: &Secret) -> Result<
 pub(crate) async fn save(ctx: &Ctx, op: &str, params: &Value) -> Result<Value, CoreError> {
     let p = parse(op, params).ok_or_else(crate::forwarded)?;
     let key = p.key.clone();
-    save_with(ctx, op, p)
-        .await
-        .map_err(|e| fail(e.code, &e.message, key.as_ref()))
+    save_with(ctx, op, p).await.map_err(|e| {
+        // The legacy-strategy refusal keeps its migration hint (R7a); every other message is
+        // redacted and carries none, as `endpointAction` words it.
+        if e.hint.as_deref() == Some(pacer_config::strategy::LEGACY_HINT) {
+            return e;
+        }
+        fail(e.code, &e.message, key.as_ref())
+    })
 }
 
 async fn save_with(ctx: &Ctx, op: &str, p: Endpoint) -> Result<Value, CoreError> {

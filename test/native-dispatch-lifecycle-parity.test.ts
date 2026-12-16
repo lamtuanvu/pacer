@@ -66,15 +66,17 @@ test.skipIf(!front)("lifecycle params errors match forced forwarding byte for by
   expect(native.every(reply => reply.error?.data?.code === "invalid_input")).toBe(true);
 }, 60000);
 
-test.skipIf(!front)("callers without a work grant are refused natively as TypeScript refuses them", async () => {
+test.skipIf(!front)("callers without a work grant are refused as TypeScript refuses them, by the core while it is on", async () => {
   const ctx = fakeCtx();
   const requests = [
     request(2, "dispatch.submit", { goal: "g", repo: "/r" }), request(3, "dispatch.child", "bad"), request(4, "dispatch.wait", { id: "t" }),
     request(5, "dispatch.review", {}), request(6, "dispatch.retry", { id: "t" }), request(7, "dispatch.answer", null), request(8, "dispatch.stop", { id: "t" }),
   ];
   for (const env of [{ PACER_ROLE: "executor" }, { PACER_ENFORCEMENT_TOKEN: "pet_x" }] as Record<string, string>[]) {
-    // API-5: under an enforcement identity every request is Core's to refuse.
-    const native = await exchange(ctx.home, requests, false, env, env.PACER_ENFORCEMENT_TOKEN ? [] : null);
+    // API-5: under an executor role or an enforcement identity every request is Core's to refuse while it is on
+    // (replies equal, no native marker). With the core off the executor session answers natively
+    // (crates/acceptance/tests/s1_no_core.rs).
+    const native = await exchange(ctx.home, requests, false, env, []);
     expect(wire(native)).toEqual(wire(await exchange(ctx.home, requests, true, env)));
     expect(native.every(reply => reply.error?.data?.code === "not_allowed")).toBe(true);
   }

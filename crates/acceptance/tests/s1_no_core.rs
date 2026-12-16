@@ -1762,3 +1762,104 @@ fn a_body_serde_rejects_reaches_the_core_with_the_core_on() {
         );
     }
 }
+
+/// S1.15.9e: `task.ask` is how an executor asks its planner a question. With the core off an
+/// executor session (`PACER_ROLE=executor`, its own `PACER_TASK_ID`) records the question on its
+/// running task and the service answers it: a second question while one is open, another
+/// task's id, a settled task and an over-long text are refused as TypeScript refuses them, and
+/// the person's answer then reaches the task.
+#[test]
+fn task_ask_from_an_executor_session_records_the_question_and_the_answer_resumes_it() {
+    let mut sb = setup();
+    let (asking, settled, other, waiting) = (
+        "t-20261216-100000-a001",
+        "t-20261216-100001-a002",
+        "t-20261216-100002-a003",
+        "t-20261216-100003-a004",
+    );
+    let now = now_s();
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    for (id, state) in [
+        (asking, "running"),
+        (settled, "done"),
+        (other, "running"),
+        (waiting, "needs_input"),
+    ] {
+        let mut task = json!({"id": id, "rev": 1, "state": state, "createdAt": now,
+            "brief": {"repo": sb.repo(), "goal": "ask me"}, "attempts": []});
+        if state == "done" {
+            task["settledAt"] = json!(now);
+        }
+        if state == "needs_input" {
+            task["harnessSession"] = json!("session-1");
+            task["question"] = json!({"text": "which one?", "at": now});
+        }
+        store.insert(&task, now).unwrap();
+    }
+    drop(store);
+    let service = sb.serve_ready();
+
+    fn session(sb: &mut Sandbox, own: &str) -> Rpc {
+        sb.set_env("PACER_ROLE", "executor");
+        sb.set_env("PACER_TASK_ID", own);
+        let mut rpc = sb.stdio();
+        let hello = rpc.call("hello", json!({"protocol": 3}));
+        assert!(hello["result"].is_object(), "{hello}");
+        rpc
+    }
+    let code_of = |reply: &Value| reply["error"]["data"]["code"].clone();
+    let mut rpc = session(&mut sb, asking);
+
+    // Refusals: another task's id, an over-long question, then a valid one.
+    let reply = rpc.call("task.ask", json!({"id": other, "text": "not mine"}));
+    assert_eq!(code_of(&reply), "not_allowed", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "pacer ask works only inside a delegated task",
+        "{reply}"
+    );
+    let reply = rpc.call("task.ask", json!({"id": asking, "text": "q".repeat(1001)}));
+    assert_eq!(code_of(&reply), "invalid_input", "{reply}");
+    let reply = rpc.call("task.ask", json!({"id": asking, "text": "A or B?"}));
+    assert_eq!(reply["result"]["id"], asking, "{reply}");
+    assert_eq!(reply["result"]["question"]["text"], "A or B?", "{reply}");
+    // One question at a time.
+    let reply = rpc.call("task.ask", json!({"id": asking, "text": "again"}));
+    assert_eq!(code_of(&reply), "conflict", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "already asked; stop and wait for the answer",
+        "{reply}"
+    );
+    assert_eq!(rpc.finish(), Some(0));
+
+    // The question is on the stored record, and the person reads it through the service.
+    let stored = pacer_store::TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .read(asking)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored["question"]["text"], "A or B?", "{stored}");
+    assert_eq!(stored["state"], "running", "{stored}");
+    let read = result_of(&sb, &service, "task.get", json!({"id": asking}));
+    assert_eq!(read["question"]["text"], "A or B?", "{read}");
+
+    // A settled task cannot ask.
+    let mut rpc = session(&mut sb, settled);
+    let reply = rpc.call("task.ask", json!({"id": settled, "text": "late"}));
+    assert_eq!(code_of(&reply), "conflict", "{reply}");
+    assert_eq!(reply["error"]["message"], "task is not running", "{reply}");
+    assert_eq!(rpc.finish(), Some(0));
+
+    // The person's answer resumes the task that asked and stopped.
+    let answered = result_of(
+        &sb,
+        &service,
+        "task.answer",
+        json!({"id": waiting, "text": "the first"}),
+    );
+    assert_eq!(answered["task"]["task_id"], waiting, "{answered}");
+    assert_eq!(answered["retry"]["state"], "queued", "{answered}");
+    assert_eq!(
+        answered["task"]["question"]["answer"], "the first",
+        "{answered}"
+    );
+}

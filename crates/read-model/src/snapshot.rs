@@ -471,12 +471,14 @@ impl ReadModel {
 /// its native status uses the same strategy as the read model's cache key.
 pub fn fallback_strategy(home: &Path) -> Value {
     load_strategy(home).unwrap_or_else(|_| {
+        // The TypeScript owner validates the legacy `providers:` form here and empties the
+        // sections; the Rust loader refuses that form (R7a), so the same planner identity comes
+        // from the current schema.
         let mut s = validate_strategy(
             &json!({
-            "planner":"claude-code","providers":{
-            "claude-code":{
-            }
-            }
+            "planner":"claude-code",
+            "accounts":{"claude-code":{"kind":"claude"}},
+            "runners":{"claude-code":{}}
             }
             ),
             Path::new("snapshot"),

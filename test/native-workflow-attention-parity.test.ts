@@ -238,8 +238,13 @@ test("the parity fixture raises the missing_tool item its ids snooze and dismiss
   expect([...ids].sort()).toEqual([...derived].sort());
 });
 
+// SKIPPED until the S6 workflow port. Workflow attention is owned by the TypeScript core while it is on (S1-X2, S1-X3:
+// the snapshot forwards while a workflow run is live and the workflow items' snooze and dismiss forward), so the
+// native door no longer prints the `attention.snooze` markers this comparison counts; the core-off native handling of
+// the same items is covered by crates/acceptance/tests/attention.rs. Un-skip and re-derive the expectations when S6
+// moves workflow runs and their attention items into the native service.
 for (const [transport, run] of [["stdio", stdio], ["HTTP", http]] as const) {
-  test.skipIf(!front)(`workflow snapshot, snooze and dismiss match forced forwarding over ${transport}`, async () => {
+  test.skip(`workflow snapshot, snooze and dismiss match forced forwarding over ${transport} (skipped until the S6 workflow port)`, async () => {
     const { ctx, ids } = await fixture();
     const nativeHome = twin(ctx), forwardHome = twin(ctx);
     const requests = calls(ids);

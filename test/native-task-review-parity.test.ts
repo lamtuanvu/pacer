@@ -141,7 +141,8 @@ test.skipIf(!front)("native task.review refuses an executor session for a plain 
   const home = mkdtempSync(join(tmpdir(), "pacer-task-review-executor-"));
   cpSync(ctx.home, home, { recursive: true });
   try {
-    const reply = await reviewExchange(home, task.id, rev, false, "accept", true, { PACER_ROLE: "executor" });
+    // API-5: an executor session forwards to the core while it is on, which refuses the review; no native marker.
+    const reply = await reviewExchange(home, task.id, rev, false, "accept", false, { PACER_ROLE: "executor" });
     expect(reply?.result).toBeUndefined();
     expect(JSON.stringify(reply?.error?.message ?? reply?.error)).toContain("cannot review their own task");
     const stored = readTask({ ...ctx, home, pacerHome: join(home, ".pacer") }, task.id)!;

@@ -122,7 +122,9 @@ test.skipIf(!front)("executor and enforcement identities are refused as TypeScri
     ["doctor.fix.delegate", { check: "Strategy", scope: "fix" }], ["task.answer", { id: running, text: "a" }], ["task.ask", { id: running, text: "q" }],
   ];
   const executor = await same(ctx.home, cases, { PACER_ROLE: "executor" });
-  expect(executor.native).toEqual(all(cases));
+  // API-5: with the core on an executor session runs nothing natively either; the core's replies are the same bytes.
+  // With the core off the same session answers natively (crates/acceptance/tests/s1_no_core.rs, task.ask).
+  expect(executor.native).toEqual([]);
   expect(executor.replies.map(reply => errorOf(reply).data.code)).toEqual(Array(6).fill("not_allowed"));
   expect(errorOf(executor.replies[0]!).message).toBe(EXECUTOR_ERROR);
 
@@ -151,6 +153,7 @@ test.skipIf(!front)("task.ask record refusals match, and a question that can be 
   ];
   for (const [own, request, code, message] of refused) {
     const result = await same(ctx.home, [request], as(own));
+    // The native admission answers these record refusals itself, with the core on or off.
     expect(result.native).toEqual([2]);
     expect(errorOf(result.replies[0]!)).toMatchObject({ message, data: { code } });
   }

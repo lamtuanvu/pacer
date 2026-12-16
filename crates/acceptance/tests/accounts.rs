@@ -446,3 +446,106 @@ fn stdio_with_a_core_adopt_is_native() {
     assert_eq!(fs::read_to_string(&key).unwrap_or_default(), KEY);
     assert_absent(&sb, KEY, &key);
 }
+
+/// S1.15.9e: the reply of an account write is the TypeScript reply plus the strategy `diff` the
+/// command line prints. `{account}` for an add, `{removed: true}` for a remove.
+#[test]
+fn the_write_replies_carry_the_typescript_fields_and_an_additive_diff() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let added = call(
+        &sb,
+        &service,
+        "account.add",
+        json!({"kind": "codex", "name": "work"}),
+    );
+    let mut keys: Vec<String> = added
+        .as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    keys.sort();
+    assert_eq!(keys, ["account", "diff"], "{added}");
+    assert_eq!(added["account"]["name"], "work");
+    assert!(
+        added["diff"]
+            .as_str()
+            .is_some_and(|d| d.contains("+  work:")),
+        "{added}"
+    );
+    let removed = call(
+        &sb,
+        &service,
+        "account.remove",
+        json!({"name": "work", "delete_home": true}),
+    );
+    let mut keys: Vec<String> = removed
+        .as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    keys.sort();
+    assert_eq!(keys, ["diff", "removed"], "{removed}");
+    assert_eq!(removed["removed"], true);
+    assert_no_core_reach(&sb);
+}
+
+/// S1.15.9e (R7a): with the core off a legacy `providers:` strategy is refused by every account
+/// operation with the code, text and migration hint `config.get` answers, and nothing is
+/// converted or written. A refused input is `invalid_input`, never `unavailable`.
+#[test]
+fn a_legacy_providers_strategy_is_refused_like_config_get_with_the_core_off() {
+    let sb = sandbox();
+    let legacy = "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n";
+    fs::write(sb.pacer_home().join("strategy.yaml"), legacy).unwrap_or_else(|e| panic!("{e}"));
+    let service = sb.serve();
+    let reference = refused(&sb, &service, "config.get", json!({}));
+    assert_eq!(reference["code"], "invalid_input", "{reference}");
+    let endpoint = json!({"name": "ep", "kind": "endpoint", "base_url": "https://ep.test/v1",
+        "key_source": "none", "models": [{"id": "m1", "context": 1000, "output": 100, "tools": true}],
+        "usage": "unmetered", "test": false});
+    for (op, params) in [
+        ("account.add", json!({"kind": "codex", "name": "work"})),
+        ("account.add", endpoint),
+        ("account.edit", json!({"name": "ep", "usage": "metered"})),
+        ("account.remove", json!({"name": "codex"})),
+        ("account.models", json!({"name": "ep"})),
+        ("account.test", json!({"name": "ep"})),
+        ("account.set", json!({"name": "codex", "allow_paid": true})),
+    ] {
+        let error = refused(&sb, &service, op, params);
+        assert_eq!(error["code"], reference["code"], "{op}: {error}");
+        assert_eq!(error["hint"], reference["hint"], "{op}: {error}");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("the legacy `providers:` schema is no longer supported"),
+            "{op}: {error}"
+        );
+    }
+    assert_eq!(strategy(&sb), legacy, "the strategy must not be converted");
+    assert!(
+        !sb.pacer_home()
+            .join("strategy.yaml.pre-accounts.bak")
+            .exists()
+    );
+    assert_no_core_reach(&sb);
+}
+
+/// S1.15.9e: an input only the TypeScript core words a refusal for answers `invalid_input` with
+/// the core off (the core-on door forwards it), and the sandbox sees no core reach.
+#[test]
+fn an_account_input_the_schema_refuses_is_invalid_input_with_the_core_off() {
+    let sb = sandbox();
+    let service = sb.serve();
+    for (op, params) in [
+        ("account.remove", json!({"name": 5})),
+        ("account.remove", json!({})),
+        ("account.add", json!({"kind": "endpoint", "name": "x"})),
+        ("account.edit", json!({"name": "claude", "models": []})),
+        ("account.adopt", json!({"name": "claude"})),
+    ] {
+        let error = refused(&sb, &service, op, params);
+        assert_eq!(error["code"], "invalid_input", "{op}: {error}");
+    }
+    assert_no_core_reach(&sb);
+}

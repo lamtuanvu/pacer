@@ -764,9 +764,11 @@ pub fn dispatch_enforcement<'a>(
         string_issues("repo", p.get("repo"), Some(4096), &mut issues);
         finish(issues)?;
         let repo_input = p["repo"].as_str().unwrap_or_default();
-        let strategy = load_strategy(&ctx.pacer_home).map_err(internal)?;
+        // `resolvePolicyRepoInput` runs before `loadStrategy`: a repository the policy cannot
+        // resolve is refused as input even when no strategy loads.
         let projects = read_project_strategies(&ctx.pacer_home).map_err(policy_error)?;
         let repo = policy_repo(ctx, repo_input, &projects)?;
+        let strategy = load_strategy(&ctx.pacer_home).map_err(internal)?;
         let repo_path = repo["path"].as_str().unwrap_or_default().to_owned();
         let now = now(ctx);
         let (consent, attempts) = read_schedule_js(ctx);

@@ -72,7 +72,16 @@ pub(crate) fn strategy_loads(ctx: &Ctx) -> bool {
         && load_strategy(&ctx.pacer_home).is_ok()
 }
 
+/// An input only the TypeScript core words a refusal for. With the core on it forwards and
+/// this is never seen; with the core off nothing can take it, so it is refused as input.
 pub(crate) fn forwarded() -> CoreError {
+    if pacer_foundation::core_off::is_off() {
+        return CoreError::new(
+            Code::InvalidInput,
+            "the account input does not match the operation's parameters",
+        )
+        .hint("Check the account name and the options of the request.");
+    }
     CoreError::new(
         Code::Unavailable,
         "this account input requires the forwarded operation",
@@ -97,7 +106,9 @@ fn authorize(ctx: &Ctx) -> Result<(), CoreError> {
 
 /// Account inputs whose effects only the TypeScript core owns.
 pub fn account_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if enforcement(ctx) {
+    // Core off, there is no TypeScript core to take an input: the native operation refuses it
+    // (a legacy `providers:` strategy as R7a, anything else as invalid input).
+    if enforcement(ctx) || pacer_foundation::core_off::is_off() {
         return false;
     }
     match op {
@@ -110,6 +121,9 @@ pub fn account_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
         "account.add" | "account.edit" | "account.adopt" => {
             endpoint::stays_forwarded(ctx, op, params)
         }
+        // A strategy that does not load is worded by the TypeScript parser, as for the writes.
+        "account.test" => params["name"].is_string() && !strategy_loads(ctx),
+        "account.models" => params["name"].is_string() && !strategy_loads(ctx),
         "account.list" => account_list_ops::list_stays_forwarded(ctx, params),
         // Core-off, the service answers the headless command itself (S2.8).
         "account.signin" if pacer_foundation::core_off::is_off() => false,
