@@ -165,7 +165,7 @@ pub static VERBS: &[Verb] = &[
         .text("[--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]")
         .answered_elsewhere()
         .exit(&[exit("failure during the run", 1)]),
-    Verb::new(&["store"], Install, "rebuild a lost task database from the frozen task JSON (stop pacer first; stopped tasks are not killed)", P)
+    Verb::new(&["store"], Install, "rebuild a lost task database from the frozen task JSON (stop pacer first, set PACER_PORT if it is not on the default port; stopped tasks are not killed)", P)
         .text("recover")
         .args(verbs::store::ARGS)
         .op(Op::Local)

@@ -190,7 +190,7 @@ fn f1_the_first_core_off_start_imports_a_typescript_home_once() {
 /// names both the backup restore and that command.
 #[test]
 fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
-    let mut sb = off();
+    let sb = off();
     let home = sb.pacer_home();
     put(
         &home.join(format!("tasks/{}.json", id(1))),
@@ -209,9 +209,11 @@ fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
         for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
             let _ = fs::remove_file(home.join("state").join(name));
         }
-        let refused = sb.cli(&["store", "recover"]);
-        assert_ne!(
-            refused.code, 0,
+        // Name the service's own port: the default one may belong to a real pacer.
+        let port = service.port.to_string();
+        let refused = sb.cli_with_env(&[("PACER_PORT", &port)], &["store", "recover"]);
+        assert_eq!(
+            refused.code, 1,
             "recover ran while the service owned the home"
         );
         assert!(
@@ -245,8 +247,8 @@ fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
         .local_addr()
         .unwrap()
         .port();
-    sb.set_env("PACER_PORT", &idle.to_string());
-    let recovered = sb.cli(&["store", "recover"]);
+    let idle = idle.to_string();
+    let recovered = sb.cli_with_env(&[("PACER_PORT", &idle)], &["store", "recover"]);
     assert_eq!(recovered.code, 0, "{}", recovered.stderr);
     assert!(
         recovered.stderr.contains("not touched"),
@@ -260,7 +262,7 @@ fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
         "{}",
         recovered.stdout
     );
-    let again = sb.cli(&["store", "recover"]);
+    let again = sb.cli_with_env(&[("PACER_PORT", &idle)], &["store", "recover"]);
     assert_eq!(again.code, 1, "a second recovery ran");
     assert!(
         again.stderr.contains("nothing to recover"),
@@ -431,7 +433,7 @@ fn store_recover_refuses_a_home_with_no_import_record() {
         &record(&sb, 1, 1, "running"),
     );
     // JSON copies only: no database, no marker.
-    let out = sb.cli(&["store", "recover"]);
+    let out = recover_on_idle_port(&sb);
     assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
     assert!(out.stderr.contains("nothing to recover"), "{}", out.stderr);
     assert!(
@@ -452,7 +454,7 @@ fn store_recover_refuses_a_home_with_no_import_record() {
     )
     .unwrap();
     drop(db);
-    let out = sb.cli(&["store", "recover"]);
+    let out = recover_on_idle_port(&sb);
     assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
     assert!(out.stderr.contains("nothing to recover"), "{}", out.stderr);
     let db = rusqlite::Connection::open(home.join("state/tasks.db")).unwrap();
@@ -471,7 +473,54 @@ fn store_recover_refuses_a_home_with_no_import_record() {
 fn store_recover_is_refused_to_an_executor_session() {
     let mut sb = off();
     sb.set_env("PACER_ROLE", "executor");
-    let out = sb.cli(&["store", "recover"]);
+    let out = recover_on_idle_port(&sb);
     assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
     assert!(out.stderr.contains("PACER_ROLE=executor"), "{}", out.stderr);
+}
+
+/// A listener on the selected port that is not a pacer, and a pacer of another home, never block
+/// the recovery of this one: only a service that accepts this home's token does.
+#[test]
+fn store_recover_ignores_a_service_that_is_not_this_homes() {
+    let sb = off();
+    let home = sb.pacer_home();
+    put(
+        &home.join(format!("tasks/{}.json", id(1))),
+        &record(&sb, 1, 1, "running"),
+    );
+    // Import once (a service start), then lose the database.
+    drop(sb.serve());
+    for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
+        let _ = fs::remove_file(home.join("state").join(name));
+    }
+    assert!(home.join("token").exists(), "the service left no token");
+
+    // A non-pacer listener on the selected port.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let out = sb.cli_with_env(&[("PACER_PORT", &port)], &["store", "recover"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    drop(listener);
+
+    // Another home's pacer on the selected port: lose the database again and recover.
+    let other = off();
+    let service = other.serve();
+    for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
+        let _ = fs::remove_file(home.join("state").join(name));
+    }
+    let port = service.port.to_string();
+    let out = sb.cli_with_env(&[("PACER_PORT", &port)], &["store", "recover"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+}
+
+/// `store recover` with `PACER_PORT` on a port nothing listens on, so a test never reaches the
+/// default port (a real pacer may answer there).
+fn recover_on_idle_port(sb: &Sandbox) -> pacer_acceptance::Output {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+        .to_string();
+    sb.cli_with_env(&[("PACER_PORT", &port)], &["store", "recover"])
 }

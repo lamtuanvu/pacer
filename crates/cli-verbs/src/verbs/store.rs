@@ -19,11 +19,27 @@ fn refusal(code: Code, message: impl Into<String>) -> CliError {
     error
 }
 
+/// Read-only: `GET /health` (a pacer answers), then one authenticated `GET /v3/hello` with this
+/// home's token. Short timeouts; a refused connection ends at once.
+fn this_homes_service(home: &std::path::Path, port: &str) -> bool {
+    use crate::client::{Http, token};
+    let base = format!("http://127.0.0.1:{port}");
+    let timeout = std::time::Duration::from_millis(1500);
+    if !Http::probe_patient(&base, timeout, 2) {
+        return false;
+    }
+    match token::read(&home.join("token")) {
+        Ok(token::Token::Usable { token, .. }) => Http::new(base, token).hello(timeout).is_ok(),
+        _ => false,
+    }
+}
+
 fn recover(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     // A delegated task never rewrites the person's task store.
     let in_executor = match std::env::current_dir() {
         Ok(cwd) => crate::caller_policy::executor_session_by_role(inv.env, &cwd),
-        Err(_) => inv.env.role.as_deref() != Some("orchestrator"),
+        // The working directory cannot be read: only the role says who is calling.
+        Err(_) => inv.env.role.as_deref() == Some("executor"),
     };
     if in_executor {
         let mut error = CliError::new(
@@ -36,24 +52,22 @@ fn recover(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     let home = inv.env.pacer_home.clone();
     // Any service that answers for this home (core on or off) owns its tasks; the store lease
     // only covers a core-off service.
-    // The selected port when one is given; otherwise the default port, but only for a home that
-    // has a service token (another home's service on 4317 says nothing about this one).
+    // A service that answers for THIS home (it accepts this home's token) owns its tasks, core on
+    // or off. The port is the selected `PACER_PORT`, or the default one for a home that has a
+    // token, as the normal client does; a service on another port is found only when
+    // `PACER_PORT` names it. A pacer of another home answers 401 and does not block.
     let port = match &inv.env.port {
         crate::env::Port::Explicit(port) => Some(port.to_string()),
         _ if home.join("token").exists() => Some(crate::env::DEFAULT_PORT.to_string()),
         _ => None,
     };
     if let Some(port) = port
-        && crate::client::Http::probe_patient(
-            &format!("http://127.0.0.1:{port}"),
-            std::time::Duration::from_millis(1500),
-            2,
-        )
+        && this_homes_service(&home, &port)
     {
         return Err(refusal(
             Code::Conflict,
             format!(
-                "store recover: pacer is running (a service answers on port {port}); stop pacer, then run the recovery again"
+                "store recover: pacer is running on this home (its service answers on port {port}); stop pacer, then run the recovery again"
             ),
         ));
     }
