@@ -126,4 +126,9 @@ fn task_with_an_unknown_subcommand_is_a_usage_error() {
     let row = find(VERBS, &argv(&["task", "bogus"])).unwrap().0;
     assert_eq!(row.path, ["task"]);
     assert!(row.hidden);
+    // Every word reaches the handler: none is a table usage error with its one-line usage.
+    assert!(matches!(
+        parse(row, &argv(&["bogus", "--json", "-x"])),
+        Parse::Ok(_)
+    ));
 }

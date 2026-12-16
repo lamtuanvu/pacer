@@ -62,6 +62,8 @@ pub static VERBS: &[Verb] = &[
     Verb::new(&["task"], CoreLoop, "task commands", P)
         .text("<subcommand>")
         .hidden()
+        .args(verbs::run::WORDS)
+        .raw_args()
         .native(verbs::help::whole_usage),
     pacer_cli_loop::rows::DISMISS,
     pacer_cli_loop::rows::PRUNE,
