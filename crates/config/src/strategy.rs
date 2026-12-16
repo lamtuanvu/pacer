@@ -87,9 +87,18 @@ pub fn validate_strategy_text(text: &str, path: &Path) -> Result<Value, Strategy
 
 /// `validateStrategy(Bun.YAML.parse(text), path, name)` for text already read.
 pub fn parse_strategy(text: &str, path: &Path, name: &str) -> Result<Value, StrategyError> {
-    let raw = parse_yaml_value(text)
-        .map_err(|e| invalid(path, vec![format!("YAML syntax error: {e}")]))?;
+    let raw = parse_strategy_yaml(text, path)?;
     validate_yaml_strategy(&raw, path, name)
+}
+
+/// `Bun.YAML.parse` reads an empty or comment-only document as null, which the validator then
+/// refuses as a top level that is not a mapping.
+fn parse_strategy_yaml(text: &str, path: &Path) -> Result<crate::yaml_value::Value, StrategyError> {
+    match parse_yaml_value(text) {
+        Ok(raw) => Ok(raw),
+        Err(e) if e.0 == "empty strategy document" => Ok(crate::yaml_value::Value::Null),
+        Err(e) => Err(invalid(path, vec![format!("YAML syntax error: {e}")])),
+    }
 }
 
 /// R1: a strategy name is `^[a-z0-9][a-z0-9-]{0,39}$`, so it can never name a path outside the
@@ -263,8 +272,7 @@ pub fn show_strategy(home: &Path, name: &str) -> Result<Value, StrategyError> {
     let path = named_strategy_path(home, name)?;
     refuse_symlinked_named(&path, name)?;
     let yaml = fs::read_to_string(&path)?;
-    let raw = parse_yaml_value(&yaml)
-        .map_err(|e| invalid(&path, vec![format!("YAML syntax error: {e}")]))?;
+    let raw = parse_strategy_yaml(&yaml, &path)?;
     let strategy = crate::strategy_validation::validate_strategy(&raw, &path, name)?;
     Ok(
         json!({"yaml":yaml,"summary":summary_yaml(&strategy),"active":load_strategy(home)?["name"] == name}),

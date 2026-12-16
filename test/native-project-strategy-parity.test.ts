@@ -29,7 +29,7 @@ const POLICY = JSON.stringify({ version: 1, projects: { [APP]: { rev: 2, executo
 
 type Content = string | Uint8Array | { dir: true } | { mode: number; text: string } | null;
 type Step = [op: string, params: unknown];
-interface Case { name: string; strategy?: Content; active?: string; policy?: Content; steps: Step[]; native: boolean }
+interface Case { name: string; strategy?: Content; active?: string; policy?: Content; steps: Step[]; native: boolean; strictInvalid?: boolean; pathName?: boolean }
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd, stdio: "ignore" });
 
@@ -195,6 +195,20 @@ async function compare(transport: "stdio" | "http", cases: Case[]) {
         const label = `${transport} ${c.name}: ${op} ${JSON.stringify(params)}`;
         const before = homes.map(home => outbox(home).length);
         const replies = await Promise.all([0, 1].map(async i => normalize(homes[i]!, await doors[i]!.call(op, withCheckout(homes[i]!, params)))));
+        if (c.strictInvalid && op.startsWith("project.strategy.") && replies[1]!.includes('"internal"')) {
+          // Divergence row "project.strategy.list/get with a schema-invalid strategy" (docs/testing/s1-divergences.md):
+          // Rust answers invalid_input where TypeScript answers internal; the message is the same.
+          expect(replies[0], `${label}: native code`).toContain('"invalid_input"');
+          replies[0] = replies[0]!.replace(/^400 /, "500 ").replace('"code":-32602', '"code":-32000').replace('"invalid_input"', '"internal"');
+        }
+        if (c.pathName && (op.startsWith("project.strategy.") || op === "strategy.preview")) {
+          // Divergence rows "Strategy loading with an absolute or dotted `active` name" and "... with a strategy that does not
+          // load (F-2)" (docs/testing/s1-divergences.md): Rust refuses a name that could leave the strategies directory
+          // (R1) and words a YAML or read failure with its own parser text.
+          expect(replies[0], `${label}: native refusal`).toMatch(/invalid_input|"internal"/);
+          if (c.native) expectedMarkers.push(`native ${op}`);
+          continue;
+        }
         expect(replies[0], label).toBe(replies[1]!);
         expect(policyBytes(homes[0]), `${label}: bytes`).toBe(policyBytes(homes[1]));
         expect(registryBytes(homes[0]), `${label}: registry`).toEqual(registryBytes(homes[1]));
@@ -233,20 +247,20 @@ const writes: Step[] = [
 const strategyCases: Case[] = [
   { name: "valid strategy", steps: writes, native: true },
   { name: "missing strategy", strategy: null, steps: [...writes, preview], native: true },
-  { name: "schema-invalid planner", strategy: "planner: nobody\n", steps: [...writes, preview], native: true },
-  { name: "top level not a mapping", strategy: "- a\n- b\n", steps: [...writes, preview], native: true },
-  // The Rust YAML reader reports an empty document as a syntax error, so it keeps Bun's reading.
-  { name: "empty strategy", strategy: "", steps: [...writes, preview], native: false },
+  { name: "schema-invalid planner", strategy: "planner: nobody\n", steps: [...writes, preview], native: true, strictInvalid: true },
+  { name: "top level not a mapping", strategy: "- a\n- b\n", steps: [...writes, preview], native: true, strictInvalid: true },
+  // An empty document reads as null (top level must be a mapping), as in Bun.
+  { name: "empty strategy", strategy: "", steps: [...writes, preview], native: true, strictInvalid: true },
   { name: "invalid terminal template", strategy: `${STRATEGY}terminal: {open: "x {cmd} '"}\n`, steps: [...writes, preview], native: true },
   { name: "active strategy missing", active: "work\n", steps: [...writes, preview], native: true },
-  { name: "active name path.join normalizes", active: "x/../work", steps: [...writes, preview], native: false },
+  { name: "active name path.join normalizes", active: "x/../work", steps: [...writes, preview], native: true, pathName: true },
   // Rust's Path::join would replace the home with an absolute name; path.join keeps it inside.
-  { name: "absolute active name, no file", active: "/nonexistent-pacer-test/work", steps: [...writes, preview], native: false },
-  { name: "absolute active name, file outside home", active: join(OUTSIDE, "work"), steps: [...writes, preview], native: false },
-  { name: "YAML syntax error", strategy: "planner: [\n", steps: [...writes, preview], native: false },
-  { name: "strategy is a directory", strategy: { dir: true }, steps: [...writes, preview], native: false },
-  { name: "unreadable strategy", strategy: { mode: 0o000, text: STRATEGY }, steps: [...writes, preview], native: false },
-  { name: "strategy is not UTF-8", strategy: new Uint8Array([...Buffer.from("planner: claude-code\n# "), 0xff, 0x0a]), steps: [...writes, preview], native: false },
+  { name: "absolute active name, no file", active: "/nonexistent-pacer-test/work", steps: [...writes, preview], native: true, pathName: true },
+  { name: "absolute active name, file outside home", active: join(OUTSIDE, "work"), steps: [...writes, preview], native: true, pathName: true },
+  { name: "YAML syntax error", strategy: "planner: [\n", steps: [...writes, preview], native: true, pathName: true },
+  { name: "strategy is a directory", strategy: { dir: true }, steps: [...writes, preview], native: true, pathName: true },
+  { name: "unreadable strategy", strategy: { mode: 0o000, text: STRATEGY }, steps: [...writes, preview], native: true, pathName: true },
+  { name: "strategy is not UTF-8", strategy: new Uint8Array([...Buffer.from("planner: claude-code\n# "), 0xff, 0x0a]), steps: [...writes, preview], native: true, pathName: true },
 ];
 
 /** Strategy YAML shapes: the Rust reader and Bun.YAML agree on the native ones; Bun reads the forwarded ones differently, or may. */
