@@ -84,10 +84,7 @@ pub fn maintain(ctx: &Ctx) -> Result<Maintenance, String> {
     }
     let home_now = ctx.now;
     done.archived = Some(
-        owner::write(&ctx.pacer_home, move |store| {
-            store.prune(days, false, home_now)
-        })
-        .map_err(|e| e.to_string())?,
+        pacer_store::prune_at(&ctx.pacer_home, days, false, home_now).map_err(|e| e.to_string())?,
     );
     Ok(done)
 }
