@@ -392,7 +392,7 @@ pub fn with_store<T>(
     // tables are written through a handle of this crate's own.
     let _store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     let path = ctx.pacer_home.join("state/tasks.db");
-    let mut own = Connection::open(&path).map_err(internal)?;
+    let mut own = pacer_store::db_open::open_read_write(&path, false).map_err(internal)?;
     own.busy_timeout(std::time::Duration::from_millis(5000))
         .map_err(internal)?;
     ensure_schema(&own)?;

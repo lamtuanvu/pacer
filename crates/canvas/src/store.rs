@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 pub fn db(ctx: &Ctx) -> Result<Connection, CoreError> {
     let _ = pacer_store::TaskStore::open(&ctx.pacer_home).map_err(internal)?;
-    let db = Connection::open(ctx.pacer_home.join("state/tasks.db")).map_err(internal)?;
+    let db = pacer_store::db_open::open_read_write(&ctx.pacer_home.join("state/tasks.db"), false)
+        .map_err(internal)?;
     db.busy_timeout(Duration::from_secs(5)).map_err(internal)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS canvas_projects(id TEXT PRIMARY KEY, root TEXT NOT NULL UNIQUE, repo TEXT, rel_path TEXT, name TEXT NOT NULL, token TEXT, rev INTEGER NOT NULL DEFAULT 0, opened_at REAL NOT NULL, index_error TEXT, index_hash TEXT, common_dir TEXT, send_mode TEXT);
 CREATE TABLE IF NOT EXISTS canvas_views(project_id TEXT NOT NULL, view TEXT NOT NULL, root TEXT NOT NULL, task_id TEXT, state TEXT NOT NULL, index_error TEXT, PRIMARY KEY(project_id,view));

@@ -20,7 +20,8 @@ pub fn open(ctx: &Ctx) -> Result<Connection, CoreError> {
     if !grants {
         pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).map_err(internal)?;
     }
-    let db = Connection::open(ctx.pacer_home.join("state/tasks.db")).map_err(internal)?;
+    let db = pacer_store::db_open::open_read_write(&ctx.pacer_home.join("state/tasks.db"), false)
+        .map_err(internal)?;
     db.busy_timeout(Duration::from_millis(5000))
         .map_err(internal)?;
     defs::ensure_schema(&db)?;
