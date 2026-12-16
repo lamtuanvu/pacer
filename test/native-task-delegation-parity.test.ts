@@ -153,15 +153,16 @@ test.skipIf(!front)("task.ask record refusals match, and a question that can be 
   ];
   for (const [own, request, code, message] of refused) {
     const result = await same(ctx.home, [request], as(own));
-    // The native admission answers these record refusals itself, with the core on or off.
-    expect(result.native).toEqual([2]);
+    // The native admission answers the record refusals itself; an id that is not the session's own task stays with the core.
+    expect(result.native).toEqual(code === "not_allowed" ? [] : [2]);
     expect(errorOf(result.replies[0]!)).toMatchObject({ message, data: { code } });
   }
 
   const home = clone(ctx.home);
   try {
     const result = await stdio(home, [["task.ask", { id: running, text: "A or B?" }]], false, as(running));
-    expect(result.native).toEqual([]);
+    // The native admission runs first and hands the write to the core, which records the question.
+    expect(result.native).toEqual([2]);
     expect(JSON.parse(result.replies[0]!).result).toMatchObject({ id: running, question: { text: "A or B?" } });
   } finally { rmSync(home, { recursive: true, force: true }); }
 }, 90000);

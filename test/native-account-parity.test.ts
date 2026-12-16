@@ -213,7 +213,7 @@ test.skipIf(!front)("account inputs only TypeScript owns stay forwarded", async 
   const broken = home();
   writeFileSync(join(broken, ".pacer", "strategy.yaml"), "accounts: [unclosed\n");
   const loads = requests([["account.remove", { name: "work" }], ["account.edit", { name: "ep" }], ["account.test", { name: "ep" }]]);
-  expect(await exchange(broken, loads, false)).toEqual(await exchange(broken, loads, true));
+  expect(await exchange(broken, loads, false, {}, false)).toEqual(await exchange(broken, loads, true));
 }, 120000);
 
 test.skipIf(!front)("an enforcement identity over stdio is refused by Core, never natively", async () => {
