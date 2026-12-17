@@ -62,7 +62,7 @@ generated from the command table and checked against it in CI.
 - `uninstall <planner> | --all [--yes] [--binary]`: undo pacer install (restores backups); --all removes everything
 - `init [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]`: set up strategy, service and agents
 - `setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]`: connect detected agent CLIs
-- `store recover`: rebuild a lost task database from the frozen task JSON (stop pacer first, set PACER_PORT if it is not on the default port; stopped tasks are not killed). It also repairs task state columns that drifted from the task JSON and reports each repair, and it refuses a `tasks.db` or `tasks.lock` that is a symbolic link
+- `store recover`: rebuild a lost task database from the frozen task JSON (stop pacer first, set PACER_PORT if it is not on the default port; stopped tasks are not killed)
 - `doctor [--json]`: check strategy, CLIs, usage and installed integrations
 - `integrations refresh [--json]`: refresh previously connected agent integrations
 - `update [--check [--json]] [--to <v>] [--base <url>] [--no-restart] [--no-reinstall] [--release-ownership [--force]]`: update binary, refresh integrations, restart the service
@@ -145,6 +145,8 @@ generated from the command table and checked against it in CI.
 - `plugin uninstall`: the Orca panel plugin was removed; manage plugins with `pacer plugin list|enable|disable|remove`
 - `orca`: the Orca panel was removed; use `pacer open` for the app, and `pacer tasks` or `pacer status` in a terminal
 <!-- END generated verb list -->
+
+`pacer store recover` also repairs task state columns that drifted from the task JSON and reports each repair. It refuses a `tasks.db` or `tasks.lock` that is a symbolic link.
 
 `pacer init` connects detected agents after asking. To connect an agent later,
 use `pacer install <planner>`; it installs the pacer skill and planner policy/hooks. Supported
