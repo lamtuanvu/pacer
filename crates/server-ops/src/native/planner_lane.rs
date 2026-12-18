@@ -70,11 +70,22 @@ fn unavailable(message: impl Into<String>) -> CoreError {
 
 /// The runtime the plugin host runs on: this one, or (for a thread of its own, like a doctor
 /// check) the one the serving host was built on.
+///
+/// A thread of a current-thread runtime cannot wait here: the call it waits for needs that very
+/// thread, so it is refused rather than left to hang. A worker or blocking thread of the
+/// multi-threaded service (which gives its core away), and a thread outside any runtime (which
+/// uses the serving host's runtime), may wait.
 fn runtime() -> Result<tokio::runtime::Handle, CoreError> {
-    tokio::runtime::Handle::try_current()
-        .ok()
-        .or_else(pacer_plugin_registry::serving_runtime)
-        .ok_or_else(|| unavailable("the plugin host is not running"))
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread => {
+            Err(unavailable(
+                "a planner call cannot run on the only thread of its runtime",
+            ))
+        }
+        Ok(handle) => Ok(handle),
+        Err(_) => pacer_plugin_registry::serving_runtime()
+            .ok_or_else(|| unavailable("the plugin host is not running")),
+    }
 }
 
 /// Runs `work`, which blocks this thread on tasks the runtime must run. A worker of the
@@ -243,17 +254,10 @@ impl pacer_doctor::PlannerChecker for DoctorPlannerCheck {
         record: &pacer_agent_connect::record::PlannerRecord,
     ) -> Result<bool, CoreError> {
         let registry = super::plugin_skills::registry(ctx)?;
-        let fs = pacer_agent_connect::ops::fs_for(ctx, registry.targets())?;
         if super::plugin_skills::bundle_enabled(ctx)? {
-            pacer_planners::external::check_policy(
-                ctx,
-                registry.targets(),
-                target,
-                record,
-                record.folder.as_deref(),
-            )?;
-            return Ok(pacer_planners::check::check(&fs, record)?.intact);
+            return pacer_planners::external::check_bundle(ctx, &registry, target, record);
         }
+        let fs = pacer_agent_connect::ops::fs_for(ctx, registry.targets())?;
         let lane = super::plugin_skills::lane(ctx)
             .ok_or_else(|| unavailable("planner check plugin unavailable"))?;
         let reply = pacer_planners::external::check_record(
@@ -266,5 +270,22 @@ impl pacer_doctor::PlannerChecker for DoctorPlannerCheck {
             record.folder.as_deref(),
         )?;
         Ok(reply["intact"] == true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::runtime;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_task_on_a_current_thread_runtime_is_refused_not_hung() {
+        let error = tokio::spawn(async { runtime().unwrap_err() })
+            .await
+            .unwrap();
+        assert_eq!(
+            error.message,
+            "a planner call cannot run on the only thread of its runtime"
+        );
     }
 }

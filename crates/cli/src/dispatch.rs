@@ -154,6 +154,7 @@ pub fn main(argv: Vec<String>) -> i32 {
         return code;
     }
     if args.first().is_some_and(|arg| arg == "doctor") {
+        crate::verbs::doctor_check::register();
         return pacer_doctor::cli::run(&args[1..], &env);
     }
     if args.first().is_some_and(|arg| arg == "open") {
@@ -351,6 +352,7 @@ fn run_core_off(
         service_argv.extend_from_slice(args);
         pacer_server::run_serve_blocking(None, env, port, version, service_argv)
     } else if words.first() == Some(&"doctor") {
+        crate::verbs::doctor_check::register();
         pacer_doctor::cli::run(&args[1..], &env)
     } else {
         let verb = words.first().copied().unwrap_or("(no command)");

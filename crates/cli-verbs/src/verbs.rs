@@ -6,6 +6,7 @@ pub mod attach;
 pub mod attachment;
 pub mod canvas;
 pub mod delegation;
+pub mod doctor_check;
 pub mod help;
 
 pub mod setup;

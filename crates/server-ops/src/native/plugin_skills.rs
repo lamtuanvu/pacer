@@ -92,10 +92,7 @@ impl SkillSources for PluginSkillSources {
 
 /// Whether the canonical `pacer-planners` bundle is on (`plugins.disabled` does not hold it).
 pub fn bundle_enabled(ctx: &Ctx) -> Result<bool, CoreError> {
-    let config = pacer_plugin_ops::public_config(ctx)?;
-    Ok(!config["disabled"]
-        .as_array()
-        .is_some_and(|ids| ids.iter().any(|id| id == "pacer-planners")))
+    pacer_planners::bundle_enabled(ctx)
 }
 
 /// Whether the plugins folder can be read: an unreadable one is an error, not "no skills", so a

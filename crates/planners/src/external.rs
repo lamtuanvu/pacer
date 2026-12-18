@@ -335,7 +335,7 @@ impl Planner for External {
             "pacerHome": fs.pacer_home().to_string_lossy(), "env": wire, "binary": null,
         });
         if let Some(prior) = &prior {
-            params["prior"] = prior_wire(prior);
+            params["prior"] = serde_json::to_value(prior).unwrap_or(Value::Null);
         }
         let private = self.private();
         let lease = Lease {
@@ -710,6 +710,24 @@ pub fn check_policy(
         return Err(denied("planner check path outside selected file policy"));
     }
     Ok(())
+}
+
+/// The canonical bundle's own check of a record's files, under the same path policy.
+pub fn check_bundle(
+    ctx: &Ctx,
+    registry: &pacer_agent_connect::ops::Registry,
+    key: &str,
+    record: &PlannerRecord,
+) -> Result<bool, CoreError> {
+    check_policy(
+        ctx,
+        registry.targets(),
+        key,
+        record,
+        record.folder.as_deref(),
+    )?;
+    let fs = pacer_agent_connect::ops::fs_for(ctx, registry.targets())?;
+    Ok(crate::check::check(&fs, record)?.intact)
 }
 
 /// `plannerCheck` (`src/plugins/planner-check.ts`): the plugin reports whether a record's files

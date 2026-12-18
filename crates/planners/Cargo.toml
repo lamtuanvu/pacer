@@ -16,6 +16,7 @@ pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
 pacer-install = { path = "../install" }
 pacer-js-json = { path = "../js-json" }
+pacer-plugin-ops = { path = "../plugin-ops" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"

@@ -2584,6 +2584,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-install",
  "pacer-js-json",
+ "pacer-plugin-ops",
  "serde",
  "serde_json",
  "sha2",

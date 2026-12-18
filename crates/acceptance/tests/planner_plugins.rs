@@ -38,6 +38,7 @@ while IFS= read -r line; do
     *'"method":"planner.preview"'*)
       [ "$mode" = slowpreview ] && continue
       folder=$(field folder); key=$(field plannerKey); path="$folder/ext.md"
+      [ "$mode" = symlink ] && ask capability.fs.read "{\"path\":\"$folder/link/secret.md\"}"
       change=create; [ -f "$path" ] && change=unchanged
       reply "$id" "{\"files\":[\"$path\"],\"changes\":[{\"path\":\"$path\",\"change\":\"$change\"}],\"undo\":\"pacer uninstall $key\",\"detail\":\"fixture detail\"}";;
     *'"method":"planner.install"'*|*'"method":"planner.plan"'*)
@@ -350,7 +351,7 @@ fn a_failing_or_silent_provider_leaves_nothing_behind() {
     assert!(!ext(&sb).exists() && !manifest_text(&sb).contains("ext.md"));
 
     fs::write(plugin.join("mode"), "slow").unwrap();
-    let (_, error) = refused(&sb, &service, "agent.connect", params);
+    let (_, error) = refused(&sb, &service, "agent.connect", params.clone());
     assert_eq!(error["code"], "plugin_timeout", "{error}");
     assert!(!ext(&sb).exists() && !manifest_text(&sb).contains("ext.md"));
     assert!(
@@ -361,6 +362,14 @@ fn a_failing_or_silent_provider_leaves_nothing_behind() {
     fs::write(plugin.join("mode"), "slowpreview").unwrap();
     let (_, error) = refused(&sb, &service, "agent.preview", cursor());
     assert_eq!(error["code"], "plugin_timeout", "{error}");
+
+    // As in TypeScript a timeout cancels the call and leaves the plugin's own process up (it is
+    // a worker, not a per-call child): the next call is served by the same process.
+    let pid = fs::read_to_string(plugin.join("pid.txt")).unwrap();
+    fs::write(plugin.join("mode"), "ok").unwrap();
+    ok(&sb, &service, "agent.connect", params);
+    assert_eq!(fs::read_to_string(plugin.join("pid.txt")).unwrap(), pid);
+    assert_eq!(fs::read_to_string(ext(&sb)).unwrap(), "external planner\n");
     assert!(!sb.marker_present(), "the core tripwire ran");
 }
 
@@ -617,4 +626,154 @@ fn the_check_policy_refuses_files_outside_the_records_folder() {
         check["detail"], "planner check path outside selected file policy",
         "{check}"
     );
+}
+
+/// A plugin that reads through a symlinked folder inside its lease is refused by the host (the
+/// file layer never follows links); nothing behind the link is returned.
+#[test]
+fn a_symlinked_source_is_refused_to_the_plugin() {
+    let sb = sandbox(&off());
+    let plugin = install(&sb, "symlink", true);
+    let outside = sb.home().join("elsewhere");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.md"), "do not read\n").unwrap();
+    fs::create_dir_all(sb.home().join(".cursor")).unwrap();
+    std::os::unix::fs::symlink(&outside, sb.home().join(".cursor/link")).unwrap();
+    let service = sb.serve_ready();
+    enable(&sb, &service);
+    let _ = sb.http(&service, "agent.preview", cursor());
+    let asked = answers(&plugin);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0]["error"].is_object(), "{asked:?}");
+    assert!(!asked[0].to_string().contains("do not read"), "{asked:?}");
+}
+
+fn cli_sandbox(strategy: &str) -> Sandbox {
+    sandbox(strategy)
+}
+
+fn doctor_cli(sb: &Sandbox) -> Value {
+    let out = sb.cli(&["doctor", "--json"]);
+    let checks: Value =
+        serde_json::from_str(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    json!({ "checks": checks })
+}
+
+fn seed_record(sb: &Sandbox, text: &str) -> PathBuf {
+    let path = sb.home().join(".codex/AGENTS.md");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, text).unwrap();
+    let hash = {
+        use std::io::Write;
+        let mut child = std::process::Command::new("sha256sum")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        String::from_utf8(out.stdout).unwrap()[..64].to_owned()
+    };
+    let record = json!({"version": 1, "planners": {"codex": {
+        "planner": "codex", "installedAt": 1, "pacerArgv": ["pacer"],
+        "folder": sb.home().join(".codex"),
+        "files": [{"path": path, "action": "created", "undo": [], "afterHash": hash}]
+    }}});
+    fs::write(
+        sb.pacer_home().join("install-manifest.json"),
+        record.to_string(),
+    )
+    .unwrap();
+    path
+}
+
+/// `pacer doctor` in the CLI process has the `Planner check <target>` row, as TypeScript's does:
+/// the bundle's own check while it is on, and with it off the TypeScript no-provider wording
+/// (the CLI runs no plugin host).
+#[test]
+fn the_cli_doctor_has_the_planner_check_row() {
+    let sb = cli_sandbox(STRATEGY);
+    let path = seed_record(&sb, "pacer\n");
+    let check = doctor_check(&doctor_cli(&sb), "Planner check codex");
+    assert_eq!(check["level"], "ok", "{check}");
+    assert_eq!(check["detail"], "planner reports files intact", "{check}");
+    fs::write(&path, "changed\n").unwrap();
+    let check = doctor_check(&doctor_cli(&sb), "Planner check codex");
+    assert_eq!(check["level"], "warn", "{check}");
+    assert_eq!(
+        check["detail"], "planner reports missing or changed files",
+        "{check}"
+    );
+
+    let off_sb = cli_sandbox(&off());
+    seed_record(&off_sb, "pacer\n");
+    let check = doctor_check(&doctor_cli(&off_sb), "Planner check codex");
+    assert_eq!(check["level"], "warn", "{check}");
+    assert_eq!(
+        check["detail"], "planner check plugin unavailable",
+        "{check}"
+    );
+}
+
+/// `pacer install` honours `plugins.disabled`: with the bundle off and no provider it refuses as
+/// TypeScript does and writes nothing; the compiled-in layout is never installed behind the
+/// person's back. `uninstall` still takes back what a record names, and `integrations refresh`
+/// touches nothing.
+#[test]
+fn the_cli_verbs_honour_the_disabled_bundle() {
+    let sb = cli_sandbox(&off());
+    let out = sb.cli(&["install", "cursor"]);
+    assert_eq!(out.code, 1, "{out:?}");
+    assert!(
+        out.stderr.contains("planner plugin unavailable: cursor"),
+        "{out:?}"
+    );
+    assert!(!sb.home().join(".cursor").exists(), "{out:?}");
+    assert!(!manifest_text(&sb).contains("cursor"));
+
+    let path = seed_record(&sb, "pacer\n");
+    let before = fs::read_to_string(&path).unwrap();
+    let refresh = sb.cli(&["integrations", "refresh"]);
+    assert_eq!(fs::read_to_string(&path).unwrap(), before, "{refresh:?}");
+    assert!(!sb.home().join(".codex/skills").exists(), "{refresh:?}");
+
+    let out = sb.cli(&["uninstall", "codex"]);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(!path.exists(), "{out:?}");
+
+    // With the bundle on the same command installs the compiled-in layout.
+    let on = cli_sandbox(STRATEGY);
+    let out = on.cli(&["install", "cursor"]);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(on.home().join(".cursor").exists(), "{out:?}");
+}
+
+/// `pacer setup --agents claude-code` goes through the same selection: with the bundle off and
+/// no provider it connects nothing and does not write the compiled-in layout.
+#[test]
+fn cli_setup_does_not_install_the_bundle_layout_when_it_is_disabled() {
+    let sb = cli_sandbox(&off());
+    sb.stub_script("claude", "#!/bin/sh\necho 'codex 1.0.0'\n");
+    let out = sb.cli(&[
+        "setup",
+        "--planner",
+        "claude-code",
+        "--agents",
+        "claude-code",
+        "--json",
+        "--no-dashboard",
+    ]);
+    assert_ne!(out.code, 0, "{out:?}");
+    assert!(
+        out.stderr
+            .contains("planner plugin unavailable: claude-code"),
+        "{out:?}"
+    );
+    assert!(!sb.home().join(".claude").exists(), "{out:?}");
+    assert!(!manifest_text(&sb).contains("claude-code"), "{out:?}");
 }
