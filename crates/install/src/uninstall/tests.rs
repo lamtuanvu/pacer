@@ -166,7 +166,14 @@ fn it_removes_what_was_recorded_restores_agent_files_and_keeps_the_rest() {
     assert!(!i.service.exists(), "the registration is gone");
     assert_eq!(
         *manager.calls.lock().unwrap(),
-        vec!["bootout com.pacer.test.kit"]
+        vec![format!(
+            "bootout {}",
+            if cfg!(target_os = "macos") {
+                "com.pacer.test.kit"
+            } else {
+                "pacer-test-kit"
+            }
+        )]
     );
     assert_eq!(
         fs::read_to_string(&i.zshrc).unwrap(),
