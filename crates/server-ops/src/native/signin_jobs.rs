@@ -1,11 +1,14 @@
-//! Core-off `account.signin` (S2.8). Without a terminal-open op (S5) the reply is the headless
-//! command text. TypeScript polled usage every 15 s for ten minutes while a login completed
+//! Core-off `account.signin` (S2.8, S5.5). The login opens in a terminal; on a headless host the
+//! reply is the command text. TypeScript polled usage every 15 s for ten minutes while a login completed
 //! (decision D5, dropped): this refreshes the account's usage once after a delay, through the
 //! service's status runtime, so the usage store and the sign-in state it feeds stay in one place.
-//! When a terminal-open op exists it adds one more refresh at terminal exit.
+//! A login in the built-in terminal adds one more refresh when that terminal exits.
 #![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 
-use pacer_foundation::{Ctx, api::OpFuture};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError, OpFuture},
+};
 use pacer_status::usage::UsageReads;
 use serde_json::Value;
 use std::{collections::HashMap, sync::Mutex, time::Duration};
@@ -33,6 +36,28 @@ fn delay(ctx: &Ctx) -> Duration {
     REFRESH_DELAY
 }
 
+/// One usage refresh of `account`, through the service's status runtime (detached: a later
+/// sign-in must not cancel a refresh that has started).
+fn refresh_now(
+    ctx: &Ctx,
+    status: std::sync::Arc<pacer_status::compute::StatusRuntime>,
+    account: String,
+) {
+    let ctx = ctx.clone();
+    tokio::spawn(async move {
+        // A usage or configuration failure is the next refresh's to retry.
+        let outcome = status
+            .usage
+            .refresh_account_usage(&ctx.at_now(), &account, false)
+            .await
+            .map_or_else(
+                |_| "failed".to_owned(),
+                |r| r["outcome"].as_str().unwrap_or("unchanged").to_owned(),
+            );
+        eprintln!("pacer: account.signin: usage refresh of {account}: {outcome}");
+    });
+}
+
 fn schedule_refresh(ctx: &Ctx, account: String) {
     // With no service (the CLI's in-process registry) the process exits before the delay ends.
     if !super::usage_jobs::serving() {
@@ -56,19 +81,7 @@ fn schedule_refresh(ctx: &Ctx, account: String) {
             {
                 map.remove(&key);
             }
-            // Detached: a later sign-in must not cancel a refresh that has started.
-            tokio::spawn(async move {
-                // A usage or configuration failure is the next refresh's to retry.
-                let outcome = status
-                    .usage
-                    .refresh_account_usage(&ctx.at_now(), &account, false)
-                    .await
-                    .map_or_else(
-                        |_| "failed".to_owned(),
-                        |r| r["outcome"].as_str().unwrap_or("unchanged").to_owned(),
-                    );
-                eprintln!("pacer: account.signin: usage refresh of {account}: {outcome}");
-            });
+            refresh_now(&ctx, status, account);
         }
     });
     if let Some((_, old)) = pending
@@ -79,17 +92,106 @@ fn schedule_refresh(ctx: &Ctx, account: String) {
     }
 }
 
+/// How often the exit watch looks at the terminal, and how long it keeps looking.
+const EXIT_POLL: Duration = Duration::from_millis(500);
+const EXIT_WATCH: Duration = Duration::from_secs(12 * 60 * 60);
+
+/// Refreshes the account's usage once when the built-in terminal that ran its login ends (the
+/// person finished or closed it), the exit-time counterpart of the delayed refresh.
+fn refresh_at_terminal_exit(ctx: &Ctx, account: String, terminal: String) {
+    if !super::usage_jobs::serving() {
+        return;
+    }
+    let Ok(status) = super::usage_jobs::status() else {
+        return;
+    };
+    let ctx = ctx.clone();
+    tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        loop {
+            // A terminal that is gone or no longer live has exited.
+            let live = pacer_session_ops::terminals::presentation(&ctx, &terminal)
+                .is_ok_and(|t| t["live"] == true);
+            if !live {
+                break;
+            }
+            if started.elapsed() > EXIT_WATCH {
+                return;
+            }
+            tokio::time::sleep(EXIT_POLL).await;
+        }
+        refresh_now(&ctx, status, account);
+    });
+}
+
 /// `account.signin`: with the core running the TypeScript service opens the terminal and polls;
-/// this answers its refusals only.
+/// this answers its refusals only. With the core off the login (or an interactive flow) opens
+/// natively: in the built-in terminal for the app's own requests, else in the configured
+/// terminal app or tmux, else the command text comes back for a person to run.
 pub(crate) fn account_signin(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     if !pacer_foundation::core_off::is_off() {
         return pacer_account_ops::account_list_ops::account_signin_stub(ctx, params);
     }
     Box::pin(async move {
         let plan = pacer_account_ops::account_list_ops::account_signin_plan(ctx, &params)?;
-        schedule_refresh(ctx, plan.account);
-        Ok(plan.reply)
+        let Some(open) = plan.open else {
+            if let Some(account) = plan.account {
+                schedule_refresh(ctx, account);
+            }
+            return Ok(plan.reply);
+        };
+        let opened = open_login(ctx, open).await?;
+        if let Some(account) = plan.account {
+            schedule_refresh(ctx, account.clone());
+            if let Some(terminal) = opened["terminalId"].as_str() {
+                refresh_at_terminal_exit(ctx, account, terminal.to_owned());
+            }
+        }
+        Ok(opened)
     })
+}
+
+/// Whether the HTTP front door authenticated the request as the app (cookie), whose terminal
+/// actions always run in the built-in terminal.
+fn from_app(ctx: &Ctx) -> bool {
+    ctx.env
+        .get(pacer_messaging_ops::msg_ops::CALLER_AUTH_ENV)
+        .is_some_and(|v| v == "app")
+}
+
+async fn open_login(
+    ctx: &Ctx,
+    open: pacer_account_ops::account_list_ops::SigninOpen,
+) -> Result<Value, CoreError> {
+    use pacer_account_ops::account_list_ops::SigninTarget;
+    use pacer_session_ops::opener::{OpenTarget, TerminalRequest, open_terminal};
+    let mut argv = Vec::new();
+    if open.pacer_prefix {
+        argv = pacer_agent_connect::ops::pacer_argv(ctx)?;
+    }
+    argv.extend(open.argv);
+    let target = if from_app(ctx) {
+        OpenTarget::Builtin
+    } else {
+        match open.target {
+            SigninTarget::Auto => OpenTarget::Auto,
+            SigninTarget::Terminal => OpenTarget::Terminal,
+            SigninTarget::Tmux => OpenTarget::Tmux,
+        }
+    };
+    let opened = open_terminal(
+        ctx,
+        TerminalRequest {
+            argv,
+            env: open.env,
+            title: open.title,
+            target,
+            worktree: open.worktree.map(Into::into),
+            request_id: open.request_id,
+        },
+    )
+    .await?;
+    serde_json::to_value(opened).map_err(|e| CoreError::new(Code::Internal, e.to_string()))
 }
 
 #[cfg(test)]
