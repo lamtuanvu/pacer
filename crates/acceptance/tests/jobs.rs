@@ -96,10 +96,10 @@ fn j1b_a_usage_check_without_live_windows_fails_with_the_reader_reason() {
     assert_eq!(done["steps"][0]["state"], "failed");
 }
 
-/// J2: refusals come before any job exists; a probe waits for consent and then reports that the
-/// Claude probe is not native yet.
+/// J2: refusals come before any job exists; a probe waits for consent and then runs (a missing
+/// account folder fails the job; the probe itself is in `usage_probe.rs`).
 #[test]
-fn j2_refusals_precede_jobs_and_the_probe_is_not_native_yet() {
+fn j2_refusals_precede_jobs_and_the_probe_waits_for_consent() {
     let sb = setup();
     let service = sb.serve();
     let (status, body) = call(
@@ -131,7 +131,14 @@ fn j2_refusals_precede_jobs_and_the_probe_is_not_native_yet() {
     );
     let done = settled(&sb, &service, job["id"].as_str().unwrap());
     assert_eq!(done["state"], "failed", "{done}");
-    assert!(done["error"]["message"].as_str().unwrap().contains("probe"));
+    // The sandbox has no Claude folder; the probe never reaches for another login.
+    assert!(
+        done["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("folder unavailable"),
+        "{done}"
+    );
 }
 
 /// J3: cancel and get answer for the shared files: a non-cancellable job refuses, an unknown id

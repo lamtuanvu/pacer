@@ -9,9 +9,16 @@ use pacer_foundation::{
     api::{Code, CoreError, OpFuture},
 };
 use pacer_jobs::{JobFuture, JobHandler, JobRun};
-use pacer_status::{compute::StatusRuntime, usage::UsageReads};
-use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use pacer_status::{
+    compute::StatusRuntime,
+    usage::{ReadMode, UsageReads},
+};
+use serde_json::{Map, Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 static STATUS: Mutex<Option<Arc<StatusRuntime>>> = Mutex::new(None);
 
@@ -66,10 +73,13 @@ impl JobHandler for UsageCheckJob {
                 CoreError::new(Code::NotAllowed, message)
             };
             if probe {
-                // The probe starts a Claude Code task on the account; that runner is S2.
-                return Err(failed(
-                    "The Claude usage probe arrives with the agent harness (S2).".into(),
-                ));
+                return match probe_check(&self.0, &run.ctx, &run.target).await {
+                    Ok(()) => {
+                        run.steps.pass(STEP, Some(NEW_OBSERVATION));
+                        Ok(())
+                    }
+                    Err(message) => Err(failed(message)),
+                };
             }
             let result = self
                 .0
@@ -98,6 +108,210 @@ impl JobHandler for UsageCheckJob {
             }
         })
     }
+}
+
+const PROBE_PROMPT: &str = "Reply with OK only.";
+const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+/// `maxStdoutBytes: 2 MiB` of the probe; the shared bounded runner keeps 1 MiB (m3-a2 divergence).
+const PROBE_OUTPUT_CAP: usize = 1 << 20;
+const PROBE_FAILED: &str = "Claude Code usage check failed. Check this account\u{2019}s sign-in and subscription, then try again.";
+
+/// Removes the probe's scratch directory however it ends.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn on_path(ctx: &Ctx, name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    ctx.env
+        .get("PATH")?
+        .split(':')
+        .filter(|d| !d.is_empty())
+        .map(|d| Path::new(d).join(name))
+        .find(|p| {
+            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+}
+
+/// `subscriptionProbeEnv`: only native subscription auth may select billing for the probe, so it
+/// keeps the harness coordinates and runtime essentials, never provider credentials, profiles,
+/// loaders or routing overrides.
+fn probe_env(ctx: &Ctx, folder: &Path) -> Map<String, Value> {
+    const KEYS: [&str; 18] = [
+        "PATH",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "SystemRoot",
+        "WINDIR",
+        "PATHEXT",
+        "PACER_HOME",
+        "PACER_PORT",
+        "PACER_BIN",
+        "PACER_BACKEND",
+    ];
+    let service: pacer_exec::login_env::Env = KEYS
+        .iter()
+        .chain(["PACER_NO_UPDATE_CHECK", "PACER_ORCA_USER_DATA"].iter())
+        .filter_map(|k| ctx.env.get(*k).map(|v| ((*k).to_owned(), v.clone())))
+        .collect();
+    let mut account = pacer_exec::login_env::Env::new();
+    account.insert("HOME".into(), ctx.home.display().to_string());
+    // Claude's own default folder stays implicit through HOME: naming ~/.claude explicitly makes
+    // Claude Code look up a different Keychain credential and report "Not logged in".
+    if folder != ctx.home.join(".claude") {
+        account.insert("CLAUDE_CONFIG_DIR".into(), folder.display().to_string());
+    }
+    let base = pacer_exec::login_env::TerminalEnv::Service {
+        reason: "usage probe".into(),
+    };
+    let mut env = pacer_exec::env::executor_env(&base, &service, &account, "", Path::new("/")).env;
+    // `executorEnv` without a task adds neither.
+    env.remove("PACER_TASK_ID");
+    env.remove("PWD");
+    env.into_iter().map(|(k, v)| (k, json!(v))).collect()
+}
+
+/// `probeClaudeUsage` (`src/usage/claude-probe.ts`): one explicitly consented, bounded turn.
+/// Claude owns authentication; pacer only captures the public telemetry of its stream.
+async fn probe_claude(ctx: &Ctx, account: &Value) -> Result<(), String> {
+    use pacer_account_ops::net::{Ran, run_with_stdin};
+    let folder = if account["source"] == "default" {
+        Some(pacer_status::folders::default_account_folder(ctx, "claude"))
+    } else {
+        pacer_account_ops::account_folder(ctx, account)
+    };
+    // No fallback to another native login.
+    let folder = folder
+        .filter(|f| f.is_dir())
+        .ok_or("Account folder unavailable. Reconnect this account and try again.".to_owned())?;
+    let binary = on_path(ctx, "claude")
+        .ok_or("Claude Code is not installed. Install it and sign in to this account.")?;
+    let root = ctx.pacer_home.join("scratch");
+    let scratch = {
+        use std::os::unix::fs::DirBuilderExt;
+        let made = std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&root);
+        let dir = root.join(format!("usage-{:08x}", rand::random::<u32>()));
+        made.and_then(|()| std::fs::DirBuilder::new().mode(0o700).create(&dir))
+            .map(|()| Scratch(dir))
+            .map_err(|e| format!("could not create the probe directory: {e}"))?
+    };
+    let argv: Vec<String> = [
+        &binary.display().to_string(),
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--max-turns",
+        "1",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        r#"{"mcpServers":{}}"#,
+        "--setting-sources",
+        "",
+        "--no-session-persistence",
+        PROBE_PROMPT,
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let ran = run_with_stdin(
+        &argv,
+        &probe_env(ctx, &folder),
+        &scratch.0,
+        PROBE_TIMEOUT,
+        None,
+    )
+    .await;
+    let stdout = match ran {
+        Ran::Exited {
+            code: 0, stdout, ..
+        } if stdout.len() < PROBE_OUTPUT_CAP => stdout,
+        _ => return Err(PROBE_FAILED.into()),
+    };
+    let at = Ctx {
+        now: ctx.now.max(pacer_foundation::ctx::unix_now()),
+        ..ctx.clone()
+    };
+    if pacer_runner_check::task::capture_claude_stream_usage(&at, account, &stdout) {
+        Ok(())
+    } else {
+        Err("No new usage observation from Claude Code. The previous reading is unchanged. Update Claude Code and check this account\u{2019}s subscription.".into())
+    }
+}
+
+/// The probe branch of `checkAccountUsage`: read, probe, read again fresh, and require a newer
+/// reading with a used percentage.
+async fn probe_check(rt: &StatusRuntime, ctx: &Ctx, name: &str) -> Result<(), String> {
+    let strategy =
+        pacer_config::strategy::load_strategy(&ctx.pacer_home).map_err(|e| e.to_string())?;
+    let mut account = strategy["accounts"][name].clone();
+    if account["name"].is_null() {
+        account["name"] = json!(name);
+    }
+    let runners: Vec<Value> = strategy["runners"]
+        .as_object()
+        .into_iter()
+        .flat_map(|r| r.values().filter(|r| r["account"] == name).cloned())
+        .collect();
+    let hosts = strategy["hosts"].clone();
+    let read = |ctx: Ctx, refresh: bool| {
+        let (account, runners, hosts) = (account.clone(), runners.clone(), hosts.clone());
+        async move {
+            rt.usage
+                .read_account_usage(
+                    &ctx,
+                    &account,
+                    &runners,
+                    &hosts,
+                    ReadMode {
+                        refresh,
+                        ..ReadMode::default()
+                    },
+                )
+                .await
+                .map_err(|e| e.message)
+        }
+    };
+    let prior = read(ctx.clone(), false).await?;
+    probe_claude(ctx, &account).await?;
+    let current = read(
+        Ctx {
+            now: ctx.now.max(pacer_foundation::ctx::unix_now()),
+            ..ctx.clone()
+        },
+        true,
+    )
+    .await?;
+    if let Some(error) = current["error"].as_str().filter(|e| !e.is_empty()) {
+        return Err(error.to_owned());
+    }
+    let has_pct = current["windows"]
+        .as_array()
+        .is_some_and(|w| w.iter().any(|w| w["usedPct"].is_number()));
+    let captured = current["capturedAt"].as_f64();
+    let newer =
+        captured.is_some_and(|c| c > prior["capturedAt"].as_f64().unwrap_or(f64::NEG_INFINITY));
+    if current["stale"] == true || !has_pct || !newer {
+        return Err("No new usage observation from Claude Code. The previous reading is unchanged. Update Claude Code, check this account\u{2019}s subscription and try again.".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn account_usage_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
