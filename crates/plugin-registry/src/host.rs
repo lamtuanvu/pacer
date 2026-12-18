@@ -71,6 +71,10 @@ pub struct HostConfig {
     pub require_gate: bool,
     /// False when no service owns processes: operations read disk and edit config only.
     pub serving: bool,
+    /// Record each child under `run/plugins` and sweep the ones a killed service left behind.
+    /// Only the service owns that folder: a CLI process that runs a provider for the life of one
+    /// verb leaves it alone, so it never signals or forgets the service's children.
+    pub sweep: bool,
 }
 
 impl HostConfig {
@@ -83,6 +87,7 @@ impl HostConfig {
             pacer_version: env!("CARGO_PKG_VERSION").to_owned(),
             require_gate: false,
             serving,
+            sweep: true,
         }
     }
 }
@@ -175,7 +180,7 @@ impl Host {
         let mut owner = ProcessOwner::native_for_serve();
         owner.set_log_dir(guard::log_dir(&cfg.pacer_home));
         let crashes = owner.crash_book();
-        if cfg.serving {
+        if cfg.serving && cfg.sweep {
             // A child a killed service left behind is killed before anything starts.
             crate::sweep::sweep(&cfg.pacer_home);
         }
@@ -362,7 +367,7 @@ impl Host {
             }
         }
         for id in gone_ids {
-            crate::sweep::forget(&self.cfg.pacer_home, &id);
+            self.forget(&id);
         }
         Ok(entries)
     }
@@ -475,12 +480,14 @@ impl Host {
                         if started {
                             // Recorded before the gate opens: a service killed between the
                             // two leaves a record, never an unrecorded child.
-                            crate::sweep::record(
-                                &self.cfg.pacer_home,
-                                id,
-                                lane.process().pid(),
-                                &loaded.entry,
-                            );
+                            if self.cfg.sweep {
+                                crate::sweep::record(
+                                    &self.cfg.pacer_home,
+                                    id,
+                                    lane.process().pid(),
+                                    &loaded.entry,
+                                );
+                            }
                             if self.cfg.gate_exe.is_some() {
                                 lane.process().release_gate().await.map_err(|e| {
                                     CallError::Unavailable(format!("plugin {id}: {e}"))
@@ -825,7 +832,7 @@ impl Host {
         } else if let Some(lane) = lane {
             lane.process().term();
         }
-        crate::sweep::forget(&self.cfg.pacer_home, id);
+        self.forget(id);
         self.observer.event(id, &Lifecycle::Stopped);
         Ok(())
     }
@@ -844,7 +851,15 @@ impl Host {
         self.live().lanes.clear();
         self.feeds.lock().clear();
         terminate_lanes(lanes).await;
-        crate::sweep::forget_all(&self.cfg.pacer_home);
+        if self.cfg.sweep {
+            crate::sweep::forget_all(&self.cfg.pacer_home);
+        }
+    }
+
+    fn forget(&self, id: &str) {
+        if self.cfg.sweep {
+            crate::sweep::forget(&self.cfg.pacer_home, id);
+        }
     }
 
     pub fn log_line(&self, id: &str, message: &str) {

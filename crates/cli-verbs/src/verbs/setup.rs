@@ -271,7 +271,7 @@ fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, SetupError> {
         .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
         service = true;
     }
-    let registry = pacer_planners::registry_for_process(ctx)?;
+    let registry = pacer_planner_host::cli::registry(ctx);
     let mut agents = Vec::new();
     for agent in detected.into_iter().filter(|id| {
         flags

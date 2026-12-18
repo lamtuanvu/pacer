@@ -126,13 +126,6 @@ pub fn bundle_enabled(ctx: &pacer_foundation::Ctx) -> Result<bool, CoreError> {
         .is_some_and(|ids| ids.iter().any(|id| id == "pacer-planners")))
 }
 
-/// The registry of a process that runs no plugin host (the CLI): the bundle while it is on, and
-/// with it off no planner at all, so an install or uninstall answers `planner plugin unavailable`
-/// as TypeScript does with no provider. Never the bundle's layout when the person disabled it.
-pub fn registry_for_process(ctx: &pacer_foundation::Ctx) -> Result<Registry, CoreError> {
-    Ok(registry_for(ctx, None, bundle_enabled(ctx)?, None))
-}
-
 /// The registry with the enabled plugins' skills from `skills` (none: no plugin skill is written
 /// or retired).
 pub fn registry_with(skills: Option<Arc<dyn skill_sources::SkillSources>>) -> Registry {

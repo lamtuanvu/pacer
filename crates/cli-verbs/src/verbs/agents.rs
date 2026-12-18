@@ -10,7 +10,6 @@ use pacer_planners::{
         PLANNERS, Selection, install_planner, render_install, render_uninstall, uninstall_planner,
     },
     reconcile::reconcile_integrations,
-    registry_for_process,
 };
 use std::collections::HashMap;
 
@@ -97,10 +96,7 @@ pub fn install(args: &[String], env: &CliEnv) -> Done {
         None
     };
     let ctx = ctx(env);
-    let registry = match registry_for_process(&ctx) {
-        Ok(registry) => registry,
-        Err(e) => return done(1, "", format!("pacer: {}", e.message)),
-    };
+    let registry = pacer_planner_host::cli::registry(&ctx);
     match install_planner(&ctx, &registry, &selection, mcp) {
         Ok(outcome) => done(0, render_install(&outcome), ""),
         Err(e) => done(1, "", format!("pacer: {}", e.message)),
@@ -119,10 +115,7 @@ pub fn uninstall(args: &[String], env: &CliEnv) -> Done {
         return done(2, "", UNINSTALL_USAGE);
     }
     let ctx = ctx(env);
-    let registry = match registry_for_process(&ctx) {
-        Ok(registry) => registry,
-        Err(e) => return done(1, "", format!("pacer: {}", e.message)),
-    };
+    let registry = pacer_planner_host::cli::registry(&ctx);
     match uninstall_planner(&ctx, &registry, &selection) {
         Ok(Some(report)) => done(0, render_uninstall(&report), ""),
         Ok(None) => done(
@@ -146,10 +139,7 @@ pub fn refresh(args: &[String], env: &CliEnv) -> Done {
         return refusal("refreshing planner integrations");
     }
     let ctx = ctx(env);
-    let registry = match registry_for_process(&ctx) {
-        Ok(registry) => registry,
-        Err(e) => return done(1, "", format!("pacer: {}", e.message)),
-    };
+    let registry = pacer_planner_host::cli::registry(&ctx);
     match reconcile_integrations(&ctx, &registry, None) {
         Ok(rows) => {
             let code = i32::from(rows.iter().any(|r| r.is_unresolved()));

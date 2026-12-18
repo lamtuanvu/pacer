@@ -197,6 +197,8 @@ layer = 6
 layer = 6
 [crates.pacer-planners]
 layer = 7
+[crates.pacer-planner-host]
+layer = 8
 [crates.pacer-config-ops]
 layer = 7
 [crates.pacer-doctor]

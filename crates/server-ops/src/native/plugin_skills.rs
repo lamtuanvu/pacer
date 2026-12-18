@@ -123,6 +123,7 @@ pub fn lane(ctx: &Ctx) -> Option<Arc<dyn pacer_planners::lease::ProviderLane>> {
         Arc::new(super::planner_lane::HostLane {
             host,
             ctx: ctx.clone(),
+            handle: None,
         }) as Arc<dyn pacer_planners::lease::ProviderLane>
     })
 }

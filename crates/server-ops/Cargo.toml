@@ -13,7 +13,7 @@ default = ["core"]
 core = []
 test-ops = ["pacer-config-ops/test-ops", "pacer-core-bridge/test-ops"]
 # Fault-injection loops for the acceptance harness (`PACER_TEST_SEAM_*`). Never in a release build.
-test-seams = ["pacer-plugin-registry/test-seams", "pacer-runtime/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-planners/test-seams", "pacer-doctor/test-seams", "pacer-setup/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-events/test-seams", "pacer-cleanup/test-seams", "pacer-messaging-ops/test-seams", "pacer-endpoints/test-seams", "pacer-update/test-seams", "pacer-assistant-ops/test-seams", "pacer-session-ops/test-seams", "pacer-canvas/test-seams", "pacer-workflow-run/test-seams", "pacer-store/test-seams"]
+test-seams = ["pacer-plugin-registry/test-seams", "pacer-runtime/test-seams", "pacer-machine-ops/test-seams", "pacer-foundation/test-seams", "pacer-discovery-ops/test-seams", "pacer-agent-connect/test-seams", "pacer-planners/test-seams", "pacer-planner-host/test-seams", "pacer-doctor/test-seams", "pacer-setup/test-seams", "pacer-runner/test-seams", "pacer-exec/test-seams", "pacer-events/test-seams", "pacer-cleanup/test-seams", "pacer-messaging-ops/test-seams", "pacer-endpoints/test-seams", "pacer-update/test-seams", "pacer-assistant-ops/test-seams", "pacer-session-ops/test-seams", "pacer-canvas/test-seams", "pacer-workflow-run/test-seams", "pacer-store/test-seams"]
 
 [dependencies]
 pacer-setup = { path = "../setup" }
@@ -24,6 +24,7 @@ serde_json.workspace = true
 serde.workspace = true
 pacer-core-bridge = { path = "../core-bridge" }
 pacer-foundation = { path = "../foundation" }
+pacer-planner-host = { path = "../planner-host" }
 pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-plugin-host = { path = "../plugin-host" }
 pacer-plugin-runtime = { path = "../plugin-runtime" }

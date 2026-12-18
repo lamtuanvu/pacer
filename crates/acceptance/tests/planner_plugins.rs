@@ -47,7 +47,7 @@ while IFS= read -r line; do
         printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"fixture failure","data":{"code":"plugin_unavailable"}}}\n' "$id"
         continue
       fi
-      folder=$(field folder); key=$(field plannerKey); now=$(num now)
+      folder=$(field folder); key=$(field plannerKey); now=$(num installedAt); [ -n "$now" ] || now=$(num now)
       argv=$(printf '%s' "$line" | sed -n 's/.*"pacerArgv":\(\[[^]]*\]\).*/\1/p' | head -1)
       path="$folder/ext.md"
       [ "$mode" = escape ] && path="$HOME/outside.md"
@@ -56,7 +56,9 @@ while IFS= read -r line; do
       h=$(printf 'external planner\n' | sum)
       planner="$key"; [ "$mode" = badrecord ] && planner=somebody-else
       record="{\"planner\":\"$planner\",\"installedAt\":$now,\"pacerArgv\":$argv,\"folder\":\"$folder\"$(mcp)$(acct),\"files\":[{\"path\":\"$path\",\"action\":\"created\",\"undo\":[],\"afterHash\":\"$h\"}],\"commands\":[],\"notes\":[]}"
-      reply "$id" "{\"schema\":1,\"record\":$record,\"files\":[{\"path\":\"$path\",\"before\":null,\"after\":\"external planner\\n\"}],\"touched\":[\"$path\"],\"notes\":[]}";;
+      before=null; bmode=""
+      if [ -f "$path" ]; then before="\"external planner\\n\""; bmode=",\"beforeMode\":384"; fi
+      reply "$id" "{\"schema\":1,\"record\":$record,\"files\":[{\"path\":\"$path\",\"before\":$before$bmode,\"after\":\"external planner\\n\"}],\"touched\":[\"$path\"],\"notes\":[]}";;
     *'"method":"planner.detect"'*)
       [ "$mode" = slowdetect ] && continue
       agent=$(field agent); path=$(printf '%s' "$line" | sed -n 's/.*"binary":{[^}]*"path":"\([^"]*\)".*/\1/p' | head -1)
@@ -692,41 +694,94 @@ fn seed_record(sb: &Sandbox, text: &str) -> PathBuf {
     path
 }
 
-/// `pacer doctor` in the CLI process has the `Planner check <target>` row, as TypeScript's does:
-/// the bundle's own check while it is on, and with it off the TypeScript no-provider wording
-/// (the CLI runs no plugin host).
-#[test]
-fn the_cli_doctor_has_the_planner_check_row() {
-    let sb = cli_sandbox(STRATEGY);
-    let path = seed_record(&sb, "pacer\n");
-    let check = doctor_check(&doctor_cli(&sb), "Planner check codex");
-    assert_eq!(check["level"], "ok", "{check}");
-    assert_eq!(check["detail"], "planner reports files intact", "{check}");
-    fs::write(&path, "changed\n").unwrap();
-    let check = doctor_check(&doctor_cli(&sb), "Planner check codex");
-    assert_eq!(check["level"], "warn", "{check}");
-    assert_eq!(
-        check["detail"], "planner reports missing or changed files",
-        "{check}"
-    );
-
-    let off_sb = cli_sandbox(&off());
-    seed_record(&off_sb, "pacer\n");
-    let check = doctor_check(&doctor_cli(&off_sb), "Planner check codex");
-    assert_eq!(check["level"], "warn", "{check}");
-    assert_eq!(
-        check["detail"], "planner check plugin unavailable",
-        "{check}"
-    );
+/// Grants the provider as a person would (`plugin.enable`), then stops the service: what stays
+/// is the config on disk, which the CLI reads in its own process.
+fn granted(sb: &Sandbox) {
+    let service = sb.serve_ready();
+    enable(sb, &service);
+    drop(service);
 }
 
-/// `pacer install` honours `plugins.disabled`: with the bundle off and no provider it refuses as
-/// TypeScript does and writes nothing; the compiled-in layout is never installed behind the
-/// person's back. `uninstall` still takes back what a record names, and `integrations refresh`
-/// touches nothing.
+fn alive(pid: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", pid.trim()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// No process of the provider outlives the CLI that started it.
+fn assert_plugin_gone(plugin: &std::path::Path) {
+    let pid = fs::read_to_string(plugin.join("pid.txt")).expect("the provider never ran");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while alive(&pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(!alive(&pid), "provider process {pid} outlived the CLI");
+}
+
+/// With the bundle off and an enabled provider, the CLI runs the provider in its own process, as
+/// TypeScript's CLI does: `install`, the doctor's `Planner check` row, `integrations refresh`
+/// and `uninstall` are all the provider's; the provider's child never outlives a verb.
 #[test]
-fn the_cli_verbs_honour_the_disabled_bundle() {
+fn the_cli_runs_the_enabled_provider_when_the_bundle_is_off() {
     let sb = cli_sandbox(&off());
+    let plugin = install(&sb, "ok", true);
+    granted(&sb);
+
+    let out = sb.cli(&["install", "cursor"]);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(fs::read_to_string(ext(&sb)).unwrap(), "external planner\n");
+    assert!(manifest_text(&sb).contains("cursor"));
+    assert_plugin_gone(&plugin);
+
+    let check = doctor_check(&doctor_cli(&sb), "Planner check cursor");
+    assert_eq!(check["level"], "ok", "{check}");
+    assert_eq!(check["detail"], "planner reports files intact", "{check}");
+    assert_plugin_gone(&plugin);
+
+    fs::remove_file(plugin.join("ans.txt")).ok();
+    let refresh = sb.cli(&["integrations", "refresh"]);
+    assert_eq!(refresh.code, 0, "{refresh:?}");
+    assert!(
+        !answers(&plugin).is_empty(),
+        "refresh never asked the provider: {refresh:?}"
+    );
+    assert_plugin_gone(&plugin);
+
+    let out = sb.cli(&["uninstall", "cursor"]);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(!ext(&sb).exists(), "{out:?}");
+    assert_plugin_gone(&plugin);
+}
+
+/// `setup` connects the agent through the provider too.
+#[test]
+fn cli_setup_connects_through_the_provider_when_the_bundle_is_off() {
+    let sb = cli_sandbox(&off());
+    let plugin = install(&sb, "ok", true);
+    granted(&sb);
+    let out = sb.cli(&[
+        "setup",
+        "--planner",
+        "claude-code",
+        "--agents",
+        "claude-code",
+        "--json",
+        "--no-dashboard",
+    ]);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(manifest_text(&sb).contains("claude-code"), "{out:?}");
+    assert!(sb.home().join(".claude/ext.md").exists(), "{out:?}");
+    assert_plugin_gone(&plugin);
+}
+
+/// A provider that is installed but not enabled (no grant) is none: the CLI answers as
+/// TypeScript does with no provider, writes nothing, and the doctor row says so.
+#[test]
+fn the_cli_refuses_as_typescript_does_when_no_provider_is_enabled() {
+    let sb = cli_sandbox(&off());
+    let plugin = install(&sb, "ok", true);
     let out = sb.cli(&["install", "cursor"]);
     assert_eq!(out.code, 1, "{out:?}");
     assert!(
@@ -734,14 +789,18 @@ fn the_cli_verbs_honour_the_disabled_bundle() {
         "{out:?}"
     );
     assert!(!sb.home().join(".cursor").exists(), "{out:?}");
-    assert!(!manifest_text(&sb).contains("cursor"));
+    assert!(!plugin.join("pid.txt").exists(), "the plugin started");
 
     let path = seed_record(&sb, "pacer\n");
-    let before = fs::read_to_string(&path).unwrap();
+    let check = doctor_check(&doctor_cli(&sb), "Planner check codex");
+    assert_eq!(check["level"], "warn", "{check}");
+    assert_eq!(
+        check["detail"], "planner check plugin unavailable",
+        "{check}"
+    );
     let refresh = sb.cli(&["integrations", "refresh"]);
-    assert_eq!(fs::read_to_string(&path).unwrap(), before, "{refresh:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "pacer\n", "{refresh:?}");
     assert!(!sb.home().join(".codex/skills").exists(), "{refresh:?}");
-
     let out = sb.cli(&["uninstall", "codex"]);
     assert_eq!(out.code, 0, "{out:?}");
     assert!(!path.exists(), "{out:?}");
@@ -753,27 +812,74 @@ fn the_cli_verbs_honour_the_disabled_bundle() {
     assert!(on.home().join(".cursor").exists(), "{out:?}");
 }
 
-/// `pacer setup --agents claude-code` goes through the same selection: with the bundle off and
-/// no provider it connects nothing and does not write the compiled-in layout.
+/// The doctor row with the bundle on is the bundle's own, as before.
 #[test]
-fn cli_setup_does_not_install_the_bundle_layout_when_it_is_disabled() {
+fn the_cli_doctor_has_the_planner_check_row_with_the_bundle_on() {
+    let sb = cli_sandbox(STRATEGY);
+    let path = seed_record(&sb, "pacer\n");
+    let check = doctor_check(&doctor_cli(&sb), "Planner check codex");
+    assert_eq!(check["level"], "ok", "{check}");
+    assert_eq!(check["detail"], "planner reports files intact", "{check}");
+    fs::write(&path, "changed\n").unwrap();
+    let check = doctor_check(&doctor_cli(&sb), "Planner check codex");
+    assert_eq!(check["level"], "warn", "{check}");
+}
+
+/// The doctor row is the provider's own report when a file it installed was edited.
+#[test]
+fn the_cli_doctor_reports_a_provider_file_that_changed() {
     let sb = cli_sandbox(&off());
-    sb.stub_script("claude", "#!/bin/sh\necho 'codex 1.0.0'\n");
-    let out = sb.cli(&[
-        "setup",
-        "--planner",
-        "claude-code",
-        "--agents",
-        "claude-code",
-        "--json",
-        "--no-dashboard",
-    ]);
-    assert_ne!(out.code, 0, "{out:?}");
-    assert!(
-        out.stderr
-            .contains("planner plugin unavailable: claude-code"),
-        "{out:?}"
+    let plugin = install(&sb, "ok", true);
+    granted(&sb);
+    assert_eq!(sb.cli(&["install", "cursor"]).code, 0);
+    fs::write(ext(&sb), "edited by the person\n").unwrap();
+    let check = doctor_check(&doctor_cli(&sb), "Planner check cursor");
+    assert_eq!(check["level"], "warn", "{check}");
+    assert_eq!(
+        check["detail"], "planner reports missing or changed files",
+        "{check}"
     );
-    assert!(!sb.home().join(".claude").exists(), "{out:?}");
-    assert!(!manifest_text(&sb).contains("claude-code"), "{out:?}");
+    assert_plugin_gone(&plugin);
+}
+
+/// The CLI verbs are native whatever the core: with the core on and the bundle off, the same
+/// provider runs in the CLI process and no plugin child outlives it. The grant is the one a
+/// core-off sandbox wrote to `strategy.yaml`, because core-on plugin ops need the core.
+#[test]
+fn the_cli_runs_the_provider_with_the_core_on_too() {
+    let first = cli_sandbox(&off());
+    install(&first, "ok", true);
+    granted(&first);
+    let strategy = fs::read_to_string(first.pacer_home().join("strategy.yaml")).unwrap();
+    assert!(strategy.contains("fx-planner"), "{strategy}");
+
+    let mut sb = Sandbox::new(Opts {
+        strategy_yaml: Some(strategy),
+        ..Opts::core_on()
+    });
+    for name in [
+        "launchctl",
+        "systemctl",
+        "claude",
+        "codex",
+        "cursor",
+        "cursor-agent",
+        "opencode",
+    ] {
+        sb.stub(name, Recipe::Broken);
+    }
+    let stable = sb.home().join("pacer-stub");
+    fs::write(&stable, "fixture").unwrap();
+    sb.set_env("PACER_BIN", &stable.to_string_lossy());
+    let plugin = install(&sb, "ok", true);
+    let out = sb.cli(&["install", "cursor"]);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(fs::read_to_string(ext(&sb)).unwrap(), "external planner\n");
+    assert_plugin_gone(&plugin);
+    let check = doctor_check(&doctor_cli(&sb), "Planner check cursor");
+    assert_eq!(check["level"], "ok", "{check}");
+    let out = sb.cli(&["uninstall", "cursor"]);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(!ext(&sb).exists(), "{out:?}");
+    assert_plugin_gone(&plugin);
 }
