@@ -6,8 +6,8 @@
 //! redaction. The Core bridge supplies only the reads that need the TypeScript
 //! plugin host, the Orca CLI or login probes: the Orca label, the sign-in state,
 //! the usage reading and the endpoint row, with the strategy text they were read
-//! against. `account.signin` refuses natively. With the core off it also answers the headless
-//! command text; with the core running, opening the login terminal forwards.
+//! against. `account.signin` refuses natively. With the core off it also plans the terminal open
+//! (the login or an interactive flow); with the core running, opening the login forwards.
 use crate::{
     authorize, forwarded,
     js::{keys, prototype_key, utf16_len},
