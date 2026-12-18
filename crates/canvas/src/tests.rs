@@ -559,7 +559,17 @@ async fn person_export_keeps_drafts_modes_and_skips_special_files() {
     fs::write(f.root.join("system/nested/font"), "font").unwrap();
     nix::unistd::mkfifo(&f.root.join("system/pipe"), nix::sys::stat::Mode::S_IRUSR).unwrap();
     // Use a short temp directory for a real socket, then rename into the assets tree.
-    let short = tempfile::tempdir_in("/tmp").unwrap();
+    // `/tmp` keeps the socket path short on macOS, but rename needs the same device as the fixture
+    // (TMPDIR may be a tmpfs on Linux), so fall back to the fixture's own temp directory.
+    let same_device = |a: &Path, b: &Path| {
+        use std::os::unix::fs::MetadataExt;
+        matches!((fs::metadata(a), fs::metadata(b)), (Ok(a), Ok(b)) if a.dev() == b.dev())
+    };
+    let short = if same_device(Path::new("/tmp"), &f.root) {
+        tempfile::tempdir_in("/tmp").unwrap()
+    } else {
+        tempfile::tempdir_in(f.root.parent().unwrap()).unwrap()
+    };
     let _socket = UnixListener::bind(short.path().join("sock")).unwrap();
     fs::rename(short.path().join("sock"), f.root.join("system/sock")).unwrap();
     symlink(f.root.join("one.html"), f.root.join("system/link")).unwrap();
