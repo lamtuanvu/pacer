@@ -246,3 +246,90 @@ impl PolicyGate {
         })
     }
 }
+
+/// The provider-consulting gate for the current strategy: delegation, drain routing and
+/// message-turn admission all ask the same plugins through it.
+pub fn gate(ctx: &Ctx) -> PolicyGate {
+    let strategy = match pacer_config::strategy::load_strategy(&ctx.pacer_home) {
+        Ok(strategy) => strategy,
+        // No strategy at all has no plugins. One that cannot be read (a save in progress,
+        // a bad edit) may hold a closed policy: deny rather than guess "open".
+        Err(pacer_config::strategy::StrategyError::Missing(_)) => Value::Null,
+        Err(error) => {
+            return PolicyGate::new(
+                PolicySnapshot {
+                    mode: Some(PolicyMode::Closed),
+                    installed: vec![],
+                    unavailable: vec![("strategy".into(), error.to_string())],
+                },
+                vec![],
+            );
+        }
+    };
+    let plugins = &strategy["plugins"];
+    let closed = plugins["policy"]["mode"] == "closed";
+    let disabled: Vec<&str> = plugins["disabled"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let provider = provider(&ctx.pacer_home);
+    let mut installed: Vec<String> = plugins["installed"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        // `policy` is absent on legacy grants: only an explicit `false` opts out (TS
+        // `policyUnavailable`), so a grant without the key is a policy this build cannot
+        // run. With the plugin owner present the manifest decides, not a flag in a file a
+        // person can edit: every enabled grant is asked.
+        .filter(|(id, grant)| {
+            (provider.is_some() || grant["policy"] != false) && !disabled.contains(&id.as_str())
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    installed.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    // Inside `pacer serve` the plugin owner answers for each granted plugin (S2.13). With
+    // no owner nothing can run a policy: every grant stays an unavailable policy, which
+    // closed mode refuses and open mode notes.
+    let mut hooks = Vec::new();
+    if let Some(provider) = provider {
+        let mut consulted = Vec::new();
+        let mut unverified = Vec::new();
+        for id in installed {
+            match provider.resolve(ctx, &id) {
+                PolicyRole::Hook(hook) => {
+                    hooks.push(hook);
+                    consulted.push(id);
+                }
+                PolicyRole::NotPolicy => {}
+                PolicyRole::Unavailable(why) => unverified.push((id, why)),
+            }
+        }
+        installed = consulted;
+        return PolicyGate::new(
+            PolicySnapshot {
+                mode: Some(mode_of(closed)),
+                installed,
+                unavailable: unverified,
+            },
+            hooks,
+        );
+    }
+    PolicyGate::new(
+        PolicySnapshot {
+            mode: Some(mode_of(closed)),
+            installed,
+            unavailable: vec![],
+        },
+        hooks,
+    )
+}
+
+fn mode_of(closed: bool) -> PolicyMode {
+    if closed {
+        PolicyMode::Closed
+    } else {
+        PolicyMode::Open
+    }
+}

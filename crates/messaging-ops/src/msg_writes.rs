@@ -486,7 +486,7 @@ async fn duplicate(
 }
 
 /// `headlessTurnPath(turnRunner(ctx, executor))` is not null.
-fn headless_turn(ctx: &Ctx, executor: &str) -> bool {
+pub fn headless_turn(ctx: &Ctx, executor: &str) -> bool {
     const AGENTS: [&str; 6] = ["claude-code", "codex", "cursor", "grok", "agy", "opencode"];
     let opencode = pacer_config::strategy::load_strategy(&ctx.pacer_home)
         .ok()

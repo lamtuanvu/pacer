@@ -75,6 +75,11 @@ fn call(inv: &mut Invocation<'_>, op: &str, params: Value) -> Result<Value, CliE
         .enable_all()
         .build()
         .map_err(|e| CliError::invalid(e.to_string()))?;
+    // A message to a task starts its turn, which policy plugins admit (API-5): with plugins
+    // granted it goes to the service that runs them, or is refused. Nothing here runs them.
+    if let Some(reply) = runtime.block_on(through_service(inv, &ctx, op, &params, human)) {
+        return reply;
+    }
     runtime
         .block_on(async {
             if pacer_messaging_ops::msg_writes::uses_bridge(op) {
@@ -88,18 +93,44 @@ fn call(inv: &mut Invocation<'_>, op: &str, params: Value) -> Result<Value, CliE
                 }
             }
         })
-        .map_err(|error| {
-            let reason = error
-                .data
-                .as_ref()
-                .and_then(|v| v["reason"].as_str())
-                .map(|r| format!(" ({r})"))
-                .unwrap_or_default();
-            let mut out = CliError::from(error);
-            out.message.push_str(&reason);
-            out.exit = Some(2);
-            out
-        })
+        .map_err(failed)
+}
+fn failed(error: pacer_foundation::api::CoreError) -> CliError {
+    let reason = error
+        .data
+        .as_ref()
+        .and_then(|v| v["reason"].as_str())
+        .map(|r| format!(" ({r})"))
+        .unwrap_or_default();
+    let mut out = CliError::from(error);
+    out.message.push_str(&reason);
+    out.exit = Some(2);
+    out
+}
+/// The service's answer to a `msg.send` to a task while a policy plugin or a closed policy may
+/// veto its turn; `None` when this process answers (no plugin granted, or another operation).
+/// A planner session speaks for itself, a person goes through a local-human session, and with
+/// no service the request is refused rather than admitted unasked.
+async fn through_service(
+    inv: &Invocation<'_>,
+    ctx: &Ctx,
+    op: &str,
+    params: &Value,
+    human: bool,
+) -> Option<Result<Value, CliError>> {
+    use pacer_server::native::{msg_ops, service_route};
+    if op != "msg.send" || service_route::refuse_unasked(ctx, op, params).is_none() {
+        return None;
+    }
+    if human {
+        let client =
+            pacer_cli_kit::client::connect(inv.env, op, pacer_cli_kit::client::Options::default());
+        return Some(client.and_then(|client| client.call_as_human(op, params.clone())));
+    }
+    let planner = msg_ops::planner_of(ctx);
+    service_route::through_service(ctx, op, params, "cli", planner.as_deref())
+        .await
+        .map(|reply| reply.map_err(failed))
 }
 fn show(value: &Value) -> String {
     let rows = value

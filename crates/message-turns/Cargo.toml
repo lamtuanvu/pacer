@@ -9,11 +9,15 @@ rust-version.workspace = true
 
 [dependencies]
 pacer-cleanup = { path = "../cleanup" }
+pacer-config = { path = "../config" }
+pacer-dispatch-ops = { path = "../dispatch-ops" }
+pacer-engine = { path = "../engine" }
 pacer-foundation = { path = "../foundation" }
 pacer-hooks = { path = "../hooks" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-messaging-ops = { path = "../messaging-ops" }
 pacer-read-model = { path = "../read-model" }
+pacer-routing = { path = "../routing" }
 pacer-runner = { path = "../runner" }
 pacer-store = { path = "../store" }
 serde_json.workspace = true
