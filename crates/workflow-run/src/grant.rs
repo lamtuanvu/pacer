@@ -142,7 +142,22 @@ pub fn assert_target(
             return Err(outside());
         }
         if op.starts_with("step.") {
-            required(p, &["step", "step_id"], "Step")?;
+            let step = required(p, &["step", "step_id"], "Step")?;
+            // A failed or held branch of a `review: person` step (a variant the person rejected,
+            // say) is the person's to resolve: the orchestrator neither dismisses nor skips it.
+            // Without a branch the engine picks the open one, so every row of the step counts.
+            if op == "step.skip" {
+                let branch = text(p, &["branch"]);
+                for row in db::steps_of_run(db, run)? {
+                    if row.key.step_id == step
+                        && branch.is_none_or(|b| row.key.branch == b)
+                        && row.task_id.is_some()
+                        && crate::review::person_reviewed_row(db, &row)?
+                    {
+                        return Err(denied(crate::review::PERSON_REVIEW_REFUSAL));
+                    }
+                }
+            }
         }
         return Ok(());
     }
@@ -174,6 +189,13 @@ pub fn assert_target(
                     "PACER_ROLE=orchestrator: send_back only continues a step task of this run that waits for review",
                 ));
             }
+        }
+        // Choosing a design variant, say: the step's work is the person's to accept or reject.
+        // Stopping its task, running or parked, would reject it for them.
+        if matches!(op, "task.review" | "task.stop")
+            && crate::review::person_reviewed_task(db, &task)?
+        {
+            return Err(denied(crate::review::PERSON_REVIEW_REFUSAL));
         }
         return Ok(());
     }

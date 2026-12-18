@@ -19,10 +19,14 @@ const REFUSAL: &str = "the person's choice";
 const PERSON: &str = "t-20261211-000000-aabb";
 const OTHER: &str = "t-20261211-000001-aacc";
 
-fn fixture(opts: Opts) -> (Sandbox, Service) {
+const SOURCE: &str = "id: person-gate\nversion: 1\nentry: q\nsteps:\n  q:\n    type: human\n    decision: must\n    question:\n      text: Continue?\n      kind: yes_no\n  v:\n    type: agent\n    kind: debug\n    code: true\n    review: person\n    prompt: Build the variant.\n  plain:\n    type: agent\n    kind: debug\n    code: true\n    prompt: Build it.\n  done:\n    type: end\nedges:\n  - [q, v]\n  - [v, plain]\n  - [plain, done]\n";
+
+/// With the core off the run is a real one parked at its human step (so the service keeps its
+/// grants alive); with the core on the Rust workflow tables are seeded in place.
+fn fixture(opts: Opts) -> (Sandbox, Service, String) {
+    let live = matches!(opts.mode, pacer_acceptance::Mode::CoreOff);
     let sb = Sandbox::new(opts);
     let service = sb.serve();
-    // The workflow tables are the Rust engine's; seed a run in `state/tasks.db` without starting one.
     let ctx = pacer_foundation::Ctx::with(
         sb.home(),
         sb.pacer_home(),
@@ -30,18 +34,31 @@ fn fixture(opts: Opts) -> (Sandbox, Service) {
         10.0,
     );
     let db = pacer_workflow_run::db::open(&ctx).unwrap();
-    db.execute(
-        "INSERT INTO workflow_defs(id, version, source, def, added_at, origin, disabled, invalid) VALUES ('person-gate', 1, 's', ?, 1, 'manual', 0, 0)",
-        [definition().to_string()],
-    )
-    .unwrap();
-    db.execute("INSERT INTO workflow_runs(id, workflow, version, repo, brief, title, status, loops, rev, created_at, updated_at) VALUES ('run_persongate', 'person-gate', 1, ?, 'b', 't', 'running', '{}', 1, 1, 1)", [sb.repo().display().to_string()]).unwrap();
+    let run = if live {
+        let added = sb.http(&service, "workflow.add", json!({"source": SOURCE}));
+        assert_eq!(added.status, 200, "{}", added.body);
+        let started = sb.http(
+            &service,
+            "run.start",
+            json!({"workflow":"person-gate","repo":sb.repo(),"brief":"wait"}),
+        );
+        assert_eq!(started.status, 200, "{}", started.body);
+        started.json()["result"]["id"].as_str().unwrap().to_owned()
+    } else {
+        db.execute(
+            "INSERT INTO workflow_defs(id, version, source, def, added_at, origin, disabled, invalid) VALUES ('person-gate', 1, 's', ?, 1, 'manual', 0, 0)",
+            [definition().to_string()],
+        )
+        .unwrap();
+        db.execute("INSERT INTO workflow_runs(id, workflow, version, repo, brief, title, status, loops, rev, created_at, updated_at) VALUES ('run_persongate', 'person-gate', 1, ?, 'b', 't', 'running', '{}', 1, 1, 1)", [sb.repo().display().to_string()]).unwrap();
+        "run_persongate".to_owned()
+    };
     let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
     for (id, step) in [(PERSON, "v"), (OTHER, "plain")] {
         store.insert(&json!({"id":id,"rev":1,"state":"done","kind":"debug","brief":{"repo":sb.repo(),"goal":"review"},"createdAt":1,"attempts":[],"result":{"status":"done","report":"ok","files":""}}), 1.0).unwrap();
-        db.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,task_id,status,started_at,advanced_at) VALUES ('run_persongate',?,1,'',?,'done',1,1)", rusqlite::params![step, id]).unwrap();
+        db.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,task_id,status,started_at,advanced_at) VALUES (?,?,1,'',?,'done',1,1)", rusqlite::params![run, step, id]).unwrap();
     }
-    (sb, service)
+    (sb, service, run)
 }
 
 fn as_person(sb: &Sandbox, s: &Service, op: &str, p: Value) -> pacer_acceptance::HttpReply {
@@ -69,7 +86,7 @@ fn refused(reply: &pacer_acceptance::HttpReply) -> bool {
 }
 
 fn run(opts: Opts, stdio: bool) {
-    let (mut sb, service) = fixture(opts);
+    let (mut sb, service, _) = fixture(opts);
     // The owner bearer alone is an unknown local caller, not the person.
     let verdict = json!({"id":PERSON,"verdict":"accept","expect_rev":1});
     let reply = sb.http(&service, "task.review", verdict.clone());
@@ -116,4 +133,38 @@ fn only_the_person_reviews_a_person_step_with_the_core_off() {
 #[test]
 fn only_the_person_reviews_a_person_step_with_the_core_on() {
     run(Opts::core_on(), false);
+}
+
+#[test]
+fn a_run_grant_cannot_stop_or_skip_a_person_reviewed_step_with_the_core_off() {
+    let (sb, service, run_id) = fixture(Opts::core_off());
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    let token = format!("prg_{}", "e".repeat(64));
+    db.execute("INSERT INTO workflow_turns(id, run_id, planner, status, started_at, deadline) VALUES ('person-turn', ?, 'claude-code', 'running', 1, 9.0e15)", [&run_id]).unwrap();
+    db.execute("INSERT INTO work_grants(hash,task_id,attempt,expires,kind,conversation_id) VALUES (?,'person-turn',0,9.0e15,'run',?)", rusqlite::params![format!("{:x}", Sha256::digest(token.as_bytes())), run_id]).unwrap();
+    let call = |op: &str, p: Value| sb.http_with_token(&service, &token, op, p);
+    // The person-reviewed variant: stopping it would reject it for the person.
+    let reply = call("task.stop", json!({"id": PERSON, "expect_rev": 1}));
+    assert!(refused(&reply), "{} {}", reply.status, reply.body);
+    // A rejected or held variant is not the orchestrator's to skip, with or without a branch.
+    for p in [
+        json!({"id":run_id.as_str(),"step":"v"}),
+        json!({"id":run_id.as_str(),"step":"v","branch":""}),
+    ] {
+        let reply = call("step.skip", p);
+        assert!(refused(&reply), "{} {}", reply.status, reply.body);
+    }
+    // Everything else about the run stays the orchestrator's: another step, another branch,
+    // and a task that is not person-reviewed.
+    for (op, p) in [
+        ("step.skip", json!({"id":run_id.as_str(),"step":"plain"})),
+        (
+            "step.skip",
+            json!({"id":run_id.as_str(),"step":"v","branch":"other"}),
+        ),
+        ("task.stop", json!({"id": OTHER, "expect_rev": 1})),
+    ] {
+        let reply = call(op, p);
+        assert!(!refused(&reply), "{op}: {} {}", reply.status, reply.body);
+    }
 }

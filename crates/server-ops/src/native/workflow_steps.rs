@@ -167,25 +167,7 @@ impl workflow_step_ops::RunReview for NativeRunReview {
             return Ok(false);
         }
         let db = pacer_workflow_run::db::open(ctx)?;
-        let Some(row) = pacer_workflow_run::db::step_by_task(&db, id)? else {
-            return Ok(false);
-        };
-        let Some(run) = pacer_workflow_run::db::get_run(&db, &row.key.run_id)? else {
-            return Ok(false);
-        };
-        let Some(def) = pacer_workflow_run::engine::load_def(&db, &run)? else {
-            return Ok(false);
-        };
-        Ok(match def.steps.get(&row.key.step_id) {
-            Some(pacer_workflow::schema::StepDef::Agent(step)) => {
-                step.review == Some(pacer_workflow::schema::ReviewBy::Person)
-            }
-            Some(pacer_workflow::schema::StepDef::Fanout(step)) => {
-                !row.key.branch.is_empty()
-                    && step.each.review == Some(pacer_workflow::schema::ReviewBy::Person)
-            }
-            _ => false,
-        })
+        pacer_workflow_run::review::person_reviewed_task(&db, id)
     }
     fn adopt_retry(
         &self,
