@@ -666,5 +666,6 @@ pub fn preview(env: &PlanEnv, fs: &Fs) -> Result<PreviewFiles, CoreError> {
         kept: vec![skill::join(&folder, &["CLAUDE.md"])],
         skill_texts: texts.into_iter().collect(),
         detail: Some(json!(preview_detail(env, fs, &folder)?)),
+        ..PreviewFiles::default()
     })
 }

@@ -110,10 +110,19 @@ impl Targets for StandardTargets {
     }
 }
 
+/// Planners that are not compiled in: the planner plugins installed from outside (A14).
+pub trait PlannerSource: Send + Sync {
+    /// A planner for `agent` when an enabled provider serves it.
+    fn find(&self, agent: &str) -> Option<Arc<dyn Planner>>;
+}
+
 /// The compiled-in planners and how they choose their target.
 pub struct Registry {
     planners: Vec<Arc<dyn Planner>>,
     targets: Arc<dyn Targets>,
+    external: Option<Arc<dyn PlannerSource>>,
+    /// Planners that only undo files, for an agent nobody serves now (`prepareMissing`).
+    generic: Vec<Arc<dyn Planner>>,
 }
 
 impl Registry {
@@ -122,11 +131,40 @@ impl Registry {
     }
 
     pub fn with_targets(planners: Vec<Arc<dyn Planner>>, targets: Arc<dyn Targets>) -> Self {
-        Self { planners, targets }
+        Self {
+            planners,
+            targets,
+            external: None,
+            generic: vec![],
+        }
     }
 
+    /// Adds the installed providers, and the file-only planners that remove what a missing
+    /// provider installed.
+    pub fn with_external(
+        mut self,
+        external: Arc<dyn PlannerSource>,
+        generic: Vec<Arc<dyn Planner>>,
+    ) -> Self {
+        self.external = Some(external);
+        self.generic = generic;
+        self
+    }
+
+    /// The canonical planner first, then an installed provider (`registry.find` of TypeScript,
+    /// the bundle preferred).
     pub fn find(&self, agent: &str) -> Option<Arc<dyn Planner>> {
-        self.planners.iter().find(|p| p.agent() == agent).cloned()
+        self.planners
+            .iter()
+            .find(|p| p.agent() == agent)
+            .cloned()
+            .or_else(|| self.external.as_ref()?.find(agent))
+    }
+
+    /// As [`Registry::find`], then the file-only planner: undoing a connect needs no plugin.
+    pub fn find_for_removal(&self, agent: &str) -> Option<Arc<dyn Planner>> {
+        self.find(agent)
+            .or_else(|| self.generic.iter().find(|p| p.agent() == agent).cloned())
     }
 
     pub fn targets(&self) -> &dyn Targets {
@@ -271,6 +309,7 @@ pub fn plan_env(
         planner_key: target.key.clone(),
         config_env: target.config_env.clone(),
         mode: Mode::Connect,
+        prepare_only: false,
     })
 }
 
@@ -323,7 +362,12 @@ pub fn run_effect(ctx: &Ctx, registry: &Registry, request: &Value) -> Result<Val
         .get("agent")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let planner = registry.find(agent).ok_or_else(|| {
+    let found = if matches!(kind, "undo" | "disconnect") {
+        registry.find_for_removal(agent)
+    } else {
+        registry.find(agent)
+    };
+    let planner = found.ok_or_else(|| {
         CoreError::new(
             Code::PluginUnavailable,
             format!("planner plugin unavailable: {agent}"),

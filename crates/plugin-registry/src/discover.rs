@@ -23,7 +23,6 @@ pub const UNSUPPORTED_POINTS: &[&str] = &[
     "hostRunner",
     "remoteCaller",
     "agentSession",
-    "planner",
     "endpoint",
     "assistant",
     "diagnostic",

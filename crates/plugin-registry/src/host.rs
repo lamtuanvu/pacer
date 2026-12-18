@@ -44,13 +44,14 @@ pub const HELLO_DEADLINE: Duration = Duration::from_secs(10);
 /// The `plugin.hello` features this host serves: chunked results (staged in memory, see
 /// [`crate::staging`]), the two brokered transfers, and the two policy features (task reads
 /// and events for policy plugins; the redaction metadata a plugin without `tasks.read`
-/// gets in place of the goal). A planner never installs (ADR 0037).
-pub const HELLO_FEATURES: [&str; 5] = [
+/// gets in place of the goal), and the planner install transaction (A14).
+pub const HELLO_FEATURES: [&str; 6] = [
     "chunkedResults",
     "httpBodyChunks",
     "fileWriteChunks",
     "policyObservations",
     "policyRedactionMetadata",
+    "plannerInstallTransactions",
 ];
 /// A call with no deadline of its own.
 pub const DEFAULT_CALL: Duration = Duration::from_secs(30);
@@ -111,6 +112,18 @@ pub struct Host {
     budget: Arc<StagingBudget>,
 }
 
+/// The host of the most recent serving registry in this process (`pacer serve` with no core).
+static SERVING: Mutex<std::sync::Weak<Host>> = Mutex::new(std::sync::Weak::new());
+
+/// The serving host of this process, when one runs: the only place plugin children live, so the
+/// only one that can run a planner provider. `None` in a door that never owns children.
+pub fn serving_host() -> Option<Arc<Host>> {
+    SERVING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .upgrade()
+}
+
 fn core_error(code: Code, message: impl Into<String>) -> CoreError {
     CoreError::new(code, message.into())
 }
@@ -146,7 +159,7 @@ impl Host {
             // A child a killed service left behind is killed before anything starts.
             crate::sweep::sweep(&cfg.pacer_home);
         }
-        Arc::new_cyclic(|me| Self {
+        let host = Arc::new_cyclic(|me| Self {
             cfg,
             owner: Arc::new(tokio::sync::Mutex::new(owner)),
             crashes,
@@ -158,7 +171,13 @@ impl Host {
             pumping: std::sync::atomic::AtomicBool::new(false),
             me: me.clone(),
             budget: StagingBudget::new(HOST_BUDGET),
-        })
+        });
+        if host.cfg.serving {
+            *SERVING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::downgrade(&host);
+        }
+        host
     }
 
     /// Plug in the sealer of the calls the registry makes itself and S2.13/S2.14's observer.
@@ -593,7 +612,7 @@ impl Host {
         Ok(json!({
             "protocol": VERSION,
             // Only what this host serves: nothing yet. Chunked results and the policy
-            // features arrive with S2.12 and S2.13; a planner never installs (ADR 0037).
+            // features arrive with S2.12 and S2.13; a planner provider's install transaction is `plannerInstallTransactions` (A14).
             "features": HELLO_FEATURES,
             "pacer": self.cfg.pacer_version,
             "manifest": serde_json::to_value(&loaded.manifest.wire).unwrap_or(Value::Null),

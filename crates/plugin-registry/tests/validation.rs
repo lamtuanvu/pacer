@@ -162,7 +162,6 @@ fn unsupported_points_and_capabilities_are_refused_at_load() {
         "hostRunner",
         "remoteCaller",
         "agentSession",
-        "planner",
         "endpoint",
         "assistant",
         "diagnostic",
@@ -227,7 +226,7 @@ fn scan_lists_good_and_refused_folders_and_skips_stray_files() {
     let fx = Fx::new();
     fx.install("fx-good");
     let mut m = manifest("fx-planner");
-    m["contributes"] = json!({"planner": {}});
+    m["contributes"] = json!({"endpoint": {}});
     fx.install_with("fx-planner", m);
     fs::write(fx.root().join("stray.txt"), "x").unwrap();
     fs::create_dir_all(fx.root().join(".hidden")).unwrap();

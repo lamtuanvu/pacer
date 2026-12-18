@@ -1741,6 +1741,7 @@ dependencies = [
 name = "pacer-agent-connect"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "nix 0.31.4",
  "pacer-foundation",
  "pacer-install",

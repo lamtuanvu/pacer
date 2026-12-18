@@ -218,12 +218,10 @@ async fn the_hello_offers_only_what_this_host_serves() {
             "httpBodyChunks",
             "fileWriteChunks",
             "policyObservations",
-            "policyRedactionMetadata"
+            "policyRedactionMetadata",
+            "plannerInstallTransactions"
         ])
     );
-    // Never offered: planner install (ADR 0037).
-    let text = hello["params"]["features"].to_string();
-    assert!(!text.contains("planner"), "{text}");
     host.shutdown().await;
 }
 

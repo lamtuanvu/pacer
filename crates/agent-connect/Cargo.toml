@@ -12,6 +12,7 @@ default = []
 test-seams = []
 
 [dependencies]
+base64 = "0.22"
 nix = { version = "0.31", features = ["signal", "fs"] }
 pacer-foundation = { path = "../foundation" }
 pacer-install = { path = "../install" }

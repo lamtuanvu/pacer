@@ -1,0 +1,212 @@
+//! The way native operations reach an installed planner plugin (A14): the serving plugin host
+//! of this process, behind `pacer_agent_connect::external::ProviderLane`. Plugins run only in the
+//! service, so a door with no serving host has no provider (the compiled-in planners still
+//! serve their bundle).
+#![allow(clippy::result_large_err)]
+use pacer_agent_connect::external::{Answer, LaneCall, Provider, ProviderLane, Refusal};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+};
+use pacer_plugin_host::ScopeRoots;
+use pacer_plugin_registry::{CallDelegate, CallError, CallSeal, Caller, Host};
+use serde_json::Value;
+use std::{
+    future::Future,
+    path::PathBuf,
+    pin::Pin,
+    sync::{Arc, mpsc},
+    time::Duration,
+};
+
+/// The planner plugins of the serving host.
+pub struct HostLane {
+    pub host: Arc<Host>,
+    pub ctx: Ctx,
+}
+
+/// Enabled as TypeScript counts it (`ENABLED`): not failing, not disabled, not waiting for a grant.
+const ENABLED: [&str; 3] = ["idle", "starting", "ready"];
+/// The plugin starts and answers its hello within this when its features are asked.
+const START: Duration = Duration::from_secs(10);
+
+enum Message {
+    Ask(
+        String,
+        Value,
+        tokio::sync::oneshot::Sender<Result<Value, Refusal>>,
+    ),
+    Done(Result<Value, CallError>),
+}
+
+/// The plugin's requests, handed to the thread that owns the install transaction.
+struct Channel(mpsc::Sender<Message>);
+
+impl CallDelegate for Channel {
+    fn answer<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, Refusal>> + Send + 'a>> {
+        Box::pin(async move {
+            let gone = || {
+                (
+                    "plugin_unavailable".to_owned(),
+                    "the planner call ended".to_owned(),
+                )
+            };
+            let (reply, answer) = tokio::sync::oneshot::channel();
+            self.0
+                .send(Message::Ask(method.to_owned(), params, reply))
+                .map_err(|_| gone())?;
+            answer.await.map_err(|_| gone())?
+        })
+    }
+}
+
+fn unavailable(message: impl Into<String>) -> CoreError {
+    CoreError::new(Code::PluginUnavailable, message)
+}
+
+/// Runs `work`, which blocks this thread on tasks the runtime must run. A worker of the
+/// multi-threaded service gives its core away first: a task it spawned would otherwise wait in
+/// the worker's own queue for ever.
+fn blocking<T>(work: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(work)
+        }
+        _ => work(),
+    }
+}
+
+/// Runs `future` on the runtime and waits for it on this thread, which is one that may block (a
+/// blocking-pool thread, or a worker of the multi-threaded service).
+fn wait<T: Send + 'static>(
+    future: impl Future<Output = T> + Send + 'static,
+) -> Result<T, CoreError> {
+    let handle = tokio::runtime::Handle::try_current()
+        .map_err(|_| unavailable("the plugin host is not running"))?;
+    let (tx, rx) = mpsc::channel();
+    handle.spawn(async move {
+        let _ = tx.send(future.await);
+    });
+    blocking(|| rx.recv()).map_err(|_| unavailable("the planner call ended without an answer"))
+}
+
+impl ProviderLane for HostLane {
+    fn provider(&self, agent: &str) -> Result<Option<Provider>, CoreError> {
+        let mut found: Vec<_> = self
+            .host
+            .snapshot(&self.ctx)?
+            .into_iter()
+            .filter(|entry| ENABLED.contains(&entry.state.as_str()))
+            .filter(|entry| {
+                entry
+                    .manifest
+                    .as_ref()
+                    .and_then(|m| m["contributes"]["planner"]["agents"].as_array())
+                    .is_some_and(|agents| agents.iter().any(|a| a == agent))
+            })
+            .collect();
+        found.sort_by(|a, b| a.id.cmp(&b.id));
+        let Some(entry) = found.into_iter().next() else {
+            return Ok(None);
+        };
+        let manifest = entry.manifest.unwrap_or(Value::Null);
+        let capabilities = manifest["capabilities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                let scopes = c["scopes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|s| s.as_str().map(str::to_owned))
+                    .collect();
+                Some((c["name"].as_str()?.to_owned(), scopes))
+            })
+            .collect();
+        let granted = entry.grant["capabilities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.as_str().map(str::to_owned))
+            .collect();
+        Ok(Some(Provider {
+            id: entry.id,
+            capabilities,
+            granted,
+        }))
+    }
+
+    fn declares(
+        &self,
+        provider: &Provider,
+        capability: &str,
+        path: &str,
+        directory: bool,
+        account_home: Option<&str>,
+    ) -> bool {
+        let Some(scopes) = provider.capabilities.get(capability) else {
+            return false;
+        };
+        let roots = ScopeRoots {
+            home: Some(self.ctx.home.to_string_lossy().into_owned()),
+            pacer_home: Some(self.ctx.pacer_home.to_string_lossy().into_owned()),
+            account_home: account_home.map(str::to_owned),
+        };
+        if directory {
+            roots.declares_directory(scopes, path)
+        } else {
+            roots.declares_path(scopes, path)
+        }
+        .unwrap_or(false)
+    }
+
+    fn features(&self, provider: &Provider) -> Result<Vec<String>, CoreError> {
+        let (host, ctx, id) = (
+            Arc::clone(&self.host),
+            self.ctx.clone(),
+            provider.id.clone(),
+        );
+        wait(async move { host.ready_features(&ctx, &id, START).await })?.map_err(CoreError::from)
+    }
+
+    fn call(&self, call: LaneCall<'_>, answer: Answer<'_>) -> Result<Value, CoreError> {
+        let (tx, rx) = mpsc::channel();
+        let seal = CallSeal {
+            caller: Caller::Operator,
+            delegate: Some(Arc::new(Channel(tx.clone()))),
+            account_home: call.account_home.map(PathBuf::from),
+            ..CallSeal::default()
+        };
+        let (host, ctx) = (Arc::clone(&self.host), self.ctx.clone());
+        let (id, method, params, deadline) = (
+            call.provider.to_owned(),
+            call.method.to_owned(),
+            call.params,
+            call.deadline,
+        );
+        let handle = tokio::runtime::Handle::try_current()
+            .map_err(|_| unavailable("the plugin host is not running"))?;
+        handle.spawn(async move {
+            let result = host
+                .call_sealed(&ctx, &id, &method, params, deadline, seal)
+                .await;
+            let _ = tx.send(Message::Done(result));
+        });
+        blocking(|| {
+            loop {
+                match rx.recv() {
+                    Ok(Message::Ask(method, params, reply)) => {
+                        let _ = reply.send(answer(&method, params));
+                    }
+                    Ok(Message::Done(result)) => return result.map_err(CoreError::from),
+                    Err(_) => return Err(unavailable("the planner call ended without an answer")),
+                }
+            }
+        })
+    }
+}

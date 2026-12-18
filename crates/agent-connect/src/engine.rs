@@ -31,7 +31,24 @@ pub struct PreviewFiles {
     /// Paths of contributed skills (written only where nothing of the person's is) and their text.
     pub skill_texts: BTreeMap<String, String>,
     pub detail: Option<Value>,
+    /// A provider planner's own per-file verdicts and undo line, shown in place of the engine's.
+    pub changes: Option<Vec<PreviewChange>>,
+    pub undo: Option<String>,
 }
+
+/// What a provider planner needs to prepare an uninstall: the record, the file layer and the
+/// way to run a recorded command's undo.
+pub struct UninstallInput<'a> {
+    pub fs: &'a Fs,
+    pub runner: &'a dyn CommandRunner,
+    pub key: &'a str,
+    pub prior: &'a PlannerRecord,
+    pub home: &'a str,
+    pub search_path: &'a str,
+}
+
+/// A prepared uninstall: the file changes and the report.
+pub type UninstallPlan = (Vec<PendingFile>, UninstallReport);
 
 /// One compiled-in agent adapter (S4.4 supplies the four real ones).
 pub trait Planner: Send + Sync {
@@ -59,6 +76,20 @@ pub trait Planner: Send + Sync {
     /// The one environment variable naming this agent's account folder (`CLAUDE_CONFIG_DIR`).
     fn config_variable(&self) -> Option<&str> {
         None
+    }
+    /// A provider planner prepares its own uninstall (the plugin's `planner.uninstall`, which also
+    /// runs the recorded command undos). `None` leaves the generic file undo and the vetted
+    /// command undos to the engine.
+    fn prepare_uninstall(
+        &self,
+        _input: &UninstallInput<'_>,
+    ) -> Option<Result<UninstallPlan, CoreError>> {
+        None
+    }
+    /// The planner is only the generic file undo of a planner nobody serves now: a record with
+    /// pending command undos cannot be removed (`prepareMissing` of `src/install/uninstall.ts`).
+    fn files_only(&self) -> bool {
+        false
     }
 }
 
@@ -207,8 +238,9 @@ impl Engine {
         let manifest = read_manifest(&self.fs)?;
         let prior = prior_record(&manifest, &env.planner_key)?;
         let want = planner.preview_files(env, &self.fs)?;
+        let given = want.changes.clone();
         let mut changes = Vec::new();
-        for path in &want.files {
+        for path in want.files.iter().filter(|_| given.is_none()) {
             let old = prior
                 .as_ref()
                 .and_then(|r| r.files.iter().find(|f| f.path == *path));
@@ -250,11 +282,22 @@ impl Engine {
                 change,
             });
         }
-        changes.extend(want.kept.iter().map(|path| PreviewChange {
-            path: path.clone(),
-            change: "kept",
-        }));
-        let undo = format!("pacer uninstall {}", env.planner_key);
+        changes.extend(
+            want.kept
+                .iter()
+                .filter(|_| given.is_none())
+                .map(|path| PreviewChange {
+                    path: path.clone(),
+                    change: "kept",
+                }),
+        );
+        if let Some(given) = given {
+            changes = given;
+        }
+        let undo = want
+            .undo
+            .clone()
+            .unwrap_or_else(|| format!("pacer uninstall {}", env.planner_key));
         let basis = json!({
             "agent": planner.agent(),
             "key": env.planner_key,
@@ -359,6 +402,10 @@ impl Engine {
             }
             let mut manifest = read_manifest(&self.fs)?;
             let prior = prior_record(&manifest, &env.planner_key)?;
+            let env = PlanEnv {
+                prepare_only,
+                ..env.clone()
+            };
             let mut plan = Plan::new(&self.fs, &*self.runner, env.clone(), prior.clone());
             let result = self.commit_plan(
                 planner,
@@ -775,8 +822,30 @@ impl Engine {
             let Some(prior) = prior_record(&manifest, key)? else {
                 return Ok(None);
             };
-            let commands = self.vet_undos(planner, &prior)?;
-            let (files, report) = prepare_uninstall(&self.fs, &prior)?;
+            if planner.files_only() && !prior.commands.is_empty() {
+                return Err(CoreError::new(
+                    Code::PluginUnavailable,
+                    "recorded command undo is pending; planner plugin unavailable. Restore the planner plugin or retry pacer uninstall --all --yes; the install record was retained",
+                ));
+            }
+            let provided = planner.prepare_uninstall(&UninstallInput {
+                fs: &self.fs,
+                runner: &*self.runner,
+                key,
+                prior: &prior,
+                home: &self.home,
+                search_path: &self.search_path,
+            });
+            // A provider's plugin has run the recorded undos itself.
+            let commands = if provided.is_some() {
+                vec![]
+            } else {
+                self.vet_undos(planner, &prior)?
+            };
+            let (files, report) = match provided {
+                Some(prepared) => prepared?,
+                None => prepare_uninstall(&self.fs, &prior)?,
+            };
             if report.incomplete {
                 return Err(CoreError::new(
                     Code::Conflict,

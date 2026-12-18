@@ -37,11 +37,11 @@ pub mod usage_state;
 
 pub use caller::{BEARER_ENV, PluginCaller};
 pub use error::CallError;
-pub use host::{DEFAULT_CALL, HELLO_DEADLINE, Host, HostConfig};
+pub use host::{DEFAULT_CALL, HELLO_DEADLINE, Host, HostConfig, serving_host};
 pub use runtime::NativeRuntime;
 #[cfg(feature = "test-seams")]
 pub use seal::FileSealer;
-pub use seal::{CallSeal, Caller, NoSeal, Sealer, denied_env};
+pub use seal::{CallDelegate, CallSeal, Caller, DELEGATED, NoSeal, Refusal, Sealer, denied_env};
 pub use seams::{Lifecycle, LifecycleObserver, Observations, Silent};
 pub use session::BROKERED;
 pub use tools::Tools;
