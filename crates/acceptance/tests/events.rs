@@ -411,7 +411,8 @@ fn s2_4_a_recovered_notification_without_a_presenter_goes_to_the_os_command() {
     if cfg!(target_os = "macos") {
         assert!(argv.starts_with("-e\non run argv\n"), "{argv}");
     } else {
-        assert!(argv.starts_with("--\nTask failed\n"), "{argv}");
+        // Another notification (such as a signed-out account) may be logged first; the stub log is shared.
+        assert!(argv.contains("--\nTask failed\n"), "{argv}");
     }
     assert!(argv.contains("Fix \"the\" thing"), "{argv}");
     assert!(
