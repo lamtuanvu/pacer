@@ -4,8 +4,9 @@
 
 | Area | Native behaviour | TypeScript behaviour | Reason | Closes |
 | --- | --- | --- | --- | --- |
-| Plugin-owned skills | Only the compiled-in planners and their own skills are written, as with `pacer install` core-off | The planner plugin host also writes enabled plugins' agent skills | Plugin skill sources are the plugin owner's (`agent_apply_sync::native_effects` forwards those homes on the core path) | D2, with the core-on forward |
-| A disabled `pacer-planners` bundle | The compiled-in planners still install | Selection goes to an external planner plugin | Same | D2 |
-| Door without an installer | A door that does not route `config.set` through `planner_effects::config_set` answers `unavailable` ("not available in this build yet") for a changed planner, with the file untouched | n/a | Layering: `pacer-config-ops` (layer 7) cannot depend on `pacer-planners` (layer 7) | none |
+| Plugin-owned skills | Enabled plugins' `contributes.agentSkill` skills are collected natively (`server-ops/src/native/plugin_skills.rs`, over the plugin registry snapshot: idle, starting, ready or failing, text from the snapshot taken at enable) and written for the new planner; the old planner's record retires its own | `agentSkillSources` then `plannerSkillsFor` | none | none |
+| A disabled `pacer-planners` bundle | `planner plugin unavailable: <agent>` (code `plugin_unavailable`), strategy restored | TypeScript asks another planner plugin; this build refuses a `planner` contribution at discovery, so none can answer | An external planner plugin cannot run natively | accepted |
+| Unreadable plugins folder | The change fails with the folder error, strategy restored | The registry refresh throws | A connect that cannot see enabled plugins must not drop their skills | none |
+| Door without an installer | A door that does not route `config.set` through `planner_effects::config_set` answers `unavailable` ("not available in this build yet") for a changed planner, with the strategy restored | n/a | Layering: `pacer-config-ops` (layer 7) cannot depend on `pacer-planners` (layer 7) | none |
 | Unknown planner agent | `planner plugin unavailable: <agent>` | `unsupported planner: <agent>` | Registry lookup text of the shared Rust connect | accepted |
 | Real agent CLIs and folders | Proved with stub agents in a temporary HOME | Real | A real install needs real agents | UNVERIFIED |

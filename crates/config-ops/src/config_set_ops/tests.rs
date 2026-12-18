@@ -36,7 +36,7 @@ fn a_changed_planner_runs_the_installer_and_a_failure_restores_the_strategy() {
     let path = plain.pacer_home.join("strategy.yaml");
     let before = std::fs::read_to_string(&path).unwrap();
     let params = json!({"key": "planner", "value": "codex", "integrations": "install"});
-    // No installer: refused, file untouched.
+    // No installer: refused, strategy restored.
     let error = config_set(&plain, &params).unwrap_err();
     assert_eq!(error.code, Code::Unavailable);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);

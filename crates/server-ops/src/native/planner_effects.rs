@@ -2,6 +2,7 @@
 //! Both used to be asked of the TypeScript core through `/_internal/setup-effects`; this answers
 //! them in process so the op works with the core off. Every other effect kind (the endpoint
 //! probes and the Ollama request of `setup.init`) still goes to the inner bridge.
+use super::plugin_skills;
 use pacer_config::strategy::load_strategy;
 use pacer_config_ops::setup_effects::SetupEffects;
 use pacer_foundation::{
@@ -72,7 +73,8 @@ fn install_planner(ctx: &Ctx, old: &Value, new: &Value) -> Result<(), CoreError>
             "planner is not a runner",
         ));
     };
-    let registry = pacer_planners::registry();
+    plugin_skills::check(ctx, &new.agent)?;
+    let registry = plugin_skills::registry();
     let engine = pacer_agent_connect::ops::engine(ctx, &registry)?;
     let records: BTreeMap<_, _> = engine
         .manifest()?

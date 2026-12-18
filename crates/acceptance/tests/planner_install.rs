@@ -119,23 +119,6 @@ fn a_disabled_builtin_keeps_external_planner_selection_on_the_core() {
     assert!(!sb.home().join(".codex").exists());
 }
 
-#[test]
-fn external_plugin_skills_keep_their_authoritative_core_path() {
-    let sb = sandbox(true);
-    fs::write(sb.pacer_home().join("strategy.yaml"),
-        "planner: codex\nplugins:\n  installed:\n    fixture-skills:\n      version: 1.0.0\n      capabilities: []\n      agentSkills: [tool]\n").unwrap();
-    let service = sb.serve();
-    assert!(
-        sb.wait_until(std::time::Duration::from_secs(10), || {
-            sb.http(&service, "agent.preview", json!({"agent":"codex"}))
-                .json()["result"]["forwarded"]
-                == true
-        }),
-        "the private Core bridge never became ready"
-    );
-    assert!(!sb.home().join(".codex").exists());
-}
-
 /// A queued mutation must not stop this same connection from answering a read.
 #[test]
 fn stdio_preview_answers_while_connect_waits_for_install_lock() {
