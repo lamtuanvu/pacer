@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { pidAlive } from "../../link/pid";
 import { worktreeDirty } from "../../supervisor/worktree";
-import { releaseOrcaTerminalWorkSync } from "../../update/desktop/admission";
+import { releaseOrcaTerminalWorkSync } from "../../tasks/admission";
 import { listTasksWhere, updateTask } from "../../tasks/store";
 import type { TaskRecord } from "../../tasks/types";
 import type { Ctx } from "../../types";

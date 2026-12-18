@@ -25,7 +25,8 @@ use std::{
 
 const PLUGIN: &str = "pacer-usage";
 const NOW: f64 = 1_790_000_000.0;
-const STRATEGY: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\npacing: {policy: priority, order: [claude-code]}\n";
+// A codex account: Claude Code readings come from the usage ledger and never wait on a plugin (ADR 0035).
+const STRATEGY: &str = "planner: codex\naccounts:\n  codex: {kind: codex}\nrunners:\n  codex: {}\npacing: {policy: priority, order: [codex]}\n";
 
 struct Inner {
     entries: Vec<Entry>,
@@ -88,6 +89,7 @@ fn usage_plugin() -> Entry {
             "providers": ["claude-code", "codex", "arkcli", "metered"]
         }}})),
         bundled: true,
+        off_by_default: false,
         grant: json!({}),
         state: "ready".to_string(),
         error: None,

@@ -68,6 +68,12 @@ pub trait UsageReads: Send + Sync {
 /// A plugin call channel per request (S2 `DoorCalls`; B0c Rust-sealed calls).
 pub trait PluginDoor: Send + Sync {
     fn calls(&self) -> Box<dyn ExtensionCalls + '_>;
+    /// Whether Claude Code's readings come from the usage ledger (ADR 0035), so no plugin is asked
+    /// for them. A door whose Rust capture still writes the former cache files says `false` until
+    /// the ledger is ported (docs/testing/m3-m0-divergences.md, M0-N1).
+    fn claude_in_ledger(&self) -> bool {
+        true
+    }
 }
 
 type SharedReading = Shared<BoxFuture<'static, Value>>;
@@ -251,8 +257,15 @@ impl NativeUsage {
     ) -> Result<Value, CoreError> {
         let mut calls = self.inner.door.calls();
         let entries = calls.entries(ctx).await?;
-        let spec =
-            crate::usage_spec::usage_call_spec(ctx, cfg, account, refresh, read_only, &entries);
+        let spec = crate::usage_spec::usage_call_spec_for(
+            ctx,
+            cfg,
+            account,
+            refresh,
+            read_only,
+            &entries,
+            self.inner.door.claude_in_ledger(),
+        );
         let UsageCall::Plugin {
             plugin,
             params,

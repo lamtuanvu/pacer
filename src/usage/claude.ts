@@ -1,10 +1,22 @@
 import type { AccountCfg } from "../config/accounts";
-import { defaultAccountFolder } from "../exec/account-folder";
-import { chmodSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
-import type { Ctx, UsageReading } from "../types";
+import type { Ctx, UsageWindow } from "../types";
 import { isObj, parseTs } from "../util";
+import { writeLedger } from "./ledger";
+import { claudeAccountOwner } from "./owner";
+
+/** Claude Code's rate-limit object in pacer's window names. A window that was not reported is left out. */
+export function claudeWindows(limits: Record<string, unknown>): UsageWindow[] {
+  const windows: UsageWindow[] = [];
+  const add = (key: string, name: string, lengthS: number, paced: boolean) => {
+    const value = limits[key];
+    if (!isObj(value)) return;
+    const used = typeof value.used_percentage === "number" && Number.isFinite(value.used_percentage) && value.used_percentage >= 0 ? value.used_percentage : null;
+    windows.push({ name, usedPct: used, resetsAt: parseTs(value.resets_at), lengthS, paced });
+  };
+  add("seven_day", "weekly", 7 * 86400, true);
+  add("five_hour", "5h", 5 * 3600, false);
+  return windows;
+}
 
 /** Capture public quota telemetry emitted by Claude itself, never its credentials. */
 export function captureClaudeStreamUsage(ctx: Ctx, account: AccountCfg, stdout: string): boolean {
@@ -32,17 +44,11 @@ export function captureClaudeStreamUsage(ctx: Ctx, account: AccountCfg, stdout: 
   // Since Claude Code 2.1.332 the unified list carries no five_hour window, so a
   // unified list with seven_day is complete; a lone single-window event is not.
   if (!windows.seven_day || (!unifiedList && !windows.five_hour)) return false;
-  const path = claudeCacheFile(ctx, account), dir = dirname(path);
-  mkdirSync(dir, {recursive: true, mode: 0o700});
-  chmodSync(dir, 0o700);
-  const temp = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temp, JSON.stringify({...windows, captured_at: ctx.now, source: "session-log"}), {flag: "wx", mode: 0o600});
-    renameSync(temp, path);
-  } finally {
-    try { unlinkSync(temp); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  }
-  return true;
+  // Filed under whoever is signed in to the account's folder; an account with no owner has nowhere to file it.
+  const owner = claudeAccountOwner(ctx, account);
+  if (!owner) return false;
+  const filed = writeLedger(ctx, "claude", owner, { capturedAt: ctx.now, source: "session-log", windows: claudeWindows(windows) });
+  return filed !== "skipped" && filed !== "rejected";
 }
 
 /** Scan a completed stream without retaining the agent transcript in memory. */
@@ -74,22 +80,4 @@ export function claudeResultFromStream(stdout: string): string | null {
     if (isObj(event) && event.type === "result" && typeof event.result === "string") return event.result;
   }
   return null;
-}
-
-export function claudeCacheFile(ctx: Ctx, account?: AccountCfg): string {
-  return join(ctx.pacerHome, "cache", account && account.source !== "default"
-    ? `claude-rate-limits.${encodeURIComponent(account.name)}.json` : "claude-rate-limits.json");
-}
-
-export function claudeCachePaths(ctx: Ctx, account?: AccountCfg): string[] {
-  if (account && account.source !== "default") return [claudeCacheFile(ctx, account)];
-  return [
-    claudeCacheFile(ctx, account),
-    join(defaultAccountFolder(ctx, "claude"), "state", "budget", "claude.json"),
-  ];
-}
-
-/** Compatibility reader: all interpretation and I/O live in the plugin. */
-export async function readClaude(ctx: Ctx, account?: AccountCfg): Promise<UsageReading> {
-  return (await import("./plugin-readers")).readQuotaPlugin(ctx, "claude-code", account);
 }

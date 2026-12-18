@@ -44,6 +44,10 @@ impl LogWriter {
     }
 }
 fn default_path() -> Option<PathBuf> {
+    // Unit tests never write the user's real desktop log.
+    if cfg!(test) {
+        return None;
+    }
     let home = PathBuf::from(std::env::var_os("HOME")?);
     #[cfg(target_os = "macos")]
     let dir = home.join("Library/Logs/pacer");
@@ -55,7 +59,9 @@ fn default_path() -> Option<PathBuf> {
     Some(dir.join("desktop.log"))
 }
 pub fn write(args: std::fmt::Arguments<'_>) {
-    // Callers pass controlled diagnostics, never CLI output, tokens or sign-in URLs.
+    // Callers pass controlled diagnostics, never tokens or sign-in URLs. The one piece of CLI
+    // output is a failed command's last error line, bounded and redacted by
+    // `logic::cli_error_tail`.
     let message: String = args
         .to_string()
         .chars()

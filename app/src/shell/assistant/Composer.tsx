@@ -1,4 +1,3 @@
-import type { ComponentChildren } from "preact";
 import { Button, IconButton } from "../../ds/Button";
 import { ChoicePicker } from "../../ds/ChoicePicker";
 import { ComposerInput, startMention } from "./ComposerInput";
@@ -9,10 +8,11 @@ import { RunsOnButton } from "./RunsOnButton";
 import type { Assistant } from "./engine";
 
 /**
- * Where the user types, on both faces: the queued follow-ups, then the composer or the proposal that holds its place.
- * `chats` and `leave` are the sheet's chat button and "Full view"; they stay in reach while a proposal is asked.
+ * Where the user types, in the sheet and the full view alike: the queued follow-ups, then the composer or the proposal
+ * that holds its place. Its footer has the + menu, the context, the agent and send; the chats and the size controls are in
+ * the sheet's header, so they stay in reach while a proposal is asked.
  */
-export function Composer({ assistant, chats, leave }: { assistant: Assistant; chats?: ComponentChildren; leave?: ComponentChildren }) {
+export function Composer({ assistant }: { assistant: Assistant }) {
   const { api, available, connected, pending, proposal, hasCard, waiting, text, choices, chatLoad } = assistant;
   if (assistant.setup || !api) return null;
   const offline = "Reconnecting… Send when pacer reconnects.";
@@ -32,19 +32,16 @@ export function Composer({ assistant, chats, leave }: { assistant: Assistant; ch
         settle={(state, result) => assistant.settle(proposal.turn.id, proposal.card, state, result)}
         onReply={() => assistant.setAside(proposal.card.id)} />}
     {!proposal && waiting > 0 && <Button size="sm" variant="quiet" className="pc-assistant-waiting" onClick={assistant.showWaiting}>{waiting} {waiting === 1 ? "proposal" : "proposals"} waiting</Button>}
-    {/* One element in both states, so a chat menu that is open stays open, and keeps focus, when a proposal comes or goes. */}
-    {(!proposal || chats || leave) && <form className={proposal ? "pc-assistant-tools" : "pc-aurora-composer pc-assistant-composer"} onSubmit={event => { event.preventDefault(); if (proposal) return; if (assistant.queues) assistant.queueUp(text); else void assistant.send(text, { draft: text }); }}>
-        {!proposal && !connected && <span id="assistant-offline-reason" className="muted">{offline}</span>}
-        {!proposal && <ComposerInput assistant={assistant} />}
+    {!proposal && <form className="pc-aurora-composer pc-assistant-composer" onSubmit={event => { event.preventDefault(); if (assistant.queues) assistant.queueUp(text); else void assistant.send(text, { draft: text }); }}>
+        {!connected && <span id="assistant-offline-reason" className="muted">{offline}</span>}
+        <ComposerInput assistant={assistant} />
         <div className="pc-assistant-composer__row">
-          {!proposal && <ComposerMenu sheetOpen={assistant.open || assistant.onPage} canStartNew={assistant.turns.length > 0 || !!assistant.conversationId} busy={!!pending} onNew={assistant.startConversation} onMention={available ? () => startMention(assistant.surface.current) : undefined} onContext={() => assistant.scopeButton.current?.click()} />}
-          {chats}
-          {!proposal && <ChoicePicker ref={assistant.scopeButton} className="pc-aurora-scope" aria-label="Change context" value={choices.some(c => c.value === assistant.scopeValue) ? assistant.scopeValue : "dispatch"} options={choices.map(c => ({ value: c.value, label: c.label }))} onValueChange={assistant.setScopeValue} />}
-          {!proposal && <RunsOnButton assistant={assistant} />}
+          <ComposerMenu sheetOpen={assistant.open || assistant.onPage} canStartNew={assistant.turns.length > 0 || !!assistant.conversationId} busy={!!pending} onNew={assistant.startConversation} onMention={available ? () => startMention(assistant.surface.current) : undefined} onContext={() => assistant.scopeButton.current?.click()} />
+          <ChoicePicker ref={assistant.scopeButton} className="pc-aurora-scope" aria-label="Change context" value={choices.some(c => c.value === assistant.scopeValue) ? assistant.scopeValue : "dispatch"} options={choices.map(c => ({ value: c.value, label: c.label }))} onValueChange={assistant.setScopeValue} />
+          <RunsOnButton assistant={assistant} />
           <span className="grow" />
-          {leave}
-          {!proposal && pending && <IconButton icon="end-session" size="sm" className="pc-aurora-send" variant="secondary" aria-label="Stop answer" onClick={assistant.stop} />}
-          {!proposal && <IconButton type="submit" icon="send" size="sm" className="pc-aurora-send" variant={pending || hasCard ? "secondary" : "primary"} aria-label={assistant.queues ? "Queue follow-up" : "Send"} aria-describedby={!available ? "assistant-unavailable-reason" : assistant.moved ? "assistant-moved-reason" : !connected ? "assistant-offline-reason" : undefined} disabled={!connected || !available || assistant.moved || !!chatLoad || !text.trim()} title={!connected ? offline : undefined} />}
+          {pending && <IconButton icon="end-session" size="sm" className="pc-aurora-send" variant="secondary" aria-label="Stop answer" onClick={assistant.stop} />}
+          <IconButton type="submit" icon="send" size="sm" className="pc-aurora-send" variant={pending || hasCard ? "secondary" : "primary"} aria-label={assistant.queues ? "Queue follow-up" : "Send"} aria-describedby={!available ? "assistant-unavailable-reason" : assistant.moved ? "assistant-moved-reason" : !connected ? "assistant-offline-reason" : undefined} disabled={!connected || !available || assistant.moved || !!chatLoad || !text.trim()} title={!connected ? offline : undefined} />
         </div>
       </form>}
   </>;

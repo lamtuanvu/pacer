@@ -10,14 +10,16 @@ import { CoreError } from "../core/errors";
 import { publish as publishOutbox } from "../link/publish";
 import type { Ctx } from "../types";
 import { readBoardFile, readIndexFile, resolveInProject, writeIndexFile } from "./files";
-import { readGate, type Gate } from "./findings";
+import { readHandoff, type HandoffSummary } from "./handoff-state";
+import { attemptSummaries } from "./shots";
+import { readGate, verifySummaries, type Gate, type VerifySummary } from "./findings";
 import { keyer } from "./report-key";
 import { parseIndex, type BoardEntry, type CanvasIndex } from "./schema";
 import {
   bumpProject, canvasDatabase, getProject, listApprovals, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
   viewIndex, type ProjectRow, type ViewRow,
 } from "./store";
-import { BASE_VIEW, checkoutBranch, discoverViews, settleBaseRoot, viewAuthors } from "./views";
+import { BASE_VIEW, checkoutBranch, discoverViews, isDirectory, settleBaseRoot, viewAuthors } from "./views";
 
 import type { BoardState, ProjectState, SectionState } from "@pacer/view-model/wire/canvas";
 export type { BoardState, ProjectState, SectionState };
@@ -199,7 +201,8 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   const stored = prev ? null : viewIndex(ctx, projectId, BASE_VIEW);
   let indexBoards = prev?.indexBoards ?? stored?.boards ?? [];
   let indexSections = prev?.indexSections ?? (stored?.sections ?? []).map(({ id, title }) => ({ id, title }));
-  if (base.state === "ok") {
+  // A base folder not created yet (baseNotCreated) has no index to read: it is empty, with no error.
+  if (base.state === "ok" && isDirectory(base.root)) {
     const index = readIndex(base.root);
     let indexError: string | null;
     if (index.result.ok) {
@@ -217,14 +220,37 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
 
   const approvals = listApprovals(ctx, projectId);
   const gate = readGate(ctx, projectId, keyer(ctx, projectId, v => views.find(x => x.view === v)?.root));
+  const verified = verifySummaries(ctx, projectId), attempts = attemptSummaries(ctx, projectId);
+  /** What the latest comparison of a board says, once the board's content is known. */
+  const verifyOf = (view: string, id: string, hash: string | null): { verify?: VerifySummary } => {
+    const v = verified.get(JSON.stringify([view, id]));
+    return v ? { verify: { matched: v.matched, mismatches: v.mismatches, at: v.at, stale: v.hash !== hash } } : {};
+  };
+  const attemptOf = (view: string, id: string): { attempt?: { at: number } } => { const at = attempts.get(JSON.stringify([view, id])); return at === undefined ? {} : { attempt: { at } }; };
+  /**
+   * The board's handoff: the one in the base view's folder (a person's own handoff), else the latest one in a task's view. A build run
+   * commits its handoff on the run's branch only, so its steps' worktrees hold it and the person's folder does not; it is shown on the
+   * base board, noted with the task's view.
+   */
+  const handoffOf = (id: string, hash: string | null): { handoff?: HandoffSummary } => {
+    const own = base.state === "ok" ? readHandoff(base.root, id, hash) : null;
+    if (own) return { handoff: own };
+    let latest: HandoffSummary | null = null;
+    for (const v of views) {
+      if (!v.taskId || v.state !== "ok") continue;
+      const h = readHandoff(v.root, id, hash);
+      if (h && (!latest || h.at > latest.at)) latest = { ...h, from: v.view };
+    }
+    return latest ? { handoff: latest } : {};
+  };
   const baseBoards: BoardState[] = [];
   for (const entry of indexBoards) {
     const r: Read = base.state === "ok" ? readBoard(base.root, entry.file) : { problem: "missing_file" };
     if ("hash" in r) {
       record(BASE_VIEW, entry.file, r, "file");
-      baseBoards.push({ ...entry, view: BASE_VIEW, hash: r.hash, incoming: false, ...shownStatus(entry, BASE_VIEW, r.hash, approvals, gate) });
+      baseBoards.push({ ...entry, view: BASE_VIEW, hash: r.hash, incoming: false, ...shownStatus(entry, BASE_VIEW, r.hash, approvals, gate), ...verifyOf(BASE_VIEW, entry.id, r.hash), ...handoffOf(entry.id, r.hash), ...attemptOf(BASE_VIEW, entry.id) });
     } else {
-      baseBoards.push({ ...entry, view: BASE_VIEW, hash: null, problem: r.problem, incoming: false, ...shownStatus(entry, BASE_VIEW, null, approvals, gate) });
+      baseBoards.push({ ...entry, view: BASE_VIEW, hash: null, problem: r.problem, incoming: false, ...shownStatus(entry, BASE_VIEW, null, approvals, gate), ...verifyOf(BASE_VIEW, entry.id, null) });
     }
   }
 
@@ -254,7 +280,7 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
       if ("hash" in r ? same?.hash === r.hash : same?.problem === "too_large") continue;
       if ("hash" in r) {
         record(view.view, entry.file, r, view.taskId ? author : "file");
-        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author, ...shownStatus(entry, view.view, r.hash, approvals, gate) });
+        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author, ...shownStatus(entry, view.view, r.hash, approvals, gate), ...verifyOf(view.view, entry.id, r.hash) });
       } else {
         boards.push({ ...entry, view: view.view, hash: null, problem: r.problem, incoming: true, author, ...shownStatus(entry, view.view, null, approvals, gate) });
       }

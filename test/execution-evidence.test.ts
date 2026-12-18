@@ -33,6 +33,12 @@ test("task failures and overload do not poison quota; success does not erase quo
 test("a newer complete quota observation clears an obsolete execution limit", async () => {
   const { ctx, scope, decision } = setup();
   await recordExecutionEvidence(ctx, scope, { endedAt: ctx.now - 30, exitCode: 1, timedOut: false, classification: "quota", until: ctx.now + 86400 });
-  await mergeEvidence(ctx, scope, { ...emptyEvidence(), availability: [evidenceFact(scope, "session-log", ctx.now, ctx.now + 7200, "usage_observed", "ready")], budget: [evidenceFact(scope, "session-log", ctx.now, null, "quota_observed", { name: "5h", usedPct: 0, resetsAt: ctx.now + 3600, lengthS: 18000, paced: false })] });
-  expect(decision().state).toBe("eligible");
+  const merged = await mergeEvidence(ctx, scope, { ...emptyEvidence(), availability: [evidenceFact(scope, "session-log", ctx.now, ctx.now + 7200, "usage_observed", "ready")], budget: [evidenceFact(scope, "session-log", ctx.now, null, "quota_observed", { name: "5h", usedPct: 0, resetsAt: ctx.now + 3600, lengthS: 18000, paced: false })] });
+  // The caller of the merge sees the measurement and the cleared limit together.
+  expect(evaluateEligibility({ now: ctx.now, scope, usage: "quota", allowPaid: false, evidence: merged.evidence, restrictions: [] }).state).toBe("eligible");
+  // On disk the obsolete limit is gone, and the measured window is not stored: it lives in the usage ledger.
+  const stored = readEvidence(ctx, scope);
+  expect(stored.evidence.facts.budget).toEqual([]);
+  expect(stored.measured).toMatch(/^[0-9a-f]{16}$/);
+  expect(stored.revision).toBe(merged.revision);
 });

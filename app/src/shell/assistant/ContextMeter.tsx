@@ -11,7 +11,7 @@ export function ContextMeter({ assistant }: { assistant: Assistant }) {
   const view = contextView(assistant.contextFigure);
   if (!view) return null;
   return <section aria-label="Context">
-    <h2>Context</h2>
+    <h3>Context</h3>
     <UsageMeter used={view.percent} pace={SUMMARISE_AT} tone="neutral" size="slim" text="none" label="Context window used" valueText={view.caption} />
     <p>{view.caption}</p>
     <p>The tick marks {SUMMARISE_AT}%, where pacer summarises older turns.</p>

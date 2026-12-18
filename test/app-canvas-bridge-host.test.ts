@@ -183,10 +183,21 @@ test("a report is put together from its chunks, in order", async () => {
   expect(await answer).toEqual({ truncated: true, elements: [item(), item({ tag: "b" })] });
 });
 
+test("a report keeps the page colour its last chunk measured", async () => {
+  const f = frame();
+  f.connect();
+  f.load();
+  const answer = f.bridge.report();
+  await wait();
+  f.docs[0]!.port.postMessage(chunk({ pageBackground: "rgb(18, 18, 18)" }));
+  expect(await answer).toEqual({ truncated: false, elements: [item()], pageBackground: "rgb(18, 18, 18)" });
+});
+
 for (const [why, messages] of Object.entries({
   "a chunk fails the schema": [chunk({ last: false }), chunk({ seq: 1, elements: [item({ extra: 1 })] })],
   "a chunk has over 200 elements": [chunk({ elements: Array.from({ length: 201 }, () => item()) })],
   "text is over its bound": [chunk({ elements: [item({ text: "x".repeat(201) })] })],
+  "the page colour is over its bound": [chunk({ pageBackground: "x".repeat(201) })],
   "a chunk is missing": [chunk({ last: false }), chunk({ seq: 2 })],
   "there are over 5000 elements": Array.from({ length: 26 }, (_, seq) => chunk({ seq, last: seq === 25, elements: Array.from({ length: 200 }, () => item()) })),
 })) test(`a report fails when ${why}`, async () => {
@@ -207,4 +218,23 @@ test("a report fails when the board leaves, the bridge closes or there is no boa
   expect(await f.bridge.report()).toBeUndefined(); // one at a time
   f.load();
   expect(await left).toBeUndefined();
+});
+
+test("highlight asks the board to outline an element, and null clears it", async () => {
+  const f = frame();
+  f.connect();
+  f.load();
+  f.bridge.highlight("input.field-email");
+  f.bridge.highlight(null);
+  await wait();
+  expect(f.docs[0]!.got).toEqual([{ t: "highlight", selector: "input.field-email" }, { t: "highlight", selector: null }]);
+});
+
+test("the bridge script keeps its highlight and the selector label out of the board's own elements", async () => {
+  const { BRIDGE_SOURCE } = await import("../src/canvas/bridge");
+  // The label is text on a child of the mark, and everything inside the mark is skipped when elements are listed.
+  expect(BRIDGE_SOURCE).toContain("name.textContent = s");
+  expect(BRIDGE_SOURCE).toContain("mark.appendChild(name)");
+  expect(BRIDGE_SOURCE.match(/mark && mark\.contains\(el\)/g)).toHaveLength(2);
+  expect(BRIDGE_SOURCE).not.toMatch(/name\.innerHTML|mark\.innerHTML/);
 });

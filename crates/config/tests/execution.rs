@@ -85,3 +85,24 @@ fn valid_values_read_into_the_typed_section() {
     assert_eq!((e.idle_after_s, e.no_progress_s), (300, 1200));
     assert_eq!(e.session_pty, Some(true));
 }
+
+#[test]
+fn disk_release_keys_validate_like_typescript() {
+    assert!(load("  build_cache: false\n  run_log_days: 0\n  run_log_max: 200\n").is_ok());
+    assert!(
+        problems("  build_cache: yes\n")
+            .iter()
+            .any(|p| p == "execution.build_cache must be a boolean")
+    );
+    for (key, bad, max) in [
+        ("run_log_days", "-1", "3650"),
+        ("run_log_days", "3651", "3650"),
+        ("run_log_max", "1.5", "100000"),
+    ] {
+        let want = format!("execution.{key} must be an integer between 0 and {max}");
+        assert!(
+            problems(&format!("  {key}: {bad}\n")).contains(&want),
+            "{key}={bad}"
+        );
+    }
+}

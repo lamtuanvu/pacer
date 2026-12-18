@@ -9,8 +9,8 @@ const strategy = () => validateStrategy({planner: "claude-code", providers: {"cl
 test("hold defaults to planner reset and overrides strict mode only until expiry", async () => {
   const ctx = fakeCtx(), s = strategy(), until = ctx.now + 86400;
   // Native usage fixture lets the public op discover the planner window.
-  const { claudeCachePaths } = await import("../src/usage/claude");
-  await Bun.write(claudeCachePaths(ctx)[0], JSON.stringify({seven_day: {used_percentage: 90, resets_at: until}, captured_at: ctx.now}));
+  const { fileClaudeReading } = await import("./usage-ledger-fixtures");
+  fileClaudeReading(ctx, {seven_day: {used_percentage: 90, resets_at: until}});
   const opts = {profile: null, readings: new Map<string, UsageReading>([["claude-code", {windows: [{name: "weekly", usedPct: 90, resetsAt: until, lengthS: 604800, paced: true}], capturedAt: ctx.now, stale: false}]])};
   expect((await computeStatus(ctx, s, opts)).mode).toBe("strict");
   expect(await holdMode(ctx, {mode: "normal"}, s)).toEqual({mode: "normal", until});

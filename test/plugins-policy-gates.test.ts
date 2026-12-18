@@ -67,7 +67,7 @@ test("trusted operation cancellation during policy never commits a task",async()
 });
 
 test("retired admission lease during policy prevents post-await creation",async()=>{
- const {beginWorkSync,finishWorkSync}=await import("../src/update/desktop/admission");
+ const {beginWorkSync,finishWorkSync}=await import("../src/tasks/admission");
  const f=fixture({verdict:"allow"},60);
  const lease=beginWorkSync(f.ctx,{kind:"launch",id:"gate-test",label:"Gate test"});
  const pending=tasks.delegate(f.ctx,{brief:{goal:"work",repo:f.repo},admissionLease:lease},f.spawn);

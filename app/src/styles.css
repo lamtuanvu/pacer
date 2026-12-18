@@ -136,6 +136,8 @@ html:has(.pc-app--narrow .pc-save-bar:not(.pc-save-bar--clean)){scroll-padding-b
 html[data-pacer-native-titlebar] .pc-traffic{display:none}
 html[data-pacer-native-titlebar] .pc-traffic__btn{display:none}
 .pc-body{display:flex;flex:1;min-height:0;overflow:hidden}
+/* A covering overlay (the assistant's full view) hides the side panels without unmounting them, so the page keeps their state. */
+.pc-app--covered>.pc-body>:not(.pc-rail):not(.pc-work-wrap){display:none}
 .pc-rail{flex:0 0 var(--size-44);width:var(--size-44);box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:var(--space-1);padding:var(--space-2) 0;border-right:1px solid var(--line);background:var(--surface-card);position:sticky;top:var(--frame-top);height:calc(100vh - var(--frame-top));align-self:flex-start}
 .pc-app--with-status .pc-rail{height:calc(100vh - var(--frame-top) - var(--frame-status))}
 .pc-rail__divider{width:var(--size-24);height:var(--size-1);background:var(--line);margin:var(--size-6) 0}

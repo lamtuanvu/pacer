@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! B12-1 cross-runtime lock test: TypeScript `mergeEvidence` and Rust
 //! `merge_evidence` share one evidence file under the same `evidence-<identity>`
-//! lock and revision counter. The TypeScript side merges 50 availability facts,
+//! lock and revision counter. The TypeScript side merges 50 availability facts (blocks, which keep
+//! their differing lengths; agreeing `ready` facts of one source collapse into one, ADR 0035),
 //! the Rust side merges 50 more; afterwards the file holds all 100 facts and
 //! `revision == 100`. Skips with a printed reason when `bun` is not on PATH
 //! (the same pattern as `crates/store/tests/publication.rs`).
@@ -37,7 +38,7 @@ fn merge_one_fact(ctx: &Ctx, source: &str, valid_until: f64) {
         Some(NOW - 1000.0),
         Some(valid_until),
         "cross_runtime",
-        json!("ready"),
+        json!("unavailable"),
         None,
     );
     let incoming = json!({ "availability": [fact], "budget": [], "spending": [] });
@@ -64,7 +65,7 @@ const scope = {account:'one', identity:id};
 const c = {home:process.env.TEST_HOME, pacerHome:process.env.TEST_HOME+'/.pacer', now:1000000,
   env:{HOME:process.env.TEST_HOME}, run:async()=>({code:127,stdout:'',stderr:''}), which:()=>null};
 for (let i = 0; i < 50; i++) {
-  const f = evidenceFact(scope, 'ts', 999000, 1000000 + i, 'cross_runtime', 'ready');
+  const f = evidenceFact(scope, 'ts', 999000, 1000000 + i, 'cross_runtime', 'unavailable');
   await mergeEvidence(c, scope, {...emptyEvidence(), availability:[f]});
 }
 process.exit(0);
@@ -117,4 +118,70 @@ process.exit(0);
             && availability.iter().any(|f| f["source"] == "rust"),
         "facts from both runtimes present"
     );
+}
+
+#[test]
+fn agreeing_ready_facts_collapse_and_measured_windows_are_never_stored() {
+    // ADR 0035: facts of one source that agree on `ready` are one observation (no conflict, no
+    // revision for the second), and a measured window lives in the usage ledger, not the file.
+    let home = tempfile::tempdir().unwrap();
+    let c = ctx(home.path());
+    let path = c
+        .pacer_home
+        .join("state/evidence")
+        .join(format!("{}.json", identity()));
+    let ready = |until: f64| {
+        let fact = evidence_fact(
+            &scope(),
+            "provider-cli",
+            Some(NOW - 10.0),
+            Some(until),
+            "subscription",
+            json!("ready"),
+            None,
+        );
+        json!({ "availability": [fact], "budget": [], "spending": [] })
+    };
+    for until in [NOW + 600.0, NOW + 86_400.0] {
+        futures::executor::block_on(merge_evidence(&c, &scope(), &ready(until), None, false))
+            .unwrap();
+    }
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved["evidence"]["facts"]["availability"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(saved["evidence"]["conflicts"], json!([]));
+    assert_eq!(
+        saved["evidence"]["facts"]["availability"][0]["validUntil"],
+        NOW + 600.0
+    );
+
+    let window = json!({"name": "5h", "usedPct": 20, "resetsAt": NOW + 3600.0, "lengthS": 18000, "paced": false});
+    let measured = evidence_fact(
+        &scope(),
+        "provider-cli",
+        Some(NOW - 5.0),
+        Some(NOW + 600.0),
+        "quota_observed",
+        window,
+        None,
+    );
+    let incoming = json!({ "availability": [], "budget": [measured], "spending": [] });
+    let whole =
+        futures::executor::block_on(merge_evidence(&c, &scope(), &incoming, None, false)).unwrap();
+    assert_eq!(
+        whole["evidence"]["facts"]["budget"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["evidence"]["facts"]["budget"], json!([]));
+    assert!(saved["measured"].as_str().is_some_and(|m| m.len() == 16));
+    assert_eq!(saved["revision"], 2.0);
 }

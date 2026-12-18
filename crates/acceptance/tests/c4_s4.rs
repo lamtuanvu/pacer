@@ -471,17 +471,14 @@ fn desktop_update_validates_flags_and_uses_the_native_service() {
         "fixture",
         "--json",
     ]);
-    assert_eq!(result.code, 2, "{result:?}");
-    assert!(
-        result
-            .stderr
-            .contains("Verified desktop update connection is unavailable"),
-        "{result:?}"
-    );
+    // ADR 0034 and ADR 0036: the app updates itself, so the status is idle and app-managed.
+    assert_eq!(result.code, 0, "{result:?}");
+    assert!(result.stdout.contains("\"phase\":\"idle\""), "{result:?}");
+    assert!(result.stdout.contains("\"app_managed\""), "{result:?}");
     let result = sb.cli(&["desktop-update", "adopt", "--installation", "fixture"]);
     assert_eq!(
         result.code, 69,
-        "S4.13 remains unavailable with the core off: {result:?}"
+        "the adopt verb stays unavailable with the core off: {result:?}"
     );
 }
 

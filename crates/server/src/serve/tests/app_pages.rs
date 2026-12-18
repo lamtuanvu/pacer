@@ -32,7 +32,7 @@ fn page_and_script_hashes_equal_the_typescript_constants() {
     // hash is src/serve/app-routes.ts:29.
     assert_eq!(
         app_pages::style_hash(),
-        "tAzoUByN5gUKXM4W8RqXA8BcXbkh1E67hKCtLBkZRm4="
+        "+F2cCjlS3TnYMei+4N9Z3YFD5gnt1xUzjQDzura/TPI="
     );
     assert_eq!(
         app_pages::script_hash(),
@@ -45,7 +45,7 @@ fn page_and_script_hashes_equal_the_typescript_constants() {
         .to_str()
         .unwrap()
         .to_owned();
-    assert!(csp.contains("style-src 'self' 'sha256-tAzoUByN5gUKXM4W8RqXA8BcXbkh1E67hKCtLBkZRm4='"));
+    assert!(csp.contains("style-src 'self' 'sha256-+F2cCjlS3TnYMei+4N9Z3YFD5gnt1xUzjQDzura/TPI='"));
     assert!(csp.contains("script-src 'self'"));
     assert!(!csp.contains("unsafe-inline"));
 }
@@ -56,31 +56,31 @@ async fn app_page_bytes_equal_the_typescript_renderings() {
         (
             "Session ended. Run `pacer open`.",
             StatusCode::UNAUTHORIZED,
-            "8f2c4513594c47b9e1d081a77bb796830e007a43ba9624ed58714edec45836bd",
+            "9196196df96bc10a5a22d9d19eddb4d9224cb03bedfaa97ef0ca45c7d85c160b",
             true,
         ),
         (
             "This link has expired. Run `pacer open` again.",
             StatusCode::FORBIDDEN,
-            "25e1fdf77c2c277bfae8b35ca6ece3aa2b06551c1c9e2576d49cf778969e8f86",
+            "be7985c9f42f577bed596c29b9cde3a6a8c62dc02e18697587217f51595f0fd4",
             true,
         ),
         (
             "Forbidden.",
             StatusCode::FORBIDDEN,
-            "fb5b6302dbe4926869221cb80ed72e18e9c46290dec425dcb817f8897cc4b294",
+            "0dc6e3b32f09ee5d3e1d85ecd4f033b7ce7bff1c4d3dd5b468a12414815c0e3b",
             false,
         ),
         (
             "Not found.",
             StatusCode::NOT_FOUND,
-            "3612bcc6b1e7688ed34edb67f76d5eb9182e531ff14af6062e0ddb715a7f5145",
+            "897cb463cee280111976b0a137ad773d841bd3408ebfbcb23b62d4c1b823aac3",
             false,
         ),
         (
             "Method not allowed.",
             StatusCode::METHOD_NOT_ALLOWED,
-            "a91b2191ce64cded372f83771f4701864235055f1dcc8669e3650b6bcfd56c00",
+            "724f9a2ddd595a9b147c81f6c9faff45d4d51797bf954abcd137d11e39e9784d",
             false,
         ),
     ] {
@@ -110,7 +110,7 @@ async fn app_page_escapes_html_like_typescript() {
     let bytes = body(response).await;
     assert_eq!(
         hash(&bytes),
-        "20e50f6d80305e36f84f003742aa4e371f45747830e94ed371123c7d60083ce4"
+        "ec9dd5a23a95b671f0c67dde933b0aa28c494b3b1fecf2628bee22443c83bb77"
     );
     let html = std::str::from_utf8(&bytes).unwrap();
     assert!(html.contains("&lt;script&gt;"));

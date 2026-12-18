@@ -84,6 +84,19 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
+/// Local tasks that run at once when `execution.local_max_tasks` is unset (`DEFAULT_LOCAL_MAX_TASKS`).
+pub const DEFAULT_LOCAL_MAX_TASKS: usize = 3;
+
+/// The local hard cap: a number is the cap, `"unlimited"` is none, and unset (or null) is the default.
+/// Matches `parseLocalMaxTasks`.
+pub fn local_max_tasks(raw: &Value) -> Option<usize> {
+    match raw {
+        Value::Null => Some(DEFAULT_LOCAL_MAX_TASKS),
+        v if v == "unlimited" => None,
+        v => v.as_u64().map(|n| n as usize),
+    }
+}
+
 /// Derive hard caps from a validated strategy snapshot. Matches `slotLimit`.
 ///
 /// Expects the TypeScript `Strategy` snapshot shape: camelCase runner/host
@@ -102,9 +115,7 @@ pub fn slot_limit(strategy: &Value, runner_id: &str) -> SlotLimits {
         .unwrap_or(1);
     let local = if host_limit.is_none() {
         // Strategy keeps the raw execution mapping; validateExecution reads this key.
-        strategy["execution"]["local_max_tasks"]
-            .as_u64()
-            .map(|n| n as usize)
+        local_max_tasks(&strategy["execution"]["local_max_tasks"])
     } else {
         None
     };

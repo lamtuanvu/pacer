@@ -33,11 +33,17 @@ fn hello(capability: &str, scopes: &[&str]) -> Value {
     } else {
         json!({"name":capability,"scopes":scopes})
     };
+    // `canvas.projects` is declared together with `fs.tree`, through which its folders are read.
+    let capabilities = if capability == "canvas.projects" {
+        json!([declared, {"name":"fs.tree"}])
+    } else {
+        json!([declared])
+    };
     json!({
         "protocol":"1.10.0","pacer":"0.2.0",
         "manifest":{
             "id":"fx-owning","version":"1.0.0","publisher":"fixture","host":">=1.13.0",
-            "capabilities":[declared],
+            "capabilities":capabilities,
             "contributes":{"diagnostic":{}}
         },
         "config":{},"grants":[capability],"features":[]

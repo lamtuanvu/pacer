@@ -1,6 +1,7 @@
 export type BuildDiagnostic = 'unverified' | 'mismatch' | 'legacy' | 'unknown';
 
 /** Fixed desktop-owned copy: service claims are never rendered as markup or authority. */
+/** Shown only by shells without their own updater; an app that updates itself has no use for it. */
 export function ServiceBuildGuidance({ diagnostic, connected, serviceVersion }: { diagnostic: BuildDiagnostic; connected: boolean; serviceVersion?: string | null }) {
   // Claims match and the desktop is connected: there is no ownership or reconciliation problem to report.
   if (connected && diagnostic === 'unverified') return null;

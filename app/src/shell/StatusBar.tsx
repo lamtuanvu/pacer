@@ -119,15 +119,17 @@ export function UsagePopover({ close, now }: { close: () => void; now: number })
     } catch (error) { setRefreshError(error); }
     finally { setRefreshing(false); }
   }
+  // Refresh is offered only when some account has a source pacer can ask again; Claude Code reports on its own.
+  const refreshable = query.data?.some(account => account.usageCheck?.action === "refresh") ?? false;
   return <>
     <div className="pc-dialog-popover__head pc-usage-popover__head"><strong>Usage</strong><span className="grow" />
-      <Tooltip text="Refresh usage"><IconButton variant="quiet" icon="refresh" aria-label="Refresh usage" onClick={refresh} busy={refreshing} /></Tooltip>
+      {refreshable && <Tooltip text="Refresh usage"><IconButton variant="quiet" icon="refresh" aria-label="Refresh usage" onClick={refresh} busy={refreshing} /></Tooltip>}
       <Tooltip text="Close"><IconButton variant="quiet" icon="close" aria-label="Close" onClick={close} /></Tooltip>
     </div>
     <div className="pc-dialog-popover__body">
     {refreshError && <p role="alert">Could not refresh usage. Try again.</p>}
     {refreshMessage && <p role="status">{refreshMessage}</p>}
-    {query.error && <p role="alert">Could not load usage. Try refreshing.</p>}
+    {query.error && <p role="alert">Could not load usage. Close and open Usage to try again.</p>}
     {query.loading && !query.data && <p className="muted">Loading usage…</p>}
     {query.data && <UsageDetails accounts={query.data} now={now} />}
     </div>
@@ -141,7 +143,8 @@ export function UsageDetails({ accounts, now }: { accounts: Account[]; now: numb
     const state = account.usageState;
     const view = usageView(state, now);
     // Source and read failure render only when known; an unknown source is not a label (UI-10).
-    const meta = [view.source === "Source unknown" ? null : view.source, state?.error ? "Reading failed" : null].filter(Boolean).join(" · ");
+    const source = usageSourceWords(state?.source, account.kind);
+    const meta = [source === "Source unknown" ? null : source, account.diagnostics?.owner?.shared ? "Shares a login with another account" : null, state?.error ? "Reading failed" : null].filter(Boolean).join(" · ");
     return <section className="pc-usage-account" key={account.name} aria-label={`${account.name} usage`}>
       <div className="pc-usage-account__head"><AgentMark agent={markAgent(account.kind === "claude" ? "claude-code" : account.kind, account.name)} size={20} labelled={false} /><strong>{account.name}</strong><span className="muted">{[view.figure, view.freshness].filter(Boolean).join(" · ")}</span></div>
       {state?.windows.length ? state.windows.map(window => {

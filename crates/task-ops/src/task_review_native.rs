@@ -309,6 +309,7 @@ fn review_cancellable(
     if !pacer_store::is_task_id(&request.id) {
         return Err(unknown(&request.id));
     }
+    crate::workflow_step_ops::assert_person_review(ctx, &request.id)?;
     if crate::workflow_step_ops::retry_base(ctx, &request.id)?.is_some() {
         return pacer_foundation::lock::with_lock(
             ctx,

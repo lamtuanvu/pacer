@@ -267,7 +267,8 @@ mod tests {
             } else {
                 argv.iter().position(|s| s == "-C").unwrap()
             };
-            assert_eq!(argv[..command].iter().filter(|s| *s == "-c").count(), 7);
+            // Seven hook events minus PostToolUseFailure, which codex does not know.
+            assert_eq!(argv[..command].iter().filter(|s| *s == "-c").count(), 6);
             assert!(argv[..command].iter().any(|s| s.starts_with("hooks.Stop=")));
             let mut expected = vec![];
             if resume.is_some() {

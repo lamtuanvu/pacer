@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createCallAuthority, type CallAuthority, type CallResources } from "../src/plugins/authority";
 import { HostLeaseBroker, type HostLeaseProvider } from "../src/plugins/host-lease";
 import { fakeCtx } from "./helpers";
-import { releaseReservation, reserveIdle } from "../src/update/desktop/admission";
+import { releaseReservation, reserveIdle } from "../src/tasks/admission";
 
 const owners: CallAuthority[] = [];
 afterEach(async () => {

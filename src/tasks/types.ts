@@ -8,7 +8,7 @@ import { realpathSafe } from "../core/git";
 import type { Progress } from "../supervisor/progress";
 import type { WorktreeMode } from "../config/execution";
 import type { ResultCheck } from "../classify/hooks";
-import type { ProcessIdentity } from "../update/desktop/process-identity";
+import type { ProcessIdentity } from "./process-identity";
 import type { CallerReach } from "../messaging/caller-reach";
 
 export type TaskState = "queued" | "running" | "done" | "partial" | "failed" | "limit" | "stopped" | "needs_input";
@@ -285,6 +285,13 @@ export interface TaskRecord {
   /** Step-task terminal may be waiting on a prompt-like line (Phase 4 detector). */
   promptWait?: TaskPromptWait;
   resumeSpawnedAt?: number;
+  /**
+   * Paused so pacer could update or restart (ADR 0034 decision 7), or found without a live agent after a crash.
+   * Not a stop: the task stays `running` with its run and agent session. `attempt` is the paused attempt;
+   * `resumes` counts session resumes of that attempt; `resumedAt` is set once a resumed agent runs, and while it
+   * is set the task is no longer paused.
+   */
+  pausedForUpdate?: { at: number; attempt: number; resumes: number; resumedAt?: number; crash?: boolean };
   review?: {accepted:boolean; kind:string|null; note:string|null; at:number};
   resolved?: string;
   resolutionCheckedAt?: number;

@@ -1,7 +1,7 @@
 # macOS desktop OTA updates
 
 Date: 2026-10-19
-Status: Approved by the maintainer in conversation on 2026-10-19. Implementation is in progress.
+Status: Superseded in part by [ADR 0034](../decisions/0034-desktop-updates-never-blocked.md) and the [never-blocked design](2026-12-08-desktop-updates-never-blocked-design.md) (2026-12-08): installation identity, the update API, download and user experience, the installation transaction and rollback. Release delivery and signing still apply. Original status: approved by the maintainer in conversation on 2026-10-19.
 
 ## Intent and agreed scope
 

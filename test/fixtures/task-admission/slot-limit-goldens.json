@@ -1,6 +1,6 @@
 [
   {
-    "id": "default-local-no-cap",
+    "id": "default-local-cap",
     "strategy": {
       "accounts": {},
       "hosts": {},
@@ -13,6 +13,24 @@
         }
       },
       "execution": {}
+    },
+    "runnerId": "codex",
+    "expected": { "executor": 1, "host": null, "local": 3 }
+  },
+  {
+    "id": "local-explicit-unlimited",
+    "strategy": {
+      "accounts": {},
+      "hosts": {},
+      "runners": {
+        "codex": {
+          "id": "codex",
+          "agent": "codex",
+          "account": "default",
+          "host": null
+        }
+      },
+      "execution": { "local_max_tasks": "unlimited" }
     },
     "runnerId": "codex",
     "expected": { "executor": 1, "host": null, "local": null }

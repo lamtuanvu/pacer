@@ -2705,11 +2705,10 @@ dependencies = [
 
 [[package]]
 name = "pacer-desktop"
-version = "0.22.0"
+version = "0.26.2"
 dependencies = [
  "base64 0.22.1",
  "block2",
- "core-foundation",
  "flate2",
  "futures-util",
  "libc",
@@ -2721,7 +2720,6 @@ dependencies = [
  "plist",
  "png 0.18.1",
  "reqwest 0.12.28",
- "security-framework",
  "semver",
  "serde",
  "serde_json",

@@ -31,3 +31,34 @@ pub fn adopt_retried_step(
         ctx, db, id, next,
     )
 }
+
+/// The refusal for a verdict, a stop or a skip on a `review: person` step's task from anyone but
+/// the person (the same text as `assertPersonReview` and `pacer_task_ops`).
+pub const PERSON_REVIEW_REFUSAL: &str = "Accepting, rejecting or sending back this step's work is the person's choice (the step says review: person). Agents, planners and the run's orchestrator cannot decide it; the person does, in the app or in their own terminal (pacer review <task> --accept|--reject).";
+
+/// `personReviewedStep`: whether the task runs a step marked `review: person` (an agent step, or
+/// a fan-out's `each` on a branch). Read-only; false when the task runs no workflow step.
+pub fn person_reviewed_task(db: &Connection, task_id: &str) -> Result<bool, CoreError> {
+    let Some(row) = crate::db::step_by_task(db, task_id)? else {
+        return Ok(false);
+    };
+    person_reviewed_row(db, &row)
+}
+
+/// [`person_reviewed_task`] for a step row that is already at hand.
+pub fn person_reviewed_row(db: &Connection, row: &StepRow) -> Result<bool, CoreError> {
+    use pacer_workflow::schema::{ReviewBy, StepDef};
+    let Some(run) = crate::db::get_run(db, &row.key.run_id)? else {
+        return Ok(false);
+    };
+    let Some(def) = engine::load_def(db, &run)? else {
+        return Ok(false);
+    };
+    Ok(match def.steps.get(&row.key.step_id) {
+        Some(StepDef::Agent(step)) => step.review == Some(ReviewBy::Person),
+        Some(StepDef::Fanout(step)) => {
+            !row.key.branch.is_empty() && step.each.review == Some(ReviewBy::Person)
+        }
+        _ => false,
+    })
+}

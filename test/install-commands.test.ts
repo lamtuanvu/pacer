@@ -120,7 +120,8 @@ test("statusline reads stdin and stores Claude rate limits", async () => {
     const result = await main(["statusline"], ctx);
     expect(result.code).toBe(0);
     expect(result.out).toContain("Budget ?");
-    expect(JSON.parse(readFileSync(join(ctx.pacerHome, "cache", "claude-rate-limits.json"), "utf8")).seven_day.utilization).toBe(25);
+    // The reading is filed in the usage ledger, once, under the session's login or folder.
+    expect(readdirSync(join(ctx.pacerHome, "usage", "claude"))).toHaveLength(1);
     io.readStdin = async () => { throw new Error("stdin unavailable"); };
     expect((await main(["statusline"], ctx)).code).toBe(0);
   } finally { io.readStdin = original; }

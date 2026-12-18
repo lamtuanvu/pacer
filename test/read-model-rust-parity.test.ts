@@ -38,7 +38,6 @@ test("Rust capacity matches TS for priority, failure precedence, shared caps, ch
 test("Rust capacity rows quote the usage record like TS", async () => {
   const { computeStatus } = await import("../src/engine/status");
   const { validateStrategy } = await import("../src/config/strategy");
-  const { claudeCachePaths } = await import("../src/usage/claude");
   const { markExhausted } = await import("../src/usage/reactive");
   const { withLoginIndicators } = await import("./helpers");
   const compare = async (ctx: Parameters<typeof computeStatus>[0], s: Parameters<typeof computeStatus>[1], st: Awaited<ReturnType<typeof computeStatus>>) =>
@@ -46,13 +45,11 @@ test("Rust capacity rows quote the usage record like TS", async () => {
       .toBe(JSON.stringify({ executors: buildExecutors(st, s, [], ctx.now, ctx), accounts: buildAccounts(st, s, ctx), planner: buildPlanner(st) }));
   const ctx = withLoginIndicators(fakeCtx({ now: 100000 }));
   const s = validateStrategy({ planner: "claude-code", accounts: { claude: { kind: "claude" } }, runners: { "claude-code": {} }, pacing: { policy: "even" }, routing: [{ default: ["claude-code"] }] }, "test");
-  const file = claudeCachePaths(ctx, s.accounts.claude)[0]!;
-  mkdirSync(dirname(file), { recursive: true });
-  await Bun.write(file, JSON.stringify({
+  const { fileClaudeReading } = await import("./usage-ledger-fixtures");
+  fileClaudeReading(ctx, {
     seven_day: { used_percentage: 40, resets_at: ctx.now + 3 * 86400 },
     five_hour: { used_percentage: 20, resets_at: ctx.now + 3600 },
-    captured_at: ctx.now - 60,
-  }));
+  }, s.accounts.claude, ctx.now - 60);
   const st = await computeStatus(ctx, s, { profile: null });
   expect(st.accounts![0]!.usageState!.figure).toMatchObject({ window: "weekly", usedPct: 40 });
   expect(st.providers[0]!.usageState!.freshness).toBe("fresh");

@@ -41,6 +41,8 @@ pub struct PluginGrant {
     pub capabilities: Vec<String>,
     #[serde(default)]
     pub surfaces: Vec<String>,
+    #[serde(default)]
+    pub workflows: Vec<String>,
     #[serde(default, rename = "mcpTools")]
     pub mcp_tools: Vec<String>,
     #[serde(default)]
@@ -62,8 +64,8 @@ impl PluginsConfig {
         let Some(grant) = self.installed.get(manifest.id.as_str()) else {
             return false;
         };
-        // The TS registry checks capability names, UI surface kinds and the names of tools,
-        // commands and skills; version is retained as audit data but is not part of coverage.
+        // The TS registry checks capability names, UI surface kinds and the names of workflows,
+        // tools, commands and skills; version is retained as audit data but is not part of coverage.
         if !manifest.capabilities.iter().all(|capability| {
             grant
                 .capabilities
@@ -83,6 +85,14 @@ impl PluginsConfig {
             if !names.all(|item| granted.iter().any(|name| item["name"] == name.as_str())) {
                 return false;
             }
+        }
+        // A workflow name the grant does not list asks again, as in TypeScript (`consentNames`).
+        let workflows = value["workflow"].as_object().into_iter().flatten();
+        if !workflows
+            .into_iter()
+            .all(|(name, _)| grant.workflows.iter().any(|granted| granted == name))
+        {
+            return false;
         }
         let skills = value["agentSkill"]["skills"]
             .as_array()
@@ -157,6 +167,31 @@ mod tests {
             let configured: PluginsConfig =
                 serde_json::from_value(serde_json::json!({"installed":{"fx-good":grant}})).unwrap();
             assert_eq!(configured.grant_covers(&manifest), covers, "{grant}");
+        }
+    }
+
+    #[test]
+    fn a_grant_covers_workflows_by_name() {
+        let manifest = parse_manifest(serde_json::json!({"id":"fx-good","version":"1.0.0","publisher":"fixture","host":">=1.12.0","contributes":{"workflow":{"demo":{"title":"Demo"},"other":{"title":"Other"}}}})).unwrap();
+        for (names, covers) in [
+            (None, false),
+            (Some(serde_json::json!(["demo"])), false),
+            (Some(serde_json::json!(["demo", "other"])), true),
+            (Some(serde_json::json!(["demo", "other", "old"])), true),
+        ] {
+            let mut grant = serde_json::json!({"version":"1.0.0","capabilities":[]});
+            if let Some(names) = names {
+                grant["workflows"] = names;
+            }
+            let configured: PluginsConfig =
+                serde_json::from_value(serde_json::json!({"installed":{"fx-good":grant}})).unwrap();
+            assert_eq!(configured.grant_covers(&manifest), covers, "{grant}");
+            // A grant read here and written back keeps its workflow names.
+            let written = serde_json::to_value(&configured.installed["fx-good"]).unwrap();
+            assert_eq!(
+                written.get("workflows"),
+                grant.get("workflows").or(Some(&serde_json::json!([])))
+            );
         }
     }
 

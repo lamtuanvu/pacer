@@ -1,7 +1,7 @@
 import { OP_SCHEMAS } from "@pacer/protocol-schema/client/ops";
 import { z } from "zod";
 import { CoreError } from "../core/errors";
-import { assessReconciliation } from "../update/desktop/reconciliation-assessment";
+import { assessReconciliation } from "../update/reconciliation-assessment";
 import type { OpDef } from "./ops";
 
 const unavailable = () => { throw new CoreError("unavailable", "Service reconciliation is unavailable"); };

@@ -83,7 +83,9 @@ export type ColorToken =
   | "terminal-bright-blue"
   | "terminal-bright-magenta"
   | "terminal-bright-cyan"
-  | "terminal-bright-white";
+  | "terminal-bright-white"
+  | "assistant-glass"
+  | "assistant-glass-line";
 export const colorTokens: Record<ColorToken, { light: string; dark: string }> = {
   "surface-page": { light: "#ffffff", dark: "#09090b" },
   "surface-card": { light: "#fafafa", dark: "#18181b" },
@@ -169,4 +171,6 @@ export const colorTokens: Record<ColorToken, { light: string; dark: string }> = 
   "terminal-bright-magenta": { light: "#e2c5ff", dark: "#e2c5ff" },
   "terminal-bright-cyan": { light: "#b3f0ff", dark: "#b3f0ff" },
   "terminal-bright-white": { light: "#ffffff", dark: "#ffffff" },
+  "assistant-glass": { light: "color-mix(in srgb, var(--surface-card) 92%, transparent)", dark: "color-mix(in srgb, var(--surface-card) 82%, transparent)" },
+  "assistant-glass-line": { light: "color-mix(in srgb, var(--line) 70%, transparent)", dark: "color-mix(in srgb, var(--line) 80%, transparent)" },
 };

@@ -8,7 +8,7 @@ import { eventsSince } from "../src/api/events";
 import { callOp } from "../src/api/ops";
 import { clientControl } from "../src/clients/control";
 import { pruneReports, REPORT_MAX_BYTES, reportKey, reportPath, requestReport, type ReportElement } from "../src/canvas/report";
-import { REPORT_POLL_MS, REPORT_TIMEOUT_MS, REPORT_UNCLAIMED_MS } from "../src/canvas/report-schema";
+import { REPORT_POLL_MS, REPORT_TIMEOUT_MS, REPORT_UNCLAIMED_MS, reportUploadSchema } from "../src/canvas/report-schema";
 import type { ProjectState } from "../src/canvas/scan";
 import { canvasReportRoute } from "../src/serve/canvas-report";
 import { createTask, updateTask } from "../src/tasks/store";
@@ -94,6 +94,26 @@ test("a connected page's report is stored 0600 and served again without a second
     for (const s of [JSON.stringify(events), JSON.stringify(p.claims)]) { expect(s).not.toContain(token); expect(s).not.toContain(p.worker_token); }
     expect(JSON.stringify(await callOp(ctx, "client.control.targets", {}))).not.toContain("features");
   } finally { await p.stop(); }
+});
+
+test("a page's measured page colour is stored with the report and served again; an upload without one still is", async () => {
+  const { ctx, id } = await fixture();
+  const p = await page(ctx, id, async (c, worker) => {
+    const body = c.action.theme === "dark" ? { v: 1, truncated: false, elements: [element()], pageBackground: "rgb(18, 18, 18)" } : { v: 1, truncated: false, elements: [element()] };
+    return (await post(ctx, c.request_id, worker, JSON.stringify(body)))!.ok ? undefined : "client_failed";
+  });
+  try {
+    const dark = await requestReport(ctx, id, "a", { ...opts, theme: "dark" });
+    expect(dark.report.pageBackground).toBe("rgb(18, 18, 18)");
+    expect(JSON.parse(readFileSync(dark.path, "utf8")).pageBackground).toBe("rgb(18, 18, 18)");
+    expect(await requestReport(ctx, id, "a", { ...opts, theme: "dark" })).toEqual(dark);
+    const light = await requestReport(ctx, id, "a", opts);
+    expect(light.report).not.toHaveProperty("pageBackground");
+    expect(await requestReport(ctx, id, "a", opts)).toEqual(light);
+    expect(p.claims).toHaveLength(2);
+  } finally { await p.stop(); }
+  expect(reportUploadSchema.safeParse({ v: 1, truncated: false, elements: [], pageBackground: "x".repeat(201) }).success).toBe(false);
+  expect(reportUploadSchema.safeParse({ v: 1, truncated: false, elements: [], pageBackground: 7 }).success).toBe(false);
 });
 
 test("a damaged stored report is made again", async () => {

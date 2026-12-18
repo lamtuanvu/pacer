@@ -71,6 +71,8 @@ export interface CallResources {
     kind: "file" | "directory"; operations: ("write" | "mkdir" | "remove")[] }[];
   /** Directory trees of this call only (`fs.tree`); build them with `withTrees`. */
   trees?: import("./capability-tree").TreeResource[];
+  /** The design-canvas project this call names (`canvas.projects`) and the folder that holds the report of a built screen for it; set by the host, never by the plugin. */
+  canvas?: { project: string; built: string; /** The view the call acts in (`base`, or the executor's task view) and the real folder of it. */ view: string; root: string };
   reads: { path: string; kind: "file" | "codex-logs" }[];
   commands: {
     argv: string[];
@@ -182,6 +184,7 @@ export class CallAuthority {
       for (const tree of this.resources.trees) { Object.freeze(tree.identity); Object.freeze(tree); }
       Object.freeze(this.resources.trees);
     }
+    if (this.resources.canvas) Object.freeze(this.resources.canvas);
     if (this.resources.http) { Object.freeze(this.resources.http.hosts); if (this.resources.http.origins) Object.freeze(this.resources.http.origins); Object.freeze(this.resources.http); }
     if (this.resources.secretAliases) Object.freeze(this.resources.secretAliases);
     if (this.resources.detachedRun) {

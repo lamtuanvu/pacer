@@ -131,6 +131,20 @@ pub fn usage_call_spec(
     read_only: bool,
     entries: &[Entry],
 ) -> UsageCall {
+    usage_call_spec_for(ctx, cfg, account, refresh, read_only, entries, true)
+}
+
+/// [`usage_call_spec`] for a door that may still read Claude Code from the former cache files
+/// (`claude_in_ledger` false).
+pub fn usage_call_spec_for(
+    ctx: &Ctx,
+    cfg: &Value,
+    account: Option<&Value>,
+    refresh: bool,
+    read_only: bool,
+    entries: &[Entry],
+    claude_in_ledger: bool,
+) -> UsageCall {
     let usage = text(cfg, "usage");
     if usage == "reactive" {
         return immediate(None, Some("reactive"));
@@ -139,6 +153,13 @@ pub fn usage_call_spec(
         return immediate(None, Some("unmetered"));
     }
     let id = text(cfg, "id");
+    // Claude Code sessions file their own readings in the usage ledger (ADR 0035); there is
+    // nothing to ask a plugin, so no call, no cache file and no account folder is named. A door
+    // whose Rust capture still writes the former cache files keeps reading them until the ledger
+    // is ported (docs/testing/m3-m0-divergences.md, M0-N1).
+    if usage == "quota" && id == "claude-code" && claude_in_ledger {
+        return immediate(None, None);
+    }
     let quota_source = text(cfg, "quotaSource");
     let provider = if usage == "metered" {
         "metered".to_string()

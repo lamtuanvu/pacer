@@ -26,7 +26,8 @@ export function markFreshness(r: UsageReading, now: number): UsageReading {
   const windows = r.windows.map(w => ({
     ...w,
     stale: (w.resetsAt !== null && w.resetsAt <= now) || (!contract && w.name !== "limit" &&
-      (r.stale || r.capturedAt === null || !Number.isFinite(r.capturedAt) || r.capturedAt > now || now - r.capturedAt >= staleAfterS(w))),
+      (r.capturedAt === null || !Number.isFinite(r.capturedAt) || r.capturedAt > now || now - r.capturedAt >= staleAfterS(w))),
   }));
-  return { ...r, windows, stale: windows.length > 0 ? windows.some(w => w.stale) : r.stale };
+  // Freshness is a function of capture and reset times only; a stored or inherited flag is never an input.
+  return { ...r, windows, stale: windows.some(w => w.stale) };
 }

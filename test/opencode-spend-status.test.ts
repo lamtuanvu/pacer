@@ -84,7 +84,7 @@ test("a newer healthy current cap recovers an execution quota failure despite ob
   expect(st.providers[1]!.eligibility).toMatchObject({state: "eligible", budget: "permitted"});
 });
 
-test("failed refresh of uncapped spend retains its historical label and observation age", async () => {
+test("a failed refresh of uncapped spend keeps the measured spend and its own age, with the failure beside it", async () => {
   const transport: {run?: RunFn} = {};
   const ctx = setup(undefined, transport), s = loadStrategy(ctx);
   await computeStatus(ctx, s);
@@ -93,11 +93,12 @@ test("failed refresh of uncapped spend retains its historical label and observat
   const st = await computeStatus(ctx, s, {refreshAccounts: ["openrouter"], cacheOnly: false});
   const row = buildAccounts(st, s, ctx).find(a => a.name === "openrouter")!;
   expect(row.spendUsdWeek).toBe(46);
-  expect(row.stale).toBe(true);
-  // The one record carries the observation age (ADR 0030); the view quotes it.
-  expect(usageView(row.usageState, ctx.now).freshness).toBe("Reading 2m old · refresh");
-  expect(usageView({...row.usageState!, observedAt: null}, ctx.now).freshness).toBe("Reading of unknown age · refresh");
-  expect(st.providers[1]!.eligibility?.state).toBe("uncertain");
+  // The failure is reported beside the record and does not age it (ADR 0035): two minutes is inside the cap.
+  expect(row.stale).toBe(false);
+  expect(row.usageState!.error?.message).toBeDefined();
+  expect(row.usageState!.observedAt).toBe(ctx.now - 120);
+  // Uncapped spend has no window to be stale, and a failed refresh does not withdraw the account.
+  expect(st.providers[1]!.eligibility?.state).toBe("eligible");
 });
 
 test("account spending sums distinct models without counting duplicate runners twice", async () => {

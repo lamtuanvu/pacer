@@ -274,26 +274,38 @@ fn actions(status: &Value) -> Vec<String> {
 }
 
 #[test]
-fn without_a_verified_desktop_every_update_op_is_unavailable() {
+fn without_a_registered_desktop_the_update_ops_answer_what_typescript_does() {
+    // ADR 0034 and ADR 0036: the desktop app updates itself and adoption is retired, so with no
+    // native runtime registered `status` is idle and app-managed and every other op refuses.
     let w = start();
-    for (op, params) in [
-        ("desktop.update.status", json!({"installationId": "inst-1"})),
+    let (code, body) = w.op("desktop.update.status", json!({"installationId": "inst-1"}));
+    assert_eq!(code, 200, "{body}");
+    let status = &body["result"];
+    assert_eq!(status["phase"], "idle", "{body}");
+    assert_eq!(status["installationId"], "inst-1", "{body}");
+    assert_eq!(status["actions"], json!([]), "{body}");
+    assert_eq!(status["error"]["code"], "app_managed", "{body}");
+    for (op, params, message) in [
         (
             "desktop.update.check",
             json!({"installationId": "inst-1", "requestId": "r-1", "expectRevision": 0}),
+            "The desktop app manages its own updates",
         ),
         (
             "desktop.update.restart",
             json!({"installationId": "inst-1", "requestId": "r-1", "expectRevision": 0, "version": "1.1.0"}),
+            "The desktop app manages its own updates",
+        ),
+        (
+            "desktop.update.adopt",
+            json!({"installationId": "inst-1", "requestId": "r-1", "expectRevision": 0}),
+            "Service adoption is retired",
         ),
     ] {
         let (code, body) = w.op(op, params);
         assert_ne!(code, 200, "{op}: {body}");
         assert_eq!(body["error"]["code"], "not_allowed", "{op}: {body}");
-        assert_eq!(
-            body["error"]["message"], "Verified desktop update connection is unavailable",
-            "{op}: {body}"
-        );
+        assert_eq!(body["error"]["message"], message, "{op}: {body}");
     }
     assert!(!w.sb.marker_present(), "the TypeScript core was started");
     w.no_service_tool_calls();

@@ -150,6 +150,9 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
     return () => { bridge.close(); if (bridges.current.get(key) === bridge) { bridges.current.delete(key); setGone(key, false); } };
   };
 
+  /** Outlines an element of a board (a finding's), through its frame's bridge; null clears it. */
+  const highlight = (key: string, selector: string | null) => { bridges.current.get(key)?.highlight(selector); };
+
   /** Load a board's own page in its frame again. */
   const bringBack = (key: string) => {
     setGone(key, false);
@@ -371,7 +374,7 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
   return {
     enabled, store, threads, threadsError, attachments, refused, projectId, sendMode: state?.project.sendMode ?? "batch", now, announce, say: setAnnounce, once, busy, saveError, away, bringBack, returns, writing, heldGroup,
     on, setMode, filter, setFilter, openId, openThread, byBoard, geometry, changed, reasonFor, starting, authorOf, plan: sendPlan(threads, attachments),
-    composing, composedBoard, closeComposer, save, place, placeBoard, point, unpoint: () => setHover(null), enter, endPick, onKey, reveal, attach,
+    composing, composedBoard, closeComposer, save, place, placeBoard, point, unpoint: () => setHover(null), enter, endPick, onKey, reveal, attach, highlight,
     /** What is outlined on its board: the element, or the whole board; a bare point has only its pin. */
     outline: composing ? (composing.hit || composing.whole ? composing : null) : picking ?? hover,
     /** Where the composer belongs, in the stage's pixels. */

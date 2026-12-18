@@ -217,7 +217,7 @@ export function RunsOnDialog({ assistant, close }: { assistant: Assistant; close
 /** The full view's right column: where the chat on screen runs, and what it may read. */
 export function RunsOnColumn({ assistant, children }: { assistant: Assistant; children?: ComponentChildren }) {
   const { places, failed, reload } = usePlaces(assistant.api!), { status } = assistant, [open, setOpen] = useState(false);
-  if (assistant.setup) return <div className="pc-runs-on-column"><section aria-label="Runs on"><h2>Runs on</h2><p>Nothing is chosen yet.</p></section></div>;
+  if (assistant.setup) return <div className="pc-runs-on-column"><section aria-label="Runs on"><h3>Runs on</h3><p>Nothing is chosen yet.</p></section></div>;
   if (failed && !places) return <div className="pc-runs-on-column"><Alert tone="error" title="Could not load accounts"><Button size="sm" onClick={() => void reload()}>Try again</Button></Alert>{children}</div>;
   const set = placeSet(status), account = assistant.place?.account ?? set?.account;
   if (!places || !account) return null;
@@ -226,7 +226,7 @@ export function RunsOnColumn({ assistant, children }: { assistant: Assistant; ch
   const row = places.rows.find(r => samePlace(r.place, at)), model = samePlace(at, set) ? status?.model : undefined;
   return <div className="pc-runs-on-column">
     <section aria-label="Runs on">
-      <h2>Runs on</h2>
+      <h3>Runs on</h3>
       <div className="pc-runs-on__line">
         <AgentMark agent={agent} size={28} labelled={false} />
         <div className="pc-runs-on__text"><strong>{row?.name ?? account}</strong><span>{[row?.candidate.models.find(m => m.id === model)?.name ?? model, row ? row.account : !homes.length && "No longer set up"].filter(Boolean).join(" · ")}</span></div>
@@ -236,7 +236,7 @@ export function RunsOnColumn({ assistant, children }: { assistant: Assistant; ch
     </section>
     {children}
     <section aria-label="What it can read">
-      <h2>What it can read</h2>
+      <h3>What it can read</h3>
       {row?.candidate.liveTools ? <ul>{places.reads.map(line => <li key={line}>{line}</li>)}</ul> : <p>pacer’s summary of your work, written for each question.</p>}
       <p>Never sent: goals, diffs, files, keys, terminal screens.</p>
     </section>

@@ -570,7 +570,9 @@ test('Budget windows use pace only on matching windows and preserve individual f
   expect(html.match(/pc-meter__pace/g)).toHaveLength(1);
   expect(html.match(/pc-meter--stale/g)).toHaveLength(1);
   expect(html).toContain('18% · pace 38%');
-  expect(html).toContain('Historical usage');
+  // A window older than its record says so without offering a refresh this source may not have.
+  expect(html).toContain('4% · From an earlier report');
+  expect(html).not.toContain('refresh to use');
 });
 
 test('Budget labels synthetic reactive zeroes and absent windows as unmeasured', () => {

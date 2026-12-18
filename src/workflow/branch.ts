@@ -2,9 +2,13 @@
 // Lazily creates `pacer/run-<10 base32>` from the base tip; all merges into one
 // run go through one integration worktree under the task worktrees directory,
 // serialized by withMergeLock. Spec: "Run branch beyond the happy path".
+import { variantAcceptRefusal } from "../canvas/run-link";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, join } from "node:path";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { writeJsonAtomic } from "../fsutil";
+import { appendActivity } from "../activity/log";
+import { tmpdir } from "node:os";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { withLock } from "../core/lock";
@@ -77,12 +81,12 @@ async function resolveRepoTop(ctx: Ctx, repo: string): Promise<string> {
   return info.top;
 }
 
-async function ensureRunBranchUnlocked(ctx: Ctx, run: RunRow): Promise<RunBranchInfo> {
-  const live = getRun(ctx, run.id) ?? run;
-  if (live.branch && live.baseRef && live.baseSha) {
-    return { branch: live.branch, base_ref: live.baseRef, base_sha: live.baseSha };
-  }
-  const top = await resolveRepoTop(ctx, live.repo);
+/**
+ * The commit a new run branch starts from: `execution.baseBranch` when it is set, else the checkout's HEAD (a detached HEAD is
+ * refused). Resolved to a commit once.
+ */
+export async function resolveRunBase(ctx: Ctx, repo: string): Promise<{ top: string; base_ref: string; base_sha: string }> {
+  const top = await resolveRepoTop(ctx, repo);
   let configured: string | null = null;
   try {
     const { loadStrategy } = await import("../config/strategy");
@@ -98,6 +102,18 @@ async function ensureRunBranchUnlocked(ctx: Ctx, run: RunRow): Promise<RunBranch
   }
   const resolved = await resolveWorktreeBase(ctx, top, { worktreeBase: configured ? undefined : "head" }, configured, true);
   if ("error" in resolved) throw new CoreError("unavailable", resolved.error);
+  // Prefer the remote-tracking form when present; never store detached HEAD.
+  const baseRef = !resolved.base || resolved.base === "HEAD" ? headName : resolved.base;
+  return { top, base_ref: baseRef, base_sha: resolved.sha };
+}
+
+async function ensureRunBranchUnlocked(ctx: Ctx, run: RunRow): Promise<RunBranchInfo> {
+  const live = getRun(ctx, run.id) ?? run;
+  if (live.branch && live.baseRef && live.baseSha) {
+    return { branch: live.branch, base_ref: live.baseRef, base_sha: live.baseSha };
+  }
+  const { top, base_ref: baseRef, base_sha: baseSha } = await resolveRunBase(ctx, live.repo);
+  const resolved = { sha: baseSha };
   const branch = runBranchName(live.id);
   const existing = await ctx.run(["git", "-C", top, "rev-parse", "--verify", `refs/heads/${branch}`], 10_000);
   if (existing.code !== 0) {
@@ -109,8 +125,6 @@ async function ensureRunBranchUnlocked(ctx: Ctx, run: RunRow): Promise<RunBranch
       }
     }
   }
-  // Prefer the remote-tracking form when present; never store detached HEAD.
-  const baseRef = !resolved.base || resolved.base === "HEAD" ? headName : resolved.base;
   const info = { branch, base_ref: baseRef, base_sha: resolved.sha };
   setRunBranch(ctx, live.id, info);
   return info;
@@ -124,6 +138,96 @@ export async function ensureRunBranch(ctx: Ctx, of: RunRow): Promise<RunBranchIn
     return { branch: run.branch, base_ref: run.baseRef, base_sha: run.baseSha };
   }
   return withMergeLock(ctx, run.id, () => ensureRunBranchUnlocked(ctx, run));
+}
+
+/** Files a run starts with, and the base the caller checked them against: the run branch is that base plus one commit of them. */
+export interface RunSeed { message: string; files: { path: string; text: string }[]; base: { ref: string; sha: string } }
+
+/**
+ * Creates `branch` as `seed.base` plus one commit of the seed's files, made with git plumbing and an index of its own
+ * (GIT_INDEX_FILE in a temporary folder): the person's checkout, index, HEAD and branch are never touched. The branch must not exist
+ * yet (`update-ref` with an empty old value). Called before the run's row exists, so the run is never runnable without its seed.
+ */
+export async function createSeededBranch(ctx: Ctx, repo: string, branch: string, seed: RunSeed): Promise<void> {
+  const top = await resolveRepoTop(ctx, repo);
+  const quiet = gitQuietEnv(ctx);
+  const git = async (args: string[], env: Record<string, string | undefined>, stdin?: string): Promise<string> => {
+    const r = await ctx.run(["git", "-C", top, ...args], 30_000, { env, ...(stdin !== undefined ? { stdin } : {}) });
+    if (r.code !== 0) throw new CoreError("unavailable", `cannot seed the run branch: ${cleanLine(r.stderr) || `exit ${r.code}`}`);
+    return r.stdout.trim();
+  };
+  const tip = await git(["rev-parse", "--verify", `${seed.base.sha}^{commit}`], quiet);
+  const dir = mkdtempSync(join(tmpdir(), "pacer-seed-"));
+  try {
+    const env = { ...quiet, GIT_INDEX_FILE: join(dir, "index") };
+    await git(["read-tree", tip], env);
+    for (const file of seed.files) {
+      const blob = await git(["hash-object", "-w", "--stdin"], env, file.text);
+      await git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file.path}`], env);
+    }
+    const tree = await git(["write-tree"], env);
+    const signoff = mergeSignoffEnabled(top) ? "\n\nSigned-off-by: pacer <pacer@localhost>" : "";
+    const commit = await git(["-c", "user.email=pacer@localhost", "-c", "user.name=pacer", "commit-tree", tree, "-p", tip, "-m", `${seed.message}${signoff}`], env);
+    await git(["update-ref", "-m", "pacer: seed run branch", `refs/heads/${branch}`, commit, ""], env);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Removes a seeded branch whose run was never stored. True when the branch is gone afterwards (or never was). */
+export async function dropSeededBranch(ctx: Ctx, repo: string, branch: string): Promise<boolean> {
+  try {
+    const top = await resolveRepoTop(ctx, repo), env = gitQuietEnv(ctx);
+    await ctx.run(["git", "-C", top, "update-ref", "-d", `refs/heads/${branch}`], 10_000, { env });
+    const left = await ctx.run(["git", "-C", top, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`], 10_000, { env });
+    return left.code === 1;
+  } catch { return false; }
+}
+
+/**
+ * A seeded branch is made before its run's row. So a crash in between cannot leave a branch no run owns, the start first leaves
+ * a note in pacer's home (`run-seeds/<run id>.json`) and removes it once the row is written or the branch is taken back.
+ * Notes of starts that died are looked at by the next seeded start, not at service start-up.
+ */
+const seedNotes = (ctx: Ctx) => join(ctx.pacerHome, "run-seeds");
+const seeding = new Set<string>();
+export function noteSeeding(ctx: Ctx, runId: string, repo: string): void {
+  seeding.add(runId);
+  // Written whole (temp file, then rename), so another start never reads half a note and takes it for a malformed one.
+  writeJsonAtomic(join(seedNotes(ctx), `${runId}.json`), { repo, pid: process.pid });
+}
+export function seedingDone(ctx: Ctx, runId: string): void {
+  seeding.delete(runId);
+  rmSync(join(seedNotes(ctx), `${runId}.json`), { force: true });
+}
+/** A note whose branch still cannot be removed after this long names a repository that is gone for good: it is dropped. */
+export const SEED_NOTE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code !== "ESRCH"; } };
+/** Takes back the seeded branches of starts that died before their run was stored; `stored` says whether a run row exists. */
+export async function dropOrphanSeededBranches(ctx: Ctx, stored: (runId: string) => boolean): Promise<void> {
+  let names: string[];
+  try { names = readdirSync(seedNotes(ctx)); } catch { return; }
+  for (const name of names) {
+    const runId = name.endsWith(".json") ? name.slice(0, -5) : "";
+    if (!/^run_[a-z2-7]{10}$/.test(runId) || seeding.has(runId)) continue;
+    let note: { repo?: unknown; pid?: unknown } | null = null;
+    try { note = JSON.parse(readFileSync(join(seedNotes(ctx), name), "utf8")); } catch { /* malformed below */ }
+    if (!note || typeof note !== "object" || typeof note.repo !== "string" || typeof note.pid !== "number") {
+      // Not a note this code wrote: it names no branch to take back, so it goes (said once, as it is removed).
+      try { appendActivity(ctx, { kind: "config", level: "warn", text: `removed a malformed run seed note ${name}` }); } catch { /* the log must not block the cleanup */ }
+      seedingDone(ctx, runId);
+      continue;
+    }
+    if (note.pid !== process.pid && alive(note.pid)) continue;
+    // A branch that could not be removed (its repository is on a volume that is not mounted, say) keeps its note for the next start.
+    if (!stored(runId) && !(await dropSeededBranch(ctx, note.repo, runBranchName(runId)))) {
+      let age = 0;
+      try { age = Date.now() - statSync(join(seedNotes(ctx), name)).mtimeMs; } catch { /* gone meanwhile */ }
+      if (age < SEED_NOTE_MAX_AGE_MS) continue;
+      console.error(`pacer: dropped run seed note ${name}: the note is over 7 days old and its repository is not reachable now, so branch ${runBranchName(runId)} is left there`);
+    }
+    seedingDone(ctx, runId);
+  }
 }
 
 function integrationPath(ctx: Ctx, top: string, runId: string): string {
@@ -557,6 +661,9 @@ export async function mergeTaskOnAccept(ctx: Ctx, taskId: string): Promise<Accep
   const code = isCodeTask(ctx, taskId);
 
   return withMergeLock(ctx, run.id, async () => {
+    // Variants of one canvas design edit the same index: only one may merge, and the check holds the lock so two accepts cannot both pass.
+    const refusal = variantAcceptRefusal(ctx, taskId);
+    if (refusal) throw new CoreError("conflict", refusal);
     const live = getRun(ctx, run.id) ?? run;
     if (RUN_TERMINAL.includes(live.status)) {
       return { merged: true };

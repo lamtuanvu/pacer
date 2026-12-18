@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assessIdentity, encodePairManifest, measurePair } from "../src/update/desktop/build-identity";
+import { assessIdentity, encodePairManifest, measurePair } from "../src/update/build-identity";
 
 const frontDoor = { schemaVersion: 1, releaseVersion: "1.0.0", buildId: "build-a", role: "front-door", targetOs: "darwin", targetArch: "arm64" } as const;
 const core = { ...frontDoor, role: "core" } as const;
@@ -46,7 +46,7 @@ test("independent core build invocations receive distinct identities", async () 
 });
 
 test("pair binding rejects tampering, missing and legacy manifests", async () => {
-  const { verifyPairBinding } = await import("../src/update/desktop/build-identity");
+  const { verifyPairBinding } = await import("../src/update/build-identity");
   const manifest = encodePairManifest(pair());
   expect(verifyPairBinding(manifest, Buffer.from("front"), Buffer.from("core"))).toEqual(pair());
   for (const [data, front, backend] of [[manifest, "front!", "core"], [manifest, "front", "core!"], [null, "front", "core"], ["{}", "front", "core"], [manifest + " ", "front", "core"]] as const) {

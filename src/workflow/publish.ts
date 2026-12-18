@@ -387,6 +387,15 @@ async function assertPushablePr(
   return null;
 }
 
+/** Why a run cannot be published at all: pacer pushes the run branch to `origin` and opens the pull request there. */
+export const NO_ORIGIN = "This repository has no remote named origin, so pacer cannot push the run branch or open a pull request. Add one (git remote add origin <url>), or merge the run branch yourself.";
+
+/** Whether the checkout at `repoOrWt` has a remote named origin. */
+export async function hasOrigin(ctx: Ctx, repoOrWt: string): Promise<boolean> {
+  const got = await ctx.run(["git", "-C", repoOrWt, "remote", "get-url", "origin"], 10_000);
+  return got.code === 0 && got.stdout.trim() !== "";
+}
+
 /** Parse `owner/name` from an origin remote URL for `gh --repo` (M9). */
 export async function originRepoSlug(ctx: Ctx, repoOrWt: string): Promise<string | null> {
   const got = await ctx.run(["git", "-C", repoOrWt, "remote", "get-url", "origin"], 10_000);
@@ -462,6 +471,7 @@ export async function publishRun(ctx: Ctx, runId: string, input: PublishInput): 
     await assertBranchHasCommits(ctx, live);
 
     const wt = await integrationWorktreeUnderLock(ctx, live);
+    if (!await hasOrigin(ctx, wt)) throw new CoreError("not_allowed", NO_ORIGIN);
     const pathEnv = publishChildEnv(ctx);
     const ghBin = ctx.which("gh");
     if (!ghBin) {

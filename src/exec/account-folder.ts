@@ -34,6 +34,11 @@ function writeAtomic(path: string, data: unknown): void {
   } finally { rmSync(tmp, {force: true}); }
 }
 
+/** The folder the login profile names for the default account, or null when the agent's own default applies. */
+export function recordedDefaultFolder(ctx: Pick<Ctx, "pacerHome">, kind: DefaultKind): string | null {
+  return read(file(ctx))[kind] ?? null;
+}
+
 /** The default account's folder for `kind`: the one the login profile set, else the home default. */
 export function defaultAccountFolder(ctx: Pick<Ctx, "pacerHome" | "home">, kind: DefaultKind): string {
   return read(file(ctx))[kind] ?? join(ctx.home, kind === "codex" ? ".codex" : ".claude");

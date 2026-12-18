@@ -38,7 +38,9 @@ pub(crate) fn prepare(agent: &str, dir: &Path, argv: &mut Vec<String>) -> Result
     ];
     if agent == "codex" {
         let mut overrides = vec!["--dangerously-bypass-hook-trust".to_string()];
-        for event in events {
+        // Codex has no PostToolUseFailure event, and codex 0.175.0 and later refuse to start on an
+        // unknown `-c hooks.<event>` key (its PostToolUse covers failed calls).
+        for event in events.into_iter().filter(|e| *e != "PostToolUseFailure") {
             overrides.extend([
                 "-c".into(),
                 format!(
@@ -71,4 +73,36 @@ pub(crate) fn prepare(agent: &str, dir: &Path, argv: &mut Vec<String>) -> Result
         argv.splice(1..1, ["--settings".into(), settings.display().to_string()]);
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::prepare;
+
+    #[test]
+    fn codex_gets_only_the_hook_events_it_knows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut argv = vec!["codex".to_string()];
+        prepare("codex", dir.path(), &mut argv).unwrap();
+        let joined = argv.join(" ");
+        for known in [
+            "PermissionRequest",
+            "Stop",
+            "UserPromptSubmit",
+            "PreToolUse",
+            "PostToolUse",
+        ] {
+            assert!(
+                joined.contains(&format!("hooks.{known}=")),
+                "{known}: {joined}"
+            );
+        }
+        // Codex 0.175.0 and later refuse to start on an unknown hooks event.
+        assert!(!joined.contains("PostToolUseFailure"), "{joined}");
+        let mut claude = vec!["claude".to_string()];
+        prepare("claude-code", dir.path(), &mut claude).unwrap();
+        let settings = std::fs::read_to_string(dir.path().join("claude-settings.json")).unwrap();
+        assert!(settings.contains("PostToolUseFailure"), "{settings}");
+    }
 }

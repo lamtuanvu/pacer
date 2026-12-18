@@ -20,8 +20,16 @@ export const stdioOwn: Mode = { label: "stdio on owned", forward: "", nativeHost
 export const stdioAttached: Mode = { label: "stdio on attached", forward: "", nativeHost: "1", transport: "stdio", attach: true };
 export const stdioOffServed: Mode = { label: "stdio off beside serve", forward: "", nativeHost: "0", transport: "stdio", attach: true };
 
-export const ARK_PLAN = { items: [{ product: "coding-plan", subscribed: true, periods: [{ label: "weekly", percent: 42, reset_at: "2026-11-16T00:00:00Z" }] }] };
-export const CODEX_EVENT = { timestamp: "2026-11-10T03:00:00Z", payload: { rate_limits: { primary: { used_percent: 25, window_minutes: 10080, resets_in_seconds: 3600 }, credits: { has_credits: true, balance: "12.5" } } } };
+/**
+ * Fixture readings are dated from the module's load, never a calendar date: a reading whose reset has passed or whose
+ * capture is older than its window's freshness limit is "stale usage" in doctor, and whether a mode has stored it
+ * yet (or "UNKNOWN" before) is timing. Every mode of a run shares this one load, so the fixture bytes stay equal
+ * across modes and a run is far inside every freshness limit.
+ */
+const FIXTURE_LOADED_S = Math.floor(Date.now() / 1000);
+const FIXTURE_RESET_IN_S = 6 * 24 * 3600;
+export const ARK_PLAN = { items: [{ product: "coding-plan", subscribed: true, periods: [{ label: "weekly", percent: 42, reset_at: new Date((FIXTURE_LOADED_S + FIXTURE_RESET_IN_S) * 1000).toISOString().replace(".000Z", "Z") }] }] };
+export const CODEX_EVENT = { timestamp: new Date(FIXTURE_LOADED_S * 1000).toISOString().replace(".000Z", "Z"), payload: { rate_limits: { primary: { used_percent: 25, window_minutes: 10080, resets_in_seconds: FIXTURE_RESET_IN_S }, credits: { has_credits: true, balance: "12.5" } } } };
 export const STRATEGY = (chat: number) => `planner: claude-code
 accounts:
   claude-code: {kind: claude}
@@ -118,13 +126,26 @@ export async function httpDoor(h: Home, mode: Mode, extra: Record<string, string
   };
 }
 
-/** Serve's first background usage refresh runs 3 s after start; waiting for it keeps provider calls countable. */
+/** Accounts whose readings serve's first background refresh stores. */
+const REFRESHED_ACCOUNTS = ["codex", "plan"];
+
+/** True once account.list shows a dated reading for every background-refreshed account. */
+function refreshStored(reply: Reply): boolean {
+  const accounts = Array.isArray(reply.json.result) ? reply.json.result as { name?: string; usageReading?: { capturedAt?: unknown } }[] : [];
+  return REFRESHED_ACCOUNTS.every(name => typeof accounts.find(a => a.name === name)?.usageReading?.capturedAt === "number");
+}
+
+/**
+ * Serve's first background usage refresh runs 3 s after start. Waiting until its readings are stored,
+ * not just until the providers ran, keeps provider calls countable and later replies independent of timing.
+ */
 export async function usageRefreshSettled<T extends Running>(h: Home, door: T): Promise<T> {
   const deadline = Date.now() + 20000;
   while (!existsSync(join(h.home, "arkcli.log")) || !existsSync(join(h.state, "state", "codex-cursors.json"))) {
     if (Date.now() > deadline) break;
     await Bun.sleep(100);
   }
+  await poll(() => door.call("account.list", {}), refreshStored, Math.max(0, deadline - Date.now()));
   await Bun.sleep(500);
   return door;
 }
@@ -136,6 +157,8 @@ export async function openDoor(h: Home, mode: Mode, extra: Record<string, string
   if (owner) expect(existsSync(join(h.state, "run", "host.sock"))).toBe(mode.nativeHost === "1");
   const env = matrixEnv(h, mode, owner?.port ?? closedPort(), extra);
   const door = await stdio(h, mode.forward, { nativeHost: mode.nativeHost, env });
+  // The owner's stored readings are not yet this door's: its own reply must show them before a scenario compares replies.
+  if (owner) await poll(() => door.call("account.list", {}), refreshStored, 20000);
   let text = "";
   return {
     call: (op, params) => door.call(op, params),

@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeCtx } from "../src/ctx";
-import { beginWorkSync, finishWorkSync, claimWorkSync, reserveIdle, releaseReservation, reconcileAdmission } from "../src/update/desktop/admission";
-import { processIdentity, sameProcess } from "../src/update/desktop/process-identity";
+import { beginWorkSync, finishWorkSync, claimWorkSync, reserveIdle, releaseReservation, reconcileAdmission } from "../src/tasks/admission";
+import { processIdentity, sameProcess } from "../src/tasks/process-identity";
 
 const roots: string[] = [];
 function context() {
@@ -81,8 +81,8 @@ describe("desktop work admission", () => {
   });
 
   test("stale lease with definitively dead local process is pruned; remote stays", async () => {
-    const { withDesktopCoordinator } = await import("../src/update/desktop/coordinator");
-    const { ensureAdmission, localLeaseProcessDead } = await import("../src/update/desktop/admission");
+    const { withDesktopCoordinator } = await import("../src/tasks/admission-coordinator");
+    const { ensureAdmission, localLeaseProcessDead } = await import("../src/tasks/admission");
     const ctx = context();
     const lease = beginWorkSync(ctx, blocker);
     claimWorkSync(ctx, lease);
@@ -105,7 +105,7 @@ describe("desktop work admission", () => {
   });
 
   test("old-boot lease with unfinished runDir is pruned", async () => {
-    const { localLeaseProcessDead } = await import("../src/update/desktop/admission");
+    const { localLeaseProcessDead } = await import("../src/tasks/admission");
     const { mkdirSync, writeFileSync } = await import("node:fs");
     const ctx = context();
     const runDir = join(ctx.pacerHome, "runs", "old-boot", "1");
@@ -116,7 +116,7 @@ describe("desktop work admission", () => {
   });
 
   test("lease with missing runDir is pruned", async () => {
-    const { localLeaseProcessDead } = await import("../src/update/desktop/admission");
+    const { localLeaseProcessDead } = await import("../src/tasks/admission");
     const ctx = context();
     const dead = { pid: 999997, bootId: processIdentity(process.pid)!.bootId, birth: "0:1" };
     expect(localLeaseProcessDead({
@@ -128,8 +128,8 @@ describe("desktop work admission", () => {
   });
 
   test("same-boot lease with dead owner and live child is kept", async () => {
-    const { withDesktopCoordinator } = await import("../src/update/desktop/coordinator");
-    const { ensureAdmission, localLeaseProcessDead } = await import("../src/update/desktop/admission");
+    const { withDesktopCoordinator } = await import("../src/tasks/admission-coordinator");
+    const { ensureAdmission, localLeaseProcessDead } = await import("../src/tasks/admission");
     const { mkdirSync, writeFileSync } = await import("node:fs");
     const ctx = context();
     const lease = beginWorkSync(ctx, blocker);
@@ -158,8 +158,8 @@ describe("desktop work admission", () => {
   });
 
   test("same-boot lease with dead owner and dead child is pruned", async () => {
-    const { withDesktopCoordinator } = await import("../src/update/desktop/coordinator");
-    const { ensureAdmission, localLeaseProcessDead } = await import("../src/update/desktop/admission");
+    const { withDesktopCoordinator } = await import("../src/tasks/admission-coordinator");
+    const { ensureAdmission, localLeaseProcessDead } = await import("../src/tasks/admission");
     const { mkdirSync, writeFileSync } = await import("node:fs");
     const ctx = context();
     const lease = beginWorkSync(ctx, blocker);
@@ -290,9 +290,9 @@ test("background operation lease lasts until cancelled callback really settles",
   stop();
 });
 
-import { attachRunEvidenceSync } from "../src/update/desktop/admission";
-import { withDesktopCoordinator } from "../src/update/desktop/coordinator";
-import { workerClosureProof } from "../src/update/desktop/orca-proof";
+import { attachRunEvidenceSync } from "../src/tasks/admission";
+import { withDesktopCoordinator } from "../src/tasks/admission-coordinator";
+import { workerClosureProof } from "../src/tasks/orca-proof";
 
 test("old run completion cannot release a new launch in a reused directory", async () => {
   const ctx = context(), dir = join(ctx.pacerHome, "runs", "reuse", "1");

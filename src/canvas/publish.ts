@@ -10,7 +10,7 @@ import type { Ctx } from "../types";
 import { attachmentOf, listAttachments, publicAttachment } from "./attach";
 import { agentThread, getThread, type Thread } from "./comments";
 import { deliverDeps, deliveryTick, type DeliverDeps } from "./deliver";
-import { canvasDatabase } from "./store";
+import { canvasDatabase, canvasInUse } from "./store";
 
 const entity = (data: EntityData): OutboxEvent => ({ type: "entity", data });
 
@@ -73,6 +73,8 @@ export function commentChanges(): { changed: NonNullable<DeliverDeps["changed"]>
 
 /** The background worker's turn: retries queued batches, then publishes what is still due. No caller, so it never starts a task. */
 export async function canvasDeliveryTick(ctx: Ctx, spawnRunner?: SpawnRunner, deps: Partial<DeliverDeps> = {}): Promise<void> {
+  // Nothing can be queued or unpublished in a home that never used the canvas, and the tick would create its tables.
+  if (!canvasInUse(ctx)) return;
   const changes = commentChanges();
   try {
     await deliveryTick(ctx, { ...deliverDeps({ caller: "broker", spawnRunner, changed: changes.changed }), ...deps });

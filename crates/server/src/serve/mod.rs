@@ -51,17 +51,7 @@ pub(crate) mod meta_routes;
 #[path = "tests/meta_routes.rs"]
 mod meta_routes_tests;
 #[cfg(target_os = "macos")]
-mod native_bootstrap;
-#[cfg(target_os = "macos")]
-pub mod native_bundle;
-#[cfg(target_os = "macos")]
 pub mod native_channel;
-#[cfg(target_os = "macos")]
-pub mod native_context;
-#[cfg(target_os = "macos")]
-mod native_helper;
-#[cfg(target_os = "macos")]
-mod native_helper_diagnostics;
 pub mod native_host;
 #[cfg(target_os = "macos")]
 pub mod native_listener;
@@ -384,6 +374,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name)
             || crate::native::plugins::is_tool_op(op.name)
             || op.name.starts_with("canvas.")
+            || matches!(op.name, "task.review" | "dispatch.review")
             || op.name == "account.signin"
         {
             let human_session = auth == auth::AuthKind::Bearer
@@ -1286,21 +1277,12 @@ pub async fn run_serve(
     };
     // Native operations and the core must observe the same configuration environment.
     ctx.env = env.clone();
-    // Runtime environment cannot turn a generic front door into a native owner.
+    // An inherited bootstrap claim from the removed native pairing never reaches Core.
     env.remove("PACER_INTERNAL_NATIVE_BOOTSTRAP");
     // The owner's credential reaches the Core child alone, on its stdin.
     let owner_key = native_host.as_ref().map(native_host::Guard::owner_key);
     #[cfg(not(feature = "core"))]
     let _ = &owner_key;
-    #[cfg(target_os = "macos")]
-    let native = match &core {
-        Some(argv) => {
-            native_context::NativeContext::prepare(&ctx.pacer_home, port, argv, _version, &_argv)?
-        }
-        None => None,
-    };
-    #[cfg(target_os = "macos")]
-    let _native_socket_watch = native.as_ref().map(|native| native.spawn_socket_watch());
     // With the core off the service answers the desktop's and the helper's control socket
     // itself and runs native desktop updates (S4.12, S4.11).
     #[cfg(target_os = "macos")]
@@ -1313,21 +1295,12 @@ pub async fn run_serve(
         println!("{}", serde_json::json!({"port":port}));
     }
     pacer_core_stdio::core_process::record_serve(&env);
+    // Signed and unsigned front doors start Core the same way (ADR 0036): no paired
+    // native startup, whatever the compiled signing pins or bundle metadata say.
     let core = Arc::new(match core {
         None => core_child::CoreChild::off(),
         #[cfg(feature = "core")]
-        Some(argv) => {
-            #[cfg(target_os = "macos")]
-            let child = match &native {
-                Some(native) => {
-                    core_child::CoreChild::spawn_native(argv, env, owner_key, native.clone())
-                }
-                None => core_child::CoreChild::spawn(argv, env, owner_key),
-            };
-            #[cfg(not(target_os = "macos"))]
-            let child = core_child::CoreChild::spawn(argv, env, owner_key);
-            child
-        }
+        Some(argv) => core_child::CoreChild::spawn(argv, env, owner_key),
         // A build without the core feature has nothing to start.
         #[cfg(not(feature = "core"))]
         Some(_) => core_child::CoreChild::off(),
@@ -1473,16 +1446,7 @@ pub async fn run_serve(
         let ctx = state.ctx.clone();
         tokio::spawn(async move { pacer_workflow::plugins::sync_all(&ctx, &host).await })
     });
-    #[cfg(target_os = "macos")]
-    let native_shutdown = async {
-        match &native {
-            Some(native) => native.shutdown_requested().await,
-            None => std::future::pending::<()>().await,
-        }
-    };
-    #[cfg(not(target_os = "macos"))]
-    let native_shutdown = std::future::pending::<()>();
-    tokio::select! { _ = shutdown_signal() => {}, _ = native_shutdown => {} }
+    shutdown_signal().await;
     // Waiting `msg.wait` calls answer `unavailable` now, and get a moment to be written.
     crate::native::msg_writes::begin_shutdown();
     let _ = stop.send(());

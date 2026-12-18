@@ -91,18 +91,86 @@ fn items<'a>(
         .collect()
 }
 
-/// Whether any object inside a schema has an `$async` key, which makes Core's validator asynchronous.
-fn has_async_key(schema: &Value) -> bool {
-    let mut pending = vec![schema];
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::Object(map) if map.contains_key("$async") => return true,
-            Value::Object(map) => pending.extend(map.values()),
-            Value::Array(list) => pending.extend(list),
-            _ => {}
+/// How deep objects and arrays nest in a tool's inputSchema, the root object being level 1 (TS `TOOL_SCHEMA_DEPTH_MAX`).
+const SCHEMA_DEPTH_MAX: usize = 100;
+
+/// Characters that break or reorder a line an agent reads: C0, DEL and C1 controls, the line and paragraph separators,
+/// and the direction marks, embeddings, overrides and isolates (TS `AGENT_UNSAFE` in tools-protocol.ts).
+fn agent_text_char(c: char) -> bool {
+    control_or_bidi(c) || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// Keywords whose values, at any depth, are example or literal data the host cleans when it lists a tool (TS `SCHEMA_VALUE_KEYS`).
+const SCHEMA_VALUE_KEYS: [&str; 5] = ["enum", "const", "default", "examples", "$comment"];
+/// Keywords whose object's keys are names a plugin chose, not keywords (TS `SCHEMA_NAME_MAPS`).
+const SCHEMA_NAME_MAPS: [&str; 5] = [
+    "properties",
+    "patternProperties",
+    "$defs",
+    "definitions",
+    "dependentSchemas",
+];
+/// Keyword strings the host cleans when it lists a tool (TS `SCHEMA_TEXT_KEYS`).
+const SCHEMA_TEXT_KEYS: [&str; 2] = ["title", "description"];
+
+/// What is wrong with a schema's shape, in one pass with its own stack (as TS `schemaShapeProblem`): nesting past
+/// `SCHEMA_DEPTH_MAX` first; otherwise a key with an `agent_text_char`, as keys reach agents as written; otherwise
+/// such a character in a string the host does not clean at listing (anything but a title, a description or a value
+/// under `SCHEMA_VALUE_KEYS`); otherwise an `$async` key in any object, which makes Core's validator asynchronous.
+fn schema_shape_problem(schema: &Value) -> Option<String> {
+    // (node, depth, inside a value keyword, the node's keys are names)
+    let mut pending = vec![(schema, 1usize, false, false)];
+    // The depth wins whatever the walk meets first, as in TypeScript: the other problems are noted and the walk goes on.
+    let (mut has_async, mut bad_key, mut bad_text) = (false, false, false);
+    let unsafe_text = |text: &str| text.chars().any(agent_text_char);
+    while let Some((node, depth, value, names)) = pending.pop() {
+        if !(node.is_object() || node.is_array()) {
+            continue;
+        }
+        if depth > SCHEMA_DEPTH_MAX {
+            return Some(format!(
+                "inputSchema is nested at most {SCHEMA_DEPTH_MAX} levels deep"
+            ));
+        }
+        let entries: Vec<(Option<&str>, &Value)> = match node {
+            Value::Object(map) => {
+                has_async |= map.contains_key("$async");
+                map.iter().map(|(k, v)| (Some(k.as_str()), v)).collect()
+            }
+            Value::Array(list) => list.iter().map(|v| (None, v)).collect(),
+            _ => Vec::new(),
+        };
+        for (key, item) in entries {
+            bad_key |= key.is_some_and(unsafe_text);
+            let keyword = !value && !names && key.is_some();
+            let in_value =
+                value || (keyword && key.is_some_and(|k| SCHEMA_VALUE_KEYS.contains(&k)));
+            match item {
+                Value::String(text) => {
+                    let cleaned =
+                        in_value || (keyword && key.is_some_and(|k| SCHEMA_TEXT_KEYS.contains(&k)));
+                    bad_text |= !cleaned && unsafe_text(text);
+                }
+                Value::Object(_) | Value::Array(_) => pending.push((
+                    item,
+                    depth + 1,
+                    in_value,
+                    keyword && key.is_some_and(|k| SCHEMA_NAME_MAPS.contains(&k)),
+                )),
+                _ => {}
+            }
         }
     }
-    false
+    if bad_key {
+        return Some(
+            "inputSchema property names have no control, line separator or direction characters"
+                .into(),
+        );
+    }
+    if bad_text {
+        return Some("inputSchema strings other than titles, descriptions and example values have no control, line separator or direction characters".into());
+    }
+    has_async.then(|| "inputSchema has no $async key".into())
 }
 
 fn tools<'a>(id: &str, value: &'a Value) -> Result<HashSet<&'a str>, String> {
@@ -124,8 +192,8 @@ fn tools<'a>(id: &str, value: &'a Value) -> Result<HashSet<&'a str>, String> {
         if item["inputSchema"].get("type").and_then(Value::as_str) != Some("object") {
             return Err("inputSchema is a JSON Schema whose root is type \"object\"".into());
         }
-        if has_async_key(&item["inputSchema"]) {
-            return Err("inputSchema has no $async key".into());
+        if let Some(problem) = schema_shape_problem(&item["inputSchema"]) {
+            return Err(problem);
         }
         if !seen.insert(name) {
             return Err(format!("duplicate tool name {name}"));
@@ -168,7 +236,13 @@ fn canvas_check(id: &str, value: &Value, tools: &HashSet<&str>) -> Result<(), St
         .ok_or_else(|| "contributes.canvasCheck.kind is an object".to_string())?;
     only_keys(
         kind,
-        &["id", "title", "startWorkflow", "handoffTool"],
+        &[
+            "id",
+            "title",
+            "startWorkflow",
+            "startVariants",
+            "handoffTool",
+        ],
         "the canvas kind",
     )?;
     if !name_ok(text(kind, "id", 1, 64)?) {
@@ -184,6 +258,29 @@ fn canvas_check(id: &str, value: &Value, tools: &HashSet<&str>) -> Result<(), St
             return Err(format!(
                 "startWorkflow is {id}/<workflow name>: a workflow of this plugin"
             ));
+        }
+    }
+    if let Some(variants) = kind.get("startVariants") {
+        let variants = variants
+            .as_object()
+            .ok_or_else(|| "startVariants is an object".to_string())?;
+        for (count, flow) in variants {
+            let digit = count.len() == 1 && matches!(count.as_bytes()[0], b'1'..=b'9');
+            if !digit {
+                return Err("startVariants is keyed by a variant count, 1 to 9".into());
+            }
+            let flow = flow
+                .as_str()
+                .filter(|flow| (1..=128).contains(&flow.chars().count()))
+                .ok_or_else(|| "a startVariants workflow is 1-128 characters".to_string())?;
+            let own = flow
+                .split_once('/')
+                .filter(|(owner, name)| *owner == id && workflow_name_ok(name));
+            if own.is_none() {
+                return Err(format!(
+                    "a startVariants workflow is {id}/<workflow name>: a workflow of this plugin"
+                ));
+            }
         }
     }
     if kind.contains_key("handoffTool") {

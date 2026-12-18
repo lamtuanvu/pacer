@@ -79,45 +79,9 @@
       ]
     },
     "expected": {
-      "plugin": "pacer-usage",
-      "params": {
-        "provider": "claude-code",
-        "usage": "quota",
-        "account": {
-          "name": "claude",
-          "kind": "claude",
-          "source": "default"
-        },
-        "accountHome": "{{HOME}}/.claude",
-        "model": null,
-        "weeklyTokens": null,
-        "weeklyUsd": null,
-        "quotaSource": null,
-        "now": 1798000000,
-        "readOnly": false,
-        "refresh": false,
-        "resources": {
-          "claudeFiles": [
-            "{{PACER_HOME}}/cache/claude-rate-limits.json",
-            "{{HOME}}/.claude/state/budget/claude.json"
-          ]
-        }
-      },
-      "resources": {
-        "reads": [
-          {
-            "path": "{{PACER_HOME}}/cache/claude-rate-limits.json",
-            "kind": "file"
-          },
-          {
-            "path": "{{HOME}}/.claude/state/budget/claude.json",
-            "kind": "file"
-          }
-        ],
-        "commands": [],
-        "stores": []
-      },
-      "accountHome": "{{HOME}}/.claude"
+      "windows": [],
+      "capturedAt": null,
+      "stale": false
     }
   },
   {
@@ -200,40 +164,9 @@
       ]
     },
     "expected": {
-      "plugin": "pacer-usage",
-      "params": {
-        "provider": "claude-code",
-        "usage": "quota",
-        "account": {
-          "name": "work",
-          "kind": "claude",
-          "source": "pacer"
-        },
-        "accountHome": null,
-        "model": null,
-        "weeklyTokens": null,
-        "weeklyUsd": null,
-        "quotaSource": null,
-        "now": 1798000000,
-        "readOnly": false,
-        "refresh": false,
-        "resources": {
-          "claudeFiles": [
-            "{{PACER_HOME}}/cache/claude-rate-limits.work.json"
-          ]
-        }
-      },
-      "resources": {
-        "reads": [
-          {
-            "path": "{{PACER_HOME}}/cache/claude-rate-limits.work.json",
-            "kind": "file"
-          }
-        ],
-        "commands": [],
-        "stores": []
-      },
-      "accountHome": null
+      "windows": [],
+      "capturedAt": null,
+      "stale": false
     }
   },
   {

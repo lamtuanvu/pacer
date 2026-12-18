@@ -8,7 +8,7 @@ import { OrcaClient, isReady } from "../exec/orca/client";
 import { shellCommand } from "../install/fsx";
 import { createTerminal } from "./workspace";
 import type { Ctx, RunFn } from "../types";
-import { attachRunEvidenceSync, beginWorkSync, finishUnlaunchedWorkSync, markLaunchStartedSync, withWork } from "../update/desktop/admission";
+import { attachRunEvidenceSync, beginWorkSync, finishUnlaunchedWorkSync, markLaunchStartedSync, withWork } from "../tasks/admission";
 
 export interface TerminalDeps {
   platform: NodeJS.Platform;

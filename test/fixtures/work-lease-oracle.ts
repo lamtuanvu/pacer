@@ -2,8 +2,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { workerClosureProof } from "../../src/update/desktop/orca-proof";
-import { beginWorkSync } from "../../src/update/desktop/admission";
+import { workerClosureProof } from "../../src/tasks/orca-proof";
+import { beginWorkSync } from "../../src/tasks/admission";
 import { CoreError } from "../../src/core/errors";
 import type { Ctx } from "../../src/types";
 

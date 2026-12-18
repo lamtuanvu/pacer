@@ -66,6 +66,8 @@ test("createIfAbsent restores an owned file the person deleted", async () => {
   expect(f.plan.pending.get(path)).toMatchObject({ before: null, after: "v1\n" });
   expect(f.plan.record.files).toHaveLength(1);
   expect(f.plan.record.files[0]!.exact).toBe(true);
+  // C4/M1: the person is told, not surprised by a file they deleted coming back.
+  expect(f.plan.notes).toEqual([`restored ${path}: it was deleted; disable what installs it to keep it away`]);
 });
 
 test("removeOwned removes an unedited recorded file and forgets it", async () => {

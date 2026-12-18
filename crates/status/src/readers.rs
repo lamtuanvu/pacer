@@ -491,6 +491,7 @@ fn usage_entry() -> Entry {
             "providers": ["claude-code", "codex", "arkcli", "metered"]
         }}})),
         bundled: true,
+        off_by_default: false,
         grant: json!({}),
         state: "ready".to_string(),
         error: None,
@@ -506,6 +507,11 @@ impl PluginDoor for BuiltinDoor {
         Box::new(BuiltinCalls {
             readers: self.readers.clone(),
         })
+    }
+
+    /// The built-in readers read the cache files the Rust status line writes.
+    fn claude_in_ledger(&self) -> bool {
+        false
     }
 }
 

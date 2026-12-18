@@ -39,10 +39,10 @@ export type SpawnFn = (command: string, args: string[], options: SpawnOptions) =
 export interface ScreenshotDeps { spawn?: SpawnFn; timeoutMs?: number; preview?: (req: Request, limit: number) => Response | null }
 export interface Screenshot { path: string; width: number; height: number }
 
-const noBrowser = () => unavailable("no_renderer", "Screenshots need Chrome, Chromium, Edge or Brave on the machine that runs pacer. PACER_CANVAS_BROWSER names one that is somewhere else.");
-const notStarting = () => unavailable("no_renderer", "The browser on the machine that runs pacer did not start. PACER_CANVAS_BROWSER names another one.");
-const timedOut = () => unavailable("timeout", "The browser did not show the board in time.");
-const failed = (why: string) => unavailable("screenshot_failed", why);
+export const noBrowser = () => unavailable("no_renderer", "Screenshots need Chrome, Chromium, Edge or Brave on the machine that runs pacer. PACER_CANVAS_BROWSER names one that is somewhere else.");
+export const notStarting = () => unavailable("no_renderer", "The browser on the machine that runs pacer did not start. PACER_CANVAS_BROWSER names another one.");
+export const timedOut = () => unavailable("timeout", "The browser did not show the board in time.");
+export const failed = (why: string) => unavailable("screenshot_failed", why);
 const stopping = () => failed("pacer is stopping."), callerGone = () => failed("The caller stopped waiting.");
 
 // ---- The browser process ----
@@ -127,13 +127,20 @@ function sweepDir(dir: string): void {
   }
 }
 
-function browserArgs(base: string): string[] {
+/**
+ * `none`: no network at all, loopback included (a board is hostile). `loopback`: the machine's own loopback addresses work and
+ * every other connection goes to the dead proxy (the page of a built screen is the person's, and it is still no reason to let
+ * it reach out); `localhost` is resolved by this rule to 127.0.0.1 and no other name resolves.
+ */
+export type BrowserNet = "none" | "loopback";
+
+function browserArgs(base: string, net: BrowserNet = "none"): string[] {
   return [
     "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${base}/profile`, "--no-first-run", "--no-default-browser-check",
     "--use-mock-keychain", "--password-store=basic", "--disable-extensions", "--disable-component-extensions-with-background-pages", "--disable-sync",
     "--disable-component-update", "--disable-background-networking", "--disable-breakpad", "--hide-scrollbars",
-    // No network: nothing listens on the proxy's port, loopback goes to it too, and no name (its own included) resolves.
-    "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND",
+    // No network: nothing listens on the proxy's port, loopback goes to it too (unless `net` is loopback), and no name (its own included) resolves.
+    "--proxy-server=127.0.0.1:9", ...(net === "none" ? ["--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND"] : ["--host-resolver-rules=MAP localhost 127.0.0.1, EXCLUDE 127.0.0.1, EXCLUDE ::1, MAP * ~NOTFOUND"]),
     // UDP does not go through a proxy: WebRTC may send none. The second spelling is an older one, which Chrome 158 ignores.
     "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "about:blank",
   ];
@@ -142,7 +149,7 @@ function browserArgs(base: string): string[] {
 // ---- The DevTools protocol over the browser's pipe: JSON messages that end with a NUL ----
 
 type Json = Record<string, any>;
-interface Devtools { send(method: string, params?: Json, sessionId?: string): Promise<Json>; on(listener: (method: string, params: Json, sessionId?: string) => void): void }
+export interface Devtools { send(method: string, params?: Json, sessionId?: string): Promise<Json>; on(listener: (method: string, params: Json, sessionId?: string) => void): void }
 
 function devtools(child: ChildProcess, fail: (error: CoreError) => void): Devtools {
   const input = child.stdio[3] as Writable, output = child.stdio[4] as Readable;
@@ -242,10 +249,14 @@ async function photograph(dt: Devtools, job: Job, fail: (error: CoreError) => vo
 function pngSize(bytes: Buffer): { w: number; h: number } | null {
   return bytes.length > 33 && bytes.subarray(0, 8).equals(Buffer.from("\x89PNG\r\n\x1a\n", "latin1")) ? { w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) } : null;
 }
-const isShot = (bytes: Buffer, { w, h }: { w: number; h: number }): boolean => { const s = pngSize(bytes); return s?.w === w && s.h === h; };
+export const isShot = (bytes: Buffer, { w, h }: { w: number; h: number }): boolean => { const s = pngSize(bytes); return s?.w === w && s.h === h; };
 
-/** Runs one browser for one job. Every way out goes through `dispose`. */
-async function runBrowser(ctx: Ctx, browser: string, job: Job, spawn: SpawnFn, deadline: number): Promise<Buffer> {
+/**
+ * Runs one browser for one job: `work` gets the DevTools pipe and `fail`, which ends the run with an error. Every way out goes
+ * through `dispose`: the browser's process group is killed and its profile removed, whether the work ends, fails or times out.
+ * `job.over` is set when the run is over, so work that is still going stops answering.
+ */
+export async function runBrowser<T>(ctx: Ctx, browser: string, job: { over: boolean }, spawn: SpawnFn, deadline: number, work: (dt: Devtools, fail: (error: CoreError) => void) => Promise<T>, net: BrowserNet = "none"): Promise<T> {
   sweepProfiles(profileDirs(ctx.pacerHome));
   const base = mkdtempSync(join(profilesFor(ctx), `${PROFILE}${process.pid}-`));
   let stop!: (error: CoreError) => void, finished!: () => void, left!: () => void;
@@ -259,11 +270,11 @@ async function runBrowser(ctx: Ctx, browser: string, job: Job, spawn: SpawnFn, d
   signal?.addEventListener("abort", aborted, { once: true });
   if (signal?.aborted) aborted();
   try {
-    const work = async () => {
+    const started = async () => {
       mkdirSync(join(base, "tmp"), { mode: 0o700 });
       let answered = false;
       try {
-        const child = run.child = spawn(browser, browserArgs(base), {
+        const child = run.child = spawn(browser, browserArgs(base, net), {
           detached: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], cwd: base,
           env: { PATH: "/usr/bin:/bin", HOME: base, TMPDIR: join(base, "tmp"), MAC_CHROMIUM_TMPDIR: join(base, "tmp") },
         });
@@ -273,13 +284,13 @@ async function runBrowser(ctx: Ctx, browser: string, job: Job, spawn: SpawnFn, d
         const dt = devtools(child, stop);
         await dt.send("Browser.getVersion");
         answered = true;
-        return await photograph(dt, job, stop);
+        return await work(dt, stop);
       } catch (e) {
         if (e instanceof CoreError) throw e;
         throw run.child ? failed("The browser could not be used.") : notStarting();
       }
     };
-    const made = work();
+    const made = started();
     made.catch(() => {});
     return await Promise.race([made, stopped]);
   } finally {
@@ -300,7 +311,7 @@ interface Waiting { resolve(): void; reject(error: CoreError): void }
 const queue: Waiting[] = [];
 
 /** A place among the running browsers, or a failure when the deadline comes first or the caller goes away. */
-function place(deadline: number, signal?: AbortSignal): Promise<void> {
+export function place(deadline: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(callerGone());
   if (busy < MAX_RUNNING) { busy++; return Promise.resolve(); }
   return new Promise((resolve, reject) => {
@@ -318,7 +329,7 @@ function place(deadline: number, signal?: AbortSignal): Promise<void> {
   });
 }
 /** Hands the place on. */
-function leave(): void { const next = queue.shift(); if (next) next.resolve(); else busy--; }
+export function leave(): void { const next = queue.shift(); if (next) next.resolve(); else busy--; }
 
 const shotsDir = (pacerHome: string): string => join(pacerHome, "canvas", "shots");
 
@@ -365,7 +376,7 @@ export async function screenshotBoard(ctx: Ctx, projectId: string, board: string
     const preview = deps.preview ?? ((req, limit) => canvasPreviewRoute(req, ctx, limit));
     const own = (secret: string) => `http://127.0.0.1/canvas-preview/${secret}/${encodeURIComponent(view)}/`;
     const outside = own(randomBytes(32).toString("hex")), inside = own(now.token);
-    const bytes = await runBrowser(ctx, browser, {
+    const job: Job = {
       viewport: { w, h }, theme, url: `${outside}${now.board.file.split(/[/\\]/).map(encodeURIComponent).join("/")}?theme=${theme}`,
       over: false,
       answer(url, method, limit) {
@@ -373,7 +384,8 @@ export async function screenshotBoard(ctx: Ctx, projectId: string, board: string
         const real = new URL(inside + url.slice(outside.length));
         return real.href.startsWith(inside) && method === "GET" ? preview(new Request(real), limit) : null;
       },
-    }, deps.spawn ?? nodeSpawn, deadline);
+    };
+    const bytes = await runBrowser(ctx, browser, job, deps.spawn ?? nodeSpawn, deadline, (dt, fail) => photograph(dt, job, fail));
     if (bytes.length > MAX_SHOT_BYTES) throw failed("The picture is too large.");
     if (!isShot(bytes, { w, h })) throw failed("The browser made no picture of that size.");
     if (reportKey(ctx, projectId, board, view).key !== now.key) throw new CoreError("conflict", "the board changed while it was rendered", "Ask for the screenshot again.");

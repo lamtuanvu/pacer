@@ -37,7 +37,14 @@ export interface ReportElement {
   /** As written in the board. */
   href: string | null;
 }
-export interface LayoutReport { v: 1; board: string; hash: string; viewport: { w: number; h: number }; theme: "light" | "dark"; truncated: boolean; elements: ReportElement[] }
+export interface LayoutReport {
+  v: 1; board: string; hash: string; viewport: { w: number; h: number }; theme: "light" | "dark"; truncated: boolean; elements: ReportElement[];
+  /**
+   * The computed colour the browser renders behind everything in this theme: the root's background, else the body's, else
+   * the canvas colour of the page's colour scheme. Optional: reports stored before it was measured have none.
+   */
+  pageBackground?: string;
+}
 
 const num = z.number().finite(), style = z.string().max(REPORT.style), four = z.array(num).length(4);
 export const reportElementSchema: z.ZodType<ReportElement> = z.object({
@@ -49,9 +56,9 @@ export const reportElementSchema: z.ZodType<ReportElement> = z.object({
 }).strict();
 
 /** What a page uploads; the service knows the rest of the report from its own request. */
-export const reportUploadSchema = z.object({ v: z.literal(1), truncated: z.boolean(), elements: z.array(reportElementSchema).max(REPORT_MAX_ELEMENTS) }).strict();
+export const reportUploadSchema = z.object({ v: z.literal(1), truncated: z.boolean(), elements: z.array(reportElementSchema).max(REPORT_MAX_ELEMENTS), pageBackground: style.optional() }).strict();
 
 export const layoutReportSchema: z.ZodType<LayoutReport> = z.object({
   v: z.literal(1), board: z.string(), hash: z.string(), viewport: z.object({ w: z.number().int(), h: z.number().int() }).strict(), theme: z.enum(["light", "dark"]),
-  truncated: z.boolean(), elements: z.array(reportElementSchema).max(REPORT_MAX_ELEMENTS),
+  truncated: z.boolean(), elements: z.array(reportElementSchema).max(REPORT_MAX_ELEMENTS), pageBackground: style.optional(),
 }).strict();

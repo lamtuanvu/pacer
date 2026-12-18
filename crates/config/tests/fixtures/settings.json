@@ -26,7 +26,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -131,7 +131,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -236,7 +236,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -341,7 +341,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -441,7 +441,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -541,7 +541,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -642,7 +642,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -742,7 +742,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -842,7 +842,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -947,7 +947,7 @@
             "source": "strategy.yaml"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -1052,7 +1052,7 @@
             "source": "strategy.yaml"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -1157,7 +1157,7 @@
             "source": "strategy.yaml"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -1262,7 +1262,7 @@
             "source": "strategy.yaml"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -1362,7 +1362,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -1462,7 +1462,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -1562,7 +1562,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -1662,7 +1662,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -1762,7 +1762,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -1862,7 +1862,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -1962,7 +1962,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -2062,7 +2062,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -2151,9 +2151,9 @@
         "result": {
           "key": "execution.local_max_tasks",
           "value": "unlimited",
-          "previous": "unlimited",
+          "previous": 3,
           "diff": "--- strategy.yaml\n+++ strategy.yaml\n@@ -5,0 +5,1 @@\n+execution: { local_max_tasks: unlimited }",
-          "undo": "pacer config set execution.local_max_tasks unlimited",
+          "undo": "pacer config set execution.local_max_tasks 3",
           "notes": []
         },
         "after": "planner: claude-code\naccounts: {claude: {kind: claude}, codex: {kind: codex}}\npacing: {policy: priority}\nrouting: [{default: [codex]}]\nexecution: { local_max_tasks: unlimited }\n",
@@ -2256,9 +2256,9 @@
         "result": {
           "key": "execution.local_max_tasks",
           "value": 1,
-          "previous": "unlimited",
+          "previous": 3,
           "diff": "--- strategy.yaml\n+++ strategy.yaml\n@@ -5,0 +5,1 @@\n+execution: { local_max_tasks: 1 }",
-          "undo": "pacer config set execution.local_max_tasks unlimited",
+          "undo": "pacer config set execution.local_max_tasks 3",
           "notes": []
         },
         "after": "planner: claude-code\naccounts: {claude: {kind: claude}, codex: {kind: codex}}\npacing: {policy: priority}\nrouting: [{default: [codex]}]\nexecution: { local_max_tasks: 1 }\n",
@@ -2361,9 +2361,9 @@
         "result": {
           "key": "execution.local_max_tasks",
           "value": 1,
-          "previous": "unlimited",
+          "previous": 3,
           "diff": "--- strategy.yaml\n+++ strategy.yaml\n@@ -5,0 +5,1 @@\n+execution: { local_max_tasks: 1 }",
-          "undo": "pacer config set execution.local_max_tasks unlimited",
+          "undo": "pacer config set execution.local_max_tasks 3",
           "notes": []
         },
         "after": "planner: claude-code\naccounts: {claude: {kind: claude}, codex: {kind: codex}}\npacing: {policy: priority}\nrouting: [{default: [codex]}]\nexecution: { local_max_tasks: 1 }\n",
@@ -2477,7 +2477,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -2577,7 +2577,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -2666,9 +2666,9 @@
         "result": {
           "key": "execution.local_max_tasks",
           "value": 9007199254740991,
-          "previous": "unlimited",
+          "previous": 3,
           "diff": "--- strategy.yaml\n+++ strategy.yaml\n@@ -5,0 +5,1 @@\n+execution: { local_max_tasks: 9007199254740991 }",
-          "undo": "pacer config set execution.local_max_tasks unlimited",
+          "undo": "pacer config set execution.local_max_tasks 3",
           "notes": []
         },
         "after": "planner: claude-code\naccounts: {claude: {kind: claude}, codex: {kind: codex}}\npacing: {policy: priority}\nrouting: [{default: [codex]}]\nexecution: { local_max_tasks: 9007199254740991 }\n",
@@ -2782,7 +2782,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -2882,7 +2882,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -2982,7 +2982,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -3087,7 +3087,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -3192,7 +3192,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -3297,7 +3297,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -3397,7 +3397,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -3497,7 +3497,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -3597,7 +3597,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -3702,7 +3702,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -3807,7 +3807,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -3912,7 +3912,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -4017,7 +4017,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -4117,7 +4117,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -4217,7 +4217,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -4317,7 +4317,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -4417,7 +4417,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -4517,7 +4517,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -4601,7 +4601,7 @@
     {
       "name": "execution.local_load_limit-9",
       "key": "execution.local_load_limit",
-      "input": 1e-07,
+      "input": 1e-7,
       "expected": {
         "error": {
           "code": "invalid_input",
@@ -4617,7 +4617,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -4701,7 +4701,7 @@
     {
       "name": "execution.local_load_limit-10",
       "key": "execution.local_load_limit",
-      "input": 1e-06,
+      "input": 1e-6,
       "expected": {
         "result": {
           "key": "execution.local_load_limit",
@@ -4722,7 +4722,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -4822,7 +4822,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -4922,7 +4922,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -5022,7 +5022,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -5127,7 +5127,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -5232,7 +5232,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -5332,7 +5332,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -5432,7 +5432,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -5540,7 +5540,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -5647,7 +5647,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -5757,7 +5757,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -5871,7 +5871,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -5985,7 +5985,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -6098,7 +6098,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -6206,7 +6206,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -6313,7 +6313,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -6410,7 +6410,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -6520,7 +6520,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -6619,7 +6619,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -6719,7 +6719,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -6819,7 +6819,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -6923,7 +6923,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -7028,7 +7028,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -7133,7 +7133,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -7238,7 +7238,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -7338,7 +7338,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -7438,7 +7438,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -7538,7 +7538,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -7643,7 +7643,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -7748,7 +7748,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -7853,7 +7853,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -7958,7 +7958,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -8063,7 +8063,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -8163,7 +8163,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -8263,7 +8263,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -8368,7 +8368,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -8468,7 +8468,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -8568,7 +8568,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -8668,7 +8668,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -8768,7 +8768,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -8868,7 +8868,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -8973,7 +8973,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -9078,7 +9078,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -9183,7 +9183,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -9288,7 +9288,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -9393,7 +9393,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -9493,7 +9493,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -9593,7 +9593,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -9698,7 +9698,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -9798,7 +9798,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -9898,7 +9898,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -9998,7 +9998,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -10098,7 +10098,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -10198,7 +10198,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -10298,7 +10298,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -10398,7 +10398,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -10503,7 +10503,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -10608,7 +10608,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -10713,7 +10713,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -10818,7 +10818,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -10918,7 +10918,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -11018,7 +11018,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -11118,7 +11118,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -11218,7 +11218,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -11318,7 +11318,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -11418,7 +11418,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -11518,7 +11518,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -11623,7 +11623,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -11728,7 +11728,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -11833,7 +11833,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -11933,7 +11933,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -12033,7 +12033,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -12138,7 +12138,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -12243,7 +12243,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -12343,7 +12343,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -12443,7 +12443,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -12548,7 +12548,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -12653,7 +12653,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -12758,7 +12758,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -12863,7 +12863,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -12963,7 +12963,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -13063,7 +13063,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -13164,7 +13164,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -13264,7 +13264,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -13369,7 +13369,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -13474,7 +13474,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -13579,7 +13579,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -13679,7 +13679,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -13779,7 +13779,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -13884,7 +13884,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -13989,7 +13989,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -14094,7 +14094,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -14199,7 +14199,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -14304,7 +14304,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -14404,7 +14404,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -14504,7 +14504,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -14604,7 +14604,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -14709,7 +14709,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -14809,7 +14809,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -14909,7 +14909,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -15015,7 +15015,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -15121,7 +15121,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -15223,7 +15223,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -15325,7 +15325,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -15431,7 +15431,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -15537,7 +15537,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -15637,7 +15637,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -15740,7 +15740,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -15843,7 +15843,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -15943,7 +15943,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -16043,7 +16043,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -16143,7 +16143,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -16243,7 +16243,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -16343,7 +16343,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -16443,7 +16443,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -16546,7 +16546,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -16649,7 +16649,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -16749,7 +16749,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -16849,7 +16849,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -16954,7 +16954,7 @@
             "source": "strategy.yaml"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -17054,7 +17054,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -17154,7 +17154,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -17259,7 +17259,7 @@
             "source": "strategy.yaml"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -17362,7 +17362,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -17465,7 +17465,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -17565,7 +17565,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -17665,7 +17665,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -17754,9 +17754,9 @@
         "result": {
           "key": "execution.local_max_tasks",
           "value": 1,
-          "previous": "unlimited",
+          "previous": 3,
           "diff": "--- strategy.yaml\n+++ strategy.yaml\n@@ -5,0 +5,1 @@\n+execution: { local_max_tasks: 1 }",
-          "undo": "pacer config set execution.local_max_tasks unlimited",
+          "undo": "pacer config set execution.local_max_tasks 3",
           "notes": []
         },
         "after": "planner: claude-code\naccounts: {claude: {kind: claude}, codex: {kind: codex}}\npacing: {policy: priority}\nrouting: [{default: [codex]}]\nexecution: { local_max_tasks: 1 }\n",
@@ -17870,7 +17870,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -17970,7 +17970,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -18070,7 +18070,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -18173,7 +18173,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -18276,7 +18276,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -18376,7 +18376,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -18476,7 +18476,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -18576,7 +18576,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -18676,7 +18676,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -18776,7 +18776,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -18876,7 +18876,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -18979,7 +18979,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -19082,7 +19082,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -19182,7 +19182,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -19282,7 +19282,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -19387,7 +19387,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -19492,7 +19492,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -19592,7 +19592,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -19692,7 +19692,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -19795,7 +19795,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -19898,7 +19898,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -19998,7 +19998,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -20098,7 +20098,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -20198,7 +20198,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -20298,7 +20298,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -20398,7 +20398,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -20498,7 +20498,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -20610,7 +20610,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -20711,7 +20711,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -20811,7 +20811,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -20911,7 +20911,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -21011,7 +21011,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -21111,7 +21111,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -21211,7 +21211,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -21311,7 +21311,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -21414,7 +21414,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -21517,7 +21517,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -21617,7 +21617,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -21717,7 +21717,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -21817,7 +21817,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -21917,7 +21917,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -22017,7 +22017,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -22117,7 +22117,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -22220,7 +22220,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -22323,7 +22323,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -22423,7 +22423,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -22523,7 +22523,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -22628,7 +22628,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -22728,7 +22728,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -22828,7 +22828,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -22933,7 +22933,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -23036,7 +23036,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -23139,7 +23139,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -23239,7 +23239,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -23339,7 +23339,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -23444,7 +23444,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -23544,7 +23544,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -23644,7 +23644,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -23749,7 +23749,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -23852,7 +23852,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -23955,7 +23955,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -24055,7 +24055,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -24155,7 +24155,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -24255,7 +24255,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -24355,7 +24355,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -24455,7 +24455,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -24555,7 +24555,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -24658,7 +24658,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -24761,7 +24761,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -24861,7 +24861,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -24961,7 +24961,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -25061,7 +25061,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -25161,7 +25161,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -25261,7 +25261,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -25361,7 +25361,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -25464,7 +25464,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -25567,7 +25567,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -25667,7 +25667,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -25767,7 +25767,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -25867,7 +25867,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -25967,7 +25967,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -26067,7 +26067,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -26167,7 +26167,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -26270,7 +26270,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -26373,7 +26373,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -26473,7 +26473,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -26573,7 +26573,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -26673,7 +26673,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -26773,7 +26773,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -26873,7 +26873,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -26973,7 +26973,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -27078,7 +27078,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -27183,7 +27183,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -27283,7 +27283,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -27383,7 +27383,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -27483,7 +27483,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -27583,7 +27583,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -27686,7 +27686,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -27786,7 +27786,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -27892,7 +27892,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -28014,7 +28014,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -28117,7 +28117,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -28220,7 +28220,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -28320,7 +28320,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -28420,7 +28420,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -28520,7 +28520,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -28620,7 +28620,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -28720,7 +28720,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -28820,7 +28820,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -28923,7 +28923,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -29026,7 +29026,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -29126,7 +29126,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -29226,7 +29226,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -29326,7 +29326,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -29426,7 +29426,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -29526,7 +29526,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -29626,7 +29626,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -29715,11 +29715,11 @@
       "expected": {
         "error": {
           "code": "invalid_input",
-          "message": "invalid strategy strategy.yaml:\n  - execution: unknown key \"bad\" (allowed: auto_clean, local_max_tasks, local_memory_pressure_limit, local_load_limit, launch_mode, session, session_log_mb, session_retention_days, backend, worktree, base_branch, registerRepos, register_repos, idle_after_min, idle_fail_min, transient_retry_min, no_progress_min)"
+          "message": "invalid strategy strategy.yaml:\n  - execution: unknown key \"bad\" (allowed: auto_clean, build_cache, run_log_days, run_log_max, local_max_tasks, local_memory_pressure_limit, local_load_limit, launch_mode, session, session_log_mb, session_retention_days, backend, worktree, base_branch, registerRepos, register_repos, idle_after_min, idle_fail_min, transient_retry_min, no_progress_min)"
         },
         "getError": {
           "code": "invalid_input",
-          "message": "invalid strategy strategy.yaml:\n  - execution: unknown key \"bad\" (allowed: auto_clean, local_max_tasks, local_memory_pressure_limit, local_load_limit, launch_mode, session, session_log_mb, session_retention_days, backend, worktree, base_branch, registerRepos, register_repos, idle_after_min, idle_fail_min, transient_retry_min, no_progress_min)"
+          "message": "invalid strategy strategy.yaml:\n  - execution: unknown key \"bad\" (allowed: auto_clean, build_cache, run_log_days, run_log_max, local_max_tasks, local_memory_pressure_limit, local_load_limit, launch_mode, session, session_log_mb, session_retention_days, backend, worktree, base_branch, registerRepos, register_repos, idle_after_min, idle_fail_min, transient_retry_min, no_progress_min)"
         }
       }
     },
@@ -29902,7 +29902,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -30002,7 +30002,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -30102,7 +30102,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -30207,7 +30207,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -30312,7 +30312,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -30412,7 +30412,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -30517,7 +30517,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -30623,7 +30623,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -30729,7 +30729,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -30835,7 +30835,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -30941,7 +30941,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -31049,7 +31049,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -31158,7 +31158,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -31370,7 +31370,7 @@
             "source": "strategy.yaml"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -31476,7 +31476,7 @@
             "source": "strategy.yaml"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -31582,7 +31582,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -31688,7 +31688,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -31794,7 +31794,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -31900,7 +31900,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -32005,7 +32005,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -32110,7 +32110,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -32215,7 +32215,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -32320,7 +32320,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -32425,7 +32425,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -32525,7 +32525,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -32630,7 +32630,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -32735,7 +32735,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -32835,7 +32835,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -32940,7 +32940,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -33045,7 +33045,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -33145,7 +33145,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -33251,7 +33251,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -33357,7 +33357,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -33463,7 +33463,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -33628,7 +33628,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -33730,7 +33730,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -33834,7 +33834,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -33938,7 +33938,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -34042,7 +34042,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -34143,7 +34143,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -34244,7 +34244,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -34350,7 +34350,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -34454,7 +34454,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -34559,7 +34559,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -34660,7 +34660,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -34761,7 +34761,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -34862,7 +34862,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -34963,7 +34963,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -35067,7 +35067,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -35168,7 +35168,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -35269,7 +35269,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -35375,7 +35375,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -35479,7 +35479,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -35584,7 +35584,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -35684,7 +35684,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -35795,7 +35795,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -35906,7 +35906,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -36009,7 +36009,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -36112,7 +36112,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -36220,7 +36220,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -36320,7 +36320,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -36432,7 +36432,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -36533,7 +36533,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {
@@ -36635,7 +36635,7 @@
             "source": "default"
           },
           "execution.local_max_tasks": {
-            "value": "unlimited",
+            "value": 3,
             "source": "default"
           },
           "execution.local_memory_pressure_limit": {

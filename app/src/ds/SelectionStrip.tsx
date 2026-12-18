@@ -13,6 +13,8 @@ export interface StripProps {
   label: string; id?: string; value: string; options: readonly SegmentOption[];
   onChange: (value: string) => void; disabled?: boolean; className?: string;
   variant?: "board" | "insights" | "result" | "terminal" | "pills"; describedBy?: string;
+  /** A segmented control marks its selected segment with a check mark, as well as with its fill (decoration: the pressed state is what assistive technology reads). */
+  checked?: boolean;
 }
 export function tabStep(key: string, at: number, length: number): number | undefined {
   if (!length) return undefined;
@@ -22,7 +24,7 @@ export function tabStep(key: string, at: number, length: number): number | undef
 const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** One geometry owner for value pickers, view tabs and page navigation. */
-export function SelectionStrip({ label, id, value, options, onChange, disabled, className, variant, describedBy, mode }: StripProps & { mode: "segmented" | "tabs" | "nav" }) {
+export function SelectionStrip({ label, id, value, options, onChange, disabled, className, variant, describedBy, mode, checked }: StripProps & { mode: "segmented" | "tabs" | "nav" }) {
   const list = useRef<HTMLDivElement>(null), indicator = useRef<HTMLSpanElement>(null);
   const initialized = useRef(false), previous = useRef(value);
   const finish = useRef<(() => void) | undefined>(undefined);
@@ -89,7 +91,8 @@ export function SelectionStrip({ label, id, value, options, onChange, disabled, 
           Array.from(list.current!.querySelectorAll<HTMLElement>("[data-strip-value]")).find(item => item.dataset.stripValue === target.value)?.focus();
         },
       };
-      const label = variant === "terminal" ? <>{option.leading}<span className="pc-terminal-tab-text">{option.label}</span></> : option.label;
+      const mark = checked && mode === "segmented" && current === option.value ? <svg className="pc-segment-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l4.5 4.5L19 7" /></svg> : null;
+      const label = variant === "terminal" ? <>{option.leading}<span className="pc-terminal-tab-text">{option.label}</span></> : mark ? <>{mark}{option.label}</> : option.label;
       const button = mode === "nav" ? <ButtonLink href={option.href!} aria-current={current === option.value ? "page" : undefined} {...(props as unknown as ButtonLinkProps)}>{label}</ButtonLink> : <Button {...props}>{label}</Button>;
       return <span key={option.value} className="pc-selection-item">{option.replacement ?? button}{option.trailing}</span>;
     })}

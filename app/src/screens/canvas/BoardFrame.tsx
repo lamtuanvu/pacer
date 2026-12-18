@@ -1,9 +1,9 @@
 /** One board on the canvas: title, status and origin in words, and its live preview in a sandboxed frame. */
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
 import { LOOPBACK_ORIGIN } from "../../data/store";
-import { headerParts } from "./canvas-layout";
+import { headerParts, headerRoom } from "./canvas-layout";
 import { Pill } from "../../ds/Pill";
 import type { JSX } from "preact";
 import { CommentLayer } from "./CommentLayer";
@@ -12,6 +12,8 @@ import type { Comments } from "./use-comments";
 import { executorLabel } from "@pacer/view-model/words";
 import type { BoardState } from "@pacer/view-model/wire/canvas";
 import type { BoardStatus } from "@pacer/view-model/wire/canvas";
+import type { HeaderCount } from "./findings-model";
+import { Glyph } from "./Glyph";
 
 /**
  * The one place a board preview URL is built: `[origin]<preview_base><view>/<file>`, plus `?rev=<hash>` for a recorded
@@ -50,13 +52,15 @@ export function originWords(board: Pick<BoardState, "view" | "author">): string 
 }
 
 /** The board's accessible name: title, origin, status and problem in words (selection is the control's pressed state). */
-export function boardLabel(board: BoardState, baseTitle?: string): string {
+export function boardLabel(board: BoardState, baseTitle?: string, finding?: HeaderCount | null, build?: HeaderCount | null): string {
   const parts = [board.title || board.id];
   if (board.incoming) parts.push(`incoming from ${checkoutOf(board.view) ? `checkout ${checkoutOf(board.view)}` : authorLabel(board.author)}`);
   parts.push(STATUS_WORDS[board.status]?.label ?? board.status);
   if (board.status_note) parts.push(board.status_note);
   if (board.variantOf && baseTitle) parts.push(`variant of ${baseTitle}`);
   if (board.problem) parts.push(PROBLEM_WORDS[board.problem].label.toLowerCase());
+  if (finding) parts.push(finding.text.toLowerCase());
+  if (build) parts.push(build.text.toLowerCase());
   return parts.join(", ");
 }
 
@@ -69,6 +73,9 @@ export function BoardProblem({ board }: { board: BoardState }) {
   </div>;
 }
 
+/** Every mounted preview frame's "am I the active element" check, so the frame that holds the ring can wake the others. */
+const frames = new Set<() => void>();
+
 /** The sandboxed preview frame. Never add allow-same-origin: the board is untrusted HTML. */
 export function PreviewFrame({ src, title, width, height, scale, interactive = true, inert, onFrame }: { src: string; title: string; width: number; height: number; scale: number; interactive?: boolean;
   /** Nothing in the frame can take focus. */
@@ -77,11 +84,31 @@ export function PreviewFrame({ src, title, width, height, scale, interactive = t
   onFrame?: (frame: HTMLIFrameElement) => () => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   useLayoutEffect(() => onFrame?.(ref.current!), []);
-  return <iframe ref={ref} inert={inert || undefined} className="cv-frame" src={src} title={title} sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy"
+  // Focus inside a sandboxed frame never matches :focus on the frame, so the page cannot style it. The window blurs when focus
+  // goes into the frame (and refocuses when it comes back), and the frame is then the active element: that drives the ring.
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    // Every frame rechecks which element is active when the window blurs (focus went into a frame) and on any focusin in the
+    // page (focus went to another frame, or out to the page): a move from one frame to the next gives the window no new blur.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => setHeld(document.activeElement === ref.current);
+    frames.add(check);
+    const into = () => { clearTimeout(timer); timer = setTimeout(check, 0); }, out = () => setHeld(false);
+    window.addEventListener("blur", into); window.addEventListener("focus", out); document.addEventListener("focusin", into);
+    return () => { frames.delete(check); clearTimeout(timer); window.removeEventListener("blur", into); window.removeEventListener("focus", out); document.removeEventListener("focusin", into); };
+  }, []);
+  // Focus moving from one frame straight into another fires nothing in the page (no blur, no focusin), so while a frame holds the
+  // ring it keeps asking which element is active.
+  useEffect(() => {
+    if (!held) return;
+    const poll = setInterval(() => frames.forEach(recheck => recheck()), 150);
+    return () => clearInterval(poll);
+  }, [held]);
+  return <iframe ref={ref} inert={inert || undefined} className={held ? "cv-frame is-held" : "cv-frame"} src={src} title={title} sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy"
     width={width} height={height} tabIndex={interactive ? 0 : -1} style={{ transform: `scale(${scale})` }} />;
 }
 
-export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, live, selected, baseTitle, onSelect, position, reload = 0, comments }: {
+export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, live, selected, baseTitle, onSelect, position, reload = 0, comments, finding, build }: {
   board: LaidOutBoard;
   previewBase: string;
   /** The service origin previews load from in the desktop app; empty in the browser (see previewOrigin). */
@@ -99,6 +126,10 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
   /** Changes when every frame must load again (the project's canvas.json became readable again). */
   reload?: number;
   comments?: Comments;
+  /** What the checks found, as the header says it: "4 blocking", "No findings"; null when no check applies. */
+  finding?: HeaderCount | null;
+  /** What the handoff and the built screen's comparison say: "Handed off", "3 differences", "Handoff out of date"; null when there is none. */
+  build?: HeaderCount | null;
 }) {
   const { key } = board, commenting = !!comments?.on;
   /** Where the pointer is, in the frame's own pixels: the board element is exactly its box. */
@@ -108,6 +139,13 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
   const originText = board.incoming ? `${originWords(board)}${board.variantOf && baseTitle ? ` · variant of ${baseTitle}` : ""}` : "";
   const src = previewSrc(previewBase, board, undefined, origin);
   const show = headerParts(frameWidth * zoom, !!board.incoming);
+  const both = !!finding && !!build;
+  // One pill gets the whole room; two share it. The finding pill shows only when both fit in full; otherwise the build state
+  // (the one to act on) keeps the place, in full if the room for one allows, and the findings stay in the name.
+  const room1 = finding || build ? headerRoom(frameWidth * zoom, show) : "none", room2 = both ? headerRoom(frameWidth * zoom, show, 2) : "none";
+  const showFinding = !!finding && (both ? room2 === "full" : room1 !== "none");
+  const findingRoom = both ? room2 : room1, buildRoom = both && showFinding ? room2 : room1;
+  const showBuild = !!build && buildRoom !== "none";
   // The title is the board's control (a toggle button); the box selects on click too, for the mouse. The live
   // preview is not inside the button, so a selected board's frame stays its own focus stop.
   return <div className={`cv-board${selected ? " is-selected" : ""}${board.incoming ? " is-incoming" : ""}`} data-board={key}
@@ -115,7 +153,7 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
     onPointerMove={commenting ? e => { if (e.pointerType === "mouse" && !e.buttons) void comments!.point(key, pointOf(e)); } : undefined} onPointerLeave={commenting ? () => comments!.unpoint() : undefined}>
     <div className="cv-board__head">
       {show.mark && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
-      <Button variant="text" aria-pressed={selected} aria-label={boardLabel(board, baseTitle)} title={title}
+      <Button variant="text" aria-pressed={selected} aria-label={boardLabel(board, baseTitle, finding, build)} title={title}
         onBlur={commenting ? () => comments!.endPick(key) : undefined}
         onClick={e => {
           e.stopPropagation();
@@ -123,6 +161,10 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
           // A click with no pointer is Enter, Space or a screen reader: it picks first, then comments.
           else if (e.detail) comments!.placeBoard(key); else comments!.enter(key);
         }}><span className="cv-board__title">{title}</span></Button>
+      {finding && showFinding && <span className="cv-board__finding" data-finding=""><Pill tone={finding.tone} title={finding.text}><Glyph d={finding.glyph} />
+        {findingRoom === "full" ? finding.text : <><span aria-hidden="true">{finding.short}</span><span className="sr-only">{finding.text}</span></>}</Pill></span>}
+      {build && showBuild && <span className="cv-board__finding" data-build=""><Pill tone={build.tone} title={build.text}><Glyph d={build.glyph} />
+        {buildRoom === "full" ? build.text : <><span aria-hidden="true">{build.short}</span><span className="sr-only">{build.text}</span></>}</Pill></span>}
       {show.incomingPill && <span className="cv-incoming">Incoming</span>}
       <span className="cv-grow" />
       {show.status && <span className="cv-board__status" title={board.status_note}><Pill tone={status.tone}>{status.label}</Pill></span>}

@@ -1,7 +1,7 @@
-#[path = "src/ota/fixture_policy.rs"]
+#[path = "src/fixture_policy.rs"]
 #[allow(dead_code)]
 mod fixture_policy;
-#[path = "src/ota/trust_config.rs"]
+#[path = "src/trust_config.rs"]
 mod trust_config;
 
 fn main() {
@@ -27,6 +27,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=PACER_APPLE_TEAM_ID");
     println!("cargo:rerun-if-env-changed=PACER_SIGNING_CERT_SHA1");
     println!("cargo:rerun-if-env-changed=PACER_OTA_FIXTURE_POLICY");
+    println!("cargo:rerun-if-env-changed=PACER_UPDATE_FIXTURE_FEED");
     let production = std::env::var_os("CARGO_FEATURE_OTA_PRODUCTION").is_some();
     let fixture = std::env::var_os("CARGO_FEATURE_OTA_FIXTURE").is_some();
     assert!(
@@ -77,6 +78,14 @@ fn main() {
             .expect("Fixture lease is not a private build or prepared sandbox");
         println!("cargo:rustc-env=PACER_OTA_PUBLIC_KEY={key}");
         println!("cargo:rustc-env=PACER_OTA_FIXTURE_POLICY={policy}");
+        // The new updater's feed for this lease: loopback HTTP only, fixed at build time.
+        if let Ok(feed) = std::env::var("PACER_UPDATE_FIXTURE_FEED") {
+            assert!(
+                feed.starts_with("http://127.0.0.1:") && !feed.contains(['\r', '\n', ' ']),
+                "The fixture update feed must be a loopback HTTP address"
+            );
+            println!("cargo:rustc-env=PACER_UPDATE_FIXTURE_FEED={feed}");
+        }
     }
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
@@ -118,7 +127,13 @@ fn main() {
             "native_titlebar_supported",
             "desktop_update_connection",
             "takeover_open",
+            "service_move_retry",
             "native_validation_setup",
+            "app_update_state",
+            "app_update_check",
+            "app_update_install",
+            "app_update_configure",
+            "app_update_download_page",
             "windowMinimize",
             "windowToggleMaximize",
             "windowClose",

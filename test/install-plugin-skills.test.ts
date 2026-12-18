@@ -189,6 +189,20 @@ test("disabling a plugin takes away its unedited skill files only; the pacer ski
   expect(readFileSync(kept, "utf8")).toBe("edited by me\n");
 });
 
+test("disabling a plugin removes the skill folder when it is left empty, and keeps one that holds the person's files", async () => {
+  const ctx = fakeCtx();
+  await skillPlugin(ctx, "fx-skill", [{ name: "design" }, { name: "review" }]);
+  for (const [agent] of HARNESSES) await connect(ctx, agent);
+  const kept = dirname(skillFile(ctx, ".codex", "fx-skill-review"));
+  writeFileSync(join(kept, "notes.md"), "mine\n");
+  await pluginRegistry(ctx).disable(ctx, "fx-skill");
+  for (const [agent, folder] of HARNESSES) {
+    expect(existsSync(dirname(skillFile(ctx, folder, "fx-skill-design"))), `${agent} empty folder`).toBe(false);
+    expect(existsSync(join(dirname(skillFile(ctx, folder, "pacer")), "SKILL.md")), `${agent} pacer`).toBe(true);
+  }
+  expect(existsSync(join(kept, "notes.md"))).toBe(true);
+});
+
 test("removing a plugin takes its skills away too", async () => {
   const ctx = fakeCtx();
   await skillPlugin(ctx, "fx-skill", [{ name: "design" }]);

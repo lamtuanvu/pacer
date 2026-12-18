@@ -21,6 +21,7 @@ import { deriveWorkflowAttention } from "../workflow/attention";
 import { failedBranchActions } from "../workflow/review";
 import { getRun, rootRunId } from "../workflow/store";
 import type { FailedBranchRow } from "../view-model/failed-branch";
+import { canvasHint } from "./question";
 
 const USAGE = "usage: pacer run start <workflow|auto> --brief <text> [--repo <path>] [--title <t>] [--priority urgent|normal|background] [--publish draft] | list [--status <s>] | show <id> | graph <id> [--version N] | submit-graph --file <path> --id <run> --step <step> | answer <id> <step> <answer> | stop <id> | retry-orchestrator <id> | sync <id> | publish <id> --title <t> --body-file <path> [--draft] | cleanup <id> [--delete-branch] [--yes] | auto <id> on|off | planner <id> <agent> | budget <id> [--turns N] [--messages N] | priority <id> urgent|normal|background | pause <id> | resume <id> | seen <id> | decide <id> <step> <choice> --reason <text> | decide --json '{\"id\",\"kind\":\"summary\",\"summary\":\"…\"}' | decide <id> --json '{\"kind\":\"summary\",\"summary\":\"…\"}' | choose <id> <step> <workflow> --reason <text> [--json]";
 const STEP_USAGE = "usage: pacer step result --json '<JSON object>' | --file <path> | artifact <path> --label <text> | skip <id> <step> [--branch <name>] | retry <id> <step> [--branch <name>]";
@@ -36,7 +37,7 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
   } finally { client.close(); }
 }
 
-interface OpenQuestion { id: string; stepId: string; text: string; answerer: string; answerType: string }
+interface OpenQuestion { id: string; stepId: string; text: string; answerer: string; answerType: string; link?: { canvas: string } }
 
 /** Label for a failed step: escape controls and invisibles so a hostile branch cannot forge a line or collapse. */
 function failedStepLabel(stepId: string, branch?: string): string {
@@ -72,6 +73,7 @@ function nextActions(
       : `${shellCommand(["pacer", "answer", q.id])} "<answer>"`;
     lines.push(`question ${q.id}  step ${q.stepId}  ${who}`, `  ${text}`,
       `  answer: ${answerCmd}`,
+      ...(canvasHint(q) ? [`  ${canvasHint(q)}`] : []),
       ...(plan?.stepId === q.stepId ? [`  full plan: ${shellCommand(["pacer", "run", "show", run.id, "--json"])}`] : []));
   }
   const asRows = steps as FailedBranchRow[];

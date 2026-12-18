@@ -4,7 +4,7 @@ import { createPortal } from "preact/compat";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Kbd } from "./Kbd";
 
-/** Body-level overlay; hover/focus opens it and Escape dismisses it. */
+/** Body-level overlay; hover or focus (not the focus a click leaves) opens it, and leaving, blur or Escape dismisses it. */
 export function Tooltip({ text, shortcut, children }: { text: string; shortcut?: string; children: VNode<Record<string, unknown>> }) {
   const id = `tip-${useId()}`;
   const [open, setOpen] = useState(false);
@@ -13,6 +13,7 @@ export function Tooltip({ text, shortcut, children }: { text: string; shortcut?:
   const hovered = useRef(false);
   const focused = useRef(false);
   const dismissed = useRef(false);
+  const pressed = useRef(false);
   const sync = () => setOpen(!dismissed.current && (hovered.current || focused.current));
 
   useLayoutEffect(() => {
@@ -47,8 +48,12 @@ export function Tooltip({ text, shortcut, children }: { text: string; shortcut?:
   const describedBy = [children.props["aria-describedby"], id].filter(Boolean).join(" ");
   return <span ref={trigger} className="pc-tooltip"
     onMouseEnter={() => { dismissed.current = false; hovered.current = true; sync(); }} onMouseLeave={() => { hovered.current = false; sync(); }}
-    onFocusIn={() => { dismissed.current = false; focused.current = true; sync(); }} onFocusOut={() => { focused.current = false; sync(); }}
-    onKeyDown={e => { if (e.key === "Escape") { dismissed.current = true; setOpen(false); } }}>
+    // Focus shows it, unless a press of the pointer put it there: then the bubble goes when the pointer leaves, as after a hover.
+    // A press only counts until it ends: where a press does not focus the button (WebKit), keyboard focus later still shows it.
+    onPointerDown={() => { pressed.current = true; }} onPointerUp={() => { pressed.current = false; }} onPointerCancel={() => { pressed.current = false; }}
+    onFocusIn={() => { dismissed.current = false; focused.current = !pressed.current; sync(); }} onFocusOut={() => { focused.current = false; pressed.current = false; sync(); }}
+    // Escape with the bubble shown dismisses only the bubble; with none shown it reaches whatever owns Escape around it.
+    onKeyDown={e => { if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); dismissed.current = true; setOpen(false); } }}>
     {cloneElement(children, { "aria-describedby": describedBy })}
     {open ? createPortal(content, document.body) : content}
   </span>;

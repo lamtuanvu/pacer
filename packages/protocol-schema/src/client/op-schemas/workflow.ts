@@ -154,8 +154,8 @@ export const workflowOps = {
       reason: z.string().min(1).max(4000),
       expect_rev: z.number().int().positive(),
     }) }),
-  "question.get": schema({ description: "Read one structured run question by id.", params: z.object({ id: questionId }) }),
-  "question.list": schema({ description: "List structured run questions, optionally for one run.", params: z.object({
+  "question.get": schema({ description: "Read one structured run question by id. A question a human step pointed at a canvas project carries link: { canvas } with the project id.", params: z.object({ id: questionId }) }),
+  "question.list": schema({ description: "List structured run questions, optionally for one run. A question a human step pointed at a canvas project carries link: { canvas } with the project id.", params: z.object({
       run: runId.optional(),
       status: z.enum(["open", "answered", "withdrawn"]).optional(),
     }) }),

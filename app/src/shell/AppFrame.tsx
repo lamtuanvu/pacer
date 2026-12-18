@@ -7,9 +7,11 @@ import { TextAction } from "../ds/Button";
  * and the status bar. Narrow layouts keep the touch order (bottom navigation first, header inside the work area)
  * and never show a right panel or a dock.
  */
-export function AppFrame({ top, activity, left, main, right, dock, status, overlay, narrow = false, live, mainClass = "pc-main", header }: {
+export function AppFrame({ top, activity, left, main, right, dock, status, overlay, narrow = false, covered = false, live, mainClass = "pc-main", header }: {
   top?: ComponentChildren; activity?: ComponentChildren; left?: ComponentChildren; main: ComponentChildren;
   right?: ComponentChildren; dock?: ComponentChildren; status?: ComponentChildren; narrow?: boolean;
+  /** The overlay fills the content area (the assistant's full view): the side panels are hidden, not unmounted, so the page keeps their state. */
+  covered?: boolean;
   /** Floats over the work area, above the dock and status bar, such as the assistant sheet. */
   overlay?: ComponentChildren;
   /** Polite announcements above the main landmark, such as a lost connection. */
@@ -66,7 +68,7 @@ export function AppFrame({ top, activity, left, main, right, dock, status, overl
       <div className="pc-main-scroll"><div className="pc-offline-controls">{main}</div></div>
     </main>
   </div>;
-  return <div ref={frame} className={`pc-app${narrow ? " pc-app--narrow" : ""}${status ? " pc-app--with-status" : ""}${docked ? " pc-app--with-dock" : ""}${live ? " pc-app--offline" : ""}`}>
+  return <div ref={frame} className={`pc-app${narrow ? " pc-app--narrow" : ""}${status ? " pc-app--with-status" : ""}${docked ? " pc-app--with-dock" : ""}${live ? " pc-app--offline" : ""}${covered ? " pc-app--covered" : ""}`}>
     <TextAction href="#main-content" className="skip-link" onClick={event => { event.preventDefault(); document.getElementById("main-content")?.focus(); }}>Skip to content</TextAction>
     {!narrow && top}
     {!narrow && <div aria-live="polite" role="status" className="pc-live-region">{live}</div>}

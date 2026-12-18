@@ -160,6 +160,15 @@ impl workflow_step_ops::RunReview for NativeRunReview {
                 .and_then(|r| r.branch),
         )
     }
+    fn person_reviewed(&self, ctx: &Ctx, id: &str) -> Result<bool, CoreError> {
+        // Read-only first: a home without workflow tables has no such step (and `db::open`
+        // would create the schema).
+        if !workflow_tables_present(ctx) {
+            return Ok(false);
+        }
+        let db = pacer_workflow_run::db::open(ctx)?;
+        pacer_workflow_run::review::person_reviewed_task(&db, id)
+    }
     fn adopt_retry(
         &self,
         ctx: &Ctx,

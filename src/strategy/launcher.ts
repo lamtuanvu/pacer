@@ -8,7 +8,7 @@ import { computeStatus } from "../engine/status";
 import { renderText } from "../render/text";
 import { show } from "./service";
 import type { Ctx } from "../types";
-import { withWork } from "../update/desktop/admission";
+import { withWork } from "../tasks/admission";
 import { CoreError } from "../core/errors";
 import { withLock } from "../core/lock";
 import { isCursorFamily, resolveBuildCli } from "../exec/cursor-cli";

@@ -69,6 +69,39 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
 </div>
 </div>
 
+<!-- Header at the sheet's top edge, aligned with the column: the chat (its title opens the chats, below), then one control group: Expand (⇧⌘E; the sheet becomes the full view in place, AssistantFull) and Close (⌘J). Escape closes. The composer footer keeps the + menu, scope and agent only. -->
+<div style="position: absolute; top: 12px; left: 0; right: 0; pointer-events: none;">
+<div style="position: relative; box-sizing: border-box; max-width: 760px; width: calc(100% - 48px); margin: 0 auto; display: flex; align-items: center; gap: 8px;">
+<button type="button" aria-expanded="{{chatsOpen}}" onClick="{{toggleChats}}" style="pointer-events: auto; height: 32px; max-width: 320px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-card); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="M4 6h16 M4 12h16 M4 18h10"></path></svg>
+<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">What needs me today</span>
+</button>
+<span style="flex-grow: 1;"></span>
+<div role="group" aria-label="Assistant size" style="pointer-events: auto; display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-card);">
+<a href="AssistantFull.dc.html" title="Expand ⇧⌘E" style="height: 28px; padding: 0 10px 0 8px; border-radius: 999px; color: var(--ink); font-size: 12px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7"></path></svg>Expand</a>
+<button type="button" aria-label="Close assistant" title="Close ⌘J" onClick="{{toggleOpen}}" style="width: 28px; height: 28px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="M6 6l12 12 M18 6L6 18"></path></svg></button>
+</div>
+<sc-if value="{{chatsOpen}}" hint-placeholder-val="{{ false }}">
+<div role="dialog" aria-label="Chats" style="pointer-events: auto; position: absolute; left: 0; top: calc(100% + 8px); width: 340px; max-width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-page); box-shadow: 0 6px 24px rgb(0 0 0 / .13);">
+<div style="display: flex; align-items: center; gap: 8px; padding: 4px 4px 8px;">
+<span style="flex-grow: 1; font-weight: 650;">Chats</span>
+<x-import component-from-global-scope="Pacer.Button" size="sm">New chat</x-import>
+</div>
+<sc-for list="{{chats}}" as="c" hint-placeholder-count="5">
+<a href="#chat" aria-current="{{c.current}}" style="display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; background: {{c.bg}}; color: var(--ink); text-decoration: none;">
+<dc-import name="AgentMark" mono="{{c.mono}}" size="20" hint-size="20px,20px"></dc-import>
+<span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px;">
+<span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{c.title}}</span>
+<span style="font-size: 12px; line-height: 16px; color: var(--ink-secondary);">{{c.meta}}</span>
+</span>
+</a>
+</sc-for>
+<span style="padding: 6px 8px 2px; font-size: 12px; line-height: 16px; color: var(--ink-secondary);">Kept for 30 days, on this Mac.</span>
+</div>
+</sc-if>
+</div>
+</div>
+
 <div style="position: relative; pointer-events: auto; box-sizing: border-box; max-width: 760px; width: calc(100% - 48px); margin: 0 auto 18px; display: flex; flex-direction: column; gap: 10px;">
 
 <div aria-label="Conversation" style="display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; max-height: 470px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 22%); mask-image: linear-gradient(to bottom, transparent 0%, #000 22%);">
@@ -142,39 +175,22 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
 
 <div style="position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-card);">
 
-<sc-if value="{{chatsOpen}}" hint-placeholder-val="{{ false }}">
-<div role="dialog" aria-label="Chats" style="position: absolute; left: 0; bottom: calc(100% + 8px); width: 340px; max-width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-page);">
-<div style="display: flex; align-items: center; gap: 8px; padding: 4px 4px 8px;">
-<span style="flex-grow: 1; font-weight: 650;">Chats</span>
-<x-import component-from-global-scope="Pacer.Button" size="sm">New chat</x-import>
-</div>
-<sc-for list="{{chats}}" as="c" hint-placeholder-count="5">
-<a href="#chat" aria-current="{{c.current}}" style="display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; background: {{c.bg}}; color: var(--ink); text-decoration: none;">
-<dc-import name="AgentMark" mono="{{c.mono}}" size="20" hint-size="20px,20px"></dc-import>
-<span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px;">
-<span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{c.title}}</span>
-<span style="font-size: 12px; line-height: 16px; color: var(--ink-secondary);">{{c.meta}}</span>
-</span>
-</a>
-</sc-for>
-<span style="padding: 6px 8px 2px; font-size: 12px; line-height: 16px; color: var(--ink-secondary);">Kept for 30 days, on this Mac.</span>
+
+<sc-if value="{{scopeOpen}}" hint-placeholder-val="{{ false }}">
+<div role="listbox" aria-label="Context" style="position: absolute; left: 48px; bottom: calc(100% - 40px); width: 220px; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-page); box-shadow: 0 6px 24px rgb(0 0 0 / .13);">
+<span role="option" aria-selected="true" style="padding: 6px 8px; border-radius: 6px; background: var(--surface-lane); font-weight: 600;">Dispatch · 7 days</span>
+<span role="option" aria-selected="false" style="padding: 6px 8px;">acme/web</span>
+<span role="option" aria-selected="false" style="padding: 6px 8px;">This task</span>
 </div>
 </sc-if>
-
 <label style="display: flex; flex-direction: column;">
 <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Ask pacer</span>
 <textarea rows="1" placeholder="Ask about your tasks, or tell pacer what to do. @ to mention, / for commands" style="resize: none; height: 32px; box-sizing: border-box; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; padding: 6px;"></textarea>
 </label>
 <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-<button type="button" aria-expanded="{{chatsOpen}}" onClick="{{toggleChats}}" style="height: 32px; max-width: 220px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-page); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
-<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="M4 6h16 M4 12h16 M4 18h10"></path></svg>
-<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">What needs me today</span>
-</button>
-<button type="button" style="height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-page); color: var(--ink-secondary); font: inherit; font-size: 12px; cursor: pointer;">Dispatch · 7 days</button>
+<button type="button" aria-expanded="{{scopeOpen}}" onClick="{{toggleScope}}" style="height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-page); color: var(--ink-secondary); font: inherit; font-size: 12px; cursor: pointer;">Dispatch · 7 days</button>
 <button type="button" style="height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-page); color: var(--ink-secondary); font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"><dc-import name="AgentMark" mono="Cl" size="16" hint-size="16px,16px"></dc-import>Claude Code · context 38%</button>
 <span style="flex-grow: 1;"></span>
-<a href="AssistantFull.dc.html" style="height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-page); color: var(--ink); font-size: 12px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7"></path></svg>Full view</a>
-<button type="button" aria-label="Close assistant" onClick="{{toggleOpen}}" style="width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-secondary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px;"><path d="M6 6l12 12 M18 6L6 18"></path></svg></button>
 <button type="button" aria-label="Stop this answer" style="height: 32px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--ink); color: var(--ink-on-ink); font: inherit; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 12px; height: 12px; fill: currentColor;"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>Stop</button>
 </div>
 </div>
@@ -211,7 +227,9 @@ class Component extends DCLogic {
       run1Turn: s.run1 ? 'rotate(90deg)' : 'none',
       toggleRun1: () => this.setState({ run1: !s.run1 }),
       open: !s.closed, closed: !!s.closed,
-      toggleOpen: () => this.setState({ closed: !s.closed, chats: false }),
+      toggleOpen: () => this.setState({ closed: !s.closed, chats: false, scope: false }),
+      scopeOpen: !!s.scope,
+      toggleScope: () => this.setState({ scope: !s.scope }),
       chatsOpen: !!s.chats,
       toggleChats: () => this.setState({ chats: !s.chats }),
       tools1: [

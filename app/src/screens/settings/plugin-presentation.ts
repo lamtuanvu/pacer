@@ -6,7 +6,7 @@ export function pluginIcon(plugin: string, surfaces: SurfaceInfo[]) {
   const icon = surfaces.find(s => s.plugin === plugin && (s.surface === "activity" || s.surface === "panelTabs"))?.icon;
   return PLUGIN_ICONS[icon as keyof typeof PLUGIN_ICONS] ?? "plugin";
 }
-const capabilities: Record<string,string> = { "tasks.read":"Read tasks", "events.subscribe":"Follow events", "process.spawn":"Run programs", "fs.read":"Read files", "fs.tree":"Read and change files in folders pacer opens for a call", "net.http":"Reach the network", "assistant.tool":"Read pacer data for the assistant", "secrets.resolve":"Use secret references", "config.get":"Read its settings", "entitlement.report":"Report its licence", log:"Write logs" };
+const capabilities: Record<string,string> = { "tasks.read":"Read tasks", "events.subscribe":"Follow events", "process.spawn":"Run programs", "fs.read":"Read files", "fs.tree":"Read and change files in folders pacer opens for a call", "canvas.projects":"Read and change your design canvas projects, and read the design system sources they link", "net.http":"Reach the network", "assistant.tool":"Read pacer data for the assistant", "secrets.resolve":"Use secret references", "config.get":"Read its settings", "entitlement.report":"Report its licence", log:"Write logs" };
 /** One capability in the person's words, as the card shows it; an unknown name stays as it is. */
 export const capabilityWord = (name: string) => capabilities[name] ?? name;
 /** What the plugin may do beyond its declared capabilities: a check reads boards and shared files, a skill writes into the connected agents' folders. */

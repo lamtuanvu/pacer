@@ -52,6 +52,16 @@ function lookup(expr: string, scope: RenderScope): unknown {
   return current;
 }
 
+/** One `{{...}}` expression resolved to its raw text, with no data markers: for engine-owned fields (a question's link) that are
+ *  validated by their consumer, never shown to an agent. A template with anything but one expression, or that resolves to
+ *  anything but text, gives `undefined`. */
+export function resolveTemplateText(tpl: string, scope: Pick<RenderScope, "brief" | "steps" | "branch">): string | undefined {
+  const match = /^\{\{([^{}]*)\}\}$/.exec(tpl.trim());
+  if (!match) return tpl.includes("{{") ? undefined : tpl;
+  const value = lookup(match[1]!, { ...scope, run: { id: "", stepId: "" } });
+  return typeof value === "string" ? value : undefined;
+}
+
 /** The data marker label for a substituted value: only the brief and step results
  *  are untrusted data; branch and run values come from the engine. The caller wraps
  *  the label in the prompt's nonce, so both lines of every marker pair carry it. */

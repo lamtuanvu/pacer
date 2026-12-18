@@ -7,12 +7,14 @@ function accountCtx() {
  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "accounts:\n  personal: {kind: claude}\n  work: {kind: claude, home: ~/.work-agent}\nplanner: claude-code#work\nrouting:\n  - default: [claude-code]\n"); return ctx;
 }
 import { statusLine } from "../src/install/statusline";
+import { loadStrategy } from "../src/config/strategy";
+import { fileClaudeReading } from "./usage-ledger-fixtures";
 
 async function fixture() {
   const ctx = accountCtx();
-  mkdirSync(join(ctx.pacerHome, "cache"), { recursive: true });
-  for (const [file, used] of [["claude-rate-limits.json", 10], ["claude-rate-limits.work.json", 99]] as const)
-    writeFileSync(join(ctx.pacerHome, "cache", file), JSON.stringify({ seven_day: {used_percentage: used, resets_at: ctx.now + 86400}, captured_at: ctx.now }));
+  const accounts = loadStrategy(ctx).accounts;
+  for (const [name, used] of [["personal", 10], ["work", 99]] as const)
+    fileClaudeReading(ctx, { seven_day: {used_percentage: used, resets_at: ctx.now + 86400} }, accounts[name]);
   return ctx;
 }
 

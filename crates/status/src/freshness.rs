@@ -18,10 +18,8 @@ pub fn stale_after_s(window: &Value) -> f64 {
 pub fn mark_freshness(reading: &Value, now: f64) -> Value {
     let source = reading.get("source").and_then(Value::as_str).unwrap_or("");
     let contract = source == "reactive" || source == "unmetered";
-    let stale = reading
-        .get("stale")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    // Freshness is a function of capture and reset times only; a stored or inherited flag is
+    // never an input (ADR 0035).
     // capturedAt read of a finite number; null, missing and non-finite all count as stale,
     // matching `r.capturedAt === null || !Number.isFinite(r.capturedAt)`.
     let captured_finite = reading
@@ -40,9 +38,8 @@ pub fn mark_freshness(reading: &Value, now: f64) -> Value {
                     let window_stale = (resets_at.is_some_and(|t| t <= now))
                         || (!contract
                             && name != "limit"
-                            && (stale
-                                || !captured_finite
-                                    .is_some_and(|c| c <= now && now - c < stale_after_s(w))));
+                            && !captured_finite
+                                .is_some_and(|c| c <= now && now - c < stale_after_s(w)));
                     let mut out: Map<String, Value> =
                         w.as_object().cloned().unwrap_or_else(Map::new);
                     out.insert("stale".to_string(), Value::Bool(window_stale));
@@ -51,13 +48,9 @@ pub fn mark_freshness(reading: &Value, now: f64) -> Value {
                 .collect()
         })
         .unwrap_or_default();
-    let overall = if windows.is_empty() {
-        stale
-    } else {
-        windows
-            .iter()
-            .any(|w| w.get("stale").and_then(Value::as_bool).unwrap_or(false))
-    };
+    let overall = windows
+        .iter()
+        .any(|w| w.get("stale").and_then(Value::as_bool).unwrap_or(false));
     let mut out: Map<String, Value> = reading.as_object().cloned().unwrap_or_else(Map::new);
     out.insert("windows".to_string(), Value::Array(windows));
     out.insert("stale".to_string(), Value::Bool(overall));

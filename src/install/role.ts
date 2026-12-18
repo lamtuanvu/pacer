@@ -1,4 +1,5 @@
 import { allowedPair, type AccountCfg, type AgentId } from "../config/accounts";
+import { claudeAccountOwner, claudeSessionOwner } from "../usage/owner";
 import { formatRunnerId, runnerDefaults } from "../config/runner-id";
 import { orcaAccountHome } from "../orca/accounts";
 import { orcaWorktreeName } from "../exec/orca/names";
@@ -51,6 +52,12 @@ export function accountFolder(ctx: Ctx, account: AccountCfg): string | null {
 
 export const UNKNOWN_PLANNER_FOLDER = "planner session runs on an unknown config folder";
 
+function accountOnSessionLogin(ctx: Ctx, accounts: AccountCfg[]): AccountCfg | undefined {
+  const session = claudeSessionOwner(ctx);
+  if (session.kind !== "login") return undefined;
+  return accounts.find(a => { const own = claudeAccountOwner(ctx, a); return own?.kind === "login" && own.id === session.id; });
+}
+
 /** Hooks use the session's actual account, even when the configured planner differs. */
 export function plannerSessionStrategy(ctx: Ctx, strategy: Strategy, agent = strategy.planner.agent): { strategy: Strategy; warnings: string[] } {
   const variable = agent === "claude-code" ? "CLAUDE_CONFIG_DIR" : agent === "codex" ? "CODEX_HOME" : null;
@@ -58,9 +65,11 @@ export function plannerSessionStrategy(ctx: Ctx, strategy: Strategy, agent = str
   const folder = ctx.env[variable];
   const defaultFolder = resolve(ctx.home, agent === "codex" ? ".codex" : ".claude");
   const accounts = Object.values(strategy.accounts).filter(a => allowedPair(agent, a.kind));
-  const matched = folder && resolve(folder) !== defaultFolder
+  const byFolder = folder && resolve(folder) !== defaultFolder
     ? accounts.find(a => a.source !== "default" && accountFolder(ctx, a) === resolve(folder))
     : accounts.find(a => a.source === "default");
+  // A Claude Code session in a folder no account lists is still the account signed in to the same login.
+  const matched = byFolder ?? (agent === "claude-code" && folder ? accountOnSessionLogin(ctx, accounts) : undefined);
   const warnings = folder && resolve(folder) !== defaultFolder && !matched ? [UNKNOWN_PLANNER_FOLDER] : [];
   const account = matched ?? accounts.find(a => a.source === "default");
   // A strategy need not declare a default account. Do not charge an unknown session to work.

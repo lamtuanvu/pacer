@@ -10,8 +10,7 @@ export interface UsageView {
   meter: number | null; // 0..100 or null
   window: string;       // "week", "5 h", "limit", "" — from the window, never assumed
   reset: string;        // one format: "resets 14:00", "resets Fri 14:00", "resets 11 Dec"
-  freshness: string;    // "Updated 3m ago", "Reading 26h old · refresh", ""
-  source: string;       // "Status line", "Provider reading", "Observed limits", ...
+  freshness: string;    // "Updated 3m ago", "Last reported 26h ago", ""
   tone: StatusTone;
   verdictLabel: string; // from the one verdict table
   summary: string;      // figure and window composed once: "68% of week", "Out of quota", "No usage figure", "Unmetered", "Usage unknown"
@@ -20,11 +19,16 @@ export interface UsageView {
 
 /** Source labels, moved here from the Usage popover so every surface spells them once. */
 export const usageSources: Record<UsageSource, string> = {
-  "status-line": "Status line", "session-log": "Session logs", "provider-cli": "Provider reading",
-  metered: "Measured spend", reactive: "Observed limits", unmetered: "No quota limit",
+  "status-line": "Reported by Claude Code sessions", "session-log": "Session logs", "provider-cli": "Provider reading",
+  metered: "Measured spend", reactive: "Limits learned from failed runs", unmetered: "No quota limit",
 };
-export const usageSourceWords = (source: UsageSource | "unknown" | undefined): string =>
-  source && source !== "unknown" && Object.hasOwn(usageSources, source) ? usageSources[source]! : "Source unknown";
+/** The source in words. The account kind, when the caller has it, names whose sessions reported the reading. */
+export const usageSourceWords = (source: UsageSource | "unknown" | undefined, kind?: string): string => {
+  if (!source || source === "unknown" || !Object.hasOwn(usageSources, source)) return "Source unknown";
+  if (source === "session-log" && kind === "claude") return usageSources["status-line"];
+  if (source === "session-log" && kind === "codex") return "Codex session logs";
+  return usageSources[source]!;
+};
 
 /** Window words from the window's own name; a name the service does not standardise shows as written. */
 export const windowWords = (window: string | null | undefined): string => {
@@ -36,17 +40,12 @@ export const windowWords = (window: string | null | undefined): string => {
   return window ?? "";
 };
 
-/** Age in compact words: "40s", "3m", "26h", "2d". Hours carry the age until a week, like the spec's example. */
-const ageWords = (seconds: number): string => {
-  const s = Math.max(0, Math.floor(seconds));
-  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 7 * 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
-};
-
 /** Freshness text over the record's own observation time; "" when nothing is known. */
 export function freshnessWords(state: Pick<UsageState, "freshness" | "observedAt">, now: number): string {
   if (state.freshness === "fresh") return state.observedAt != null ? `Updated ${ago(state.observedAt, now)}` : "";
+  // An old reading states when it was last reported; it offers no action, because not every source has one.
   if (state.freshness === "historical") return state.observedAt != null
-    ? `Reading ${ageWords(now - state.observedAt)} old · refresh` : "Reading of unknown age · refresh";
+    ? `Last reported ${ago(state.observedAt, now)}` : "Last reported at an unknown time";
   return "";
 }
 
@@ -84,14 +83,13 @@ export function usageView(state: UsageState | null | undefined, now: number, tim
   const window = state?.limit ? windowWords(state.figure?.window ?? "limit") : windowWords(state?.figure?.window ?? null);
   const reset = state?.figure ? resetWords(state.figure.resetsAt, now, timeZone) : "";
   const freshness = state ? freshnessWords(state, now) : "";
-  const source = usageSourceWords(state?.source ?? "unknown");
   const tone: StatusTone = state ? verdictTone(state.verdict) : "neutral";
   const verdictLabel = state ? verdictWords(state.verdict) : "Usage unknown";
   // A measured figure states its window once; a limit, a missing figure or an unknown record is a state on its own.
   const metered = figure.endsWith("%");
   const summary = metered && window ? `${figure} of ${window}` : figure;
   const summaryUsed = metered ? (window ? `${figure} of ${window} used` : `${figure} used`) : figure;
-  return { figure, meter, window, reset, freshness, source, tone, verdictLabel, summary, summaryUsed };
+  return { figure, meter, window, reset, freshness, tone, verdictLabel, summary, summaryUsed };
 }
 
 /** One window of a record's `windows` list, quoted with the same words and verdict tone as the record itself. */

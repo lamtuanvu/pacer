@@ -37,7 +37,7 @@ function mockGitHub(release: { tag_name: string; prerelease: boolean }) {
   return { requests, restore: () => { globalThis.fetch = fetchBefore; } };
 }
 
-test("nightly publisher accepts a prerelease and writes nightly.json", async () => {
+test("nightly publisher accepts a prerelease and writes nightly-2.json", async () => {
   const mock = mockGitHub({ tag_name: `v${NIGHTLY}`, prerelease: true });
   try {
     const publisher = githubDesktopPublisher(NIGHTLY, "fixture-token", "nightly");
@@ -46,7 +46,7 @@ test("nightly publisher accepts a prerelease and writes nightly.json", async () 
     await publisher.compareAndSwap("old", `{"version":"${NIGHTLY}"}`);
     const tree = mock.requests.find(r => r.url.endsWith("/git/trees"))!.body;
     expect(tree.base_tree).toBe("oldtree");
-    expect(tree.tree.map((entry: { path: string }) => entry.path)).toEqual(["nightly.json"]);
+    expect(tree.tree.map((entry: { path: string }) => entry.path)).toEqual(["nightly-2.json"]);
     expect(mock.requests.find(r => r.url.endsWith("/git/commits"))!.body.message.split("\n")[0]).toBe(`release: desktop nightly ${NIGHTLY}`);
   } finally { mock.restore(); }
 });

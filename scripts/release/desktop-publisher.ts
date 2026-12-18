@@ -49,7 +49,7 @@ export function githubDesktopPublisher(version: string, token: string, channel: 
   };
 }
 
-/** The channel's feed file. The branch starts with stable.json; the first nightly promotion creates nightly.json. */
+/** The channel's feed file. The branch has stable-2.json since 0.23.0; the first nightly promotion created nightly-2.json. */
 async function readFeed(feeds: FeedFilePublisher, channel: DesktopChannel): Promise<{ head: string | null; feed: string | null }> {
   const { head, text } = await feeds.readFile(DESKTOP_FEED_FILE[channel]);
   if (head && text === null && channel === "stable") throw Error("Existing desktop branch has no stable feed");

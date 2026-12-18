@@ -8,10 +8,12 @@ import { join } from "node:path";
 import { stringify } from "yaml";
 import { loadStrategy } from "../src/config/strategy";
 import { check } from "../src/remote/hosts";
-import { cachedRemoteUsage, probeCodexUsage } from "../src/remote/usage";
+import { probeCodexUsage } from "../src/remote/usage";
 import { pluginRegistry } from "../src/plugins";
 import { consumeConfiguredRemoteUsage, issueConfiguredRemoteUsage, validateConfiguredRemoteUsage } from "../src/plugins/remote-usage-issuer";
 import { readAccountUsage } from "../src/usage";
+import { readLedger } from "../src/usage/ledger";
+import { accountOwners, readAccountLedger } from "../src/usage/owner";
 import { fakeSshEnv, realRun, tmpDir } from "./helpers";
 
 function session(home: string, at: number, used: number, file = "rollout-test.jsonl") {
@@ -45,7 +47,7 @@ function fixture() {
   return { ctx, home, s, host, read };
 }
 
-test("probe parses the fake host session and caches the reading", async () => {
+test("probe parses the fake host session and files the reading under the host's folder", async () => {
   const { ctx, home, s, host } = fixture();
   session(join(home, ".codex"), ctx.now - 20, 45);
   session(join(home, ".codex"), ctx.now - 100, 90, "rollout-older.jsonl");
@@ -53,7 +55,20 @@ test("probe parses the fake host session and caches the reading", async () => {
   expect(reading).toMatchObject({ capturedAt: ctx.now - 20, source: "session-log", remoteHost: "box", windows: [
     { name: "5h", usedPct: 45, resetsAt: ctx.now - 20 + 3600 }, { name: "weekly", usedPct: 20 },
   ] });
-  expect(JSON.parse(readFileSync(join(ctx.pacerHome, "cache", "remote-usage", "codex.json"), "utf8"))).toEqual({ version: 3, identity: accountEvidenceScope(s.accounts.codex).identity, sourceIdentity: JSON.stringify([host.alias, host.ssh, null]), reading, at: ctx.now });
+  expect(readAccountLedger(ctx, s.accounts.codex, { box: host })).toMatchObject({ capturedAt: ctx.now - 20, windows: [{ name: "5h", usedPct: 45 }, { name: "weekly", usedPct: 20 }] });
+  expect(existsSync(join(ctx.pacerHome, "cache", "remote-usage"))).toBe(false);
+});
+
+test("a host reading is filed under that host's folder and the account uses the newest", async () => {
+  const { ctx, home, s, host } = fixture();
+  session(join(home, ".codex"), ctx.now - 20, 45);
+  await probeCodexUsage(ctx, host, s.accounts.codex);
+  const owners = accountOwners(ctx, s.accounts.codex, s.hosts);
+  expect(owners.map(o => o.host)).toEqual([null, "box"]);
+  expect(readLedger(ctx, "codex", owners[1].owner.id)).toMatchObject({ capturedAt: ctx.now - 20, source: "session-log" });
+  expect(readLedger(ctx, "codex", owners[0].owner.id)).toBeNull();
+  expect(readAccountLedger(ctx, s.accounts.codex, s.hosts)).toMatchObject({ capturedAt: ctx.now - 20, remoteHost: "box", windows: [{ name: "5h", usedPct: 45 }, { name: "weekly", usedPct: 20 }] });
+  expect(readAccountLedger(ctx, s.accounts.team, s.hosts).windows).toEqual([]);
 });
 
 test("probe uses the declared remote account home", async () => {
@@ -142,15 +157,16 @@ test("host check probes Codex accounts", async () => {
   expect(await read()).toMatchObject({ remoteHost: "box", windows: [{ usedPct: 40 }, {}] });
 });
 
- test("changed remote account home invalidates cached observations and nested alternatives", async () => {
+ test("a reading reported from one remote folder is not shown for another folder on the same host", async () => {
   const { ctx, home, s, host } = fixture();
   session(join(home, ".codex"), ctx.now - 10, 70);
   session(join(home, ".codex"), ctx.now - 20, 50, "rollout-other.jsonl");
   await probeCodexUsage(ctx, host, s.accounts.codex);
   const changed = { ...host, accounts: { ...host.accounts, codex: { home: "~/.replacement" } } };
-  const cached = cachedRemoteUsage(ctx, s.accounts.codex, { box: changed });
-  expect(cached?.capturedAt).toBeNull();
-  expect(cached?.alternatives).toBeUndefined();
+  expect(readAccountLedger(ctx, s.accounts.codex, { box: host }).capturedAt).toBe(ctx.now - 10);
+  const moved = readAccountLedger(ctx, s.accounts.codex, { box: changed });
+  expect(moved.capturedAt).toBeNull();
+  expect(moved.alternatives ?? []).toEqual([]);
   expect(accountEvidenceScope(s.accounts.codex, { box: changed }).identity).not.toBe(accountEvidenceScope(s.accounts.codex, { box: host }).identity);
  });
 

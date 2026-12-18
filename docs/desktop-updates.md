@@ -1,312 +1,271 @@
 # Desktop updates
 
-Desktop OTA updates install one complete macOS release: the app, bundled service,
-CLI and embedded UI. The first OTA-capable release must be installed manually.
-Production publishing remains disabled until the signed native validation matrix
-is accepted; an unsigned development build does not enable production OTA.
+The macOS desktop app updates itself. One release holds the app, the background
+service, the CLI and the UI. The app replaces itself and then makes the service
+match. Nothing has to finish or be healthy first: running tasks, the state of the
+service and an earlier failed update do not stop it
+([ADR 0034](decisions/0034-desktop-updates-never-blocked.md)).
 
-The disposable Apple Silicon harness has verified a complete upgrade and recovery
-from failed candidate startup, helper crash, and interruption after installation.
-Recovery checks include fresh desktop/service sign-in, data preservation, and
-continued app/service operation after the recovery job retires. Deliberate
-restoration failure also preserved recovery evidence and kept admission closed.
-This is development evidence using disposable signatures. Developer
-ID signing, notarization, Intel execution and reboot recovery still require release
-validation. The native adapter does not yet advertise service adoption; its API
-and interface remain capability-gated until native adoption validation passes.
-
-## Connection failures
-
-Connecting the desktop for updates does not require every pacer process to be
-idle. The service's own process tree and enrolled lease trees (including
-delegated `_run` / `_session` work) are covered. Short-lived same-path CLI
-clients (status, hooks, `msg inbox`) do not refuse an install forever;
-`reserveIdle` drains enrolled leases before binaries are replaced. Only an unrecognized foreign-path pacer binary blocks an
-install. While an approved update waits for running tasks, Settings → Updates
-shows **Waiting for work to finish** (for example, "Update will install when N
-running tasks finish"), not that automatic updates are unavailable.
-
-### Stale local admission leases
-
-Admission prunes local leases whose process cannot still be that incarnation:
-
-- Not remote and not Orca, and the lease `bootId` differs from the current boot →
-  dead. Local processes, including detached children, never survive a reboot.
-- The lease `runDir` path no longer exists → dead (local leases).
-- Same boot, owner pid gone or reused, `runDir` unfinished → keep only when
-  `runDir/child` or `runDir/pid` names a process still alive on that boot
-  (identity via `pid+birth+bootId` from the live process). If no live child can
-  be identified, the lease is dead.
-- Remote and Orca leases still need positive completion evidence, as before.
-
-If the desktop cannot verify its connection to the service (identity, registration
-or signing), Settings → Updates reports **Automatic desktop updates are
-unavailable**, with the reason when the native shell can provide it. Normal
-service work may continue. A missing desktop update status does not mean that a
-desktop update was checked or installed. Manual installation is a separate,
-labelled fallback option.
-
-CLI-installed services can lack the release identity and native channel required
-by desktop updates. An explicit legacy-service bootstrap is being designed to
-transfer a supported service safely; the connection diagnostic alone does not
-perform that transfer or grant update authority.
-
-### Desktop is newer than the running service
-
-The desktop window loads its screens from the running service. If that service is
-older, the desktop shows both live versions before opening those screens. Choose
-**Continue current work** to use the older screens for now; new controls such as
-Dispatcher appear only after the service itself runs the newer release. The
-desktop checks the live service response, not just a CLI file on disk.
-
-For a separately installed older service, finish running tasks and terminal
-sessions before using that installation's update method. Its legacy updater may
-restart the service immediately. The old **Settings → Updates** button does not
-wait for active work. Update the CLI with its original installer (`pacer update`,
-`brew upgrade pacer`, or `npm install -g @lamtuanvu/pacer@latest` as appropriate),
-then run `pacer service restart` after work has finished. Quit and reopen the
-desktop; confirm the running service version shown there matches the desktop
-version. A CLI version shown by `pacer --version` alone does not prove that the
-already-running service has restarted.
-
-On macOS, when the running service is this desktop's own older service (the
-launchd job runs this bundle's `Contents/Resources/pacer serve` for this pacer
-home and port, and no update or maintenance journal, adoption or attached service
-is in flight), the desktop restarts it onto the bundled binary with the bundled
-CLI's `pacer service restart`, which hands running work over, then reconnects.
-It tries once per pair of service and app versions per launch. If the restart
-fails, or the desktop cannot prove it owns the service, it shows the
-outdated-service page with the link to these instructions instead. The desktop
-never restarts a foreign, attached or CLI-owned service, and on Linux it never
-restarts the service unit itself.
-
-### Service replaced by another build
-
-If a previously consented desktop service runs from a build the app cannot
-verify, the desktop offers **Use the app's service** before its normal version
-check. The confirmation is a page bundled with the app, not the service's web
-app. It shows both command paths, the version the other build reports, the
-service label, port, data home and any work counts it can read. **Not now**
-keeps the current service and is remembered for that executable identity. A
-changed executable causes the choice to appear again. While the offer is open,
-the desktop checks the service about every 30 seconds instead of continuously.
-
-If you chose to keep your own command at Welcome, the launch is never
-interrupted: that choice is offered only in **Settings → Updates**, which
-reports that automatic updates are unavailable for a service the app cannot
-verify and offers **Review service replacement**. The confirmation page, **Not
-now** and the transaction below are the same; the service changes only when you
-confirm it there. A committed replacement also records that you chose the app's
-service, so the desktop stops running your own command for its own calls.
-
-**Settings → Updates** explains that the service was replaced and offers
-**Review service replacement**, which opens the same confirmation page, also
-after **Not now**, and is the only way to reach the offer for a command you
-kept at Welcome. Settings also notes when the terminal command and the
-service run different builds.
-
-Confirming stops the inspected service job, registers the signed CLI bundled
-with the app and verifies the new service. Stopping waits, on awake time, for
-that one job and its process to actually go away before anything else happens;
-no other process is ever signalled. Settings and task data stay in the same
-home; the original command file stays in place. The optional terminal
-checkbox moves that file to a timestamped `pacer.pre-app-*` backup and links
-`~/.local/bin/pacer` to the bundled CLI. If that step fails after the service
-was replaced, a notification says so; move `~/.local/bin/pacer` aside and reopen
-pacer, which offers to recreate the command. If the service changed after you
-reviewed it, nothing is changed. **Use the app's service** is shown as
-unavailable, and ignores clicks, for a second after the page appears or the
-window regains focus.
-
-If startup fails, the original registration and service are restored. A
-separate recovery job finishes the restore even if the helper or the desktop
-stops during the switch. If the helper stopped before that job was set up, the
-desktop runs the recovery itself, once per desktop launch, but only when this
-app started the transaction since the Mac last started up. Until the
-transaction finishes, the desktop shows that
-the service is being replaced and does not install, start or sign in to the
-service. It then shows **Kept your current service** with the reason. **Continue
-current service** also hides the offer for that build, like **Not now**.
-**Review service replacement** opens the offer again for a new attempt, also for
-a build you dismissed before; the service changes only if you confirm it. If
-recovery cannot verify the original service, the desktop shows **Service
-replacement needs attention** on every launch. It shows the same page when a
-transaction record can't be read, when the recovery run in this launch left it
-unfinished, or when another app copy or an earlier startup of the Mac began it.
-Keep the transaction files under
-`$PACER_HOME/desktop-updates/native/takeover/` and follow the recovery guidance
-below. Older committed, restored or never-started transactions are removed once
-a newer one exists; recovery-failed and unreadable ones are kept.
+Versions up to 0.22.x use the previous updater, which waits for open work and can
+roll back. They update to the last 0.23.x release, which has the app's own updater,
+and continue from there. If one of them is stuck, see
+[Stuck on a failed update from an old version](#stuck-on-a-failed-update-from-an-old-version).
 
 ## Updating
 
-Open **Settings → Updates** while the desktop is connected. Pacer checks daily
-and downloads eligible updates automatically by default. Turn off automatic
-downloads to choose when to download; **Check for updates** remains available.
-After the complete package is verified, choose **Restart to update**.
+The app checks for a new version shortly after it starts and then every six
+hours. **Settings → Updates** shows the installed version, the state of the
+update, the service version and **Check for updates**.
 
-### Open work
+When a version is available, choose **Install** *version* in Settings or on the
+notice. The app then:
 
-A desktop update waits until open work finishes: tasks, workflows, terminals and
-agent sessions. Nothing keeps running through the swap, because the installer
-deletes the replaced app and macOS can then no longer identify a process started
-from it. Pacer does not stop work to make an update proceed. Finish or close it,
-or choose **Cancel update**.
+1. downloads the package and checks its signature against the update key built
+   into the app;
+2. asks the service to pause running work, for at most 15 seconds;
+3. replaces `pacer.app` and relaunches on the same page;
+4. restarts the service on the new version, which resumes the paused work.
 
-Versions 0.21.1 to 0.21.4 stopped tasks after two minutes of waiting, which could
-lose or corrupt them. Tasks they left paused are retried.
+An install you ask for is never refused. One asked for while a background check
+is running is not dropped: it installs what that check finds.
 
-A waiting request whose version is already installed, for example after a
-manual install, clears itself.
+A release is installed only if its signature also names its version, so a feed
+cannot offer an older package under a newer version number.
 
-The waiting screen offers **Cancel update** until installation starts.
-Cancelling retains the download and requires a new restart request. Quitting
-the requesting desktop or restarting the machine also expires a waiting
-request.
+Settings and the tray take the update state from the app itself, not from the
+service. The relaunch keeps a custom `PACER_HOME` or `PACER_PORT`.
 
-During installation, the managed service holds new work. The replacement desktop
-and service must authenticate, read state successfully and complete desktop
-sign-in before work resumes. Startup verification has a 120-second limit measured
-while the computer is awake. The native helper continues recovery independently
-of the app and service.
+The tray popover keeps showing an available update after the service stops
+answering. A popover opened before the app first reached the service shows the
+service page, with the same update actions as the window on the pages that have
+them. The menu-bar item marks an update only while it is showing the service's
+status.
 
-The CLI exposes the same service operations. Use the registered installation ID
-and current revision from status; a restart additionally pins the offered version:
+### When the service is not working
 
-```sh
-pacer desktop-update status --installation INSTALLATION_ID --json
-pacer desktop-update check --installation INSTALLATION_ID
-pacer desktop-update download --installation INSTALLATION_ID
-pacer desktop-update restart --installation INSTALLATION_ID --version VERSION --revision REVISION
-pacer desktop-update cancel --installation INSTALLATION_ID
-pacer desktop-update configure --installation INSTALLATION_ID --auto-download off
-```
+The update needs no service. The pages the app shows when it cannot start, reach,
+sign in to or use the service, the service belongs to another installation or the
+command-line tool is missing offer **Install the latest version**
+and **Download the latest version**. Install the latest version is also the retry
+after a failed update. Only the download is offered while a download or install
+is already running and when the app cannot replace itself. The setup, permission
+and **Use the app's service** pages do not have them.
+**Try again** for the service itself is on the sign-in page.
 
-A stale revision returns a conflict so another client's decision cannot be
-overwritten. Keep `--request-id` unchanged when retrying an uncertain request;
-reuse with different parameters is rejected. A running service and verified
-desktop connection are required for actions. These commands are separate from
-`pacer update`, which updates standalone CLI installations.
+When the app owns the installation and `pacer service install` fails, it checks
+for a newer release at once, at most once every five minutes, instead of waiting
+for the next scheduled check. A release found this way follows the automatic
+install setting.
+
+### Running tasks
+
+Running tasks and agent sessions are paused before the app is replaced and
+resumed by the new service with the agent's own session resume, in the same
+session and worktree. A resume is not a retry and does not count against the
+task's attempt limit. If the pause does not finish in time, the update goes ahead
+and the new service resumes whatever has no live agent. The same happens after a
+service crash or a reboot.
+
+Antigravity has no headless session resume, so its conversation is replayed into
+a new session. A session that the agent reports as gone fails the task with that
+reason; retry it from the task.
+
+When the CLI owns the installation, an app update does not restart the service,
+so nothing is paused.
+
+### Automatic installs
+
+**Install updates automatically** in **Settings → Updates** is on by default. A
+found update installs when the app window is not in use (hidden, or not the
+focused window). While you are using the window, the app shows **Update available**
+and looks again every few minutes. Turn the switch off to install only when you
+ask.
 
 ### Update channel
 
 **Settings → Updates → Update channel** chooses **Stable** (the default) or
-**Nightly**. Nightly builds are untested daily snapshots of main, signed with the
-same updater key and versioned `<next-minor>-nightly.<YYYYMMDDHHmm>` (for example
-`0.16.0-nightly.202611171700`). The choice is the `update_channel` setting, so
-`pacer config set update_channel nightly` does the same thing, and it applies to the
-standalone CLI too (see [Update checks](cli.md#update-checks)). Changing it asks
-for a new check right away.
+**Nightly**. Nightly builds are untested snapshots of main, signed with the same
+update key and versioned `<next-minor>-nightly.<YYYYMMDDHHmm>`. Changing the
+channel starts a new check.
 
-The service reads the setting on every check and passes it to the native helper.
-Feed addresses are built into the app; the setting picks between them and never
-supplies one. On stable, the helper reads only `stable.json`. On nightly it reads
-`stable.json` and `nightly.json` and offers the newer release, so a stable release
-that is newer than every nightly is still offered. If one feed can't be read, the
-other is used.
+The choice is the `update_channel` setting, so
+`pacer config set update_channel nightly` does the same thing, and it applies to
+the standalone CLI too (see [Update checks](cli.md#update-checks)). Automatic
+installs are a setting of the app alone.
 
-Pacer never downgrades. Switching a nightly install back to stable offers nothing
-until a stable release newer than the installed nightly ships; Settings says
-"You'll move to the next stable release when it's newer than this nightly." Then
-the update proceeds as usual.
+On Nightly the app offers the newer of the stable and nightly releases. Pacer
+never downgrades: after switching back to Stable, nothing is offered until a
+stable release newer than the installed nightly ships.
 
-## Ownership and compatibility
+### When an update fails
 
-ADR 0021 records which one installation — the CLI or this app — owns the service, the
-`pacer` command, updates and agent hooks, at `$PACER_HOME/owner.json`. The app becomes the
-owner when you accept its Welcome/Consent screen, or when a service replacement (above)
-commits; from then on `pacer update` and `pacer service install|uninstall` from the CLI
-exit with a message to use **Settings** here instead, unless that CLI process is this app's
-own bundled copy. `pacer update --release-ownership` or
-`pacer service install --release-ownership` from a terminal hands the installation back to
-the CLI — it restores the terminal command from its `pacer.pre-app-*` backup when one
-exists, re-registers the service from the CLI, and records the CLI as owner; it refuses
-while tasks or terminal sessions are running unless run with `--force`.
+A failed update leaves the installed app in place. A download that receives
+nothing for 60 seconds, or is still running after 30 minutes, fails like an
+unreachable server. Each failure offers
+**Download the latest version**, which opens the release page; install the
+`.dmg` over the old app as for a [new install](../README.md#macos-desktop-app).
 
-Pacer verifies the canonical app, signed executable identities, process
-incarnations, service registration, data home and port. A matching process name
-or listening port does not establish ownership. The destination must be writable
-without administrator access. Permission failures never trigger elevation.
+| Message | Meaning and what to do |
+| --- | --- |
+| "pacer couldn't reach the update server." | The feed or the download could not be fetched. Check the connection, then **Try again**. |
+| "The download didn't pass its signature check, so it was not installed." | The package was damaged or not signed with pacer's key. **Try again**; if it repeats, download the latest version and report it. |
+| "pacer can't replace itself in the folder it is installed in." | Your user cannot write to that folder. Install the downloaded `.dmg` by hand, or move the app to a folder you can write to. Pacer never asks for administrator rights. |
+| "The update couldn't finish." | Anything else. **Try again**, or download the latest version. The app log has the error. |
 
-An attached external service keeps its own update method. A compatible desktop
-update replaces only the app and reconnects to that same service. It does not
-stop the external service or change its registration, CLI, hooks or data. Taking
-ownership requires the separate explicit service-adoption flow; an unsupported
-service cannot be adopted by force.
+**Move pacer to Applications** means the app cannot replace itself where it runs:
+it was opened from the folder it was downloaded to (macOS runs a read-only copy),
+or it is on a read-only disk. Only the download is offered. Move `pacer.app` to
+Applications and open it again.
 
-When **Use the desktop service** is available, its confirmation shows the current
-and replacement service executables, registration label and port. The change
-waits for active work, then switches the registration to the bundled CLI and
-verifies the desktop's connection. It preserves the external CLI files and data.
-**Cancel service change** is available while waiting. If startup fails, recovery
-restores and verifies the original service registration. A completed transfer
-shows the previous and resulting installation IDs.
-When the external service uses launchd's `Background` process type, the managed
-service registration uses `Standard`; recovery retains the exact original
-registration bytes. This launch-mode change is still undergoing signed native
-validation and does not make service adoption available in production.
+**Updates unavailable** means this is a development build without an update key.
 
-For CLI adoption, first read status and confirm the two displayed paths:
+### Stuck on a failed update from an old version
 
-```sh
-pacer desktop-update adopt --installation INSTALLATION_ID --from-service CURRENT_EXECUTABLE --to-service DESKTOP_EXECUTABLE
-pacer desktop-update adopt-cancel --installation INSTALLATION_ID
-```
+An old version can stay on **Recovery needs attention**, or keep refusing to
+update or to start the service. To recover:
 
-These paths confirm the inspected change; they cannot select another executable.
-An explicit `--revision` for `adopt` uses the update revision; `adopt-cancel` uses
-the separate service-change revision shown in status.
+1. Quit pacer.
+2. Download the latest `.dmg` from
+   [GitHub Releases](https://github.com/lamtuanvu/pacer/releases/latest) and drag
+   `pacer.app` over the old one.
+3. Leave `~/.pacer` (or your `PACER_HOME`) as it is. It holds your settings and
+   tasks.
+4. Open the app. It removes the old updater's leftover files and background jobs
+   and registers the service again.
 
-The initial supported baseline must implement admission and recovery. Known old
-or conflicting pacer processes block maintenance when their work cannot be
-accounted for. Process enumeration cannot reliably identify an arbitrarily
-renamed legacy executable; do not run independent older binaries against the
-same data home during maintenance. Stale local leases follow the prune rule in
-[Stale local admission leases](#stale-local-admission-leases) so an unfinished
-`runDir` from a previous boot cannot block install forever.
+Releases after 0.24.0 no longer carry the previous updater. An old
+version's updater reads the first-generation feeds (`stable.json`, `nightly.json`),
+which stay on 0.24.0, so it installs that release, and that
+release then updates itself from `stable-2.json` or `nightly-2.json`
+([distribution](distribution.md#signed-macos-desktop-updates)).
 
-The bundled CLI refuses standalone self-replacement, including direct execution
-from inside the app. Update the whole desktop package instead. Linux and Windows
-OTA, remote host updates and automatic changes to npm/Homebrew installations are
-outside this macOS feature.
+## The service follows the app
 
-## Recovery
+When the desktop app owns the installation, it runs the bundled
+`pacer service install` whenever the service needs it: the service is not
+registered or loaded, it stops answering, it runs another version than the app,
+or it is registered to another executable (a CLI install, Homebrew, or a
+terminal command that no longer points at the app). A registration through a
+link that resolves to the app's CLI counts as the app's; the app's own installs
+register the bundle path itself. Before it replaces a service that is answering,
+it asks that service to pause running work, which the new service resumes. This
+is the same step after an update, a crash, a manual install or a takeover.
 
-When the desktop cannot verify the running service version, or detects an older
-release, its bundled screen shows the observed releases and conservative manual
-guidance. The version check does not establish installation ownership, active
-work, or permission to reconcile the service. Identify the installation owner
-and finish tasks and terminal sessions before any update or restart. A legacy
-updater can restart immediately. For standalone installations use `pacer update`
-and, if needed, `pacer service restart`; Homebrew uses `brew upgrade pacer`, and
-npm uses `npm install -g @lamtuanvu/pacer@latest`. An external service remains
-attached and its owner manages it. Continuing current work acknowledges the
-observed release for this session; it does not authorize a service change.
+If the install fails while the current service still answers, the app resumes the
+work it paused and keeps using that service, even when it is older than the app.
+The first failure is a notification ("pacer couldn't move the service to this
+app's copy"), and **Settings → Updates** shows the same headline, the reason in
+plain words, the error under **Technical details**, and **Try again**. The app tries again on
+its own, after 20 seconds for the first three failures, then every 5 minutes, and
+pauses work only right before each try. **Try again** tries at once. If the app's
+own command-line tool is missing, it does not retry and says to reinstall pacer.
+If the current service is too old to use at all, or no service answers, the app
+shows the service failure page instead, with the reason, **Try again**, **Install
+the latest version** and **Download the latest version**.
 
-If startup verification fails after installation begins, pacer restores the
-previous complete package and managed registration, then verifies them before
-reopening work admission. Settings, task history and credential references stay
-in place; recovery does not replace the data directory with an old snapshot.
-The failed candidate is excluded from automatic retry. Cancelling before
-installation does not quarantine the candidate.
+A service that answers but refuses sign-in for 30 seconds is registered again.
+Because that restarts running agents, the next such attempts wait 5, then 15, then
+30 minutes each. A successful sign-in resets the wait. **Try again** signs in at
+once and clears the wait; if sign-in is still refused 30 seconds later, the
+service is registered again.
 
-A successful release is not automatically rolled back after it begins accepting
-work. If restoration cannot be verified, pacer reports recovery failure and
-retains the journal and backup. Keep those files and the data home, quit the
-desktop, and report the diagnostic information through the repository's issue
-tracker. Do not delete the recovery directory or manually reopen the work gate.
+Moving `pacer.app` keeps it the owner: when the app command recorded as owner no
+longer exists, the moved app records its new path. A second copy of the app does
+not take over while the recorded one is still there.
 
-Private recovery records live under `$PACER_HOME/desktop-updates/`. They include
-process and installation authority and are not public API payloads. Avoid posting
-these files wholesale; redact private paths and identifiers in a diagnostic
-report. Update signatures and Apple code identity are checked before candidate
-code executes. Production builds use a compiled trust key and signing team. Their native
-transport library is signed with the same team and verified before loading;
-runtime environment variables cannot redirect desktop update trust.
-Release validation starts the signed helper's native runtime and updater plugin
-before notarization, in addition to testing the CLI's native socket transport.
+On every launch the owning app also deletes what the old updater and the old
+service takeover left behind: the recovery jobs of the installations and takeovers
+recorded under this `PACER_HOME`, and their transaction folders and records under
+`$PACER_HOME/desktop-updates/` (including `native/takeover/`). The transaction
+folders held full copies of the app, so this frees disk space. An old update
+whose journal is unfinished and whose files changed in the last ten minutes is
+left alone until a later launch. Another pacer home's jobs are not touched.
+
+On Linux the app does not restart the service unit itself.
+
+## Ownership
+
+[ADR 0021](decisions/0021-single-installation-owner.md) records which one
+installation, the CLI or this app, owns the service, the `pacer` command, updates
+and agent hooks, at `$PACER_HOME/owner.json`. The app becomes the owner when you
+accept its Welcome/Consent screen, or when you choose **Use the app's service**
+(below);
+from then on `pacer update` and `pacer service install|uninstall` from the CLI
+exit with a message to use **Settings** here instead, unless that CLI process is
+this app's own bundled copy. `pacer update --release-ownership` or
+`pacer service install --release-ownership` from a terminal hands the
+installation back to the CLI: it restores the terminal command from its
+`pacer.pre-app-*` backup when one exists, re-registers the service from the CLI,
+and records the CLI as owner. It refuses while tasks or terminal sessions are
+running unless run with `--force`.
+
+An attached external service keeps its own update method. An app update replaces
+only the app and reconnects to that service. It does not stop it or change its
+registration, CLI, hooks or data.
+
+The bundled CLI refuses to replace itself, including when run from inside the
+app. Update the whole app instead. Linux and Windows desktop updates, remote host
+updates and automatic changes to npm or Homebrew formula installs are outside
+this macOS feature.
+
+### Desktop is newer than the running service
+
+If the service is older and the app cannot restart it (it does not own it, or the
+restart failed), the app shows both versions before opening the screens, which are
+served by
+the running service. **Continue current work** uses the older screens for now. It
+does not authorize a service change.
+
+Update that installation with its own method: `pacer update`,
+`brew upgrade pacer`, or `npm install -g @lamtuanvu/pacer@latest`, then
+`pacer service restart` if needed. Finish running tasks and terminal sessions
+first when the installed version is old, since its updater may restart the
+service at once. Then quit and reopen the app and check the service version
+shown there; `pacer --version` alone does not prove that the running service
+restarted.
+
+### Use the app's service
+
+When the app does not own the installation (no owner is recorded, or the CLI is the
+owner) and the service runs another executable than the app's CLI, the app offers
+**Use the app's service**: at launch unless you chose **Keep mine**, and in
+**Settings → Updates**. The confirmation is a page bundled with the app, not the
+service's web app. It shows the current executable and version, the app's CLI, the
+service label, port, data home and the work counts it can read, and says that
+running work may be interrupted.
+
+Confirming makes the app the recorded owner
+([ADR 0036](decisions/0036-service-ownership-without-helper.md)). With **Also point
+the terminal command at the app**, the current `~/.local/bin/pacer` moves to a
+timestamped `pacer.pre-app-*` backup and is replaced by a link to the bundled CLI.
+The app's service sync then pauses running work and registers the service to the
+app's CLI, as above; the new service resumes the paused work. A service too old to
+pause stops its work, which resumes as after a crash. Settings and task data stay in
+the same home, and the other executable is never run, changed or deleted.
+
+There is no automatic way back. If the app cannot register its service, it keeps
+the current service and tries again as described above; if the app's service does
+not start, the service failure page offers **Install the latest version** and
+**Download the latest version**. To return to the other installation, hand it back with
+`pacer update --release-ownership` (see Ownership).
+
+**Not now** keeps the current service and is remembered for that executable's
+contents; a changed executable offers the choice again. Choosing **Use this app's
+pacer** on the Welcome or Existing page does the same as confirming here.
+
+## Service operations
+
+`pacer desktop-update` and the `desktop.update.*` operations belonged to the
+previous updater. They remain in protocol 3 for older clients and are removed in
+the next protocol major. `status` reports phase `idle` with no update actions and
+an `app_managed` message whose hint points to Settings > Updates and, for an app
+from 0.22.x or earlier, to the latest release. `check`, `download`, `restart`,
+`cancel` and `configure` are refused with `not_allowed` and the hint to use
+Settings > Updates. Service adoption is retired: `adopt` and `adoptCancel` are
+refused with the hint to choose **Use the app's service**. The snapshot's
+`desktopUpdates` list is always empty. These commands are separate from
+`pacer update`, which updates standalone CLI installations.
 
 See [distribution](distribution.md#signed-macos-desktop-updates) for release
-requirements, [live validation](testing/live-validation.md) for disposable
-fixtures, and [the architecture decision](decisions/0001-desktop-ota.md) for
-maintenance and recovery boundaries.
+requirements and [live validation](testing/live-validation.md) for disposable
+fixtures.

@@ -6,9 +6,10 @@ import { callOp } from "../src/api/ops";
 import { eventsSince } from "../src/api/events";
 import { clientControl } from "../src/clients/control";
 import * as report from "../src/canvas/report";
-import { checkProject, RETRY_MIN_S } from "../src/canvas/check-schedule";
+import { checkProject, RETRY_MAX_S, RETRY_MIN_S, retryWait } from "../src/canvas/check-schedule";
 import { checkersFor, listFindings, projectCheckers, runChecks, UNVERIFIED_NO_RENDERER, UNVERIFIED_RULE, checkViewport } from "../src/canvas/check";
-import { checkRecord, isOverridden, rememberedKinds } from "../src/canvas/findings";
+import { checkRecord, isOverridden, rememberedKinds, replaceFindings, withIds } from "../src/canvas/findings";
+import { blockedNote } from "../src/canvas/scan";
 import { reportKey, reportPath } from "../src/canvas/report";
 import type { ProjectState } from "../src/canvas/scan";
 import { canvasDatabase } from "../src/canvas/store";
@@ -16,7 +17,7 @@ import { shutdownPlugins } from "../src/plugins";
 import { createTask, updateTask } from "../src/tasks/store";
 import type { Ctx } from "../src/types";
 import { tmpDir } from "./helpers";
-import { checkHome, CHECK_KIND, enableChecker, installChecker } from "./fixtures/canvas-check-plugins";
+import { checkHome, CHECK_KIND, disableChecker, enableChecker, installChecker } from "./fixtures/canvas-check-plugins";
 
 const HUMAN = { participant: "human" };
 const homes: Ctx[] = [];
@@ -122,7 +123,7 @@ test("I2: the schedule rechecks a 'no renderer' board once a page showing the pr
   expect(await checkProject(ctx, id)).toBe(0);
 });
 
-test("I2: a page that connects but cannot render is retried once, not on every pass", async () => {
+test("I2: a page that connects but cannot render is retried once per interval, not on every pass", async () => {
   const { ctx, id } = await setup({ a: "fine" });
   await checkProject(ctx, id);
   page(ctx, id);
@@ -131,6 +132,45 @@ test("I2: a page that connects but cannot render is retried once, not on every p
   const second = await checkProject(ctx, id);
   expect([first, second]).toEqual([1, 0]);
 }, 30_000);
+
+test("acceptance2 bug 1: a retry that fails too does not leave 'no renderer' until a manual check; the next interval tries again", async () => {
+  const { ctx, root, id } = await setup({ a: "fine" });
+  page(ctx, id);
+  // An edit made outside pacer while the page is connected; the page does not answer in time.
+  writeFileSync(join(root, "a.html"), "edited");
+  expect(await checkProject(ctx, id)).toBe(1);
+  expect(listFindings(ctx, id, { board: "a" }).some(f => f.rule === UNVERIFIED_RULE)).toBe(true);
+  page(ctx, id); // a page the service took for gone enrols again on its next poll
+  ctx.now += RETRY_MIN_S + 1;
+  expect(await checkProject(ctx, id)).toBe(1); // the one retry; the page still does not answer
+  expect(listFindings(ctx, id, { board: "a" }).some(f => f.rule === UNVERIFIED_RULE)).toBe(true);
+  // The page can render now: the next interval's retry clears it with no manual check.
+  render(ctx, id, "a");
+  page(ctx, id);
+  ctx.now += RETRY_MIN_S + 1;
+  expect(await checkProject(ctx, id)).toBe(1);
+  expect(listFindings(ctx, id, { board: "a" }).some(f => f.rule === UNVERIFIED_RULE)).toBe(false);
+}, 60_000);
+
+test("acceptance2 bug 2: turning the checks off and on keeps a person's override while the content is unchanged, and ends it when the content changes", async () => {
+  const { ctx, root, id } = await setup({ a: "FAIL base" });
+  await check(ctx, id, "a");
+  await set(ctx, id, "a", { status: "ready", override_findings: true }, HUMAN);
+  const key = reportKey(ctx, id, "a").key;
+  expect(isOverridden(ctx, id, "base", "a", key)).toBe(true);
+  await disableChecker(ctx, "fx-check-a");
+  await checkProject(ctx, id);
+  expect(listFindings(ctx, id, { board: "a" })).toEqual([]);
+  await enableChecker(ctx, "fx-check-a");
+  render(ctx, id, "a");
+  await checkProject(ctx, id);
+  expect(listFindings(ctx, id, { board: "a" }).length).toBeGreaterThan(0);
+  expect(isOverridden(ctx, id, "base", "a", key)).toBe(true);
+  expect((await status(ctx, id, "a")).status).toBe("ready");
+  // A change of content ends the override.
+  writeFileSync(join(root, "a.html"), "FAIL changed");
+  expect(isOverridden(ctx, id, "base", "a", reportKey(ctx, id, "a").key)).toBe(false);
+}, 60_000);
 
 test("I2: a tab that drops and enrols again cannot make the recheck more often than the minimum interval", async () => {
   const { ctx, id } = await setup({ a: "fine" });
@@ -150,6 +190,59 @@ test("I2: a tab that drops and enrols again cannot make the recheck more often t
     expect(await checkProject(ctx, id)).toBe(1);
   } finally { spy.mockRestore(); }
 }, 60_000);
+
+test("C2: each failed retry of a board no page can render doubles the wait, up to the maximum", async () => {
+  expect([1, 2, 3, 4, 5, 6, 20].map(retryWait)).toEqual([60, 120, 240, 480, 900, 900, 900].map(s => s * RETRY_MIN_S / 60));
+  expect(retryWait(99)).toBe(RETRY_MAX_S);
+  const { ctx, id } = await setup({ a: "fine" });
+  const spy = spyOn(report, "connectedPages").mockImplementation(() => 1);
+  try {
+    expect(await checkProject(ctx, id)).toBe(1); // first check: nothing renders it
+    expect(await checkProject(ctx, id)).toBe(1); // the first retry comes at once
+    for (let n = 1; n <= 5; n++) {
+      ctx.now += retryWait(n) - 1;
+      expect(await checkProject(ctx, id)).toBe(0); // not before the doubled wait
+      ctx.now += 1;
+      expect(await checkProject(ctx, id)).toBe(1);
+    }
+  } finally { spy.mockRestore(); }
+}, 120_000);
+
+test("C8: the board status counts rows: a blocking finding in both themes is one, another element is another", async () => {
+  const { ctx, id } = await setup({ a: "fine" });
+  await check(ctx, id, "a");
+  await set(ctx, id, "a", { status: "ready" }, HUMAN);
+  const hash = (await status(ctx, id, "a")).hash!;
+  const block = (selector: string, theme: "light" | "dark") => ({ plugin: "fx-check-a", rule: "a11y.contrast", severity: "block" as const, message: "contrast too low", selector, theme });
+  replaceFindings(ctx, id, "base", "a", withIds(id, "base", "a", hash, [block("#title", "light"), block("#title", "dark")]));
+  expect(await status(ctx, id, "a")).toMatchObject({ status: "draft", status_note: blockedNote(1) });
+  replaceFindings(ctx, id, "base", "a", withIds(id, "base", "a", hash, [block("#title", "light"), block("#title", "dark"), block("#go", "dark")]));
+  expect(await status(ctx, id, "a")).toMatchObject({ status: "draft", status_note: blockedNote(2) });
+}, 60_000);
+
+test("M3: a page that arrives starts the doubling over; a tab that drops and enrols again does not", async () => {
+  const { ctx, id } = await setup({ a: "fine" });
+  let pages = 1;
+  const spy = spyOn(report, "connectedPages").mockImplementation(() => pages);
+  try {
+    expect(await checkProject(ctx, id)).toBe(1); // first check: nothing renders it
+    expect(await checkProject(ctx, id)).toBe(1); // retry 1, at once
+    ctx.now += retryWait(1); expect(await checkProject(ctx, id)).toBe(1); // retry 2
+    ctx.now += retryWait(2); expect(await checkProject(ctx, id)).toBe(1); // retry 3: the next waits retryWait(3) = 240 s
+    // The same tab drops and enrols again within a few seconds: no new page, the wait stays.
+    pages = 0; ctx.now += 5; await checkProject(ctx, id);
+    pages = 1; ctx.now += 5; expect(await checkProject(ctx, id)).toBe(0);
+    ctx.now += RETRY_MIN_S; expect(await checkProject(ctx, id)).toBe(0);
+    // The canvas had no page for a minute, then one is opened: it is tried within RETRY_MIN_S of the last retry, not 240 s.
+    pages = 0; await checkProject(ctx, id);
+    ctx.now += RETRY_MIN_S; await checkProject(ctx, id);
+    pages = 1; expect(await checkProject(ctx, id)).toBe(1);
+    // A second page alongside one that cannot render starts it over too.
+    ctx.now += retryWait(1); expect(await checkProject(ctx, id)).toBe(1); // n = 2 now
+    ctx.now += RETRY_MIN_S; expect(await checkProject(ctx, id)).toBe(0);
+    pages = 2; expect(await checkProject(ctx, id)).toBe(1);
+  } finally { spy.mockRestore(); }
+}, 120_000);
 
 test("I5: with no check plugin, an idle pass writes nothing; with one, a pass over unchanged boards writes nothing either", async () => {
   const none = await setup({ a: "fine" }, { plugins: [] });

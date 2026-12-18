@@ -178,7 +178,7 @@ test("retired policy generation during route reports conflict before attempts",a
 });
 
 const admissionLeasePresent=async(ctx:ReturnType<typeof setup>["ctx"],lease:string)=>{
- const {withDesktopCoordinator}=await import("../src/update/desktop/coordinator");
+ const {withDesktopCoordinator}=await import("../src/tasks/admission-coordinator");
  return withDesktopCoordinator(ctx,db=>{
   const row=db.query<{state:string},[]>("SELECT state FROM admission WHERE id=1").get();
   return !!row&&JSON.parse(row.state).leases.some((entry:{id:string})=>entry.id===lease);
@@ -186,7 +186,7 @@ const admissionLeasePresent=async(ctx:ReturnType<typeof setup>["ctx"],lease:stri
 };
 
 test("a duplicate sharing the winning inherited lease cannot finish that lease",async()=>{
- const {beginWorkSync}=await import("../src/update/desktop/admission");
+ const {beginWorkSync}=await import("../src/tasks/admission");
  const f=setup({verdict:"allow"});managedRouting(f);const attempt=f.deps.runAttempt!;let entered!:()=>void,release!:()=>void;
  const ready=new Promise<void>(r=>{entered=r;}),gate=new Promise<void>(r=>{release=r;});
  f.deps.runAttempt=async(...args)=>{entered();await gate;return attempt(...args);};
@@ -207,7 +207,7 @@ test("a duplicate during policy does not write a revision or invalidate the winn
 });
 
 test("a newly inherited pending lease is cleaned when no task can be claimed",async()=>{
- const {beginWorkSync}=await import("../src/update/desktop/admission");
+ const {beginWorkSync}=await import("../src/tasks/admission");
  const f=setup({verdict:"allow"}),id="t-20000101-000000-abcd",lease=beginWorkSync(f.ctx,{kind:"task",id,label:"Missing inherited task"});
  const ctx={...f.ctx,env:{...f.ctx.env,PACER_ADMISSION_TASK:id,PACER_ADMISSION_LEASE:lease}};
  await expect(runTask(ctx,id,f.deps)).rejects.toThrow("unknown task");expect(await admissionLeasePresent(ctx,lease)).toBe(false);

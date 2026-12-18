@@ -12,7 +12,7 @@ import { isExecutorSession, isOrchestratorSession } from "../install/role";
 import { WORKFLOW_OPS_REFUSAL } from "./caller-policy";
 import { normalizeWorkflowObject, parseWorkflow } from "../workflow/parse";
 import { validateWorkflow } from "../workflow/validate";
-import { addDefinition, getDefinition, getGraph, getQuestion, getRun, listDefinitions, listOpenPersonQuestions, listDecisions, listQuestions, listRuns, recordDecision, rootRunId, runEntityValue, stepByTask, stepByTaskIfPresent, stepsOfRun, updateRun, workflowDatabase, type RunStatus } from "../workflow/store";
+import { addDefinition, getDefinition, getGraph, getQuestion, getRun, listDefinitions, listOpenPersonQuestions, listDecisions, listQuestions, listRuns, recordDecision, rootRunId, runEntityValue, stepByTask, stepByTaskIfPresent, stepsOfRun, updateRun, workflowDatabase, type RunRow, type RunStatus } from "../workflow/store";
 import {
   answerQuestion, askQuestion, escalateQuestion, syncHumanStepAnswerers,
 } from "../workflow/questions";
@@ -152,11 +152,44 @@ async function resolveFailedStep(
 }
 
 /** callOp deps → engine deps: tests stub delegation through OpDeps. */
-function engineDeps(deps: OpDeps): { deps: EngineDeps; spawn?: SpawnRunner } {
+export function engineDeps(deps: OpDeps): { deps: EngineDeps; spawn?: SpawnRunner } {
   return {
     deps: deps.delegate ? { ...defaultEngineDeps, delegate: deps.delegate } : defaultEngineDeps,
     spawn: deps.spawnRunner,
   };
+}
+
+/** What run.start does, for the operations that start a run on a person's behalf (a canvas kind's workflow). */
+export async function startRunForCaller(
+  ctx: Ctx,
+  p: { workflow: string; repo: string; brief: string; title?: string | undefined; priority?: string | undefined; publish?: "draft" | undefined },
+  deps: OpDeps,
+): Promise<RunRow> {
+  assertPersonCaller(ctx);
+  const { deps: engine, spawn } = engineDeps(deps);
+  // Ownership comes from the caller identity, never from request fields. Human
+  // and identified external participants keep their id; any other caller gets
+  // an explicit non-human `unknown:<id>` so new runs never leave origin NULL
+  // (NULL identifies a pre-upgrade run, which stays human-owned).
+  const caller = callerParticipant(ctx, {
+    appAuthenticated: deps.appAuthenticated,
+    participant: deps.participant ?? localHuman(ctx),
+  }).id;
+  const origin = caller === "human" || caller.startsWith("external:")
+    ? caller
+    : `unknown:${caller}`;
+  // The engine publishes the run entity: on creation, on a failed start and on
+  // every status change it makes.
+  // Return the store row (same shape as run.list); run.get adds the orchestrator block.
+  return startRun(ctx, {
+    workflow: p.workflow,
+    repo: p.repo,
+    brief: p.brief,
+    origin,
+    ...(p.title ? { title: p.title } : {}),
+    ...(p.priority ? { priority: p.priority as RunPriority } : {}),
+    ...(p.publish ? { publish: p.publish } : {}),
+  }, spawn, engine);
 }
 
 /** Parses a source and runs structural validation, so callers see every error at once.
@@ -193,33 +226,7 @@ export const workflowOps: Record<string, OpDef> = {
       assertRunReader(ctx);
       return listDefinitions(ctx);
     } }),
-  "run.start": op({ ...OP_SCHEMAS["run.start"], handler: async (ctx, p, deps) => {
-      assertPersonCaller(ctx);
-      const { deps: engine, spawn } = engineDeps(deps);
-      // Ownership comes from the caller identity, never from request fields. Human
-      // and identified external participants keep their id; any other caller gets
-      // an explicit non-human `unknown:<id>` so new runs never leave origin NULL
-      // (NULL identifies a pre-upgrade run, which stays human-owned).
-      const caller = callerParticipant(ctx, {
-        appAuthenticated: deps.appAuthenticated,
-        participant: deps.participant ?? localHuman(ctx),
-      }).id;
-      const origin = caller === "human" || caller.startsWith("external:")
-        ? caller
-        : `unknown:${caller}`;
-      // The engine publishes the run entity: on creation, on a failed start and on
-      // every status change it makes.
-      // Return the store row (same shape as run.list); run.get adds the orchestrator block.
-      return startRun(ctx, {
-        workflow: p.workflow,
-        repo: p.repo,
-        brief: p.brief,
-        origin,
-        ...(p.title ? { title: p.title } : {}),
-        ...(p.priority ? { priority: p.priority as RunPriority } : {}),
-        ...(p.publish ? { publish: p.publish } : {}),
-      }, spawn, engine);
-    } }),
+  "run.start": op({ ...OP_SCHEMAS["run.start"], handler: (ctx, p, deps) => startRunForCaller(ctx, p, deps) }),
   "run.get": op({ ...OP_SCHEMAS["run.get"], handler: (ctx, p) => {
       // Own-tree grants and resolved participants may read. A run they may not
       // read looks the same as an unknown id. Decisions stay person-only.

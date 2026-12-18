@@ -40,7 +40,7 @@ export const TREE_METHODS: Record<string, MethodDef> = {
     z.object({ tree: handle, path, offset: size.optional(), length: z.number().int().nonnegative().max(TREE_READ_MAX_BYTES).optional() }).strict(),
     z.object({ base64: z.string().max(base64Length(TREE_READ_MAX_BYTES)), size, mtimeMs: z.number() }).strict()),
   "capability.fs.tree.write": method(
-    "Replace or create a regular file of at most 512 KiB in a tree granted `read-write`, atomically, creating missing parent directories inside the tree. An existing file keeps its permissions.",
+    "Replace or create a regular file of at most 512 KiB in a tree granted `read-write`, atomically, creating missing parent directories inside the tree. An existing file keeps its permissions; a file no one may write is refused.",
     z.object({ tree: handle, path, base64: z.string().max(base64Length(TREE_WRITE_MAX_BYTES)) }).strict(),
     z.object({ bytes: size }).strict()),
 };

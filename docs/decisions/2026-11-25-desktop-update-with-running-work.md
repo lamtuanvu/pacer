@@ -2,7 +2,7 @@
 
 Date: 2026-11-25
 
-Status: Proposed. Accepted when the maintainer merges it.
+Status: Superseded by [ADR 0034](0034-desktop-updates-never-blocked.md) (2026-12-08): running work is paused and resumed, and no process is kept alive across the swap. It still describes updates started by versions up to 0.22.0. Original status: proposed.
 
 Context: [desktop updates with running work (part C outline)](../specs/2026-10-29-desktop-update-with-running-work-design.md), [service upgrade with running work](2026-10-29-service-upgrade-with-running-work.md) (part B), [ADR 0001](0001-desktop-ota.md), [interim self-signed OTA releases](../specs/2026-10-20-interim-self-signed-ota-design.md).
 

@@ -10,7 +10,7 @@ import { down, launch, type Session } from "../scripts/live/core";
 import {
   processIdentity,
   signalSameProcess,
-} from "../src/update/desktop/process-identity";
+} from "../src/tasks/process-identity";
 
 async function until(check: () => boolean) {
   const end = Date.now() + 5000;
