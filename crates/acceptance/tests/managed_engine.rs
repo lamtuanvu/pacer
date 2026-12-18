@@ -288,8 +288,10 @@ fn g1_the_plugin_picks_the_runner_and_the_rows_are_written() {
         assert_eq!(event["runner"], "grok");
         assert_eq!(event["model"], json!({"kind": "executor-default"}));
         assert_eq!(event["engine"], decision["engine"]);
-        assert_eq!(event["inputHash"], decision["inputHash"]);
     }
+    // The launch-time resolve reads the status again, so only the last event carries the hash of
+    // the request the stored decision answers.
+    assert_eq!(events[1]["inputHash"], decision["inputHash"]);
     // The dashboard's reader sees the decision.
     let tree = ok(&sb, &service, "dispatch.tree", json!({"id": id}));
     let node = &tree["nodes"][0];
@@ -356,7 +358,7 @@ fn g2_a_failing_engine_falls_back_to_the_ladder() {
 /// is the same.
 #[test]
 fn g3_a_failing_engine_without_a_fallback_queues_or_fails_the_task() {
-    for name in ["unknown", "error", "die", "nomatch"] {
+    for name in ["unknown", "garbage", "error", "die", "slow", "nomatch"] {
         let (sb, dir) = sandbox(&dispatch("queue", ""), name);
         let service = serve(&sb);
         let id = managed(&sb, &service);
@@ -381,21 +383,25 @@ fn g3_a_failing_engine_without_a_fallback_queues_or_fails_the_task() {
         drop(service);
         no_service_manager_call(&sb);
     }
-    let (sb, _dir) = sandbox(&dispatch("queue", "  onNoMatch: fail\n"), "unknown");
-    let service = serve(&sb);
-    let id = managed(&sb, &service);
-    assert!(
-        sb.wait_until(WAIT, || task(&sb, &service, &id)["state"] == "failed"),
-        "{}",
-        task(&sb, &service, &id)
-    );
-    let t = task(&sb, &service, &id);
-    assert_eq!(
-        t["summary"], "No dispatch candidate satisfies policy",
-        "{t}"
-    );
-    assert_eq!(launched(&sb, &id), 0);
-    assert!(decisions(&sb, &id).is_empty());
+    // TypeScript has no separate error path for a broken engine: the preview carries no
+    // proposal and `onNoMatch` decides, so `fail` fails the task whatever broke.
+    for name in ["unknown", "garbage", "error", "die", "slow"] {
+        let (sb, _dir) = sandbox(&dispatch("queue", "  onNoMatch: fail\n"), name);
+        let service = serve(&sb);
+        let id = managed(&sb, &service);
+        assert!(
+            sb.wait_until(WAIT, || task(&sb, &service, &id)["state"] == "failed"),
+            "{name}: {}",
+            task(&sb, &service, &id)
+        );
+        let t = task(&sb, &service, &id);
+        assert_eq!(
+            t["summary"], "No dispatch candidate satisfies policy",
+            "{name}: {t}"
+        );
+        assert_eq!(launched(&sb, &id), 0, "{name}");
+        assert!(decisions(&sb, &id).is_empty(), "{name}");
+    }
 }
 
 /// G4: the launch-time resolve changes the decision. The plugin names grok first and codex when
@@ -512,4 +518,208 @@ fn g6_a_project_allowlist_still_bounds_the_engines_choice() {
     assert_eq!(task(&sb, &service, &id)["executor"], "codex");
     let offered = candidate_ids(&sent(&dir));
     assert_eq!(offered.len(), 1, "grok is not offered: {offered:?}");
+}
+
+/// An OpenAI-compatible endpoint the `ollama` classifier adapter asks: every request is
+/// answered by its question (`task_kind`: the kind `kind`; `difficulty`: `score`), or answered
+/// late (`hang`) or with a 500 (`fail`). `asked` counts the requests.
+struct Classifier {
+    url: String,
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+fn classifier(kind: &'static str, score: f64, how: &'static str) -> Classifier {
+    use std::io::{Read, Write};
+    use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let counter = Arc::clone(&counter);
+            std::thread::spawn(move || {
+                let mut data = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let n = stream.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    data.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&data).into_owned();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let length = head
+                            .to_ascii_lowercase()
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok())
+                            .unwrap_or(0usize);
+                        if body.len() >= length {
+                            break;
+                        }
+                    }
+                }
+                counter.fetch_add(1, Ordering::SeqCst);
+                let body = String::from_utf8_lossy(&data).into_owned();
+                if how == "hang" {
+                    std::thread::sleep(Duration::from_secs(4));
+                }
+                let content = if body.contains("\"name\":\"difficulty\"") {
+                    format!("{{\"score\": {score}, \"confidence\": 0.95}}")
+                } else {
+                    format!("{{\"choice\": \"{kind}\", \"confidence\": 0.95}}")
+                };
+                let reply = json!({"choices": [{"message": {"content": content}}]}).to_string();
+                let status = if how == "fail" {
+                    "500 Internal Server Error"
+                } else {
+                    "200 OK"
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+            });
+        }
+    });
+    Classifier { url, asked }
+}
+
+/// The `classifier:` section: the adapter asks `url`, and the runner `cheap` is of the cheap tier
+/// when the difficulty falls below `max_for_cheap`.
+fn classified(c: &Classifier, cheap: &str) -> String {
+    let other = if cheap == "codex" { "grok" } else { "codex" };
+    format!(
+        "classifier:\n  default: ollama\n  timeout_ms: 800\n  decisions:\n    difficulty: {{max_for_cheap: 0.6}}\n  tiers: {{{cheap}: cheap, {other}: capable}}\n  adapters:\n    ollama: {{base_url: \"{}/v1\"}}\n",
+        c.url
+    )
+}
+
+fn logged(sb: &Sandbox, decision: &str, id: &str) -> Vec<Value> {
+    fs::read_to_string(sb.pacer_home().join("decisions.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|e| e["decision"] == decision && e["task_id"] == id)
+        .collect()
+}
+
+fn delegated(sb: &Sandbox, service: &Service) -> String {
+    ok(
+        sb,
+        service,
+        "task.delegate",
+        json!({"goal": "write the changelog entry", "repo": sb.repo().display().to_string(),
+            "difficulty": "simple", "force": true}),
+    )["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// H1: `filterExecutors` removes a runner. The difficulty answer (0.2) is below the cheap
+/// threshold, so only the capable runners may take the task, and the ladder's first choice
+/// (codex, a cheap runner here) is left out. Managed and plain work both ask it, once.
+#[test]
+fn h1_the_filter_hook_removes_a_runner_for_managed_and_plain_work() {
+    for work in ["managed", "plain"] {
+        let c = classifier("feature", 0.2, "answer");
+        let (sb, _dir) = sandbox(&classified(&c, "codex"), "first");
+        let service = sb.serve_ready();
+        let id = if work == "managed" {
+            managed(&sb, &service)
+        } else {
+            delegated(&sb, &service)
+        };
+        assert!(
+            sb.wait_until(WAIT, || launched(&sb, &id) == 1),
+            "{work} never launched: {}",
+            task(&sb, &service, &id)
+        );
+        assert_eq!(task(&sb, &service, &id)["executor"], "grok", "{work}");
+        let asked = logged(&sb, "difficulty", &id);
+        assert_eq!(
+            asked.len(),
+            1,
+            "{work}: asked once, not on every tick: {asked:?}"
+        );
+        assert_eq!(asked[0]["adapter"], "ollama");
+        assert_eq!(asked[0]["acted_on"], true);
+        assert_eq!(asked[0]["fallback"], false);
+        drop(service);
+        no_service_manager_call(&sb);
+    }
+}
+
+/// H2: `taskKind` changes the kind. The goal has no kind; the classifier says `performance`,
+/// and the routing rule for that kind puts grok first. The decision is logged once, as acted on.
+#[test]
+fn h2_the_kind_hook_classifies_a_task_with_no_kind() {
+    let c = classifier("performance", 0.9, "answer");
+    let strategy = format!(
+        "{}{}",
+        STRATEGY.replace(
+            "routing:\n  - default: [codex, grok]\n",
+            "routing:\n  - kinds: [performance]\n    executors: [grok]\n  - default: [codex, grok]\n"
+        ),
+        classified(&c, "codex")
+    );
+    let (sb, _dir) = sandbox("", "first");
+    fs::write(sb.pacer_home().join("strategy.yaml"), strategy).unwrap();
+    let service = sb.serve_ready();
+    let id = delegated(&sb, &service);
+    assert!(
+        sb.wait_until(WAIT, || launched(&sb, &id) == 1),
+        "never launched: {}",
+        task(&sb, &service, &id)
+    );
+    assert_eq!(task(&sb, &service, &id)["executor"], "grok");
+    let asked = logged(&sb, "task_kind", &id);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["adapter"], "ollama");
+    assert_eq!(asked[0]["acted_on"], true);
+    drop(service);
+    no_service_manager_call(&sb);
+}
+
+/// H3: a hook that times out or fails leaves the ranking as it was, and says so in the log: the
+/// answer falls back to the rules (kind) and the difficulty to its rules score (0.7 for no
+/// kind, above the threshold), so codex, the ladder's first choice, still takes the task.
+#[test]
+fn h3_a_hook_that_times_out_or_fails_leaves_the_ranking_alone() {
+    for (how, work) in [
+        ("hang", "managed"),
+        ("hang", "plain"),
+        ("fail", "managed"),
+        ("fail", "plain"),
+    ] {
+        let c = classifier("performance", 0.1, how);
+        let (sb, _dir) = sandbox(&classified(&c, "codex"), "first");
+        let service = sb.serve_ready();
+        let id = if work == "managed" {
+            managed(&sb, &service)
+        } else {
+            delegated(&sb, &service)
+        };
+        assert!(
+            sb.wait_until(WAIT, || launched(&sb, &id) == 1),
+            "{how} {work}: never launched: {}",
+            task(&sb, &service, &id)
+        );
+        assert_eq!(
+            task(&sb, &service, &id)["executor"],
+            "codex",
+            "{how} {work}"
+        );
+        let asked = logged(&sb, "difficulty", &id);
+        assert_eq!(asked.len(), 1, "{how} {work}: {asked:?}");
+        assert_eq!(asked[0]["fallback"], true, "{how} {work}: {}", asked[0]);
+        assert_eq!(asked[0]["fallback_from"], "ollama", "{how} {work}");
+        assert_eq!(asked[0]["adapter"], "rules", "{how} {work}");
+        assert!(c.asked.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+        drop(service);
+        no_service_manager_call(&sb);
+    }
 }

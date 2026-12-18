@@ -21,6 +21,9 @@ pub struct Resolve<'a> {
     pub excluded: &'a [String],
     /// Judge the runners by native-control enforcement (strict work).
     pub strict: bool,
+    /// Read the status again before answering, as `prepareLaunch` does for the launch-time
+    /// resolve.
+    pub fresh: bool,
 }
 
 /// Everything the drain reads that does not live in the task store.
@@ -55,10 +58,20 @@ pub trait DrainHost: Send + Sync {
             "this host has no dispatch decision engine",
         ))
     }
-    /// The task kind routing ranks for (`taskKind` hook): the tagged kind unless the host
-    /// classifies.
-    fn task_kind(&self, task: &Value) -> Option<String> {
-        task["kind"].as_str().map(str::to_owned)
+    /// The task kind routing ranks for (`taskKind` hook): the classifier's answer for a task
+    /// with no kind, the tagged kind otherwise.
+    fn task_kind(&self, ctx: &Ctx, strategy: &Value, task: &Value) -> Option<String> {
+        super::classify::task_kind(ctx, strategy, task)
+    }
+    /// The runners the `filterExecutors` hook leaves of `ranked`, in their order.
+    fn filter_executors(
+        &self,
+        ctx: &Ctx,
+        strategy: &Value,
+        task: &Value,
+        ranked: &[String],
+    ) -> Vec<String> {
+        super::classify::filter_executors(ctx, strategy, task, ranked)
     }
 }
 

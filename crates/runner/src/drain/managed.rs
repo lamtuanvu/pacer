@@ -254,6 +254,7 @@ impl Drain {
                     tried: &tried_candidates,
                     excluded: &excluded,
                     strict: strict(work),
+                    fresh: false,
                 },
             ) {
                 Ok(preview) => preview,
@@ -308,7 +309,18 @@ impl Drain {
                 excluded.extend(removed);
                 continue;
             }
-            let mut permitted = runners;
+            // `filterExecutors` over the engine's runners, unless the requested executor is among
+            // them and untried (`runner.ts` `:481`).
+            let requested = task["requestedExecutor"].as_str().filter(|r| !r.is_empty());
+            let pinned = requested.is_some_and(|r| {
+                !tried_runners.iter().any(|t| t == r) && runners.iter().any(|x| x == r)
+            });
+            let mut permitted = if pinned {
+                runners
+            } else {
+                let kept = self.host.filter_executors(ctx, strategy, task, &runners);
+                runners.into_iter().filter(|r| kept.contains(r)).collect()
+            };
             if let Some(requested) = task["requestedExecutor"].as_str().filter(|r| !r.is_empty())
                 && !tried_runners.iter().any(|t| t == requested)
                 && let Some(at) = permitted.iter().position(|r| r == requested)
@@ -389,6 +401,7 @@ impl Drain {
                 tried: &tried_candidates,
                 excluded: &chosen.excluded,
                 strict: strict(work),
+                fresh: true,
             },
         );
         let valid = match &fresh {

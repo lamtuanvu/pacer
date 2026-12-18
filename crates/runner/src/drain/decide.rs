@@ -40,6 +40,8 @@ pub(super) struct Inputs<'a> {
     pub needs: &'a [String],
     pub allow_delegation: bool,
     pub hosts: &'a dyn HostRunner,
+    /// The `filterExecutors` hook over the candidates a pinned request does not already fix.
+    pub filter: &'a dyn Fn(&[String]) -> Vec<String>,
 }
 
 /// R33 and the ranking: the project allowlist, a removed requested executor, the tool needs,
@@ -114,6 +116,9 @@ pub(super) fn route(input: &Inputs<'_>) -> Result<Routed, Refusal> {
         && let Some(id) = request
     {
         candidates.retain(|c| c == id);
+    } else {
+        let kept = (input.filter)(&candidates);
+        candidates.retain(|c| kept.contains(c));
     }
     Ok(Routed {
         ranking: ranked,

@@ -4,6 +4,7 @@
 //! launch order: pause, deadline, `nextAt`, dependencies, repository identity, routing with the
 //! route policy, and the atomic reservation. A reserved task is handed to the [`Launcher`];
 //! if that fails the task is queued again with the wait it had.
+mod classify;
 mod decide;
 mod epoch;
 mod hold;
@@ -340,7 +341,7 @@ impl Drain {
             Check::Changed => return Ok(Step::Retry),
             Check::Gone => return Ok(Step::Done),
         }
-        let kind = self.host.task_kind(&task);
+        let kind = self.host.task_kind(ctx, &strategy, &task);
         let needs = needs_of(&task);
         let allow_delegation = work.is_some_and(|w| w["options"]["allowDelegation"] == true);
         let routed = match decide::route(&decide::Inputs {
@@ -352,6 +353,7 @@ impl Drain {
             needs: &needs,
             allow_delegation,
             hosts: self.host.hosts(),
+            filter: &|ranked| self.host.filter_executors(ctx, &strategy, &task, ranked),
         }) {
             Ok(routed) => routed,
             Err(refusal) => {
@@ -376,9 +378,9 @@ impl Drain {
             }
         };
         // The route policy runs outside every lock; the epoch is checked again after it. A managed
-        // task's engine candidates pass the policy in `resolve`; this pass only feeds DROP4, so a
-        // task with no project selection skips it.
-        let permitted: Vec<String> = if work.is_some() && selection.is_none() {
+        // task's engine candidates pass the policy in `resolve`, once, so this pass leaves it to
+        // them (DROP4 reads the ranking's own candidates).
+        let permitted: Vec<String> = if work.is_some() {
             routed.candidates.clone()
         } else {
             match self.authorize(id, &routed.candidates, budget) {
