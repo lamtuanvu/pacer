@@ -15,6 +15,7 @@
 //! turn ledger, the claim per turn and the `(sender, request_id)` index make a second delivery
 //! of the same message a no-op.
 #![allow(clippy::result_large_err)] // CoreError is part of the public handler API by value.
+mod admit;
 mod bridge;
 mod run_end;
 
@@ -56,7 +57,7 @@ pub(crate) fn open(ctx: &Ctx) -> Result<TaskStore, CoreError> {
     TaskStore::open(&ctx.pacer_home).map_err(store_error)
 }
 
-fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
@@ -294,6 +295,9 @@ fn deliver_with(
             (None, None) => return Ok(delivery("closed")),
             (None, Some(t)) => t,
         };
+        if let Some(held) = admit_or_hold(ctx, &mut store, id, false)? {
+            return Ok(held);
+        }
         between(&mut store);
         if let Some(done) = start_turn(ctx, &mut store, &task, source)? {
             return Ok(done);
@@ -303,6 +307,21 @@ fn deliver_with(
     }
     // Still changing: the messages stay pending for the turn that is coming or the next send.
     Ok(delivery("queued"))
+}
+
+/// `beginTurn`'s admission: policy is asked before anything starts. A hold leaves the messages
+/// pending, tells their senders why, and is the delivery.
+fn admit_or_hold(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    id: &str,
+    live: bool,
+) -> Result<Option<Value>, CoreError> {
+    let Some(hold) = admit::admit(ctx, store, id, live)? else {
+        return Ok(None);
+    };
+    admit::report_hold(ctx, id, &hold)?;
+    Ok(Some(json!({"delivery": "held", "hold": hold.value()})))
 }
 
 /// `startTurnIfIdle` after its checks: the turn is queued on the task's own executor; the drain
@@ -355,6 +374,11 @@ fn live(
     // turn (TypeScript without live typing).
     if !pacer_runner::steer::any_enabled() {
         return Ok(delivery("queued"));
+    }
+    // A steer types into the running session: policy admits it first, over the one executor
+    // that can take it (`admitTurn` with `live`). A hold leaves the messages pending.
+    if let Some(held) = admit_or_hold(ctx, store, &id, true)? {
+        return Ok(held);
     }
     match pacer_runner::steer::steer_live(&dir, pid, ctx.now, LIVE_WAIT) {
         Ok(report) if report["sent"].as_u64().unwrap_or(0) > 0 => {

@@ -108,7 +108,7 @@ fn tail(text: &str, max: usize) -> &str {
 
 /// `report`: one message from the task to `to`, once per request id; a new report is delivered
 /// (the reader may be a task that takes a turn).
-fn report(
+pub(crate) fn report(
     ctx: &Ctx,
     store: &mut TaskStore,
     id: &str,

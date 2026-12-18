@@ -376,3 +376,258 @@ fn a_task_that_keeps_changing_leaves_its_messages_pending_without_a_stray_turn()
         1
     );
 }
+
+// ---- turn admission (A6): the policy plugins `task.delegate` asks are asked for a turn too ----
+
+mod admission {
+    use super::*;
+    use pacer_lifecycle::policy::{
+        AdapterError, POLICY_UNAVAILABLE, PolicyHook, PolicyMode, PolicyPoint, PolicyProvider,
+        PolicyReceipt, PolicyRole, set_provider,
+    };
+    use std::{
+        sync::{Arc, Mutex},
+        time::Instant,
+    };
+
+    const PLUGIN: &str = "stub-policy";
+
+    /// What the stub plugin answers at each point, and what it was asked.
+    #[derive(Default)]
+    struct Stub {
+        delegate: Mutex<Option<AdapterError>>,
+        route: Mutex<Option<AdapterError>>,
+        /// Answer a route decision with no candidates left.
+        exclude_all: Mutex<bool>,
+        seen: Mutex<Vec<(PolicyPoint, Value)>>,
+    }
+
+    struct Hook(Arc<Stub>, PolicyMode);
+
+    impl PolicyHook for Hook {
+        fn id(&self) -> &str {
+            PLUGIN
+        }
+        fn mode(&self) -> PolicyMode {
+            self.1
+        }
+        fn decide(
+            &self,
+            point: PolicyPoint,
+            input: &Value,
+            _: Instant,
+        ) -> Result<PolicyReceipt, AdapterError> {
+            self.0.seen.lock().unwrap().push((point, input.clone()));
+            let verdict = match point {
+                PolicyPoint::Route => self.0.route.lock().unwrap().clone(),
+                _ => self.0.delegate.lock().unwrap().clone(),
+            };
+            if let Some(error) = verdict {
+                return Err(error);
+            }
+            let mut input = input.clone();
+            if point == PolicyPoint::Route && *self.0.exclude_all.lock().unwrap() {
+                input["candidates"] = json!([]);
+            }
+            Ok(PolicyReceipt { input })
+        }
+    }
+
+    struct Provider(Arc<Stub>, PolicyMode);
+
+    impl PolicyProvider for Provider {
+        fn resolve(&self, _: &Ctx, _: &str) -> PolicyRole {
+            PolicyRole::Hook(Arc::new(Hook(self.0.clone(), self.1)))
+        }
+    }
+
+    /// A settled task in a home whose strategy grants the stub plugin under `mode`; `plugin`
+    /// says whether a service answers for it.
+    fn policy_home(
+        mode: &str,
+        plugin: Option<Arc<Stub>>,
+        task: Value,
+    ) -> (
+        tempfile::TempDir,
+        Ctx,
+        Option<pacer_lifecycle::policy::ProviderGuard>,
+    ) {
+        let (dir, ctx) = home(task);
+        std::fs::write(
+            dir.path().join("strategy.yaml"),
+            format!("planner: claude-code\naccounts:\n  claude: {{kind: claude}}\n  codex: {{kind: codex}}\nrunners:\n  codex: {{}}\nrouting:\n  - default: [codex]\nplugins:\n  policy:\n    mode: {mode}\n  installed:\n    {PLUGIN}: {{version: 1.0.0, capabilities: [log], policy: true}}\n"),
+        )
+        .unwrap();
+        let mode = if mode == "closed" {
+            PolicyMode::Closed
+        } else {
+            PolicyMode::Open
+        };
+        let guard =
+            plugin.map(|stub| set_provider(&ctx.pacer_home, Arc::new(Provider(stub, mode))));
+        (dir, ctx, guard)
+    }
+
+    fn pending(ctx: &Ctx) -> usize {
+        messages::pending_for(&mut open(ctx).unwrap(), &format!("task:{ID}"))
+            .unwrap()
+            .len()
+    }
+
+    fn deliver_now(ctx: &Ctx) -> Value {
+        deliver(ctx, &format!("task:{ID}"), None, Source::default()).unwrap()
+    }
+
+    /// A held turn left everything as it was: no queued attempt, no turn row, messages pending.
+    fn nothing_started(ctx: &Ctx) {
+        let t = read(ctx);
+        assert_eq!(t["state"], "done", "{t}");
+        assert!(t["pendingTurn"].is_null(), "{t}");
+        assert_eq!(
+            messages::turns_for_task(&mut open(ctx).unwrap(), ID).unwrap(),
+            0
+        );
+        assert_eq!(pending(ctx), 1);
+    }
+
+    #[test]
+    fn an_allowing_plugin_is_asked_the_delegate_decision_and_the_turn_starts() {
+        let stub = Arc::new(Stub::default());
+        let (_d, ctx, _g) = policy_home("closed", Some(stub.clone()), done(json!({})));
+        send(&ctx, "human", "one more thing", None);
+        assert_eq!(deliver_now(&ctx)["delivery"], "turn_started");
+        let seen = stub.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert_eq!(seen[0].0, PolicyPoint::Delegate);
+        assert_eq!(seen[0].1["goal"], "g");
+        assert_eq!(seen[0].1["repo"], "/r");
+        assert_eq!(seen[0].1["requestedExecutor"], "codex");
+        assert_eq!(seen[0].1["placement"], "auto");
+    }
+
+    #[test]
+    fn a_veto_holds_the_turn_with_the_plugins_reason_and_starts_nothing() {
+        let stub = Arc::new(Stub::default());
+        *stub.delegate.lock().unwrap() = Some(AdapterError::Veto("not on fridays".into()));
+        for mode in ["closed", "open"] {
+            let (_d, ctx, _g) = policy_home(mode, Some(stub.clone()), done(json!({})));
+            send(&ctx, "task:other", "one more thing", None);
+            let reply = deliver_now(&ctx);
+            assert_eq!(reply["delivery"], "held", "{mode}: {reply}");
+            assert_eq!(reply["hold"]["reason"], "not on fridays");
+            assert_eq!(reply["hold"]["plugin"], PLUGIN);
+            nothing_started(&ctx);
+            // The sender is told once, however often the turn is tried again.
+            assert_eq!(deliver_now(&ctx)["delivery"], "held");
+            let mut store = open(&ctx).unwrap();
+            let told = messages::pending_for(&mut store, "task:other").unwrap();
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(
+                told[0]["body"].as_str().unwrap().contains("not on fridays"),
+                "{told:?}"
+            );
+            assert_eq!(told[0]["from"], format!("task:{ID}"));
+        }
+    }
+
+    #[test]
+    fn a_failing_or_unreachable_plugin_holds_under_a_closed_policy_and_is_ignored_under_an_open_one()
+     {
+        for (error, closed_reason) in [
+            (
+                AdapterError::Failed("timed out".into()),
+                "Policy decision failed",
+            ),
+            (
+                AdapterError::Unavailable("crashed".into()),
+                "policy plugin stub-policy is unavailable (crashed)",
+            ),
+        ] {
+            let stub = Arc::new(Stub::default());
+            *stub.delegate.lock().unwrap() = Some(error);
+            let (_d, ctx, _g) = policy_home("closed", Some(stub.clone()), done(json!({})));
+            send(&ctx, "human", "one more thing", None);
+            let reply = deliver_now(&ctx);
+            assert_eq!(reply["delivery"], "held", "{reply}");
+            assert_eq!(reply["hold"]["reason"], closed_reason);
+            nothing_started(&ctx);
+            let (_d, ctx, _g) = policy_home("open", Some(stub), done(json!({})));
+            send(&ctx, "human", "one more thing", None);
+            assert_eq!(deliver_now(&ctx)["delivery"], "turn_started");
+        }
+    }
+
+    #[test]
+    fn a_closed_policy_with_no_plugin_able_to_answer_holds_as_task_delegate_refuses() {
+        let (_d, ctx, _g) = policy_home("closed", None, done(json!({})));
+        send(&ctx, "human", "one more thing", None);
+        let reply = deliver_now(&ctx);
+        assert_eq!(reply["delivery"], "held", "{reply}");
+        assert_eq!(reply["hold"]["reason"], POLICY_UNAVAILABLE);
+        nothing_started(&ctx);
+        // An open policy goes on without it.
+        let (_d, ctx, _g) = policy_home("open", None, done(json!({})));
+        send(&ctx, "human", "one more thing", None);
+        assert_eq!(deliver_now(&ctx)["delivery"], "turn_started");
+    }
+
+    #[test]
+    fn a_strategy_that_cannot_be_read_holds_instead_of_reading_as_open() {
+        let (d, ctx) = home(done(json!({})));
+        std::fs::write(d.path().join("strategy.yaml"), "plugins: [unterminated").unwrap();
+        send(&ctx, "human", "one more thing", None);
+        assert_eq!(deliver_now(&ctx)["delivery"], "held");
+        nothing_started(&ctx);
+    }
+
+    #[test]
+    fn a_live_steer_asks_the_route_decision_over_the_prior_executor() {
+        let stub = Arc::new(Stub::default());
+        let (_d, ctx, _g) = policy_home(
+            "closed",
+            Some(stub.clone()),
+            done(json!({"state": "running", "run": {"dir": "/x", "pid": 1, "attempt": 2}})),
+        );
+        let mut store = open(&ctx).unwrap();
+        assert_eq!(
+            crate::admit::admit(&ctx, &mut store, ID, true).unwrap(),
+            None
+        );
+        let seen = stub.seen.lock().unwrap().clone();
+        let points: Vec<_> = seen.iter().map(|(p, _)| *p).collect();
+        assert_eq!(
+            points,
+            [PolicyPoint::Delegate, PolicyPoint::Route],
+            "{seen:?}"
+        );
+        assert_eq!(seen[1].1, json!({"taskId": ID, "candidates": ["codex"]}));
+        // A route veto holds the steer with the plugin's reason ...
+        *stub.route.lock().unwrap() = Some(AdapterError::Veto("busy".into()));
+        let hold = crate::admit::admit(&ctx, &mut store, ID, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (hold.reason.as_str(), hold.plugin.as_deref()),
+            ("busy", Some(PLUGIN))
+        );
+        // ... and so does a route that leaves no executor.
+        *stub.route.lock().unwrap() = None;
+        *stub.exclude_all.lock().unwrap() = true;
+        let hold = crate::admit::admit(&ctx, &mut store, ID, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            hold.reason,
+            "No executor is admitted for this task's next turn"
+        );
+        // A queued (not live) turn asks no route decision: the drain asks it at launch.
+        stub.seen.lock().unwrap().clear();
+        *stub.exclude_all.lock().unwrap() = false;
+        *stub.route.lock().unwrap() = Some(AdapterError::Veto("busy".into()));
+        assert_eq!(
+            crate::admit::admit(&ctx, &mut store, ID, false).unwrap(),
+            None
+        );
+        assert_eq!(stub.seen.lock().unwrap().len(), 1);
+    }
+}
