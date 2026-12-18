@@ -1,7 +1,10 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::result_large_err)]
 use std::collections::HashMap;
 
-use pacer_foundation::{Ctx, api::Code};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+};
 use serde_json::json;
 
 use super::{PendingEdit, config_set};
@@ -23,25 +26,48 @@ fn ctx(env: &[(&str, &str)]) -> (tempfile::TempDir, Ctx) {
     (dir, ctx)
 }
 
+fn with_installer<R>(install: super::PlannerInstall, work: impl FnOnce() -> R) -> R {
+    super::planner_install::PLANNER_INSTALL.sync_scope(install, work)
+}
+
 #[test]
-fn a_changed_planner_with_install_is_unavailable_until_s2_and_leaves_the_file_alone() {
+fn a_changed_planner_runs_the_installer_and_a_failure_restores_the_strategy() {
     let (_dir, plain) = ctx(&[]);
     let path = plain.pacer_home.join("strategy.yaml");
     let before = std::fs::read_to_string(&path).unwrap();
     let params = json!({"key": "planner", "value": "codex", "integrations": "install"});
+    // No installer: refused, strategy restored.
     let error = config_set(&plain, &params).unwrap_err();
     assert_eq!(error.code, Code::Unavailable);
-    assert!(
-        error.message.contains("not available in this build yet"),
-        "{}",
-        error.message
-    );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
-    for native in [
-        json!({"key": "planner", "value": "codex", "integrations": "skip"}),
+    let failing: super::PlannerInstall = |_, old, new| {
+        assert_eq!(
+            (old["agent"].as_str(), new["agent"].as_str()),
+            (Some("claude-code"), Some("codex"))
+        );
+        Err(CoreError::new(Code::Internal, "install failed"))
+    };
+    let error = with_installer(failing, || config_set(&plain, &params)).unwrap_err();
+    assert_eq!(error.message, "install failed");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    let ok: super::PlannerInstall = |_, _, _| Ok(());
+    let result = with_installer(ok, || config_set(&plain, &params)).unwrap();
+    assert_eq!(result["value"], "codex");
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("planner: codex")
+    );
+    // An unchanged planner and `skip` never reach the installer.
+    for same in [
+        json!({"key": "planner", "value": "codex", "integrations": "install"}),
+        json!({"key": "planner", "value": "claude-code", "integrations": "skip"}),
         json!({"key": "execution.backend", "value": "orca"}),
     ] {
-        assert!(config_set(&plain, &native).is_ok(), "{native}");
+        assert!(
+            with_installer(failing, || config_set(&plain, &same)).is_ok(),
+            "{same}"
+        );
     }
 }
 

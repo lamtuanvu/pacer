@@ -563,16 +563,12 @@ pub struct SetOptions<'a> {
     pub backend_env: Option<&'a str>,
 }
 
-/// The refusal for a planner change that would install integrations. The installer is S2's, so
-/// until it lands the change is refused instead of half done (`integrations: "skip"` still works).
-pub const PLANNER_INSTALL_UNAVAILABLE: &str =
-    "changing the planner with integrations: \"install\" is not available in this build yet";
 const BACKEND_OVERRIDE_HINT: &str = "PACER_BACKEND overrides the saved task backend setting.";
 
 /// Pure settings file effect, without event publication or host integrations.
 /// The caller must serialize shared writers and publish once after success.
-/// A changed planner with `integrations: "install"` and Orca readiness are not
-/// performed here.
+/// Orca readiness is not probed here, and an `integrations: "install"` change is written like
+/// `skip`: the caller runs the agent-connect transaction and rolls the edit back if it fails.
 pub fn set_setting(
     path: &Path,
     name: &str,
@@ -666,23 +662,17 @@ fn set(
         if strategy["accounts"].get(account).is_none() {
             return Err(SettingsError::invalid("planner account not found"));
         }
-        if ["agent", "account"]
-            .iter()
-            .any(|field| next["planner"][field] != strategy["planner"][field])
-        {
-            return Err(SettingsError {
-                code: "unavailable",
-                message: PLANNER_INSTALL_UNAVAILABLE.into(),
-                hint: None,
-            });
-        }
     }
-    let after = if installs {
+    let unchanged = installs
+        && ["agent", "account"]
+            .iter()
+            .all(|field| next["planner"][field] == strategy["planner"][field]);
+    let after = if unchanged {
         before.as_str()
     } else {
         doc.as_str()
     };
-    if !installs && fs::read_to_string(path)? != before {
+    if !unchanged && fs::read_to_string(path)? != before {
         return Err(SettingsError {
             code: "conflict",
             message: "Strategy changed during edit".into(),

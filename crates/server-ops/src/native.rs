@@ -38,6 +38,7 @@ pub mod plugins;
 use pacer_config_ops::runner_ops;
 pub use pacer_core_bridge::setup_effects_sync;
 pub mod planner_effects;
+pub mod plugin_skills;
 pub(crate) use pacer_task_ops::session_ops;
 pub mod setup_doctor_sync;
 pub use pacer_core_bridge::snapshot_sync;

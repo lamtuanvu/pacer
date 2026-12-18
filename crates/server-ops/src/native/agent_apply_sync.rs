@@ -85,20 +85,8 @@ pub fn native_effects(
     {
         return None;
     }
-    // External skill discovery still belongs to the plugin owner. Its enabled manifests,
-    // grants and captured text must travel together; do not silently drop those skills by
-    // substituting an empty native source list during coexistence.
-    if config["installed"].as_object().is_some_and(|plugins| {
-        plugins.values().any(|grant| {
-            grant["agentSkills"]
-                .as_array()
-                .is_some_and(|skills| !skills.is_empty())
-        })
-    }) {
-        return None;
-    }
     pacer_planners::has_planner(agent).then(|| pacer_agent_connect::ops::NativeEffects {
         ctx: ctx.clone(),
-        registry: std::sync::Arc::new(pacer_planners::registry()),
+        registry: std::sync::Arc::new(super::plugin_skills::registry()),
     })
 }

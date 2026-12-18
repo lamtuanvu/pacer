@@ -4601,7 +4601,7 @@
     {
       "name": "execution.local_load_limit-9",
       "key": "execution.local_load_limit",
-      "input": 1e-7,
+      "input": 1e-07,
       "expected": {
         "error": {
           "code": "invalid_input",
@@ -4701,11 +4701,11 @@
     {
       "name": "execution.local_load_limit-10",
       "key": "execution.local_load_limit",
-      "input": 1e-6,
+      "input": 1e-06,
       "expected": {
         "result": {
           "key": "execution.local_load_limit",
-          "value": 1e-6,
+          "value": 1e-06,
           "previous": "off",
           "diff": "--- strategy.yaml\n+++ strategy.yaml\n@@ -5,0 +5,1 @@\n+execution: { local_load_limit: 0.000001 }",
           "undo": "pacer config set execution.local_load_limit off",
@@ -4730,7 +4730,7 @@
             "source": "default"
           },
           "execution.local_load_limit": {
-            "value": 1e-6,
+            "value": 1e-06,
             "source": "strategy.yaml"
           },
           "execution.launch_mode": {
@@ -36522,107 +36522,6 @@
         "error": {
           "code": "invalid_input",
           "message": "invalid strategy strategy.yaml:\n  - runner codex@nohost: unknown host nohost (hosts: none)\n  - the planner can't run on a host"
-        },
-        "keys": {
-          "execution.auto_clean": {
-            "value": true,
-            "source": "default"
-          },
-          "task_retention_days": {
-            "value": 14,
-            "source": "default"
-          },
-          "execution.local_max_tasks": {
-            "value": "unlimited",
-            "source": "default"
-          },
-          "execution.local_memory_pressure_limit": {
-            "value": "critical",
-            "source": "default"
-          },
-          "execution.local_load_limit": {
-            "value": "off",
-            "source": "default"
-          },
-          "execution.launch_mode": {
-            "value": "interactive",
-            "source": "default"
-          },
-          "execution.backend": {
-            "value": "auto",
-            "source": "default"
-          },
-          "planner": {
-            "value": "claude-code",
-            "source": "strategy.yaml"
-          },
-          "pacing.order": {
-            "value": [
-              "claude-code",
-              "codex"
-            ],
-            "source": "default"
-          },
-          "pacing.policy": {
-            "value": "priority",
-            "source": "strategy.yaml"
-          },
-          "pacing.planner_reserve": {
-            "value": 15,
-            "source": "default"
-          },
-          "pacing.planner_reserve_headroom": {
-            "value": 25,
-            "source": "default"
-          },
-          "pacing.planner_probe": {
-            "value": "ask",
-            "source": "default"
-          },
-          "pacing.accounts": {
-            "value": "spread",
-            "source": "default"
-          },
-          "pacing.fill_threshold": {
-            "value": 90,
-            "source": "default"
-          },
-          "pacing.balance": {
-            "value": "off",
-            "source": "default"
-          },
-          "pacing.planner_tier_fallback": {
-            "value": "on",
-            "source": "default"
-          },
-          "update_check": {
-            "value": true,
-            "source": "default"
-          },
-          "update_channel": {
-            "value": "stable",
-            "source": "default"
-          },
-          "terminal.app": {
-            "value": "Terminal",
-            "source": "default"
-          },
-          "terminal.open": {
-            "value": "",
-            "source": "default"
-          }
-        }
-      }
-    },
-    {
-      "name": "planner-19",
-      "key": "planner",
-      "input": "codex#codex",
-      "integrations": "install",
-      "expected": {
-        "error": {
-          "code": "unavailable",
-          "message": "changing the planner with integrations: \"install\" is not available in this build yet"
         },
         "keys": {
           "execution.auto_clean": {

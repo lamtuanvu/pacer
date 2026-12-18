@@ -25,7 +25,7 @@ pub(crate) fn ops() -> &'static [NativeOp] {
         },
         NativeOp {
             name: "config.set",
-            call: config_writes::config_set,
+            call: crate::native::planner_effects::config_set,
         },
     ]
 }

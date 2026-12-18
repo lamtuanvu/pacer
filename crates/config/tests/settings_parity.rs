@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use pacer_config::settings::{
-    CONFIG_KEYS, PLANNER_INSTALL_UNAVAILABLE, SetOptions, get_settings, set_setting,
-};
+use pacer_config::settings::{CONFIG_KEYS, SetOptions, get_settings, set_setting};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -142,17 +140,13 @@ fn read_dependencies_and_backend_override_are_explicit() {
         );
         assert_eq!(result["keys"].as_object().unwrap().len(), CONFIG_KEYS.len());
     }
-    let before = fs::read_to_string(&path).unwrap();
     let install = SetOptions {
         integrations: Some("install"),
         ..SetOptions::default()
     };
-    let error = set_setting(&path, "default", "planner", &json!("codex"), install).unwrap_err();
-    assert_eq!(
-        (error.code, error.message.as_str()),
-        ("unavailable", PLANNER_INSTALL_UNAVAILABLE)
-    );
-    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    // The install itself is the caller's: the edit is written, an unchanged planner is not.
+    let same = set_setting(&path, "default", "planner", &json!("claude-code"), install).unwrap();
+    assert_eq!(same["diff"], "");
 }
 
 #[cfg(unix)]

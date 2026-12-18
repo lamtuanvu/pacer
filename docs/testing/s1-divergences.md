@@ -114,7 +114,7 @@ These forward to the TypeScript core while it is on and answer natively (or as t
 | S1-X10 | `task.delegate` carrying a `messaging` override | The native delegation does not store it; the core does | Native `messaging` support, before S8.1 |
 | S1-X11 | `task.answer` of a task a workflow step (`workflow_steps.task_id`) or a workflow question (`workflow_questions.asker_task_id`) owns | The core settles the linked workflow question when the answer lands; the native answer does not with the core on. A home with no workflow schema answers natively | The workflow port (S6) |
 | S1-X12 | `task.clean` while a settled task ran on a remote host (`run.host` or `run.remoteWorktree`), or the store cannot be read | Only the TypeScript core cleans a remote worktree; every other clean, and every clean with the core off, is native | The remote host port (S5). Tested by `s1_no_core::cleaning_a_remote_worktree_keeps_with_the_core_on` |
-| S1-X13 | `config.set` of `planner` without `integrations: "skip"` | Only the TypeScript core installs the planner's agent integrations; with the core off the native answer is `unavailable` | The planner installer (S2). Tested by `cli_housekeeping::config_set_planner_is_forwarded_with_the_core_on` |
+| S1-X13 | `config.set` of `planner` without `integrations: "skip"` | With the core on only the TypeScript core installs the planner's agent integrations; with the core off the native installer runs (M3 A4, `m3-a4-divergences.md`) | The core-on forward goes with piece D2. Tested by `cli_housekeeping::config_set_planner_is_forwarded_with_the_core_on` and `planner_install_core_off` |
 
 ## TypeScript left after the S1.18 deletion
 
