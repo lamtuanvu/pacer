@@ -55,8 +55,6 @@ pub fn prune_task_changes(ctx: &Ctx, keep_days: f64, keep_rows: i64) -> Result<u
 pub struct Maintenance {
     pub changes_pruned: usize,
     pub drafts_expired: usize,
-    /// Archiving was left to the next run: a workflow run is live and could hold a task.
-    pub archive_skipped: bool,
     pub archived: Option<PruneResult>,
 }
 
@@ -75,16 +73,12 @@ pub fn maintain(ctx: &Ctx) -> Result<Maintenance, String> {
     })
     .map_err(|e| e.to_string())?;
     let days = retention_days(ctx)?;
-    // A workflow review may hold a task the archive would move; the store's archive does not
-    // know the workflow tables yet, so a live run defers the whole archive.
-    if days > 0 && pacer_store::read_only::workflow_involved(&ctx.pacer_home, None).unwrap_or(true)
-    {
-        done.archive_skipped = true;
-        return Ok(done);
-    }
     let home_now = ctx.now;
     done.archived = Some(
-        pacer_store::prune_at(&ctx.pacer_home, days, false, home_now).map_err(|e| e.to_string())?,
+        pacer_store::prune_unless(&ctx.pacer_home, days, false, home_now, &|task| {
+            crate::chain::review_holds(ctx, task)
+        })
+        .map_err(|e| e.to_string())?,
     );
     Ok(done)
 }

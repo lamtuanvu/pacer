@@ -9,13 +9,17 @@ use std::fs;
 use support::{Fx, NOW, id};
 
 fn old_task(fx: &Fx, n: usize, settled_days_ago: f64) -> String {
+    old_task_with(fx, n, settled_days_ago, json!({}))
+}
+
+fn old_task_with(fx: &Fx, n: usize, settled_days_ago: f64, extra: serde_json::Value) -> String {
     let tid = id(n);
     let at = NOW - settled_days_ago * 86_400.0;
-    fx.task(
-        &tid,
-        &fx.worktrees().join("none").join(&tid),
-        json!({"createdAt": at - 60.0, "settledAt": at, "attempts": [{"startedAt": at - 60.0, "endedAt": at}]}),
-    );
+    let mut task = json!({"createdAt": at - 60.0, "settledAt": at, "attempts": [{"startedAt": at - 60.0, "endedAt": at}]});
+    for (k, v) in extra.as_object().unwrap() {
+        task[k] = v.clone();
+    }
+    fx.task(&tid, &fx.worktrees().join("none").join(&tid), task);
     tid
 }
 
@@ -60,22 +64,34 @@ fn retention_zero_turns_archiving_off_and_a_missing_strategy_defaults_to_fourtee
 }
 
 #[test]
-fn a_live_workflow_run_defers_the_archive() {
+fn a_live_workflow_run_keeps_only_the_tasks_it_holds() {
     let fx = Fx::new();
-    let old = old_task(&fx, 4, 30.0);
+    // A verdict releases a task, so the held one is dismissed without one.
+    let unreviewed = json!({"review": null, "dismissed": true});
+    let held = old_task_with(&fx, 4, 30.0, unreviewed.clone());
+    let other = old_task_with(&fx, 6, 30.0, unreviewed);
     TaskStore::open(&fx.ctx.pacer_home)
         .unwrap()
         .connection()
         .unwrap()
-        .execute_batch(
-            "CREATE TABLE workflow_steps(task_id TEXT);
-             CREATE TABLE workflow_runs(conflict TEXT, status TEXT);
-             INSERT INTO workflow_runs VALUES ('[]', 'running');",
-        )
+        .execute_batch(&format!(
+            "CREATE TABLE workflow_steps(run_id TEXT, step_id TEXT, task_id TEXT, branch TEXT, status TEXT, result TEXT);
+             CREATE TABLE workflow_runs(id TEXT, workflow TEXT, version INTEGER, status TEXT, conflict TEXT);
+             CREATE TABLE workflow_defs(id TEXT, version INTEGER, def TEXT);
+             INSERT INTO workflow_runs VALUES ('r', 'w', 1, 'running', '[{{\"taskId\":\"{held}\",\"resolutionTaskId\":\"x\"}}]');"
+        ))
         .unwrap();
     let done = maintain(&fx.ctx).unwrap();
-    assert!(done.archive_skipped && done.archived.is_none());
-    assert!(fx.read(&old).get("archived").is_none());
+    let ids: Vec<_> = done
+        .archived
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, std::slice::from_ref(&other));
+    assert!(fx.read(&held).get("archived").is_none());
+    assert_eq!(fx.read(&other)["archived"], true);
 }
 
 #[test]

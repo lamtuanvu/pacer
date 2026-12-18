@@ -10,9 +10,13 @@ use serde_json::{Map, Value, json};
 
 use super::lifecycle_ops::{invalid, object, optional_expect_rev, project_api_task, type_name};
 
-/// A workflow review may hold a task these operations dismiss, archive or clean:
-/// only Core knows which, so it takes them when a workflow could be involved.
+/// A workflow review may hold a task these operations dismiss, archive or clean. With the core on
+/// only it knows which, so it takes them when a workflow could be involved; with the core off the
+/// native operations check each task (`pacer_repos::review_holds`).
 pub fn workflow_hold_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    if pacer_foundation::core_off::is_off() {
+        return false;
+    }
     let ids = match op {
         "task.dismiss" => match ids_from_params(params) {
             Ok(ids) => Some(ids),
@@ -142,6 +146,19 @@ pub fn task_dismiss(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         }
         let mut store = TaskStore::open(&ctx.pacer_home)
             .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+        // `assertDismissable`: every id first, so a held one stops the whole batch.
+        for id in &ids {
+            if let Some(task) = store.read(id).ok().flatten()
+                && pacer_repos::review_holds(&ctx.pacer_home, &task).unwrap_or(true)
+            {
+                return Err(CoreError::new(
+                    Code::NotAllowed,
+                    format!(
+                        "{id} cannot be dismissed: a workflow review is waiting on it. Accept, reject or send it back first."
+                    ),
+                ));
+            }
+        }
         let batch = match dismiss_tasks(&mut store, &ids, expect_rev, ctx.now) {
             Ok(batch) => batch,
             Err(error) => return Err(map_error(ctx, &mut store, error)),

@@ -366,6 +366,18 @@ pub fn prune_at(home: &Path, days: i64, dry_run: bool, now: f64) -> Result<Prune
     prune_with(home, days, dry_run, now, &mut |_| {})
 }
 
+/// `prune_at` that leaves alone every task `held` names (a workflow review waits on it), checked
+/// before staging and again before the commit.
+pub fn prune_unless(
+    home: &Path,
+    days: i64,
+    dry_run: bool,
+    now: f64,
+    held: &dyn Fn(&Value) -> bool,
+) -> Result<PruneResult> {
+    prune_held(home, days, dry_run, now, &mut |_| {}, held)
+}
+
 #[doc(hidden)]
 pub fn prune_with(
     home: &Path,
@@ -373,6 +385,17 @@ pub fn prune_with(
     dry_run: bool,
     now: f64,
     after_stage: StageHook<'_>,
+) -> Result<PruneResult> {
+    prune_held(home, days, dry_run, now, after_stage, &|_| false)
+}
+
+fn prune_held(
+    home: &Path,
+    days: i64,
+    dry_run: bool,
+    now: f64,
+    after_stage: StageHook<'_>,
+    held: &dyn Fn(&Value) -> bool,
 ) -> Result<PruneResult> {
     if !(0..=9_007_199_254_740_991).contains(&days) {
         return Err(StoreError::InvalidRecord);
@@ -423,13 +446,16 @@ pub fn prune_with(
                     .ok_or(StoreError::InvalidRecord)?
                     .to_owned();
                 before = Some(id.clone());
-                if !retention_eligible(&task, days, now) {
+                if !retention_eligible(&task, days, now) || held(&task) {
                     continue;
                 }
                 let Some(mut staged) = stage_prune(home, &task, days, dry_run, now)? else {
                     continue;
                 };
                 after_stage(&id);
+                if held(&task) {
+                    continue;
+                }
                 if !dry_run {
                     let committed = crate::owner::write(home, move |store| {
                         let done = store.commit_prune(&mut staged, now)?;

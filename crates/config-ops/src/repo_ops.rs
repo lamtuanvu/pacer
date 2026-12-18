@@ -10,9 +10,8 @@ use std::sync::{OnceLock, RwLock};
 
 use crate::host_read_ops::{invalid, object, type_name};
 
-/// Says why a repository may not be removed right now (a workflow still holds it).
-/// **S6 must register a holder** (`set_repo_holds`) when the workflow area lands; until then
-/// `repo.remove` never refuses on a hold.
+/// Says why a repository may not be removed right now. The canvas registers one; no workflow
+/// holder is registered, because `removeRepo` in TypeScript never refuses for a workflow run.
 pub trait RepoHolds: Send + Sync {
     fn hold(&self, ctx: &Ctx, key: &str) -> Option<String>;
 }
