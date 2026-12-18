@@ -578,13 +578,15 @@ fn host_check_refreshes_passive_codex_usage_without_agents() {
     let service = sb.serve();
     let job = ok(&sb, &service, "host.check", json!({"alias":"box"}));
     assert_eq!(settled(&sb, &service, &job)["state"], "passed");
-    let cache: Value = serde_json::from_slice(
-        &fs::read(sb.pacer_home().join("cache/remote-usage/codex.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(cache["version"], 3);
-    assert_eq!(cache["reading"]["remoteHost"], "box");
-    assert_eq!(cache["reading"]["windows"][0]["usedPct"], 25.0);
+    // The probe files the host's reading in the usage ledger under that host's folder.
+    let filed: Vec<Value> = fs::read_dir(sb.pacer_home().join("usage/codex"))
+        .unwrap()
+        .map(|e| serde_json::from_slice(&fs::read(e.unwrap().path()).unwrap()).unwrap())
+        .collect();
+    assert_eq!(filed.len(), 1, "{filed:?}");
+    assert_eq!(filed[0]["schema"], 1);
+    assert_eq!(filed[0]["windows"][0]["usedPct"], 25.0, "{filed:?}");
+    assert!(!sb.pacer_home().join("cache/remote-usage").exists());
     assert_eq!(calls(&sb).len(), 2);
 }
 #[test]

@@ -195,7 +195,8 @@ fn s2_refusals_over_stdio_with_and_without_a_core() {
 
 #[cfg(feature = "test-seams")]
 fn usage_entries(sb: &Sandbox) -> Vec<String> {
-    let dir = sb.pacer_home().join("state/usage");
+    // The usage ledger (ADR 0035): one file per owner.
+    let dir = sb.pacer_home().join("usage/codex");
     fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -266,13 +267,13 @@ fn s3_a_delayed_refresh_reads_usage_and_the_list_shows_the_new_sign_in() {
         - 60.0;
     write_login(&sb, at);
     // Only the post-login refresh can have received the fixture reading: nothing
-    // here lists or checks usage before observing the store.
+    // here lists or checks usage before observing the ledger.
     let read = sb.wait_until(std::time::Duration::from_secs(20), || {
         usage_entries(&sb).iter().any(|e| e.contains("37.25"))
     });
     assert!(
         read,
-        "the delayed refresh never wrote the usage store ({seen} entries before)"
+        "the delayed refresh never filed the reading in the usage ledger ({seen} entries before)"
     );
     let after = ok(&sb, &service, "account.list", json!({}));
     assert_eq!(row(&after, "codex")["signedIn"], true, "{after}");

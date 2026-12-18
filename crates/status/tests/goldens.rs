@@ -1,9 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! B12-1 golden tests replaying the TypeScript-recorded fixtures
 //! (`test/fixtures/m3/status/`) against the Rust pacer-status ports.
-use pacer_status::{evidence, freshness, usage_store};
+use pacer_status::{evidence, freshness};
 use serde_json::Value;
-use std::{collections::HashMap, path::PathBuf};
 
 fn cases(text: &str) -> Vec<Value> {
     serde_json::from_str::<Value>(text)
@@ -54,45 +53,5 @@ fn reconcile_matches_typescript() {
             other => panic!("unknown case kind {other}"),
         };
         assert_eq!(out, case["expected"], "{}", case["name"]);
-    }
-}
-
-#[test]
-fn usage_store_matches_typescript() {
-    for case in cases(include_str!(
-        "../../../test/fixtures/m3/status/usage-store.json"
-    )) {
-        let i = &case["input"];
-        let dir = tempfile::tempdir().unwrap();
-        let pacer_home = dir.path().join(".pacer");
-        let read_only = i.get("readOnly").and_then(Value::as_bool).unwrap_or(false);
-        let mut ctx = pacer_foundation::Ctx::with(
-            dir.path().to_path_buf(),
-            pacer_home.clone(),
-            HashMap::new(),
-            0.0,
-        );
-        for w in i["writes"].as_array().unwrap() {
-            ctx.now = w["now"].as_f64().unwrap();
-            usage_store::write_usage_entry(
-                &ctx,
-                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                w["key"].as_str().unwrap(),
-                &w["reading"],
-                read_only,
-            )
-            .expect("write_usage_entry succeeded");
-        }
-        let path = pacer_home
-            .join("state")
-            .join("usage")
-            .join("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json");
-        let bytes: Option<String> = std::fs::read_to_string(PathBuf::from(&path)).ok();
-        assert_eq!(
-            bytes.as_deref(),
-            case["expected"]["bytes"].as_str(),
-            "{}",
-            case["name"]
-        );
     }
 }

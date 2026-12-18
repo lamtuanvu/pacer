@@ -1,0 +1,2867 @@
+[
+  {
+    "name": "ledger:first-write",
+    "input": {
+      "files": {},
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              },
+              {
+                "name": "5h",
+                "usedPct": 10,
+                "resetsAt": 1800259200,
+                "lengthS": 18000,
+                "paced": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              },
+              {
+                "name": "5h",
+                "usedPct": 10,
+                "resetsAt": 1800259200,
+                "lengthS": 18000,
+                "paced": false
+              }
+            ],
+            "spendUsd": null
+          }
+        }
+      ],
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1800000000,\"source\":\"status-line\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":40,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true},{\"name\":\"5h\",\"usedPct\":10,\"resetsAt\":1800259200,\"lengthS\":18000,\"paced\":false}],\"spendUsd\":null}"
+      }
+    }
+  },
+  {
+    "name": "ledger:newest-wins",
+    "input": {
+      "files": {},
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800000100,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000100,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 41,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800000050,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000050,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 99,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        },
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000100,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 41,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        },
+        {
+          "result": "older",
+          "stored": {
+            "capturedAt": 1800000100,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 41,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        }
+      ],
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1800000100,\"source\":\"status-line\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":41,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true}],\"spendUsd\":null}"
+      }
+    }
+  },
+  {
+    "name": "ledger:identical-reading-is-not-rewritten-for-thirty-seconds",
+    "input": {
+      "files": {},
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800000010,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000010,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800000040,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000040,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800000045,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000045,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          },
+          "asked": true
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        },
+        {
+          "result": "unchanged",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        },
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000040,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        },
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000045,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        }
+      ],
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1800000045,\"source\":\"status-line\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":40,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true}],\"spendUsd\":null}"
+      }
+    }
+  },
+  {
+    "name": "ledger:omitted-window-is-carried-while-fresh",
+    "input": {
+      "files": {},
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              },
+              {
+                "name": "5h",
+                "usedPct": 10,
+                "resetsAt": 1800259200,
+                "lengthS": 18000,
+                "paced": false
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800000600,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000600,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 41,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800007900,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800007900,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 42,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              },
+              {
+                "name": "5h",
+                "usedPct": 10,
+                "resetsAt": 1800259200,
+                "lengthS": 18000,
+                "paced": false
+              }
+            ],
+            "spendUsd": null
+          }
+        },
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000600,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 41,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              },
+              {
+                "name": "5h",
+                "usedPct": 10,
+                "resetsAt": 1800259200,
+                "lengthS": 18000,
+                "paced": false,
+                "capturedAt": 1800000000
+              }
+            ],
+            "spendUsd": null
+          }
+        },
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800007900,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 42,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        }
+      ],
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1800007900,\"source\":\"status-line\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":42,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true}],\"spendUsd\":null}"
+      }
+    }
+  },
+  {
+    "name": "ledger:exhausted-window-is-carried-until-it-resets",
+    "input": {
+      "files": {},
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              },
+              {
+                "name": "5h",
+                "usedPct": 99,
+                "resetsAt": 1800005000,
+                "lengthS": 18000,
+                "paced": false
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800009000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800009000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 41,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800020000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800020000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 42,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              },
+              {
+                "name": "5h",
+                "usedPct": 99,
+                "resetsAt": 1800005000,
+                "lengthS": 18000,
+                "paced": false
+              }
+            ],
+            "spendUsd": null
+          }
+        },
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800009000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 41,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        },
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800020000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 42,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        }
+      ],
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1800020000,\"source\":\"status-line\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":42,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true}],\"spendUsd\":null}"
+      }
+    }
+  },
+  {
+    "name": "ledger:duplicate-names-keep-the-last",
+    "input": {
+      "files": {},
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 10,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              },
+              {
+                "name": "5h",
+                "usedPct": 5,
+                "resetsAt": 1800259200,
+                "lengthS": 18000,
+                "paced": false
+              },
+              {
+                "name": "weekly",
+                "usedPct": 20,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "5h",
+                "usedPct": 5,
+                "resetsAt": 1800259200,
+                "lengthS": 18000,
+                "paced": false
+              },
+              {
+                "name": "weekly",
+                "usedPct": 20,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        }
+      ],
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1800000000,\"source\":\"status-line\",\"windows\":[{\"name\":\"5h\",\"usedPct\":5,\"resetsAt\":1800259200,\"lengthS\":18000,\"paced\":false},{\"name\":\"weekly\",\"usedPct\":20,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true}],\"spendUsd\":null}"
+      }
+    }
+  },
+  {
+    "name": "ledger:spend-and-metered-source",
+    "input": {
+      "files": {},
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "endpoint",
+          "owner": {
+            "kind": "account",
+            "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "reading": {
+            "capturedAt": 1799999995,
+            "source": "metered",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 12.5,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": 3.25
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1799999995,
+            "source": "metered",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 12.5,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": 3.25
+          }
+        }
+      ],
+      "files": {
+        "usage/endpoint/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json": "{\"schema\":1,\"agent\":\"endpoint\",\"owner\":{\"kind\":\"account\",\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"capturedAt\":1799999995,\"source\":\"metered\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":12.5,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true}],\"spendUsd\":3.25}"
+      }
+    }
+  },
+  {
+    "name": "ledger:rejected-inputs",
+    "input": {
+      "files": {},
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000001,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "nonsense",
+            "windows": []
+          }
+        },
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": -1,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "",
+                "usedPct": 1,
+                "resetsAt": null,
+                "lengthS": 1,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [],
+            "spendUsd": -1
+          }
+        },
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "Bad Id"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "rejected",
+          "stored": null
+        },
+        {
+          "result": "rejected",
+          "stored": null
+        },
+        {
+          "result": "rejected",
+          "stored": null
+        },
+        {
+          "result": "rejected",
+          "stored": null
+        },
+        {
+          "result": "rejected",
+          "stored": null
+        },
+        {
+          "result": "rejected",
+          "stored": null
+        }
+      ],
+      "files": {}
+    }
+  },
+  {
+    "name": "ledger:null-figures-and-no-reset",
+    "input": {
+      "files": {},
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": null,
+                "resetsAt": null,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": null,
+                "resetsAt": null,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        }
+      ],
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1800000000,\"source\":\"status-line\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":null,\"resetsAt\":null,\"lengthS\":604800,\"paced\":true}],\"spendUsd\":null}"
+      }
+    }
+  },
+  {
+    "name": "ledger:read-only-files-nothing",
+    "input": {
+      "files": {},
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          },
+          "readOnly": true
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "skipped",
+          "stored": null
+        }
+      ],
+      "files": {}
+    }
+  },
+  {
+    "name": "ledger:a-newer-schema-is-left-alone",
+    "input": {
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":2,\"agent\":\"claude\"}"
+      },
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "rejected",
+          "stored": null
+        }
+      ],
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":2,\"agent\":\"claude\"}"
+      }
+    }
+  },
+  {
+    "name": "ledger:a-damaged-file-is-replaced",
+    "input": {
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{not json"
+      },
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 40,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        }
+      ],
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1800000000,\"source\":\"status-line\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":40,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true}],\"spendUsd\":null}"
+      }
+    }
+  },
+  {
+    "name": "ledger:a-window-time-from-an-old-file-survives",
+    "input": {
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1799999900,\"source\":\"status-line\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":30,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true},{\"name\":\"5h\",\"usedPct\":20,\"resetsAt\":1800259200,\"lengthS\":18000,\"paced\":false,\"capturedAt\":1799999600}],\"spendUsd\":null}"
+      },
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 31,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 31,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              },
+              {
+                "name": "5h",
+                "usedPct": 20,
+                "resetsAt": 1800259200,
+                "lengthS": 18000,
+                "paced": false,
+                "capturedAt": 1799999600
+              }
+            ],
+            "spendUsd": null
+          }
+        }
+      ],
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1800000000,\"source\":\"status-line\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":31,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true},{\"name\":\"5h\",\"usedPct\":20,\"resetsAt\":1800259200,\"lengthS\":18000,\"paced\":false,\"capturedAt\":1799999600}],\"spendUsd\":null}"
+      }
+    }
+  },
+  {
+    "name": "ledger:agents-and-owners-are-separate-files",
+    "input": {
+      "files": {},
+      "steps": [
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 1,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800000000,
+          "agent": "claude",
+          "owner": {
+            "kind": "folder",
+            "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 2,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        },
+        {
+          "now": 1800000000,
+          "agent": "codex",
+          "owner": {
+            "kind": "login",
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "reading": {
+            "capturedAt": 1800000000,
+            "source": "session-log",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 3,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 1,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        },
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "status-line",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 2,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        },
+        {
+          "result": "written",
+          "stored": {
+            "capturedAt": 1800000000,
+            "source": "session-log",
+            "windows": [
+              {
+                "name": "weekly",
+                "usedPct": 3,
+                "resetsAt": 1800259200,
+                "lengthS": 604800,
+                "paced": true
+              }
+            ],
+            "spendUsd": null
+          }
+        }
+      ],
+      "files": {
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1800000000,\"source\":\"status-line\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":1,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true}],\"spendUsd\":null}",
+        "usage/claude/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json": "{\"schema\":1,\"agent\":\"claude\",\"owner\":{\"kind\":\"folder\",\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"capturedAt\":1800000000,\"source\":\"status-line\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":2,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true}],\"spendUsd\":null}",
+        "usage/codex/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": "{\"schema\":1,\"agent\":\"codex\",\"owner\":{\"kind\":\"login\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"capturedAt\":1800000000,\"source\":\"session-log\",\"windows\":[{\"name\":\"weekly\",\"usedPct\":3,\"resetsAt\":1800259200,\"lengthS\":604800,\"paced\":true}],\"spendUsd\":null}"
+      }
+    }
+  },
+  {
+    "name": "owner:plain-login",
+    "input": {
+      "name": "plain-login",
+      "files": {
+        "work/.claude.json": "{\"firstStartTime\":\"x\",\"oauthAccount\":{\"accountUuid\":\"acct-1\",\"organizationUuid\":\"org-1\",\"emailAddress\":\"p@example.test\"},\"other\":1}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": {
+        "kind": "login",
+        "id": "f96cb79fca8c288af357a1010cbca3fc"
+      },
+      "kind": "login",
+      "id": "f96cb79fca8c288af357a1010cbca3fc"
+    }
+  },
+  {
+    "name": "owner:same-login-in-another-folder",
+    "input": {
+      "name": "same-login-in-another-folder",
+      "files": {
+        "other/.claude.json": "{\"firstStartTime\":\"x\",\"oauthAccount\":{\"accountUuid\":\"acct-1\",\"organizationUuid\":\"org-1\",\"emailAddress\":\"p@example.test\"},\"other\":1}"
+      },
+      "folder": "other",
+      "named": true
+    },
+    "expected": {
+      "login": {
+        "kind": "login",
+        "id": "f96cb79fca8c288af357a1010cbca3fc"
+      },
+      "kind": "login",
+      "id": "f96cb79fca8c288af357a1010cbca3fc"
+    }
+  },
+  {
+    "name": "owner:other-organisation",
+    "input": {
+      "name": "other-organisation",
+      "files": {
+        "work/.claude.json": "{\"firstStartTime\":\"x\",\"oauthAccount\":{\"accountUuid\":\"acct-1\",\"organizationUuid\":\"org-2\",\"emailAddress\":\"p@example.test\"},\"other\":1}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": {
+        "kind": "login",
+        "id": "2d541a6f92131211d46c529ba98f7341"
+      },
+      "kind": "login",
+      "id": "2d541a6f92131211d46c529ba98f7341"
+    }
+  },
+  {
+    "name": "owner:home-default-folder-reads-the-file-beside-it",
+    "input": {
+      "name": "home-default-folder-reads-the-file-beside-it",
+      "files": {
+        ".claude.json": "{\"firstStartTime\":\"x\",\"oauthAccount\":{\"accountUuid\":\"acct-9\",\"organizationUuid\":\"org-9\",\"emailAddress\":\"p@example.test\"},\"other\":1}"
+      },
+      "folder": ".claude",
+      "named": false
+    },
+    "expected": {
+      "login": {
+        "kind": "login",
+        "id": "f5cd6a1b08bf5789981c0b492391a904"
+      },
+      "kind": "login",
+      "id": "f5cd6a1b08bf5789981c0b492391a904"
+    }
+  },
+  {
+    "name": "owner:home-default-folder-named-reads-inside",
+    "input": {
+      "name": "home-default-folder-named-reads-inside",
+      "files": {
+        ".claude/.claude.json": "{\"firstStartTime\":\"x\",\"oauthAccount\":{\"accountUuid\":\"acct-8\",\"organizationUuid\":\"org-8\",\"emailAddress\":\"p@example.test\"},\"other\":1}"
+      },
+      "folder": ".claude",
+      "named": true
+    },
+    "expected": {
+      "login": {
+        "kind": "login",
+        "id": "1298dda271ad0993315be8bd70252a57"
+      },
+      "kind": "login",
+      "id": "1298dda271ad0993315be8bd70252a57"
+    }
+  },
+  {
+    "name": "owner:tilde-folder",
+    "input": {
+      "name": "tilde-folder",
+      "files": {
+        ".claude.json": "{\"firstStartTime\":\"x\",\"oauthAccount\":{\"accountUuid\":\"acct-9\",\"organizationUuid\":\"org-9\",\"emailAddress\":\"p@example.test\"},\"other\":1}"
+      },
+      "folder": "~/.claude",
+      "named": false
+    },
+    "expected": {
+      "login": {
+        "kind": "login",
+        "id": "f5cd6a1b08bf5789981c0b492391a904"
+      },
+      "kind": "login",
+      "id": "f5cd6a1b08bf5789981c0b492391a904"
+    }
+  },
+  {
+    "name": "owner:no-file",
+    "input": {
+      "name": "no-file",
+      "files": {},
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": null,
+      "kind": "folder",
+      "id": null
+    }
+  },
+  {
+    "name": "owner:no-login",
+    "input": {
+      "name": "no-login",
+      "files": {
+        "work/.claude.json": "{\"other\":1}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": null,
+      "kind": "folder",
+      "id": null
+    }
+  },
+  {
+    "name": "owner:no-organisation",
+    "input": {
+      "name": "no-organisation",
+      "files": {
+        "work/.claude.json": "{\"oauthAccount\":{\"accountUuid\":\"a\"}}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": null,
+      "kind": "folder",
+      "id": null
+    }
+  },
+  {
+    "name": "owner:non-string-id",
+    "input": {
+      "name": "non-string-id",
+      "files": {
+        "work/.claude.json": "{\"firstStartTime\":\"x\",\"oauthAccount\":{\"accountUuid\":7,\"organizationUuid\":\"org\",\"emailAddress\":\"p@example.test\"},\"other\":1}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": null,
+      "kind": "folder",
+      "id": null
+    }
+  },
+  {
+    "name": "owner:not-json-still-scanned",
+    "input": {
+      "name": "not-json-still-scanned",
+      "files": {
+        "work/.claude.json": "{\"oauthAccount\":{\"accountUuid\":\"acct-x\",\"organizationUuid\":\"org-x\"} trailing garbage"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": {
+        "kind": "login",
+        "id": "27c58bba21aded55be9729ca1727c733"
+      },
+      "kind": "login",
+      "id": "27c58bba21aded55be9729ca1727c733"
+    }
+  },
+  {
+    "name": "owner:login-is-null-after-sign-out",
+    "input": {
+      "name": "login-is-null-after-sign-out",
+      "files": {
+        "work/.claude.json": "{\"oauthAccount\":{\"accountUuid\":\"a\",\"organizationUuid\":\"o\"},\"oauthAccount\":null}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": null,
+      "kind": "folder",
+      "id": null
+    }
+  },
+  {
+    "name": "owner:last-login-wins",
+    "input": {
+      "name": "last-login-wins",
+      "files": {
+        "work/.claude.json": "{\"oauthAccount\":{\"accountUuid\":\"a1\",\"organizationUuid\":\"o1\"},\"oauthAccount\":{\"accountUuid\":\"a2\",\"organizationUuid\":\"o2\"}}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": {
+        "kind": "login",
+        "id": "0a9b5a65a32dcc853545f42500575b7e"
+      },
+      "kind": "login",
+      "id": "0a9b5a65a32dcc853545f42500575b7e"
+    }
+  },
+  {
+    "name": "owner:nested-key-is-not-the-login",
+    "input": {
+      "name": "nested-key-is-not-the-login",
+      "files": {
+        "work/.claude.json": "{\"projects\":{\"oauthAccount\":{\"accountUuid\":\"bad\",\"organizationUuid\":\"bad\"}}}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": null,
+      "kind": "folder",
+      "id": null
+    }
+  },
+  {
+    "name": "owner:braces-in-strings",
+    "input": {
+      "name": "braces-in-strings",
+      "files": {
+        "work/.claude.json": "{\"note\":\"} { \\\" oauthAccount\",\"oauthAccount\":{\"x\":\"}\",\"accountUuid\":\"acct-b\",\"organizationUuid\":\"org-b\"}}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": {
+        "kind": "login",
+        "id": "b9f5fe23a117e1ca889b7c5b3685ffe6"
+      },
+      "kind": "login",
+      "id": "b9f5fe23a117e1ca889b7c5b3685ffe6"
+    }
+  },
+  {
+    "name": "owner:spaced-colon",
+    "input": {
+      "name": "spaced-colon",
+      "files": {
+        "work/.claude.json": "{\"oauthAccount\"  \n :  {\"accountUuid\":\"acct-s\",\"organizationUuid\":\"org-s\"}}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": {
+        "kind": "login",
+        "id": "6cbaf3bfa8d4b7d7c66cf76f2245f416"
+      },
+      "kind": "login",
+      "id": "6cbaf3bfa8d4b7d7c66cf76f2245f416"
+    }
+  },
+  {
+    "name": "owner:id-at-the-length-limit",
+    "input": {
+      "name": "id-at-the-length-limit",
+      "files": {
+        "work/.claude.json": "{\"firstStartTime\":\"x\",\"oauthAccount\":{\"accountUuid\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"organizationUuid\":\"org\",\"emailAddress\":\"p@example.test\"},\"other\":1}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": {
+        "kind": "login",
+        "id": "d8c20a4477023434de7388dc793b8311"
+      },
+      "kind": "login",
+      "id": "d8c20a4477023434de7388dc793b8311"
+    }
+  },
+  {
+    "name": "owner:id-over-the-length-limit",
+    "input": {
+      "name": "id-over-the-length-limit",
+      "files": {
+        "work/.claude.json": "{\"firstStartTime\":\"x\",\"oauthAccount\":{\"accountUuid\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"organizationUuid\":\"org\",\"emailAddress\":\"p@example.test\"},\"other\":1}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": null,
+      "kind": "folder",
+      "id": null
+    }
+  },
+  {
+    "name": "owner:escaped-quote-in-id-is-refused",
+    "input": {
+      "name": "escaped-quote-in-id-is-refused",
+      "files": {
+        "work/.claude.json": "{\"oauthAccount\":{\"accountUuid\":\"a\\\"b\",\"organizationUuid\":\"o\"}}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": null,
+      "kind": "folder",
+      "id": null
+    }
+  },
+  {
+    "name": "owner:array-login-is-no-login",
+    "input": {
+      "name": "array-login-is-no-login",
+      "files": {
+        "work/.claude.json": "{\"oauthAccount\":[{\"accountUuid\":\"a\",\"organizationUuid\":\"o\"}]}"
+      },
+      "folder": "work",
+      "named": true
+    },
+    "expected": {
+      "login": null,
+      "kind": "folder",
+      "id": null
+    }
+  },
+  {
+    "name": "owner-ids",
+    "input": {
+      "accounts": {
+        "claudeDefault": {
+          "name": "acct",
+          "model": null,
+          "kind": "claude",
+          "source": "default",
+          "home": null,
+          "orcaAccount": null,
+          "usage": "quota",
+          "usageSource": "native",
+          "quotaSource": null,
+          "provider": null,
+          "weeklyUsd": null,
+          "weeklyTokens": null,
+          "cooldownS": 21600,
+          "allowPaid": false
+        },
+        "claudeHomeFolder": {
+          "name": "acct",
+          "model": null,
+          "kind": "claude",
+          "source": "home",
+          "home": "~/profiles/work",
+          "orcaAccount": null,
+          "usage": "quota",
+          "usageSource": "native",
+          "quotaSource": null,
+          "provider": null,
+          "weeklyUsd": null,
+          "weeklyTokens": null,
+          "cooldownS": 21600,
+          "allowPaid": false
+        },
+        "claudeReactive": {
+          "name": "acct",
+          "model": null,
+          "kind": "claude",
+          "source": "default",
+          "home": null,
+          "orcaAccount": null,
+          "usage": "reactive",
+          "usageSource": "native",
+          "quotaSource": null,
+          "provider": null,
+          "weeklyUsd": null,
+          "weeklyTokens": null,
+          "cooldownS": 21600,
+          "allowPaid": false
+        },
+        "codexDefault": {
+          "name": "acct",
+          "model": null,
+          "kind": "codex",
+          "source": "default",
+          "home": null,
+          "orcaAccount": null,
+          "usage": "quota",
+          "usageSource": "native",
+          "quotaSource": null,
+          "provider": null,
+          "weeklyUsd": null,
+          "weeklyTokens": null,
+          "cooldownS": 21600,
+          "allowPaid": false
+        },
+        "codexHome": {
+          "name": "acct",
+          "model": null,
+          "kind": "codex",
+          "source": "home",
+          "home": "/srv/codex-a",
+          "orcaAccount": null,
+          "usage": "quota",
+          "usageSource": "native",
+          "quotaSource": null,
+          "provider": null,
+          "weeklyUsd": null,
+          "weeklyTokens": null,
+          "cooldownS": 21600,
+          "allowPaid": false
+        },
+        "codexOrcaMissing": {
+          "name": "acct",
+          "model": null,
+          "kind": "codex",
+          "source": "orca",
+          "home": null,
+          "orcaAccount": "nobody",
+          "usage": "quota",
+          "usageSource": "native",
+          "quotaSource": null,
+          "provider": null,
+          "weeklyUsd": null,
+          "weeklyTokens": null,
+          "cooldownS": 21600,
+          "allowPaid": false
+        },
+        "endpointMetered": {
+          "name": "acct",
+          "model": null,
+          "kind": "endpoint",
+          "source": "default",
+          "home": null,
+          "orcaAccount": null,
+          "usage": "metered",
+          "usageSource": "native",
+          "quotaSource": null,
+          "provider": null,
+          "weeklyUsd": 20,
+          "weeklyTokens": null,
+          "cooldownS": 21600,
+          "allowPaid": false
+        },
+        "endpointMeteredTokens": {
+          "name": "acct",
+          "model": null,
+          "kind": "endpoint",
+          "source": "default",
+          "home": null,
+          "orcaAccount": null,
+          "usage": "metered",
+          "usageSource": "native",
+          "quotaSource": null,
+          "provider": null,
+          "weeklyUsd": null,
+          "weeklyTokens": 5000000,
+          "cooldownS": 21600,
+          "allowPaid": false
+        },
+        "endpointQuota": {
+          "name": "acct",
+          "model": null,
+          "kind": "endpoint",
+          "source": "default",
+          "home": null,
+          "orcaAccount": null,
+          "usage": "quota",
+          "usageSource": "native",
+          "quotaSource": "arkcli",
+          "provider": null,
+          "weeklyUsd": null,
+          "weeklyTokens": null,
+          "cooldownS": 21600,
+          "allowPaid": false
+        },
+        "endpointReactive": {
+          "name": "acct",
+          "model": null,
+          "kind": "endpoint",
+          "source": "default",
+          "home": null,
+          "orcaAccount": null,
+          "usage": "reactive",
+          "usageSource": "native",
+          "quotaSource": null,
+          "provider": null,
+          "weeklyUsd": null,
+          "weeklyTokens": null,
+          "cooldownS": 21600,
+          "allowPaid": false
+        },
+        "cursor": {
+          "name": "acct",
+          "model": null,
+          "kind": "cursor",
+          "source": "default",
+          "home": null,
+          "orcaAccount": null,
+          "usage": "reactive",
+          "usageSource": "native",
+          "quotaSource": null,
+          "provider": null,
+          "weeklyUsd": null,
+          "weeklyTokens": null,
+          "cooldownS": 21600,
+          "allowPaid": false
+        }
+      },
+      "hosts": {
+        "zeta": {
+          "alias": "zeta",
+          "ssh": "z",
+          "accounts": {
+            "acct": {
+              "home": "/srv/codex"
+            }
+          }
+        },
+        "Alpha": {
+          "alias": "Alpha",
+          "ssh": "a",
+          "accounts": {}
+        },
+        "beta": {
+          "alias": "beta",
+          "ssh": "b",
+          "accounts": {}
+        }
+      }
+    },
+    "expected": {
+      "named": {
+        "folderOwnerHome": {
+          "kind": "folder",
+          "id": "c06cd6c76d2ebc200f4ae1f7a08ff7ac"
+        },
+        "folderOwnerTilde": {
+          "kind": "folder",
+          "id": "c06cd6c76d2ebc200f4ae1f7a08ff7ac"
+        },
+        "folderOwnerRelative": {
+          "kind": "folder",
+          "id": "8cae276dcf0f737ca8e058b980d724c5"
+        },
+        "codexLocal": {
+          "kind": "folder",
+          "id": "b1901d6425d2b2b97edf758de0bf5482"
+        },
+        "codexHost": {
+          "kind": "folder",
+          "id": "23d6eb065494116e8cb9ab11ac277f9a"
+        }
+      },
+      "owners": {
+        "claudeDefault": [
+          {
+            "agent": "claude",
+            "owner": {
+              "kind": "folder",
+              "id": "c06cd6c76d2ebc200f4ae1f7a08ff7ac"
+            },
+            "host": null
+          }
+        ],
+        "claudeHomeFolder": [
+          {
+            "agent": "claude",
+            "owner": {
+              "kind": "folder",
+              "id": "5d89583b0b8628849b4c4c9f074a8126"
+            },
+            "host": null
+          }
+        ],
+        "claudeReactive": [],
+        "codexDefault": [
+          {
+            "agent": "codex",
+            "owner": {
+              "kind": "folder",
+              "id": "b1901d6425d2b2b97edf758de0bf5482"
+            },
+            "host": null
+          },
+          {
+            "agent": "codex",
+            "owner": {
+              "kind": "folder",
+              "id": "014e4d5f1feea604f732793ae253ca78"
+            },
+            "host": "Alpha"
+          },
+          {
+            "agent": "codex",
+            "owner": {
+              "kind": "folder",
+              "id": "c8a15930dc05889d53e0fac747f5e26c"
+            },
+            "host": "beta"
+          },
+          {
+            "agent": "codex",
+            "owner": {
+              "kind": "folder",
+              "id": "9cd3d351beb64fd13122b78bb1668f01"
+            },
+            "host": "zeta"
+          }
+        ],
+        "codexHome": [
+          {
+            "agent": "codex",
+            "owner": {
+              "kind": "folder",
+              "id": "d5d51f9e8a7f5b97542abd45f0b7016c"
+            },
+            "host": null
+          },
+          {
+            "agent": "codex",
+            "owner": {
+              "kind": "folder",
+              "id": "014e4d5f1feea604f732793ae253ca78"
+            },
+            "host": "Alpha"
+          },
+          {
+            "agent": "codex",
+            "owner": {
+              "kind": "folder",
+              "id": "c8a15930dc05889d53e0fac747f5e26c"
+            },
+            "host": "beta"
+          },
+          {
+            "agent": "codex",
+            "owner": {
+              "kind": "folder",
+              "id": "9cd3d351beb64fd13122b78bb1668f01"
+            },
+            "host": "zeta"
+          }
+        ],
+        "codexOrcaMissing": [
+          {
+            "agent": "codex",
+            "owner": {
+              "kind": "folder",
+              "id": "014e4d5f1feea604f732793ae253ca78"
+            },
+            "host": "Alpha"
+          },
+          {
+            "agent": "codex",
+            "owner": {
+              "kind": "folder",
+              "id": "c8a15930dc05889d53e0fac747f5e26c"
+            },
+            "host": "beta"
+          },
+          {
+            "agent": "codex",
+            "owner": {
+              "kind": "folder",
+              "id": "9cd3d351beb64fd13122b78bb1668f01"
+            },
+            "host": "zeta"
+          }
+        ],
+        "endpointMetered": [
+          {
+            "agent": "endpoint",
+            "owner": {
+              "kind": "account",
+              "id": "0fb1a7ae022a520e0558a25a35dc94c3"
+            },
+            "host": null
+          }
+        ],
+        "endpointMeteredTokens": [
+          {
+            "agent": "endpoint",
+            "owner": {
+              "kind": "account",
+              "id": "1d20616cf300a890f3a4a9255589afc1"
+            },
+            "host": null
+          }
+        ],
+        "endpointQuota": [
+          {
+            "agent": "endpoint",
+            "owner": {
+              "kind": "account",
+              "id": "435c306dffb1f6a25cfd3a033d5ace88"
+            },
+            "host": null
+          }
+        ],
+        "endpointReactive": [],
+        "cursor": []
+      },
+      "sessions": {
+        "unset": {
+          "kind": "folder",
+          "id": "c06cd6c76d2ebc200f4ae1f7a08ff7ac"
+        },
+        "named": {
+          "kind": "folder",
+          "id": "5d89583b0b8628849b4c4c9f074a8126"
+        },
+        "token": {
+          "kind": "folder",
+          "id": "ea1a9fb4aa42283af4caeb5b4dcf2d34"
+        },
+        "tokenNamed": {
+          "kind": "folder",
+          "id": "44b35d574717a6b675802c95d81763a2"
+        },
+        "accountOwner": {
+          "kind": "folder",
+          "id": "5d89583b0b8628849b4c4c9f074a8126"
+        }
+      }
+    }
+  },
+  {
+    "name": "read:empty",
+    "input": {
+      "account": {
+        "name": "codex",
+        "model": null,
+        "kind": "codex",
+        "source": "home",
+        "home": "/srv/codex-a",
+        "orcaAccount": null,
+        "usage": "quota",
+        "usageSource": "native",
+        "quotaSource": null,
+        "provider": null,
+        "weeklyUsd": null,
+        "weeklyTokens": null,
+        "cooldownS": 21600,
+        "allowPaid": false
+      },
+      "hosts": {
+        "box": {
+          "alias": "box",
+          "ssh": "box",
+          "accounts": {}
+        },
+        "lab": {
+          "alias": "lab",
+          "ssh": "lab",
+          "accounts": {
+            "codex": {
+              "home": "/srv/lab-codex"
+            }
+          }
+        }
+      },
+      "writes": [],
+      "now": 1800000000
+    },
+    "expected": {
+      "windows": [],
+      "capturedAt": null,
+      "stale": false
+    }
+  },
+  {
+    "name": "read:local-only",
+    "input": {
+      "account": {
+        "name": "codex",
+        "model": null,
+        "kind": "codex",
+        "source": "home",
+        "home": "/srv/codex-a",
+        "orcaAccount": null,
+        "usage": "quota",
+        "usageSource": "native",
+        "quotaSource": null,
+        "provider": null,
+        "weeklyUsd": null,
+        "weeklyTokens": null,
+        "cooldownS": 21600,
+        "allowPaid": false
+      },
+      "hosts": {
+        "box": {
+          "alias": "box",
+          "ssh": "box",
+          "accounts": {}
+        },
+        "lab": {
+          "alias": "lab",
+          "ssh": "lab",
+          "accounts": {
+            "codex": {
+              "home": "/srv/lab-codex"
+            }
+          }
+        }
+      },
+      "writes": [
+        {
+          "host": null,
+          "now": 1799999900,
+          "windows": [
+            {
+              "name": "weekly",
+              "usedPct": 30,
+              "resetsAt": 1800259200,
+              "lengthS": 604800,
+              "paced": true
+            },
+            {
+              "name": "5h",
+              "usedPct": 5,
+              "resetsAt": 1800259200,
+              "lengthS": 18000,
+              "paced": false
+            }
+          ]
+        }
+      ],
+      "now": 1800000000
+    },
+    "expected": {
+      "windows": [
+        {
+          "name": "weekly",
+          "usedPct": 30,
+          "resetsAt": 1800259200,
+          "lengthS": 604800,
+          "paced": true
+        },
+        {
+          "name": "5h",
+          "usedPct": 5,
+          "resetsAt": 1800259200,
+          "lengthS": 18000,
+          "paced": false
+        }
+      ],
+      "capturedAt": 1799999900,
+      "stale": false,
+      "source": "session-log"
+    }
+  },
+  {
+    "name": "read:newest-of-local-and-host-wins",
+    "input": {
+      "account": {
+        "name": "codex",
+        "model": null,
+        "kind": "codex",
+        "source": "home",
+        "home": "/srv/codex-a",
+        "orcaAccount": null,
+        "usage": "quota",
+        "usageSource": "native",
+        "quotaSource": null,
+        "provider": null,
+        "weeklyUsd": null,
+        "weeklyTokens": null,
+        "cooldownS": 21600,
+        "allowPaid": false
+      },
+      "hosts": {
+        "box": {
+          "alias": "box",
+          "ssh": "box",
+          "accounts": {}
+        },
+        "lab": {
+          "alias": "lab",
+          "ssh": "lab",
+          "accounts": {
+            "codex": {
+              "home": "/srv/lab-codex"
+            }
+          }
+        }
+      },
+      "writes": [
+        {
+          "host": null,
+          "now": 1799999500,
+          "windows": [
+            {
+              "name": "weekly",
+              "usedPct": 30,
+              "resetsAt": 1800259200,
+              "lengthS": 604800,
+              "paced": true
+            }
+          ]
+        },
+        {
+          "host": "box",
+          "now": 1799999900,
+          "windows": [
+            {
+              "name": "weekly",
+              "usedPct": 31,
+              "resetsAt": 1800259200,
+              "lengthS": 604800,
+              "paced": true
+            }
+          ]
+        }
+      ],
+      "now": 1800000000
+    },
+    "expected": {
+      "windows": [
+        {
+          "name": "weekly",
+          "usedPct": 31,
+          "resetsAt": 1800259200,
+          "lengthS": 604800,
+          "paced": true
+        }
+      ],
+      "capturedAt": 1799999900,
+      "stale": false,
+      "source": "session-log",
+      "remoteHost": "box"
+    }
+  },
+  {
+    "name": "read:carried-windows-are-alternatives",
+    "input": {
+      "account": {
+        "name": "codex",
+        "model": null,
+        "kind": "codex",
+        "source": "home",
+        "home": "/srv/codex-a",
+        "orcaAccount": null,
+        "usage": "quota",
+        "usageSource": "native",
+        "quotaSource": null,
+        "provider": null,
+        "weeklyUsd": null,
+        "weeklyTokens": null,
+        "cooldownS": 21600,
+        "allowPaid": false
+      },
+      "hosts": {
+        "box": {
+          "alias": "box",
+          "ssh": "box",
+          "accounts": {}
+        },
+        "lab": {
+          "alias": "lab",
+          "ssh": "lab",
+          "accounts": {
+            "codex": {
+              "home": "/srv/lab-codex"
+            }
+          }
+        }
+      },
+      "writes": [
+        {
+          "host": null,
+          "now": 1799999000,
+          "windows": [
+            {
+              "name": "weekly",
+              "usedPct": 30,
+              "resetsAt": 1800259200,
+              "lengthS": 604800,
+              "paced": true
+            },
+            {
+              "name": "5h",
+              "usedPct": 5,
+              "resetsAt": 1800259200,
+              "lengthS": 18000,
+              "paced": false
+            }
+          ]
+        },
+        {
+          "host": null,
+          "now": 1799999900,
+          "windows": [
+            {
+              "name": "weekly",
+              "usedPct": 31,
+              "resetsAt": 1800259200,
+              "lengthS": 604800,
+              "paced": true
+            }
+          ]
+        }
+      ],
+      "now": 1800000000
+    },
+    "expected": {
+      "windows": [
+        {
+          "name": "weekly",
+          "usedPct": 31,
+          "resetsAt": 1800259200,
+          "lengthS": 604800,
+          "paced": true
+        }
+      ],
+      "capturedAt": 1799999900,
+      "stale": false,
+      "source": "session-log",
+      "alternatives": [
+        {
+          "windows": [
+            {
+              "name": "5h",
+              "usedPct": 5,
+              "resetsAt": 1800259200,
+              "lengthS": 18000,
+              "paced": false
+            }
+          ],
+          "capturedAt": 1799999000,
+          "stale": false,
+          "source": "session-log"
+        }
+      ]
+    }
+  },
+  {
+    "name": "read:future-reading-is-ignored",
+    "input": {
+      "account": {
+        "name": "codex",
+        "model": null,
+        "kind": "codex",
+        "source": "home",
+        "home": "/srv/codex-a",
+        "orcaAccount": null,
+        "usage": "quota",
+        "usageSource": "native",
+        "quotaSource": null,
+        "provider": null,
+        "weeklyUsd": null,
+        "weeklyTokens": null,
+        "cooldownS": 21600,
+        "allowPaid": false
+      },
+      "hosts": {
+        "box": {
+          "alias": "box",
+          "ssh": "box",
+          "accounts": {}
+        },
+        "lab": {
+          "alias": "lab",
+          "ssh": "lab",
+          "accounts": {
+            "codex": {
+              "home": "/srv/lab-codex"
+            }
+          }
+        }
+      },
+      "writes": [
+        {
+          "host": null,
+          "now": 1799999900,
+          "windows": [
+            {
+              "name": "weekly",
+              "usedPct": 30,
+              "resetsAt": 1800259200,
+              "lengthS": 604800,
+              "paced": true
+            }
+          ]
+        }
+      ],
+      "now": 1799999800
+    },
+    "expected": {
+      "windows": [],
+      "capturedAt": null,
+      "stale": false
+    }
+  },
+  {
+    "name": "read:remote-host-reading",
+    "input": {
+      "account": {
+        "name": "codex",
+        "model": null,
+        "kind": "codex",
+        "source": "home",
+        "home": "/srv/codex-a",
+        "orcaAccount": null,
+        "usage": "quota",
+        "usageSource": "native",
+        "quotaSource": null,
+        "provider": null,
+        "weeklyUsd": null,
+        "weeklyTokens": null,
+        "cooldownS": 21600,
+        "allowPaid": false
+      },
+      "hosts": {
+        "box": {
+          "alias": "box",
+          "ssh": "box",
+          "accounts": {}
+        },
+        "lab": {
+          "alias": "lab",
+          "ssh": "lab",
+          "accounts": {
+            "codex": {
+              "home": "/srv/lab-codex"
+            }
+          }
+        }
+      },
+      "writes": [
+        {
+          "host": "lab",
+          "now": 1799999900,
+          "windows": [
+            {
+              "name": "weekly",
+              "usedPct": 40,
+              "resetsAt": 1800259200,
+              "lengthS": 604800,
+              "paced": true
+            }
+          ]
+        }
+      ],
+      "now": 1800000000
+    },
+    "expected": {
+      "windows": [
+        {
+          "name": "weekly",
+          "usedPct": 40,
+          "resetsAt": 1800259200,
+          "lengthS": 604800,
+          "paced": true
+        }
+      ],
+      "capturedAt": 1799999900,
+      "stale": false,
+      "source": "session-log",
+      "remoteHost": "lab"
+    }
+  },
+  {
+    "name": "read:metered-spend",
+    "input": {
+      "account": {
+        "name": "ep",
+        "model": null,
+        "kind": "endpoint",
+        "source": "home",
+        "home": null,
+        "orcaAccount": null,
+        "usage": "metered",
+        "usageSource": "native",
+        "quotaSource": null,
+        "provider": null,
+        "weeklyUsd": 10,
+        "weeklyTokens": null,
+        "cooldownS": 21600,
+        "allowPaid": false
+      },
+      "hosts": {
+        "box": {
+          "alias": "box",
+          "ssh": "box",
+          "accounts": {}
+        },
+        "lab": {
+          "alias": "lab",
+          "ssh": "lab",
+          "accounts": {
+            "codex": {
+              "home": "/srv/lab-codex"
+            }
+          }
+        }
+      },
+      "writes": [
+        {
+          "host": null,
+          "now": 1799999900,
+          "windows": [
+            {
+              "name": "weekly",
+              "usedPct": 12,
+              "resetsAt": 1800259200,
+              "lengthS": 604800,
+              "paced": true
+            }
+          ],
+          "spendUsd": 1.5,
+          "source": "metered"
+        }
+      ],
+      "now": 1800000000
+    },
+    "expected": {
+      "windows": [
+        {
+          "name": "weekly",
+          "usedPct": 12,
+          "resetsAt": 1800259200,
+          "lengthS": 604800,
+          "paced": true
+        }
+      ],
+      "capturedAt": 1799999900,
+      "stale": false,
+      "source": "metered",
+      "spendUsd": 1.5
+    }
+  },
+  {
+    "name": "read:reactive-account-has-no-reading",
+    "input": {
+      "account": {
+        "name": "codex",
+        "model": null,
+        "kind": "codex",
+        "source": "home",
+        "home": "/srv/codex-a",
+        "orcaAccount": null,
+        "usage": "reactive",
+        "usageSource": "native",
+        "quotaSource": null,
+        "provider": null,
+        "weeklyUsd": null,
+        "weeklyTokens": null,
+        "cooldownS": 21600,
+        "allowPaid": false
+      },
+      "hosts": {
+        "box": {
+          "alias": "box",
+          "ssh": "box",
+          "accounts": {}
+        },
+        "lab": {
+          "alias": "lab",
+          "ssh": "lab",
+          "accounts": {
+            "codex": {
+              "home": "/srv/lab-codex"
+            }
+          }
+        }
+      },
+      "writes": [],
+      "now": 1800000000
+    },
+    "expected": {
+      "windows": [],
+      "capturedAt": null,
+      "stale": false,
+      "source": "reactive"
+    }
+  },
+  {
+    "name": "read:unmetered-account-has-no-reading",
+    "input": {
+      "account": {
+        "name": "codex",
+        "model": null,
+        "kind": "codex",
+        "source": "home",
+        "home": "/srv/codex-a",
+        "orcaAccount": null,
+        "usage": "unmetered",
+        "usageSource": "native",
+        "quotaSource": null,
+        "provider": null,
+        "weeklyUsd": null,
+        "weeklyTokens": null,
+        "cooldownS": 21600,
+        "allowPaid": false
+      },
+      "hosts": {
+        "box": {
+          "alias": "box",
+          "ssh": "box",
+          "accounts": {}
+        },
+        "lab": {
+          "alias": "lab",
+          "ssh": "lab",
+          "accounts": {
+            "codex": {
+              "home": "/srv/lab-codex"
+            }
+          }
+        }
+      },
+      "writes": [],
+      "now": 1800000000
+    },
+    "expected": {
+      "windows": [],
+      "capturedAt": null,
+      "stale": false,
+      "source": "unmetered"
+    }
+  },
+  {
+    "name": "lifecycle:prune",
+    "input": {
+      "now": 1800000000
+    },
+    "expected": {
+      "keep": [
+        "codex/b1901d6425d2b2b97edf758de0bf5482",
+        "codex/cb5100f357415e6ab42ba0d171694219",
+        "codex/d5d51f9e8a7f5b97542abd45f0b7016c"
+      ],
+      "unlinked": [
+        {
+          "agent": "claude",
+          "id": "22222222222222222222222222222222"
+        },
+        {
+          "agent": "codex",
+          "id": "11111111111111111111111111111111"
+        },
+        {
+          "agent": "codex",
+          "id": "22222222222222222222222222222222"
+        },
+        {
+          "agent": "codex",
+          "id": "33333333333333333333333333333333"
+        }
+      ],
+      "dry": [],
+      "removed": [
+        "codex/11111111111111111111111111111111",
+        "codex/33333333333333333333333333333333"
+      ],
+      "owners": {
+        "codex": [
+          "22222222222222222222222222222222",
+          "cb5100f357415e6ab42ba0d171694219",
+          "d5d51f9e8a7f5b97542abd45f0b7016c"
+        ],
+        "claude": [
+          "22222222222222222222222222222222"
+        ]
+      }
+    }
+  },
+  {
+    "name": "lifecycle:legacy",
+    "input": {
+      "files": [
+        "claude-rate-limits.json",
+        "claude-rate-limits.work.json",
+        "claude-rate-limits.a%20b.json",
+        "remote-usage/codex.json",
+        "arkcli-usage-plan.json",
+        "claude-rate-limits.json.9.tmp",
+        "claude-rate-limits-notes.txt",
+        "claude-rate-limits..json"
+      ]
+    },
+    "expected": {
+      "afterReadOnly": [
+        "cache/arkcli-usage-plan.json",
+        "cache/claude-rate-limits-notes.txt",
+        "cache/claude-rate-limits..json",
+        "cache/claude-rate-limits.a%20b.json",
+        "cache/claude-rate-limits.json",
+        "cache/claude-rate-limits.json.9.tmp",
+        "cache/claude-rate-limits.work.json",
+        "cache/remote-usage/codex.json",
+        "state/usage/x.json"
+      ],
+      "after": [
+        "cache/arkcli-usage-plan.json",
+        "cache/claude-rate-limits-notes.txt",
+        "cache/claude-rate-limits..json",
+        "cache/claude-rate-limits.json.9.tmp"
+      ]
+    }
+  },
+  {
+    "name": "lifecycle:tmp-sweep",
+    "input": {},
+    "expected": {
+      "young": 0,
+      "later": 1,
+      "files": [
+        "usage/claude/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"
+      ]
+    }
+  },
+  {
+    "name": "claude-windows:0",
+    "input": {
+      "seven_day": {
+        "used_percentage": 23,
+        "resets_at": 1900000000
+      },
+      "five_hour": {
+        "used_percentage": 4.5,
+        "resets_at": "2030-01-01T00:00:00Z"
+      }
+    },
+    "expected": [
+      {
+        "name": "weekly",
+        "usedPct": 23,
+        "resetsAt": 1900000000,
+        "lengthS": 604800,
+        "paced": true
+      },
+      {
+        "name": "5h",
+        "usedPct": 4.5,
+        "resetsAt": 1893456000,
+        "lengthS": 18000,
+        "paced": false
+      }
+    ]
+  },
+  {
+    "name": "claude-windows:1",
+    "input": {
+      "seven_day": {
+        "used_percentage": -3
+      }
+    },
+    "expected": [
+      {
+        "name": "weekly",
+        "usedPct": null,
+        "resetsAt": null,
+        "lengthS": 604800,
+        "paced": true
+      }
+    ]
+  },
+  {
+    "name": "claude-windows:2",
+    "input": {
+      "seven_day": {
+        "used_percentage": "12"
+      },
+      "five_hour": "no"
+    },
+    "expected": [
+      {
+        "name": "weekly",
+        "usedPct": null,
+        "resetsAt": null,
+        "lengthS": 604800,
+        "paced": true
+      }
+    ]
+  },
+  {
+    "name": "claude-windows:3",
+    "input": {
+      "five_hour": {
+        "used_percentage": 0,
+        "resets_at": 1900000000000
+      }
+    },
+    "expected": [
+      {
+        "name": "5h",
+        "usedPct": 0,
+        "resetsAt": 1900000000,
+        "lengthS": 18000,
+        "paced": false
+      }
+    ]
+  },
+  {
+    "name": "claude-windows:4",
+    "input": {
+      "seven_day": {
+        "used_percentage": 5,
+        "resets_at": "1900000000"
+      }
+    },
+    "expected": [
+      {
+        "name": "weekly",
+        "usedPct": 5,
+        "resetsAt": 1900000000,
+        "lengthS": 604800,
+        "paced": true
+      }
+    ]
+  },
+  {
+    "name": "claude-windows:5",
+    "input": {
+      "seven_day": []
+    },
+    "expected": []
+  },
+  {
+    "name": "claude-windows:6",
+    "input": {},
+    "expected": []
+  }
+]

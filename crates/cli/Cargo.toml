@@ -39,6 +39,7 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 regex = "1"
 pacer-routing = { path = "../routing" }
 pacer-status = { path = "../status" }
+pacer-usage-ledger = { path = "../usage-ledger" }
 pacer-agents = { path = "../agents" }
 pacer-update = { path = "../update" }
 pacer-cli-kit = { path = "../cli-kit", default-features = false }

@@ -136,8 +136,8 @@ pub(crate) fn remove(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     .map_err(edit_error)?;
     let identity = evidence_identity(&account, &s["hosts"]);
     evidence::retire(ctx, &identity, &name).map_err(refuse)?;
-    // The account is already gone; a cache file that cannot be removed is harmless.
-    let _ = evidence::delete_usage_store(ctx, &identity);
+    // The account's reading stays in the usage ledger: it belongs to the login or folder that
+    // reported it, which another account or strategy may share, and it ages out once nothing reads it.
     if let Some(folder) = folder {
         match std::fs::remove_dir_all(&folder) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {

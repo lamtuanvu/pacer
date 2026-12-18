@@ -6,7 +6,7 @@
 //! `input.now` and compares against `input.expected`, mirroring the recorder
 //! in `test/native-status-goldens.test.ts`.
 use pacer_foundation::Ctx;
-use pacer_status::{endpoint, marks, remote_usage, signin};
+use pacer_status::{endpoint, marks, signin};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
@@ -143,22 +143,6 @@ fn signin_matches_typescript() {
         let i = &case["input"];
         let (ctx, _tmp) = setup(i);
         let out = signin::account_sign_in(&ctx, &i["account"], &i["scope"]);
-        assert_eq!(out, case["expected"], "{name}");
-    }
-}
-
-#[test]
-fn remote_usage_matches_typescript() {
-    for case in cases(include_str!(
-        "../../../test/fixtures/m3/status/remote-usage.json"
-    )) {
-        let name = case["name"].as_str().unwrap();
-        let i = &case["input"];
-        let (ctx, _tmp) = setup(i);
-        let out = match remote_usage::cached_remote_usage(&ctx, &i["account"], Some(&i["hosts"])) {
-            Some(v) => v,
-            None => Value::Null,
-        };
         assert_eq!(out, case["expected"], "{name}");
     }
 }

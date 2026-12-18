@@ -11,6 +11,7 @@ rust-version.workspace = true
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-jobs = { path = "../jobs" }
 pacer-status = { path = "../status" }
+pacer-usage-ledger = { path = "../usage-ledger" }
 pacer-config = { path = "../config" }
 pacer-engine = { path = "../engine" }
 pacer-models = { path = "../models" }

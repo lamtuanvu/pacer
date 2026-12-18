@@ -168,6 +168,9 @@ heavy = ["typify", "syn"]
 [crates.pacer-engine]
 layer = 5
 generated = true
+[crates.pacer-usage-ledger]
+layer = 5
+generated = true
 [crates.pacer-plugin-runtime]
 layer = 6
 [crates.pacer-read-model]

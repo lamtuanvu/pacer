@@ -78,6 +78,9 @@ pub async fn refresh_all_usage(
     ctx: &Ctx,
     automatic: bool,
 ) -> Result<Value, CoreError> {
+    // The service's first usage tick also drops the pre-ledger usage files and prunes the ledger
+    // files no account reads (`startServer`, `src/serve/http.ts`).
+    pacer_usage_ledger::start_up_once(ctx);
     let strategy = load_strategy(&ctx.pacer_home)
         .map_err(|e| CoreError::new(Code::Internal, format!("load strategy: {e}")))?;
     let names: Vec<String> = strategy["accounts"]

@@ -18,7 +18,10 @@ use pacer_routing::{
     runner::resolve_runner,
 };
 use pacer_status::{
-    evidence::{account_scope, empty_evidence, evidence_fact, read_evidence, reconcile_evidence},
+    evidence::{
+        account_scope, empty_evidence, evidence_fact, measured_budget_facts, read_evidence,
+        reconcile_evidence,
+    },
     marks::{active_limit_observations, read_blocked},
 };
 use serde_json::{Map, Value, json};
@@ -99,6 +102,17 @@ pub fn executor_guard(ctx: &Ctx, strategy: &Value, id: &str) -> Option<&'static 
         }
     }
     let policy = pacer_js_json::stringify(&json!([account["weeklyUsd"], account["weeklyTokens"]]));
+    // Measured windows are not stored with the evidence; they come straight from the usage ledger.
+    if let Some(list) = incoming["budget"].as_array_mut() {
+        list.extend(measured_budget_facts(
+            ctx,
+            &account,
+            &strategy["hosts"],
+            &scope,
+            retired_at,
+            &policy,
+        ));
+    }
     let mut evidence = reconcile_evidence(
         &snapshot["evidence"]["facts"],
         &incoming,

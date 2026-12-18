@@ -97,6 +97,8 @@ fn full_healthy_statusline_matches_typescript() {
         (Some("unknown"), 95, 0.0, "emergency"),
         (None, 100, 0.0, "emergency"),
     ] {
+        // Each capture is newer than the last; the ledger keeps the newest capture of a folder.
+        ctx.now += 60.0;
         let strategy_path = ctx.pacer_home.join("strategy.yaml");
         let strategy = std::fs::read_to_string(&strategy_path)
             .unwrap()
@@ -129,9 +131,11 @@ fn full_healthy_statusline_matches_typescript() {
         let native = status::statusline(&ctx, &input);
         let ts = oracle(&ctx, json!({"op":"statusline","now":ctx.now,"input":input}));
         assert!(!native.is_empty());
-        eprintln!("healthy {folder:?}: {native}");
         assert_eq!(native, ts, "{folder:?}");
-        if percent < 100 {
+        if folder == Some("unknown") {
+            // A folder no account shares files its own reading; the line shows the planner's (37%).
+            assert!(native.contains("37%"), "{native}");
+        } else if percent < 100 {
             assert!(native.contains(&format!("{percent}%")), "{native}");
         } else {
             assert!(native.contains("out · back"), "{native}");
@@ -140,21 +144,14 @@ fn full_healthy_statusline_matches_typescript() {
         if percent == 95 {
             assert!(native.contains("policy: closed"), "{native}");
         }
-        if folder == Some("unknown") {
-            assert!(native.contains("Warning: unknown CLAUDE_CONFIG_DIR"));
-        }
-        // Exercise stale cache without recapturing a fresh reading.
+        // The ledger keeps the reading, so a later line ages it without recapturing.
         let mut later = ctx.clone();
         later.now += age;
-        if age > 0.0 {
-            std::fs::remove_file(ctx.pacer_home.join("cache/claude-rate-limits.json")).unwrap();
-        }
         let native = status::statusline(&later, "{}");
         let ts = oracle(&later, json!({"op":"statusline","now":later.now}));
         assert_eq!(native, ts);
-        if age > 0.0 {
-            assert!(native.contains("stale reading"), "{native}");
-        }
+        // Nothing stores "stale": the ledger's reading is shown for as long as it is still in force.
+        assert!(!native.contains("stale reading"), "{native}");
     }
 }
 

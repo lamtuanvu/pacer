@@ -9,42 +9,68 @@ fn setup() -> Sandbox {
     sb
 }
 
+/// The ledger files Claude Code's status line has filed, newest capture first.
+fn claude_ledger(sb: &Sandbox) -> Vec<Value> {
+    let dir = sb.pacer_home().join("usage/claude");
+    let mut files: Vec<Value> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|e| serde_json::from_slice(&fs::read(e.path()).ok()?).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort_by(|a, b| {
+        b["capturedAt"]
+            .as_f64()
+            .partial_cmp(&a["capturedAt"].as_f64())
+            .unwrap()
+    });
+    files
+}
+
 #[test]
-fn corrupt_status_cache_is_silent_and_capture_is_atomic() {
+fn corrupt_ledger_file_is_silent_and_capture_is_atomic() {
     let sb = setup();
-    fs::create_dir_all(sb.pacer_home().join("cache")).unwrap();
+    // A damaged ledger file in the way of a capture is replaced, never reported.
+    fs::create_dir_all(sb.pacer_home().join("usage/claude")).unwrap();
+    let first = sb.hook(
+        &["statusline"],
+        &json!({"rate_limits":{"seven_day":{"used_percentage": 11}}}).to_string(),
+    );
+    assert_eq!(first.code, 0);
+    let id = claude_ledger(&sb)[0]["owner"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     fs::write(
-        sb.pacer_home().join("cache/claude-rate-limits.json"),
+        sb.pacer_home().join(format!("usage/claude/{id}.json")),
         "{bad",
     )
     .unwrap();
     let corrupt = sb.hook(&["statusline"], "{}");
-    assert_eq!(
-        (
-            corrupt.code,
-            corrupt.stdout.as_str(),
-            corrupt.stderr.as_str()
-        ),
-        (0, "", "")
+    // The damaged file holds no reading, so the line says so; nothing is reported on stderr.
+    assert_eq!((corrupt.code, corrupt.stderr.as_str()), (0, ""));
+    assert!(
+        corrupt.stdout.contains("usage unknown"),
+        "{}",
+        corrupt.stdout
     );
     fs::write(sb.pacer_home().join("strategy.yaml"), "{bad").unwrap();
     let out = sb.hook(&["statusline"], "{bad");
-    assert_eq!(
-        (out.code, out.stdout.as_str(), out.stderr.as_str()),
-        (0, "", "")
-    );
+    assert_eq!((out.code, out.stderr.as_str()), (0, ""));
     let out = sb.hook(
         &["statusline"],
         &json!({"rate_limits":{"seven_day":{"used_percentage": 23}}}).to_string(),
     );
-    assert_eq!(out.code, 0);
-    assert_eq!(out.stdout, "");
-    let cache: Value = serde_json::from_slice(
-        &fs::read(sb.pacer_home().join("cache/claude-rate-limits.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(cache["seven_day"]["used_percentage"], 23);
-    assert!(cache["captured_at"].as_f64().unwrap() > 0.0);
+    assert_eq!((out.code, out.stderr.as_str()), (0, ""));
+    let ledger = claude_ledger(&sb);
+    assert_eq!(ledger.len(), 1, "{ledger:?}");
+    assert_eq!(ledger[0]["schema"], 1);
+    assert_eq!(ledger[0]["source"], "status-line");
+    assert_eq!(ledger[0]["windows"][0]["name"], "weekly");
+    assert_eq!(ledger[0]["windows"][0]["usedPct"], 23);
+    assert!(ledger[0]["capturedAt"].as_f64().unwrap() > 0.0);
     assert!(!sb.marker_present());
 }
 
@@ -443,12 +469,23 @@ fn planner_guard_enforces_each_mode_and_logs_verdicts() {
 }
 
 #[test]
-fn fifo_cache_and_fault_log_cannot_hold_the_hook_process() {
+fn fifo_ledger_file_and_fault_log_cannot_hold_the_hook_process() {
     use std::time::Duration;
     let sb = setup();
-    fs::create_dir_all(sb.pacer_home().join("cache")).unwrap();
     fs::create_dir_all(sb.pacer_home().join("logs")).unwrap();
-    for path in ["cache/claude-rate-limits.json", "logs/hooks.log"] {
+    // The ledger file of the default folder's owner, as a pipe nobody writes to.
+    let seed = sb.hook(
+        &["statusline"],
+        &json!({"rate_limits":{"seven_day":{"used_percentage": 5}}}).to_string(),
+    );
+    assert_eq!(seed.code, 0);
+    let id = claude_ledger(&sb)[0]["owner"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ledger = format!("usage/claude/{id}.json");
+    fs::remove_file(sb.pacer_home().join(&ledger)).unwrap();
+    for path in [ledger.as_str(), "logs/hooks.log"] {
         nix::unistd::mkfifo(
             &sb.pacer_home().join(path),
             nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
@@ -457,7 +494,7 @@ fn fifo_cache_and_fault_log_cannot_hold_the_hook_process() {
     }
     let out = sb.hook_with_deadline(
         &["statusline"],
-        "{}",
+        &json!({"rate_limits":{"seven_day":{"used_percentage": 6}}}).to_string(),
         Duration::ZERO,
         Duration::from_secs(3),
     );
@@ -501,12 +538,9 @@ fn malformed_hook_forms_have_typescript_usage_errors() {
     }
 }
 
-// The TypeScript oracle now files Claude Code's readings in the usage ledger under the signed-in
-// login (ADR 0035, main's #1516 to #1524) and warns about no unknown config folder; the Rust status
-// line still writes the per-account cache files. Re-enable when the ledger is ported (docs/testing/m3-m0-divergences.md,
-// M0-N1).
+// The Rust status line files Claude Code's readings in the usage ledger as the TypeScript one does
+// (ADR 0035); the TypeScript oracle then renders the same line from the same ledger.
 #[test]
-#[ignore = "Rust statusline capture predates the usage ledger (docs/testing/m3-m0-divergences.md, M0-N1)"]
 fn healthy_statusline_dispatch_matches_the_full_typescript_oracle() {
     let bun = std::env::split_paths(&std::env::var_os("PATH").unwrap())
         .map(|p| p.join("bun"))
@@ -534,16 +568,11 @@ fn healthy_statusline_dispatch_matches_the_full_typescript_oracle() {
             .unwrap()
             .as_secs_f64();
         let out = sb.hook(&["statusline"], &json!({"rate_limits":{"seven_day":{"used_percentage":percent,"resets_at":now+259200.0}}}).to_string());
-        let cache = if folder == Some("work-claude") {
-            "cache/claude-rate-limits.work.json"
-        } else {
-            "cache/claude-rate-limits.json"
-        };
-        let cache: Value =
-            serde_json::from_slice(&fs::read(sb.pacer_home().join(cache)).unwrap()).unwrap();
+        // The capture just filed is the newest in the ledger; the oracle reads at that moment.
+        let captured = claude_ledger(&sb)[0]["capturedAt"].clone();
         sb.set_env(
             "HOOK_ORACLE_INPUT",
-            &json!({"op":"statusline","now":cache["captured_at"]}).to_string(),
+            &json!({"op":"statusline","now":captured}).to_string(),
         );
         let ts = sb.run_on_path(bun.to_str().unwrap(), &[script.to_str().unwrap()]);
         assert_eq!(ts.code, 0, "{}", ts.stderr);

@@ -16,7 +16,7 @@ impl HostRunner for Observation {
     }
 }
 #[test]
-fn two_hosts_keep_newest_and_only_invalidate_same_host_source_changes() {
+fn each_host_files_under_its_own_folder_and_the_ledger_keeps_the_newest() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = Ctx::with(
         dir.path().into(),
@@ -24,28 +24,29 @@ fn two_hosts_keep_newest_and_only_invalidate_same_host_source_changes() {
         Default::default(),
         1000.0,
     );
-    let account = json!({"name":"codex","kind":"codex"});
+    let account =
+        json!({"name":"codex","kind":"codex","source":"home","home":"~/.codex","usage":"quota"});
     let target = HostTarget::new("box", "box").unwrap();
     let a = json!({"alias":"a","ssh":"a","accounts":{}});
     let b = json!({"alias":"b","ssh":"b","accounts":{}});
-    let path = ctx.pacer_home.join("cache/remote-usage/codex.json");
+    let hosts = json!({"a": a, "b": b});
     probe(&ctx, &a, &account, &Observation(200.0), &target);
     probe(&ctx, &b, &account, &Observation(100.0), &target);
-    let cached: Value = read_json(&path).unwrap();
-    assert_eq!(cached["reading"]["remoteHost"], "a");
-    assert_eq!(cached["reading"]["capturedAt"], 200.0);
-    let mut changed = a.clone();
-    changed["ssh"] = "changed".into();
-    probe(&ctx, &changed, &account, &Observation(50.0), &target);
-    let cached: Value = read_json(&path).unwrap();
-    assert_eq!(cached["reading"]["capturedAt"], 50.0);
-    // Invalid version/shape/identity must never keep an otherwise newer cache.
-    for field in ["version", "identity"] {
-        let mut invalid = cached.clone();
-        invalid[field] = Value::Null;
-        write_json_atomic(&path, &invalid).unwrap();
-        probe(&ctx, &changed, &account, &Observation(25.0), &target);
-        let cached: Value = read_json(&path).unwrap();
-        assert_eq!(cached["reading"]["capturedAt"], 25.0);
-    }
+    // The legacy per-account cache is never written.
+    assert!(!ctx.pacer_home.join("cache/remote-usage").exists());
+    let read = pacer_usage_ledger::read_account_ledger(&ctx, &account, &hosts);
+    assert_eq!(read["remoteHost"], "a");
+    assert_eq!(read["capturedAt"], 200.0);
+    assert_eq!(read["source"], "session-log");
+    assert_eq!(read["windows"][0]["name"], "5h");
+    // An older observation of the same host changes nothing; a newer one replaces it.
+    probe(&ctx, &a, &account, &Observation(50.0), &target);
+    let read = pacer_usage_ledger::read_account_ledger(&ctx, &account, &hosts);
+    assert_eq!(read["capturedAt"], 200.0);
+    probe(&ctx, &b, &account, &Observation(300.0), &target);
+    let read = pacer_usage_ledger::read_account_ledger(&ctx, &account, &hosts);
+    assert_eq!(
+        (read["remoteHost"].as_str(), read["capturedAt"].as_f64()),
+        (Some("b"), Some(300.0))
+    );
 }
