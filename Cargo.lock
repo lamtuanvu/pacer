@@ -1675,6 +1675,7 @@ dependencies = [
  "pacer-exec",
  "pacer-foundation",
  "pacer-models",
+ "pacer-usage-ledger",
  "rand 0.9.5",
  "regex",
  "rustix",
@@ -1878,6 +1879,7 @@ dependencies = [
  "pacer-status",
  "pacer-store",
  "pacer-update",
+ "pacer-usage-ledger",
  "pacer-workflow-run",
  "regex",
  "rusqlite",
@@ -2830,6 +2832,7 @@ dependencies = [
  "pacer-repos",
  "pacer-ssh",
  "pacer-store",
+ "pacer-usage-ledger",
  "serde_json",
  "tempfile",
  "tokio",
@@ -2910,6 +2913,7 @@ dependencies = [
  "pacer-models",
  "pacer-planners",
  "pacer-status",
+ "pacer-usage-ledger",
  "rand 0.9.5",
  "serde_json",
  "tempfile",
@@ -3228,6 +3232,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-js-json",
  "pacer-plugin-ops",
+ "pacer-usage-ledger",
  "regex",
  "serde",
  "serde_json",
@@ -3361,6 +3366,21 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "pacer-usage-ledger"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "hmac",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-js-json",
+ "regex",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

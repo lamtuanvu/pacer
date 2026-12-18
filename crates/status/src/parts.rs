@@ -278,6 +278,23 @@ pub async fn account_list_parts(ctx: &Ctx, rt: &StatusRuntime) -> Result<Value, 
         .into_iter()
         .flat_map(|accounts| accounts.values().cloned())
         .collect();
+    // Where each account's reading lives in the usage ledger, resolved once per listing.
+    let owners: Vec<(String, pacer_usage_ledger::AccountOwner)> = accounts
+        .iter()
+        .filter_map(|a| {
+            pacer_usage_ledger::account_owners(ctx, a, hosts)
+                .into_iter()
+                .find(|candidate| candidate.host.is_none())
+                .map(|own| (a["name"].as_str().unwrap_or("").to_owned(), own))
+        })
+        .collect();
+    let unlinked = pacer_usage_ledger::unlinked_ledger_owners(
+        ctx,
+        &pacer_usage_ledger::ledger_owners_in_home(ctx),
+    )
+    .iter()
+    .filter(|(agent, _)| *agent == pacer_usage_ledger::LedgerAgent::Claude)
+    .count();
     let mut parts = Vec::with_capacity(accounts.len());
     for account in &accounts {
         let account_name = account["name"].as_str().unwrap_or("");
@@ -367,7 +384,22 @@ pub async fn account_list_parts(ctx: &Ctx, rt: &StatusRuntime) -> Result<Value, 
             .and_then(|rows| rows.iter().find(|row| row["name"] == account_name))
             .and_then(|row| row.get("usageState"))
             .cloned();
-        let mut diagnostics = vec![usage_reading.clone()];
+        // Diagnostics keep the first reading as the place clients look for the source's own word on the account.
+        let observed_availability = usage_reading
+            .get("availability")
+            .filter(|a| !a.is_null())
+            .or_else(|| {
+                usage_reading["alternatives"]
+                    .as_array()?
+                    .iter()
+                    .find_map(|r| r.get("availability").filter(|a| !a.is_null()))
+            })
+            .cloned();
+        let mut first = usage_reading.clone();
+        if let Some(availability) = observed_availability {
+            first["availability"] = availability;
+        }
+        let mut diagnostics = vec![first];
         diagnostics.extend(
             usage_reading["alternatives"]
                 .as_array()
@@ -390,7 +422,24 @@ pub async fn account_list_parts(ctx: &Ctx, rt: &StatusRuntime) -> Result<Value, 
         if let Some(usage_state) = usage_state {
             part.insert("usageState".into(), usage_state);
         }
-        part.insert("diagnostics".into(), json!({"readings": diagnostics}));
+        // The kind of owner, whether another account reads the same owner (two accounts on one
+        // login), and for Claude accounts how many owners report usage without belonging to any
+        // account. No owner id is exposed.
+        let own = owners.iter().find(|(name, _)| name == account_name);
+        let shared = own.is_some_and(|(_, own)| {
+            owners.iter().any(|(name, other)| {
+                name != account_name && other.agent == own.agent && other.owner.id == own.owner.id
+            })
+        });
+        let mut diagnostics = json!({"readings": diagnostics});
+        diagnostics["owner"] = match own {
+            Some((_, own)) => json!({"kind": own.owner.kind, "shared": shared}),
+            None => Value::Null,
+        };
+        if kind == "claude" {
+            diagnostics["unlinkedOwners"] = json!(unlinked);
+        }
+        part.insert("diagnostics".into(), diagnostics);
         part.insert("endpoint".into(), endpoint);
         parts.push(Value::Object(part));
     }

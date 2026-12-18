@@ -95,11 +95,15 @@ fn a_probe_that_observes_new_usage_passes() {
             "Reply with OK only."
         ]
     );
-    let cache: Value = serde_json::from_slice(
-        &fs::read(sb.pacer_home().join("cache/claude-rate-limits.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(cache["seven_day"]["used_percentage"], 42.0, "{cache}");
+    // The probe files its reading in the usage ledger under the account's login (ADR 0035).
+    let filed: Vec<Value> = fs::read_dir(sb.pacer_home().join("usage/claude"))
+        .unwrap()
+        .map(|e| serde_json::from_slice(&fs::read(e.unwrap().path()).unwrap()).unwrap())
+        .collect();
+    assert_eq!(filed.len(), 1, "{filed:?}");
+    assert_eq!(filed[0]["source"], "session-log", "{filed:?}");
+    assert_eq!(filed[0]["windows"][0]["name"], "weekly", "{filed:?}");
+    assert_eq!(filed[0]["windows"][0]["usedPct"], 42.0, "{filed:?}");
     scratch_is_empty(&sb);
 }
 

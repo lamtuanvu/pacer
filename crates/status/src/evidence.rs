@@ -519,6 +519,45 @@ fn append_array(facts: &mut Value, kind: &str, items: Vec<Value>) {
     facts[kind] = json!(arr);
 }
 
+/// The measured windows of an account's usage-ledger reading as budget facts (the part of
+/// `executorGuard`, `src/executors/availability.ts`, that reads the ledger): within the lifetime the
+/// stored evidence keeps, so a reading from before the account was removed does not count.
+pub fn measured_budget_facts(
+    ctx: &Ctx,
+    account: &Value,
+    hosts: &Value,
+    scope: &Value,
+    retired_at: Option<f64>,
+    budget_policy: &str,
+) -> Vec<Value> {
+    let reading = pacer_usage_ledger::read_account_ledger(ctx, account, hosts);
+    let facts = reading_evidence(scope, &reading, account["usage"].as_str().unwrap_or(""));
+    facts["budget"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|f| {
+            let observed = f["observedAt"].as_f64();
+            retired_at.is_none_or(|at| observed.is_some_and(|o| o > at))
+        })
+        .map(|f| {
+            if f["source"] == "metered" {
+                evidence_fact(
+                    &f["scope"],
+                    "metered",
+                    f["observedAt"].as_f64(),
+                    f["validUntil"].as_f64(),
+                    f["reason"].as_str().unwrap_or(""),
+                    f["value"].clone(),
+                    Some(budget_policy),
+                )
+            } else {
+                f.clone()
+            }
+        })
+        .collect()
+}
+
 /// `readingEvidence` (evidence.ts:141-161).
 pub fn reading_evidence(scope: &Value, reading: &Value, usage: &str) -> Value {
     if reading.get("evidence").is_some() {

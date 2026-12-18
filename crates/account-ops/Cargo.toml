@@ -24,6 +24,7 @@ url = "2"
 
 [dev-dependencies]
 pacer-endpoints = { path = "../endpoints", features = ["test-seams"] }
+pacer-usage-ledger = { path = "../usage-ledger" }
 tempfile = "3"
 tokio.workspace = true
 

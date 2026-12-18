@@ -126,10 +126,4 @@ impl pacer_status::usage::PluginDoor for DoorPlugins {
         };
         Box::new(DoorCalls { link })
     }
-
-    /// With the core on, its ledger holds Claude Code's readings (ADR 0035). With the core off the
-    /// Rust capture still writes the former cache files, which the usage plugin reads.
-    fn claude_in_ledger(&self) -> bool {
-        !pacer_foundation::core_off::is_off()
-    }
 }

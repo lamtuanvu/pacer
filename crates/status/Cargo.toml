@@ -21,6 +21,7 @@ pacer-engine = { path = "../engine" }
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-js-json = { path = "../js-json" }
 pacer-plugin-ops = { path = "../plugin-ops" }
+pacer-usage-ledger = { path = "../usage-ledger" }
 regex = "1"
 serde.workspace = true
 serde_json.workspace = true

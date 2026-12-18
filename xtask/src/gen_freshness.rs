@@ -17,11 +17,11 @@ pub fn target() -> (PathBuf, PathBuf) {
     )
 }
 
-/// The two layer-5/6 output files that receive the all-`f64` copy of the
-/// constants. `pacer-status` (layer 6) and `pacer-engine` (layer 5) both need
-/// the full set; the engine can't read `pacer-status`, so the generator emits
-/// the same file into both crates.
-pub fn f64_targets(root: &Path) -> [(PathBuf, PathBuf); 2] {
+/// The three layer-5/6 output files that receive the all-`f64` copy of the
+/// constants. `pacer-status` (layer 6), `pacer-engine` and `pacer-usage-ledger` (layer 5)
+/// all need the full set; the layer-5 crates can't read `pacer-status`, so the
+/// generator emits the same file into each crate.
+pub fn f64_targets(root: &Path) -> [(PathBuf, PathBuf); 3] {
     [
         (
             root.join("packages/view-model/src/usage/freshness.constants.json"),
@@ -30,6 +30,10 @@ pub fn f64_targets(root: &Path) -> [(PathBuf, PathBuf); 2] {
         (
             root.join("packages/view-model/src/usage/freshness.constants.json"),
             root.join("crates/engine/src/freshness_generated.rs"),
+        ),
+        (
+            root.join("packages/view-model/src/usage/freshness.constants.json"),
+            root.join("crates/usage-ledger/src/freshness_generated.rs"),
         ),
     ]
 }

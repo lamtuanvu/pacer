@@ -215,7 +215,9 @@ async fn results_of_other_runners_are_kept_in_order() {
 #[test]
 fn claude_stream_telemetry_is_kept_only_when_complete() {
     let f = fixture(&[]);
-    let account = json!({"name": "claude", "kind": "claude", "source": "pacer"});
+    let folder = f.ctx.home.join("claude-work");
+    let account = json!({"name": "claude", "kind": "claude", "source": "home", "usage": "quota",
+        "home": folder.display().to_string()});
     let event =
         |info: Value| json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string();
     // A lone single-window event is incomplete.
@@ -232,12 +234,25 @@ fn claude_stream_telemetry_is_kept_only_when_complete() {
     assert!(task::capture_claude_stream_usage(
         &f.ctx, &account, &unified
     ));
-    let file = pacer_status::folders::claude_cache_file(&f.ctx, Some(&account));
+    // Filed in the usage ledger under the login (here, the folder) of the account.
+    let owner = pacer_usage_ledger::claude_account_owner(&f.ctx, &account).unwrap();
+    let file =
+        pacer_usage_ledger::ledger_path(&f.ctx, pacer_usage_ledger::LedgerAgent::Claude, &owner.id)
+            .unwrap();
     assert_eq!(mode(&file), 0o600);
-    let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(kept["seven_day"]["used_percentage"], 43.21);
-    assert_eq!(kept["seven_day"]["resets_at"], 1_893_456_000.0);
-    assert_eq!(kept["source"], "session-log");
+    let kept =
+        pacer_usage_ledger::read_ledger(&f.ctx, pacer_usage_ledger::LedgerAgent::Claude, &owner.id)
+            .unwrap();
+    assert_eq!(kept.windows[0].name, "weekly");
+    assert_eq!(kept.windows[0].used_pct, Some(43.21));
+    assert_eq!(kept.windows[0].resets_at, Some(1_893_456_000.0));
+    assert_eq!(kept.source, "session-log");
+    // An account whose folder cannot be found has nowhere to file it.
+    assert!(!task::capture_claude_stream_usage(
+        &f.ctx,
+        &json!({"name": "x", "kind": "claude", "source": "pacer"}),
+        &unified
+    ));
     // Out-of-range utilization and other kinds are ignored.
     let bad = event(json!({"unifiedWindows": {"seven_day": {"utilization": 1.5}}}));
     assert!(!task::capture_claude_stream_usage(&f.ctx, &account, &bad));

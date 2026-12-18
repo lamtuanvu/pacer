@@ -206,23 +206,6 @@ fn launch(agent: &str, model: Option<&str>, repo: &Path) -> Result<Launch, Strin
     })
 }
 
-/// `parseTs`: unix seconds from a number, a numeric string or an RFC 3339 time.
-fn parse_ts(value: &Value) -> Option<f64> {
-    let secs = |v: f64| if v > 1e12 { v / 1000.0 } else { v };
-    match value {
-        Value::Number(n) => n.as_f64().filter(|v| v.is_finite()).map(secs),
-        Value::String(text) => {
-            let text = text.trim();
-            if let Ok(v) = text.parse::<f64>() {
-                return v.is_finite().then(|| secs(v));
-            }
-            let at = chrono::DateTime::parse_from_rfc3339(text).ok()?;
-            Some(at.timestamp_millis() as f64 / 1000.0)
-        }
-        _ => None,
-    }
-}
-
 /// `captureClaudeStreamUsage`: public quota telemetry from Claude's own stream, never its
 /// credentials. Returns whether a complete snapshot was written.
 pub fn capture_claude_stream_usage(ctx: &Ctx, account: &Value, stdout: &str) -> bool {
@@ -256,7 +239,8 @@ pub fn capture_claude_stream_usage(ctx: &Ctx, account: &Value, stdout: &str) -> 
             else {
                 continue;
             };
-            let resets = parse_ts(&window["resetsAt"]).map_or(Value::Null, |r| json!(r));
+            let resets = pacer_usage_ledger::parse_ts(Some(&window["resetsAt"]))
+                .map_or(Value::Null, |r| json!(r));
             windows.insert(
                 name.into(),
                 json!({"used_percentage": (used * 10_000.0).round() / 100.0, "resets_at": resets}),
@@ -269,10 +253,25 @@ pub fn capture_claude_stream_usage(ctx: &Ctx, account: &Value, stdout: &str) -> 
     if !windows.contains_key("seven_day") || (!unified_list && !windows.contains_key("five_hour")) {
         return false;
     }
-    windows.insert("captured_at".into(), pacer_jobs::store::num(ctx.now));
-    windows.insert("source".into(), json!("session-log"));
-    let file = pacer_status::folders::claude_cache_file(ctx, Some(account));
-    pacer_foundation::fsutil::write_json_atomic(&file, &Value::Object(windows)).is_ok()
+    // Filed under whoever is signed in to the account's folder; an account with no owner has
+    // nowhere to file it.
+    let Some(owner) = pacer_usage_ledger::claude_account_owner(ctx, account) else {
+        return false;
+    };
+    let entry = json!({
+        "capturedAt": ctx.now,
+        "source": "session-log",
+        "windows": pacer_usage_ledger::claude_windows(&windows),
+    });
+    pacer_usage_ledger::write_ledger(
+        ctx,
+        false,
+        pacer_usage_ledger::LedgerAgent::Claude,
+        &owner,
+        &entry,
+        false,
+    )
+    .filed()
 }
 
 /// The text of a failed exit: stderr, else stdout, else the code.
