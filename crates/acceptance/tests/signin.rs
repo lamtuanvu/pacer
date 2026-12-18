@@ -18,6 +18,10 @@ fn sandbox_with(opts: Opts, extra: &str) -> Sandbox {
     sb.set_env("PACER_LOGIN_ENV", "off");
     fs::write(sb.pacer_home().join("strategy.yaml"), strategy(extra)).unwrap();
     sb.stub("codex", Recipe::Ok);
+    // A headless host: no terminal app or tmux can open, whatever this machine has installed.
+    for name in ["x-terminal-emulator", "tmux", "open"] {
+        sb.stub_script(name, "#!/bin/sh\nexit 97\n");
+    }
     sb
 }
 
