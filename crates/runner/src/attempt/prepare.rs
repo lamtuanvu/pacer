@@ -143,15 +143,34 @@ fn worktree_mode(strategy: &Value) -> (WorktreeMode, Option<String>) {
 pub(super) struct Account {
     pub name: String,
     pub env: Env,
+    /// `PACER_KEY_*` values for the secrets pipe (fd 3). Never in `env`, `launch.json`, the
+    /// journal or an error text.
+    pub secrets: std::collections::BTreeMap<String, String>,
 }
 
-/// The account's environment (`runnerEnv`): its folder, and nothing for default accounts.
+/// The account's environment (`runnerEnv`): its folder, the endpoint launch settings and key
+/// (fd 3 only), and nothing for default accounts.
 fn account_env(ctx: &Ctx, strategy: &Value, runner: &Value) -> Result<Account, String> {
     let name = runner["account"].as_str().unwrap_or("").to_owned();
     let account = &strategy["accounts"][name.as_str()];
     let mut env = Env::new();
-    if account["connection"].is_object() || account["kind"] == "endpoint" {
-        return Err("endpoint accounts are not available in this build".into());
+    let mut secrets = std::collections::BTreeMap::new();
+    // Only a managed connection has launch settings and a key; `kind: endpoint` with
+    // `source: opencode` takes the plain opencode env, as TS `runnerEnv` does.
+    if account["connection"].is_object() {
+        // `runnerEnv`: re-render `opencode.json`, point OPENCODE_CONFIG at it and read the key
+        // now, at launch, so every attempt (a retry included) gets a fresh fd-3 frame. An absent
+        // key fails the launch rather than starting an agent without it.
+        let keys = pacer_endpoints::KeyStore::from_ctx(ctx);
+        let launch = pacer_endpoints::launch_env(ctx, &keys, Some(&name)).map_err(|e| match e {
+            pacer_endpoints::EndpointError::KeyMissing(_) => {
+                format!("Key missing for endpoint {name}")
+            }
+            other => other.to_string(),
+        })?;
+        secrets = launch.secrets_for_frame();
+        env.extend(launch.env);
+        return Ok(Account { name, env, secrets });
     }
     let kind = account["kind"].as_str().unwrap_or("");
     if matches!(kind, "claude" | "codex")
@@ -179,7 +198,7 @@ fn account_env(ctx: &Ctx, strategy: &Value, runner: &Value) -> Result<Account, S
             home,
         );
     }
-    Ok(Account { name, env })
+    Ok(Account { name, env, secrets })
 }
 
 struct Placed {
@@ -504,7 +523,7 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         session: spec.session.clone(),
         socket: PathBuf::new(),
         umask: built.umask.clone(),
-        secrets: false,
+        secrets: !account.secrets.is_empty(),
         journal_cap_bytes: journal_cap(ctx),
         stop_grace_ms: None,
     };
@@ -522,8 +541,14 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
             ..refuse("stopped before an executor ran".into(), 143, model.clone())
         });
     }
-    let started = start_attempt(&inner.cfg.exe, &dir, &env, None, Some(&inner.reaper))
-        .map_err(|e| refuse(e.to_string(), 1, model.clone()))?;
+    let started = start_attempt(
+        &inner.cfg.exe,
+        &dir,
+        &env,
+        (!account.secrets.is_empty()).then_some(&account.secrets),
+        Some(&inner.reaper),
+    )
+    .map_err(|e| refuse(e.to_string(), 1, model.clone()))?;
     pause(inner, ctx, "spawned");
     let recorded = store::try_update(&inner.home, id_ref, ctx.now, |t| {
         t["run"]["state"] = json!("spawned");
@@ -597,3 +622,7 @@ fn journal_cap(ctx: &Ctx) -> Option<u64> {
 fn journal_cap(_: &Ctx) -> Option<u64> {
     None
 }
+
+#[cfg(test)]
+#[path = "endpoint_account_tests.rs"]
+mod endpoint_account_tests;
