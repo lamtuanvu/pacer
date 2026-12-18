@@ -551,23 +551,6 @@ fn config_set_planner_is_forwarded_with_the_core_on() {
     assert!(other["result"].get("core").is_none(), "{other}");
 }
 
-/// With the core off nothing can install: the native answer is `unavailable`, and no core is
-/// reached.
-#[test]
-fn config_set_planner_is_unavailable_with_the_core_off() {
-    let sb = home();
-    let service = sb.serve_ready();
-    let reply = sb.http(&service, "config.set", planner_params("install"));
-    assert!(reply.status >= 400, "{}", reply.body);
-    assert_eq!(
-        reply.json()["error"]["code"],
-        "unavailable",
-        "{}",
-        reply.body
-    );
-    quiet(&sb);
-}
-
 fn seed_remote(sb: &Sandbox) {
     let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
     store

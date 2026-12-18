@@ -1,5 +1,5 @@
-//! Native `config.set`. A planner change that would install integrations is `unavailable`
-//! until the installer lands (S2). `execution.backend orca` is written without probing whether
+//! Native `config.set`. A planner change with `integrations: "install"` runs the front door's
+//! installer (`planner_install`). `execution.backend orca` is written without probing whether
 //! Orca is running: there is no native probe yet, so the readiness note is not produced.
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
@@ -90,7 +90,14 @@ pub(crate) fn config_set(ctx: &Ctx, p: &Value) -> Result<Value, CoreError> {
                 .hint("Refresh and retry."),
         );
     };
+    let installing = key == "planner" && p["integrations"] == "install";
+    let before = installing
+        .then(|| planner_install::Before::read(ctx, &path))
+        .flatten();
     let mut result = write(ctx, &path, &name, p).map_err(super::config_writes::settings_error)?;
+    if let Some(before) = before {
+        planner_install::run(ctx, &path, &before)?;
+    }
     // Match the TypeScript op handler: notes stay internal.
     if let Some(obj) = result.as_object_mut() {
         obj.remove("notes");
@@ -108,5 +115,7 @@ pub(crate) fn config_set(ctx: &Ctx, p: &Value) -> Result<Value, CoreError> {
     Ok(result)
 }
 
+mod planner_install;
+pub use planner_install::{PlannerInstall, with_planner_install};
 #[cfg(test)]
 mod tests;

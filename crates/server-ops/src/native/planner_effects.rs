@@ -8,12 +8,13 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
+use pacer_planners::manage::{self, Selection};
 use pacer_status::{
     compute::{StatusOptions, StatusRuntime, compute_status},
     render_text::render_text,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub struct PlannerEffects<'a> {
     pub inner: &'a mut dyn SetupEffects,
@@ -43,4 +44,54 @@ impl SetupEffects for PlannerEffects<'_> {
             }
         })
     }
+}
+
+/// `config.set`, with the native installer of a changed planner (`integrations: "install"`).
+pub fn config_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(pacer_config_ops::config_set_ops::with_planner_install(
+        install_planner,
+        pacer_config_ops::config_writes::config_set(ctx, params),
+    ))
+}
+
+fn selection(planner: &Value) -> Option<Selection> {
+    Some(Selection {
+        agent: planner["agent"].as_str()?.to_string(),
+        account: Some(planner["account"].as_str()?.to_string()),
+    })
+}
+
+/// `installPlanner` of the new planner, `uninstallPlanner` of the old one, and a second install
+/// when both used the same folder (OpenCode endpoints share one, and retiring the old record may
+/// remove files the new install reused).
+#[allow(clippy::result_large_err)]
+fn install_planner(ctx: &Ctx, old: &Value, new: &Value) -> Result<(), CoreError> {
+    let (Some(old), Some(new)) = (selection(old), selection(new)) else {
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            "planner is not a runner",
+        ));
+    };
+    let registry = pacer_planners::registry();
+    let engine = pacer_agent_connect::ops::engine(ctx, &registry)?;
+    let records: BTreeMap<_, _> = engine
+        .manifest()?
+        .planners
+        .keys()
+        .filter_map(|key| Some((key.clone(), engine.record(key).ok().flatten()?)))
+        .collect();
+    let old_folder = records
+        .get(&format!(
+            "{}#{}",
+            old.agent,
+            old.account.as_deref().unwrap_or("")
+        ))
+        .or_else(|| records.get(&old.agent))
+        .and_then(|record| record.folder.clone());
+    let report = manage::install_planner(ctx, &registry, &new, None)?;
+    manage::uninstall_planner(ctx, &registry, &old)?;
+    if old_folder.is_some() && old_folder == report.record.folder {
+        manage::install_planner(ctx, &registry, &new, None)?;
+    }
+    Ok(())
 }
