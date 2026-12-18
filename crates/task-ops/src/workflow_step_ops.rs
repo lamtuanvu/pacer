@@ -106,6 +106,10 @@ pub trait RunReview: Send + Sync {
     fn retry_base(&self, _ctx: &Ctx, _id: &str) -> Result<Option<String>, CoreError> {
         Ok(None)
     }
+    /// Whether the task belongs to a `review: person` step, whose verdict only the person gives.
+    fn person_reviewed(&self, _ctx: &Ctx, _id: &str) -> Result<bool, CoreError> {
+        Ok(false)
+    }
     fn adopt_retry(
         &self,
         _ctx: &Ctx,
@@ -154,5 +158,38 @@ pub(crate) fn adopt_retry(
     match RUN_REVIEW.get() {
         Some(hook) => hook.adopt_retry(ctx, db, id, next),
         None => Ok(()),
+    }
+}
+
+/// The refusal for a verdict on a `review: person` step's task from anyone but the person.
+pub const PERSON_REVIEW_REFUSAL: &str = "Accepting, rejecting or sending back this step's work is the person's choice (the step says review: person). Agents, planners and the run's orchestrator cannot decide it; the person does, in the app or in their own terminal (pacer review <task> --accept|--reject).";
+
+/// `assertPersonReview`: refuses a verdict on a `review: person` step's task unless the caller
+/// is the person (an app session, or a local terminal outside planner, executor and
+/// orchestrator sessions). Runs before anything is recorded or merged.
+pub fn assert_person_review(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
+    let Some(hook) = RUN_REVIEW.get() else {
+        return Ok(());
+    };
+    if !hook.person_reviewed(ctx, id)? {
+        return Ok(());
+    }
+    let orchestrating = ctx
+        .env
+        .get("PACER_ROLE")
+        .is_some_and(|r| r == "orchestrator")
+        || ctx
+            .env
+            .get("PACER_RUN_GRANT")
+            .is_some_and(|v| !v.is_empty());
+    let person = !orchestrating
+        && pacer_messaging_ops::msg_ops::participant(ctx).is_ok_and(|id| id == "human");
+    if person {
+        Ok(())
+    } else {
+        Err(CoreError::new(
+            pacer_foundation::api::Code::NotAllowed,
+            PERSON_REVIEW_REFUSAL,
+        ))
     }
 }

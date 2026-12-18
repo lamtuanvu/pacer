@@ -160,6 +160,33 @@ impl workflow_step_ops::RunReview for NativeRunReview {
                 .and_then(|r| r.branch),
         )
     }
+    fn person_reviewed(&self, ctx: &Ctx, id: &str) -> Result<bool, CoreError> {
+        // Read-only first: a home without workflow tables has no such step (and `db::open`
+        // would create the schema).
+        if !workflow_tables_present(ctx) {
+            return Ok(false);
+        }
+        let db = pacer_workflow_run::db::open(ctx)?;
+        let Some(row) = pacer_workflow_run::db::step_by_task(&db, id)? else {
+            return Ok(false);
+        };
+        let Some(run) = pacer_workflow_run::db::get_run(&db, &row.key.run_id)? else {
+            return Ok(false);
+        };
+        let Some(def) = pacer_workflow_run::engine::load_def(&db, &run)? else {
+            return Ok(false);
+        };
+        Ok(match def.steps.get(&row.key.step_id) {
+            Some(pacer_workflow::schema::StepDef::Agent(step)) => {
+                step.review == Some(pacer_workflow::schema::ReviewBy::Person)
+            }
+            Some(pacer_workflow::schema::StepDef::Fanout(step)) => {
+                !row.key.branch.is_empty()
+                    && step.each.review == Some(pacer_workflow::schema::ReviewBy::Person)
+            }
+            _ => false,
+        })
+    }
     fn adopt_retry(
         &self,
         ctx: &Ctx,

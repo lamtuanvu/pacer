@@ -156,7 +156,7 @@ pub fn usage_call_spec_for(
     // Claude Code sessions file their own readings in the usage ledger (ADR 0035); there is
     // nothing to ask a plugin, so no call, no cache file and no account folder is named. A door
     // whose Rust capture still writes the former cache files keeps reading them until the ledger
-    // is ported (see the M0 report, piece M0-N1).
+    // is ported (docs/testing/m3-m0-divergences.md, M0-N1).
     if usage == "quota" && id == "claude-code" && claude_in_ledger {
         return immediate(None, None);
     }

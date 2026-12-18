@@ -53,6 +53,10 @@ mod meta_routes_tests;
 #[cfg(target_os = "macos")]
 pub mod native_channel;
 pub mod native_host;
+#[cfg(target_os = "macos")]
+pub mod native_listener;
+#[cfg(target_os = "macos")]
+pub mod native_trust;
 pub mod proxy;
 mod pump_loop;
 pub(crate) mod read_cache;
@@ -370,6 +374,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name)
             || crate::native::plugins::is_tool_op(op.name)
             || op.name.starts_with("canvas.")
+            || matches!(op.name, "task.review" | "dispatch.review")
         {
             let human_session = auth == auth::AuthKind::Bearer
                 && header_value(req.headers(), "x-pacer-session").is_some_and(|session| {

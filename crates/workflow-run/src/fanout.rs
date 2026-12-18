@@ -42,6 +42,7 @@ pub fn each_step(each: &FanoutEach) -> AgentStep {
         interactive: None,
         difficulty: each.difficulty,
         code: each.code,
+        review: each.review,
         needs: each.needs.clone(),
         prompt: each.prompt.clone(),
         result: each.result.clone(),

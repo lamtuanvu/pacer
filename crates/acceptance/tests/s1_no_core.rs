@@ -20,8 +20,8 @@ const SLICES: &str = include_str!("../../server-ops/src/op_slices.json");
 /// S1 operations whose core-off answer is not native yet, with the step that owns them.
 const NOT_YET: &[(&str, &str)] = &[
     // main's #1519 (src/tasks/pause.ts): pausing and resuming running work is not ported yet.
-    ("work.pause", "M3 piece M0-N2"),
-    ("work.resume", "M3 piece M0-N2"),
+    ("work.pause", "docs/testing/m3-m0-divergences.md, M0-N2"),
+    ("work.resume", "docs/testing/m3-m0-divergences.md, M0-N2"),
 ];
 
 /// Native answers that carry the `unavailable` code: with no desktop client registered, a test
@@ -261,8 +261,14 @@ const CORE_ON_EXCEPTIONS: &[(&str, &str)] = &[
         "snapshot.get",
         "composes over the core's workflow parts while a workflow run is live",
     ),
-    ("work.pause", "not ported yet (M3 piece M0-N2)"),
-    ("work.resume", "not ported yet (M3 piece M0-N2)"),
+    (
+        "work.pause",
+        "not ported yet (docs/testing/m3-m0-divergences.md, M0-N2)",
+    ),
+    (
+        "work.resume",
+        "not ported yet (docs/testing/m3-m0-divergences.md, M0-N2)",
+    ),
 ];
 // S1-X4 to S1-X7 forward only for inputs the sweep does not send (a policy plugin, a remote
 // runner, a stored non-queued task, a quota-metered claude account), so the sweep stays native.

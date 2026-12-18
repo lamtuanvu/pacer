@@ -313,13 +313,14 @@ fn needs(o: &mut Out, value: Option<&Y>) {
     });
 }
 
-const KNOWN_AGENT: [&str; 9] = [
+const KNOWN_AGENT: [&str; 10] = [
     "type",
     "kind",
     "role",
     "interactive",
     "difficulty",
     "code",
+    "review",
     "needs",
     "prompt",
     "result",
@@ -338,6 +339,7 @@ fn agent_step(o: &mut Out, value: &Y) {
             enum_(o, get(m, "difficulty"), &DIFFICULTY, true)
         });
         o.key("code", |o| bool_(o, get(m, "code"), true));
+        o.key("review", |o| literal(o, get(m, "review"), "person", true));
         o.key("needs", |o| needs(o, get(m, "needs")));
         o.key("prompt", |o| string_min1(o, get(m, "prompt"), false));
         o.key("result", |o| step_result(o, get(m, "result"), true));
@@ -438,6 +440,7 @@ fn fanout_step(o: &mut Out, value: &Y) {
                         "kind",
                         "difficulty",
                         "code",
+                        "review",
                         "needs",
                         "prompt",
                         "result",
@@ -449,6 +452,7 @@ fn fanout_step(o: &mut Out, value: &Y) {
                             enum_(o, get(e, "difficulty"), &DIFFICULTY, true)
                         });
                         o.key("code", |o| bool_(o, get(e, "code"), true));
+                        o.key("review", |o| literal(o, get(e, "review"), "person", true));
                         o.key("needs", |o| needs(o, get(e, "needs")));
                         o.key("prompt", |o| string_min1(o, get(e, "prompt"), false));
                         o.key("result", |o| step_result(o, get(e, "result"), true));

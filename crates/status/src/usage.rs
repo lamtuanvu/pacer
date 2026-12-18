@@ -70,7 +70,7 @@ pub trait PluginDoor: Send + Sync {
     fn calls(&self) -> Box<dyn ExtensionCalls + '_>;
     /// Whether Claude Code's readings come from the usage ledger (ADR 0035), so no plugin is asked
     /// for them. A door whose Rust capture still writes the former cache files says `false` until
-    /// the ledger is ported (M0 report, piece M0-N1).
+    /// the ledger is ported (docs/testing/m3-m0-divergences.md, M0-N1).
     fn claude_in_ledger(&self) -> bool {
         true
     }

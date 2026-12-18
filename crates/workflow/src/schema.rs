@@ -45,6 +45,13 @@ pub enum AgentRole {
     Reviewer,
 }
 
+/// Who reviews a step's finished work: `person` leaves the verdict to the person alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReviewBy {
+    Person,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentStep {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,6 +65,8 @@ pub struct AgentStep {
     /// When false the step never uses the run branch, when true it always does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewBy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<Vec<EvidenceNeed>>,
     pub prompt: String,
@@ -106,6 +115,8 @@ pub struct FanoutEach {
     pub difficulty: Option<Difficulty>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewBy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<Vec<EvidenceNeed>>,
     pub prompt: String,

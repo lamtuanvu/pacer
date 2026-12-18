@@ -505,6 +505,7 @@ pub fn dispatch_review(ctx: &Ctx, p: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = params(ctx, "dispatch.review", &p)?;
         let id = str_of(&p, "id").to_owned();
+        crate::workflow_step_ops::assert_person_review(ctx, &id)?;
         let accepted = p.get("accepted") == Some(&json!(true));
         let note = p.get("note").and_then(Value::as_str).map(str::to_owned);
         let expect_rev = p.get("expect_rev").and_then(Value::as_f64);
