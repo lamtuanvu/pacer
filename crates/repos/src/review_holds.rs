@@ -122,6 +122,18 @@ pub fn review_holds(home: &Path, task: &Value) -> Result<bool, String> {
             }
         }
     }
+    // A database the TypeScript store has not migrated yet has no `conflict` column: no run has a
+    // conflict, as after its `ALTER TABLE`. The step rule above has already applied.
+    let has_conflict = db
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('workflow_runs') WHERE name = 'conflict')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(unreadable)?;
+    if !has_conflict {
+        return Ok(false);
+    }
     let mut stmt = db
         .prepare("SELECT conflict FROM workflow_runs WHERE status IN ('running', 'waiting')")
         .map_err(unreadable)?;

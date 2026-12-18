@@ -453,7 +453,13 @@ fn prune_held(
                     continue;
                 };
                 after_stage(&id);
-                if held(&task) {
+                // The second check judges the task as it is now, not as it was listed.
+                let read_id = id.clone();
+                let Some(fresh) = crate::owner::write(home, move |store| store.read(&read_id))?
+                else {
+                    continue;
+                };
+                if held(&fresh) {
                     continue;
                 }
                 if !dry_run {

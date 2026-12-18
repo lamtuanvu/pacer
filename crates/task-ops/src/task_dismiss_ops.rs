@@ -148,7 +148,14 @@ pub fn task_dismiss(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
         // `assertDismissable`: every id first, so a held one stops the whole batch.
         for id in &ids {
-            if let Some(task) = store.read(id).ok().flatten()
+            // A failed read is not "no task": the hold cannot be judged, so nothing is dismissed.
+            let task = store.read(id).map_err(|error| {
+                CoreError::new(
+                    Code::Internal,
+                    format!("cannot read {id} to check for a workflow review: {error}"),
+                )
+            })?;
+            if let Some(task) = task
                 && pacer_repos::review_holds(&ctx.pacer_home, &task).unwrap_or(true)
             {
                 return Err(CoreError::new(

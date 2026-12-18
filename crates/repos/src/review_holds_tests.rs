@@ -135,3 +135,23 @@ fn corrupt_workflow_state_is_an_error_never_a_release() {
         );
     }
 }
+
+#[test]
+fn a_database_without_the_conflict_column_has_no_conflicts_but_keeps_the_step_rule() {
+    let dir = home();
+    TaskStore::open(dir.path())
+        .unwrap()
+        .connection()
+        .unwrap()
+        .execute_batch(&format!(
+            "CREATE TABLE workflow_steps(run_id TEXT, step_id TEXT, task_id TEXT, branch TEXT, status TEXT, result TEXT);
+             CREATE TABLE workflow_runs(id TEXT, workflow TEXT, version INTEGER, status TEXT);
+             CREATE TABLE workflow_defs(id TEXT, version INTEGER, def TEXT);
+             INSERT INTO workflow_defs VALUES ('w', 1, '{DEF}');
+             INSERT INTO workflow_runs VALUES ('r', 'w', 1, 'running');
+             INSERT INTO workflow_steps VALUES ('r', 'a', 't1', '', 'waiting', '{{}}');"
+        ))
+        .unwrap();
+    assert_eq!(review_holds(dir.path(), &task("t1", json!({}))), Ok(true));
+    assert_eq!(review_holds(dir.path(), &task("t2", json!({}))), Ok(false));
+}
