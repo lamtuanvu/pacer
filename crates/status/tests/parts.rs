@@ -253,7 +253,8 @@ async fn draft_statuses_share_one_readings_map() {
         vec!["current", "draft"]
     );
     let calls = h.calls.lock().unwrap().calls.clone();
-    assert_eq!(calls.iter().filter(|name| *name == "claude").count(), 1);
+    // Claude Code is never asked of a plugin (ADR 0035); the codex account is read once.
+    assert_eq!(calls.iter().filter(|name| *name == "claude").count(), 0);
     assert_eq!(calls.iter().filter(|name| *name == "codex").count(), 1);
 }
 
@@ -319,14 +320,20 @@ async fn account_list_parts_compose_natively_with_one_status_computation_and_no_
     for part in accounts {
         // Orca labels are gone; every part carries the reading, its diagnostics and the endpoint cell.
         assert!(part.get("label").is_none(), "{part}");
-        assert_eq!(part["usageReading"]["windows"][0]["usedPct"], 20);
+        // Claude Code's readings come from the usage ledger, never from a plugin (ADR 0035), so
+        // only the codex row carries the plugin's reading.
+        if part["name"] == "codex" {
+            assert_eq!(part["usageReading"]["windows"][0]["usedPct"], 20);
+        } else {
+            assert_eq!(part["usageReading"]["windows"], json!([]), "{part}");
+        }
         assert_eq!(part["diagnostics"]["readings"][0], part["usageReading"]);
         assert_eq!(part["endpoint"], json!({}));
         assert!(part["signedIn"].is_boolean() || part["signedIn"].is_null());
         assert!(part.get("usageState").is_some(), "{part}");
     }
     // The listing reads usage once per account (one computation feeds every row) and is read only.
-    assert_eq!(h.calls.lock().unwrap().calls.len(), 2);
+    assert_eq!(h.calls.lock().unwrap().calls.len(), 1);
     assert_eq!(
         files(&h.home).keys().collect::<Vec<_>>(),
         before.keys().collect::<Vec<_>>()

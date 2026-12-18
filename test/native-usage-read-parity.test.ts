@@ -101,13 +101,14 @@ test("usageCallSpec goldens match the Rust usage_call_spec port", () => {
   const cases: { name: string; input: unknown; expected: unknown }[] = [];
   const record = (name: string, account: unknown, conf: ProviderCfg, refresh = false) => {
     const spec = usageCallSpec(ctx, conf, account as any, refresh);
-    if ("reading" in spec) throw Error(`${name}: fixture must produce a plugin spec`);
+    // Claude Code readings come from the usage ledger (ADR 0035): its spec is an empty reading, no call.
+    if ("reading" in spec && !name.startsWith("claude-")) throw Error(`${name}: fixture must produce a plugin spec`);
     cases.push({
       name,
       input: scrub({ home, pacerHome, now: ctx.now, env: ctx.env, account,
         cfg: conf, refresh, readOnly: ctx.readOnly === true, entries: [{ id: plugin, bundled: true, state: "ready",
           manifest: { contributes: { usage: { providers: ["claude-code", "codex", "arkcli", "metered"] } } } }] }, home, pacerHome),
-      expected: scrub(spec, home, pacerHome),
+      expected: scrub("reading" in spec ? spec.reading : spec, home, pacerHome),
     });
     // The Orca fixture root is also a temp path; keep the golden token stable.
     cases[cases.length - 1].input = JSON.parse(JSON.stringify(cases[cases.length - 1].input).replaceAll(orcaRoot, "{{HOME}}/orca"));
@@ -132,7 +133,7 @@ test("a matching usage.read spec returns the plugin reading", async () => {
     calls.push({ id, method, params, options });
     return reading;
   } });
-  const reply = await usageReadExtension(ctx, plugin, body(ctx, "claude", cfg()), reg as any);
+  const reply = await usageReadExtension(ctx, plugin, body(ctx, "codex", cfg({ id: "codex" })), reg as any);
   expect(reply).toEqual({ reading });
   expect(calls).toHaveLength(1);
   expect((calls[0] as any).method).toBe("usage.read");
@@ -140,7 +141,7 @@ test("a matching usage.read spec returns the plugin reading", async () => {
 
 test("a changed resource path is refused", async () => {
   const { ctx } = host();
-  const input = body(ctx, "claude", cfg()) as any;
+  const input = body(ctx, "codex", cfg({ id: "codex" })) as any;
   input.spec.resources.reads[0].path = "/etc/passwd";
   await expect(usageReadExtension(ctx, plugin, input, registry() as any))
     .rejects.toMatchObject({ code: "invalid_input", message: "usage resources differ from the host's" });
@@ -148,7 +149,7 @@ test("a changed resource path is refused", async () => {
 
 test("a clock outside five seconds is refused", async () => {
   const { ctx } = host();
-  const input = body(ctx, "claude", cfg()) as any;
+  const input = body(ctx, "codex", cfg({ id: "codex" })) as any;
   input.spec.params.now = ctx.now + 10;
   await expect(usageReadExtension(ctx, plugin, input, registry() as any))
     .rejects.toMatchObject({ code: "invalid_input", message: "usage resources differ from the host's" });
@@ -156,13 +157,13 @@ test("a clock outside five seconds is refused", async () => {
 
 test("a different plugin id is refused", async () => {
   const { ctx } = host();
-  await expect(usageReadExtension(ctx, "another-plugin", body(ctx, "claude", cfg()), registry() as any))
+  await expect(usageReadExtension(ctx, "another-plugin", body(ctx, "codex", cfg({ id: "codex" })), registry() as any))
     .rejects.toMatchObject({ code: "invalid_input", message: "usage plugin differs from the host's" });
 });
 
 test("unknown keys in the private body are refused", async () => {
   const { ctx } = host();
-  const input = { ...body(ctx, "claude", cfg()), extra: 1 };
+  const input = { ...body(ctx, "codex", cfg({ id: "codex" })), extra: 1 };
   await expect(usageReadExtension(ctx, plugin, input, registry() as any))
     .rejects.toMatchObject({ code: "invalid_input", message: "invalid private plugin request" });
 });
@@ -170,13 +171,13 @@ test("unknown keys in the private body are refused", async () => {
 test("a plugin error reply has no pacer code", async () => {
   const { ctx } = host();
   const reg = registry({ call: async () => { throw new PluginReportedError("invalid_input", "plugin broke"); } });
-  expect(await usageReadExtension(ctx, plugin, body(ctx, "claude", cfg()), reg as any))
+  expect(await usageReadExtension(ctx, plugin, body(ctx, "codex", cfg({ id: "codex" })), reg as any))
     .toEqual({ thrown: "CoreError: plugin broke", errorCode: null });
 });
 
 test("a host timeout keeps the pacer code", async () => {
   const { ctx } = host();
   const reg = registry({ call: async () => { throw new CoreError("plugin_timeout", "plugin call expired"); } });
-  expect(await usageReadExtension(ctx, plugin, body(ctx, "claude", cfg()), reg as any))
+  expect(await usageReadExtension(ctx, plugin, body(ctx, "codex", cfg({ id: "codex" })), reg as any))
     .toEqual({ thrown: "CoreError: plugin call expired", errorCode: "plugin_timeout" });
 });

@@ -28,8 +28,8 @@ const DESIGN_BODY: &str = include_str!("../../../../plugins/pacer-design/skill/d
 
 /// The bundled design plugin's skill while the person has it on (`plugins.installed` has it,
 /// `plugins.disabled` does not); `None` while it is off, the state of a fresh install.
-fn design_source(ctx: &Ctx) -> Result<Option<SkillSource>, CoreError> {
-    let config = pacer_plugin_ops::public_config(ctx)?;
+fn design_source(ctx: &Ctx) -> Option<SkillSource> {
+    let config = pacer_plugin_ops::public_config(ctx).ok()?;
     let installed = config["installed"]
         .get(DESIGN_ID)
         .is_some_and(|g| !g.is_null());
@@ -37,9 +37,9 @@ fn design_source(ctx: &Ctx) -> Result<Option<SkillSource>, CoreError> {
         .as_array()
         .is_some_and(|ids| ids.iter().any(|id| id == DESIGN_ID));
     if !installed || disabled {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(SkillSource {
+    Some(SkillSource {
         id: DESIGN_ID.to_string(),
         version: DESIGN_VERSION.to_string(),
         bundled: true,
@@ -49,7 +49,7 @@ fn design_source(ctx: &Ctx) -> Result<Option<SkillSource>, CoreError> {
             file: DESIGN_FILE.to_string(),
         }],
         files: BTreeMap::from([(DESIGN_FILE.to_string(), DESIGN_BODY.to_string())]),
-    }))
+    })
 }
 
 impl SkillSources for PluginSkillSources {
@@ -86,7 +86,7 @@ impl SkillSources for PluginSkillSources {
             });
         }
         // An unreadable plugin config cannot be collected, as an unreadable plugins folder cannot.
-        sources.extend(design_source(ctx).ok()?);
+        sources.extend(design_source(ctx));
         sources.sort_by(|a, b| a.id.cmp(&b.id));
         Some(sources)
     }

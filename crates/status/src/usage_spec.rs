@@ -7,7 +7,7 @@ use pacer_plugin_ops::{extension::find, public::Entry};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-use crate::folders::{claude_cache_paths, default_account_folder, orca_account_home};
+use crate::folders::{default_account_folder, orca_account_home};
 
 /// The proxy variables `codex-live` may pass to a provider command
 /// (`src/plugins/capability-spawn.ts:48`). No keys or secrets are included.
@@ -139,10 +139,15 @@ pub fn usage_call_spec(
         return immediate(None, Some("unmetered"));
     }
     let id = text(cfg, "id");
+    // Claude Code sessions file their own readings in the usage ledger (ADR 0035); there is
+    // nothing to ask a plugin, so no call, no cache file and no account folder is named.
+    if usage == "quota" && id == "claude-code" {
+        return immediate(None, None);
+    }
     let quota_source = text(cfg, "quotaSource");
     let provider = if usage == "metered" {
         "metered".to_string()
-    } else if id == "claude-code" || id == "codex" {
+    } else if id == "codex" {
         id.to_string()
     } else if quota_source == "arkcli" {
         "arkcli".to_string()
@@ -170,22 +175,7 @@ pub fn usage_call_spec(
     let mut resources = json!({"reads": [], "commands": [], "stores": []});
     let mut account_home: Option<String> = None;
     let mut input_resources = json!({});
-    if usage == "quota" && id == "claude-code" {
-        let files: Vec<Value> = claude_cache_paths(ctx, account)
-            .iter()
-            .map(|path| Value::from(path_text(path)))
-            .collect();
-        input_resources["claudeFiles"] = Value::Array(files.clone());
-        if account.is_none_or(|a| text(a, "source") == "default") {
-            account_home = Some(path_text(&default_account_folder(ctx, "claude")));
-        }
-        resources["reads"] = Value::Array(
-            files
-                .into_iter()
-                .map(|path| json!({"path": path, "kind": "file"}))
-                .collect(),
-        );
-    } else if usage == "quota" && id == "codex" {
+    if usage == "quota" && id == "codex" {
         let home = if let Some(a) = account.filter(|a| text(a, "source") == "orca") {
             orca_account_home(ctx, "codex", text(a, "orcaAccount")).map(|p| path_text(&p))
         } else if let Some(h) = account.and_then(|a| a.get("home")).and_then(Value::as_str) {

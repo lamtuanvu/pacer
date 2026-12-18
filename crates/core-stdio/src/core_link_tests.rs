@@ -92,7 +92,7 @@ async fn usage_read_reaches_core_over_http() {
         Arc::new(pacer_server_ops::native::extension_calls::DoorPlugins::from_link(core.clone()));
     let usage = NativeUsage::new(door);
     let account = json!({
-        "name": "claude", "kind": "claude", "source": "default", "home": null,
+        "name": "codex", "kind": "codex", "source": "default", "home": null,
         "orcaAccount": null, "usage": "quota", "usageSource": "native",
         "quotaSource": null, "model": null, "weeklyUsd": null, "weeklyTokens": null,
         "allowPaid": false, "cooldownS": 21600,

@@ -7,6 +7,9 @@ use serde_json::Value as Json;
 
 const KEYS: &[&str] = &[
     "auto_clean",
+    "build_cache",
+    "run_log_days",
+    "run_log_max",
     "local_max_tasks",
     "local_memory_pressure_limit",
     "local_load_limit",
@@ -107,6 +110,19 @@ pub(crate) fn problems(strategy: &Value) -> Vec<String> {
         })
     }) {
         out.push("execution.base_branch must be a branch or ref name without spaces that does not start with \"-\"".into());
+    }
+    if raw.get("build_cache").is_some_and(|v| !v.is_boolean()) {
+        out.push("execution.build_cache must be a boolean".into());
+    }
+    for (key, max) in [("run_log_days", 3650.0), ("run_log_max", 100_000.0)] {
+        if raw.get(key).is_some_and(|v| {
+            v.as_f64()
+                .is_none_or(|n| n.fract() != 0.0 || !(0.0..=max).contains(&n))
+        }) {
+            out.push(format!(
+                "execution.{key} must be an integer between 0 and {max}"
+            ));
+        }
     }
     if set("registerRepos")
         .or_else(|| raw.get("register_repos"))

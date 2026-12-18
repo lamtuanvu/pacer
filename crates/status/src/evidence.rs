@@ -5,6 +5,7 @@ use pacer_foundation::Ctx;
 use pacer_foundation::api::{Code, CoreError};
 use pacer_foundation::lock::{LockOptions, with_lock};
 use serde_json::{Map, Value, json};
+use sha2::Digest;
 
 use crate::freshness::{EVIDENCE_PRUNE_AFTER_S, EXHAUSTED_PCT};
 
@@ -182,6 +183,41 @@ fn retire_invalid_zero(budget: &[&Value], now: f64) -> std::collections::HashSet
     retired
 }
 
+/// A window as it was observed: freshness is computed when it is read and never stored with it.
+fn unmarked(window: &Value) -> Value {
+    let mut window = window.clone();
+    if let Some(map) = window.as_object_mut() {
+        map.remove("stale");
+    }
+    window
+}
+
+/// A usage window a source measured, as opposed to a limit learned from a failed run or set by hand.
+fn measured_fact(f: &Value) -> bool {
+    f["reason"] == "quota_observed"
+}
+
+/// `withoutMeasured` (core/evidence.ts): measured windows live once, in the usage ledger (ADR 0035).
+fn without_measured(evidence: &Value) -> Value {
+    let mut facts = evidence["facts"].clone();
+    let budget: Vec<Value> = array_values(&evidence["facts"]["budget"])
+        .into_iter()
+        .filter(|f| !measured_fact(f))
+        .cloned()
+        .collect();
+    facts["budget"] = json!(budget);
+    let kept: std::collections::HashSet<String> = ["availability", "budget", "spending"]
+        .iter()
+        .flat_map(|kind| array_values(&facts[*kind]).into_iter().map(id_of))
+        .collect();
+    let conflicts: Vec<Value> = array_values(&evidence["conflicts"])
+        .into_iter()
+        .filter(|id| id.as_str().is_some_and(|id| kept.contains(id)))
+        .cloned()
+        .collect();
+    json!({"facts": facts, "conflicts": conflicts})
+}
+
 fn id_of(f: &Value) -> String {
     f.get("id")
         .and_then(Value::as_str)
@@ -270,12 +306,40 @@ pub fn reconcile_evidence(
                 })
                 .collect();
             // Dedup by JSON.stringify([f.value, f.validUntil]), first seen wins.
+            // A window is the same observation whether or not a reader had marked it stale (ADR 0035).
             let mut seen = std::collections::HashSet::new();
             let mut unique: Vec<Value> = Vec::new();
             for f in peers {
-                let k = pacer_js_json::stringify(&json!([f["value"], f["validUntil"]]));
+                let value = if kind == "budget" {
+                    unmarked(&f["value"])
+                } else {
+                    f["value"].clone()
+                };
+                let k = pacer_js_json::stringify(&json!([value, f["validUntil"]]));
                 if seen.insert(k) {
                     unique.push(f.clone());
+                }
+            }
+            // Availability facts of one source that agree on `ready` differ only in how long they
+            // hold: that is one observation, so keep the shortest claim and no conflict.
+            let agreed = kind == "availability"
+                && unique.len() > 1
+                && unique
+                    .iter()
+                    .all(|f| f["value"] == "ready" && f["source"] == unique[0]["source"]);
+            if agreed {
+                let until = |f: &Value| f["validUntil"].as_f64().unwrap_or(f64::INFINITY);
+                if let Some(first) = unique
+                    .iter()
+                    .min_by(|a, b| {
+                        until(a)
+                            .partial_cmp(&until(b))
+                            .filter(|o| o.is_ne())
+                            .unwrap_or_else(|| id_of(a).cmp(&id_of(b)))
+                    })
+                    .cloned()
+                {
+                    unique = vec![first];
                 }
             }
             if unique.len() > 1 {
@@ -766,14 +830,44 @@ pub async fn merge_evidence(
                 .collect();
             append_array(&mut accepted, kind, filtered);
         }
+        // Measured windows come from the ledger reading in `incoming` each time; stored ones
+        // (written by older versions) are ignored.
         let evidence = reconcile_evidence(
-            &previous["evidence"]["facts"],
+            &without_measured(&previous["evidence"])["facts"],
             &accepted,
             ctx.now,
             budget_policy,
         );
-        if pacer_js_json::stringify(&evidence) == pacer_js_json::stringify(&previous["evidence"]) {
-            return Ok(previous);
+        let stored = without_measured(&evidence);
+        let previous_measured = previous.get("measured").cloned();
+        let measured = if array_values(&accepted["budget"])
+            .into_iter()
+            .any(measured_fact)
+        {
+            let seen: Vec<Value> = array_values(&evidence["facts"]["budget"])
+                .into_iter()
+                .filter(|f| measured_fact(f))
+                .map(|f| {
+                    json!([
+                        f["scope"],
+                        f["source"],
+                        f["observedAt"],
+                        f["value"],
+                        f.get("budgetPolicy").cloned().unwrap_or(Value::Null)
+                    ])
+                })
+                .collect();
+            let digest = sha2::Sha256::digest(pacer_js_json::stringify(&json!(seen)).as_bytes());
+            Some(json!(&hex::encode(digest)[..16]))
+        } else {
+            previous_measured.clone()
+        };
+        if pacer_js_json::stringify(&stored) == pacer_js_json::stringify(&previous["evidence"])
+            && measured == previous_measured
+        {
+            let mut whole = previous;
+            whole["evidence"] = evidence;
+            return Ok(whole);
         }
         let mut next = Map::new();
         if let Some(at) = retired_at {
@@ -785,14 +879,19 @@ pub async fn merge_evidence(
             json!(previous["revision"].as_f64().unwrap_or(0.0) + 1.0),
         );
         next.insert("identity".to_string(), json!(identity));
-        next.insert("evidence".to_string(), evidence);
-        let next = Value::Object(next);
+        next.insert("evidence".to_string(), stored);
+        if let Some(measured) = measured {
+            next.insert("measured".to_string(), measured);
+        }
+        let mut next = Value::Object(next);
         if !read_only {
             let path = evidence_path(ctx, &identity);
             let bytes = pacer_js_json::stringify(&next);
             write_evidence_file(&path, &bytes)
                 .map_err(|e| CoreError::new(Code::Internal, format!("write evidence: {e}")))?;
         }
+        // The caller sees the whole picture; only `stored` went to disk.
+        next["evidence"] = evidence;
         Ok(next)
     };
     if read_only {

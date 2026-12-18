@@ -29,7 +29,7 @@
   },
   "status": 405,
   "body": null,
-  "bodySha256": "a91b2191ce64cded372f83771f4701864235055f1dcc8669e3650b6bcfd56c00"
+  "bodySha256": "724f9a2ddd595a9b147c81f6c9faff45d4d51797bf954abcd137d11e39e9784d"
  },
  {
   "name": "options-v3-x",
@@ -60,7 +60,7 @@
   },
   "status": 403,
   "body": null,
-  "bodySha256": "25e1fdf77c2c277bfae8b35ca6ece3aa2b06551c1c9e2576d49cf778969e8f86"
+  "bodySha256": "be7985c9f42f577bed596c29b9cde3a6a8c62dc02e18697587217f51595f0fd4"
  },
  {
   "name": "valid-bearer-v3-hello",
@@ -94,7 +94,7 @@
   },
   "status": 401,
   "body": null,
-  "bodySha256": "8f2c4513594c47b9e1d081a77bb796830e007a43ba9624ed58714edec45836bd"
+  "bodySha256": "9196196df96bc10a5a22d9d19eddb4d9224cb03bedfaa97ef0ca45c7d85c160b"
  },
  {
   "name": "cookie-session-exchange",

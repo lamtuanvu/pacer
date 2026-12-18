@@ -243,7 +243,7 @@ async fn two_reads_within_the_memo_window_make_one_call() {
         vec![reply(reading(1000.0, 20.0)), reply(reading(1000.0, 20.0))],
         vec![usage_plugin()],
     );
-    let a = account("claude", "claude");
+    let a = account("codex", "claude");
     let c = ctx(dir.path(), 1000.0);
     let first = usage
         .read_account_usage(&c, &a, &[], &json!({}), ReadMode::default())
@@ -271,7 +271,7 @@ async fn refresh_while_a_read_is_pending_waits_then_calls_again() {
         ],
         vec![usage_plugin()],
     );
-    let a = account("claude", "claude");
+    let a = account("codex", "claude");
     let c = ctx(dir.path(), 1000.0);
     let usage2 = usage.clone();
     let first_account = a.clone();
@@ -310,7 +310,7 @@ async fn a_failed_refresh_keeps_the_last_good_reading_stale() {
         ],
         vec![usage_plugin()],
     );
-    let a = account("claude", "claude");
+    let a = account("codex", "claude");
     usage
         .read_account_usage(
             &ctx(dir.path(), 1000.0),
@@ -351,7 +351,7 @@ async fn authentication_failure_replaces_history() {
         vec![reply(reading(1000.0, 20.0)), reply(fresh.clone())],
         vec![usage_plugin()],
     );
-    let a = account("claude", "claude");
+    let a = account("codex", "claude");
     usage
         .read_account_usage(
             &ctx(dir.path(), 1000.0),
@@ -385,7 +385,7 @@ async fn a_regressed_captured_at_keeps_the_previous_reading() {
         vec![reply(reading(1000.0, 20.0)), reply(reading(900.0, 5.0))],
         vec![usage_plugin()],
     );
-    let a = account("claude", "claude");
+    let a = account("codex", "claude");
     let first = usage
         .read_account_usage(
             &ctx(dir.path(), 1000.0),
@@ -436,7 +436,7 @@ async fn a_call_that_never_answers_times_out_after_ten_seconds() {
 async fn cache_only_without_a_memo_or_store_makes_no_call() {
     let dir = tempfile::tempdir().unwrap();
     let (usage, inner) = harness(vec![], vec![usage_plugin()]);
-    let a = account("claude", "claude");
+    let a = account("codex", "claude");
     let out = usage
         .read_account_usage(
             &ctx(dir.path(), 1000.0),
@@ -467,7 +467,7 @@ async fn read_only_leaves_no_store_file_or_auth_mark() {
         }}))],
         vec![usage_plugin()],
     );
-    let a = account("claude", "claude");
+    let a = account("codex", "claude");
     usage
         .read_account_usage(
             &ctx(dir.path(), 1000.0),
@@ -624,7 +624,7 @@ async fn automatic_refresh_twice_within_fifteen_minutes_is_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     strategy(
         dir.path(),
-        json!({"claude": {"name": "claude", "kind": "claude", "source": "default", "usage": "quota", "usageSource": "native"}}),
+        json!({"team": {"name": "team", "kind": "codex", "source": "default", "usage": "quota", "usageSource": "native"}}),
         json!({}),
     );
     let (usage, inner) = harness(
@@ -636,11 +636,11 @@ async fn automatic_refresh_twice_within_fifteen_minutes_is_unchanged() {
         vec![usage_plugin()],
     );
     let first = usage
-        .refresh_account_usage(&ctx(dir.path(), 1000.0), "claude", true)
+        .refresh_account_usage(&ctx(dir.path(), 1000.0), "team", true)
         .await
         .unwrap();
     let second = usage
-        .refresh_account_usage(&ctx(dir.path(), 1060.0), "claude", true)
+        .refresh_account_usage(&ctx(dir.path(), 1060.0), "team", true)
         .await
         .unwrap();
     assert_eq!(first["outcome"], "updated");
@@ -653,7 +653,7 @@ async fn two_concurrent_refreshes_share_one_job() {
     let dir = tempfile::tempdir().unwrap();
     strategy(
         dir.path(),
-        json!({"claude": {"name": "claude", "kind": "claude", "source": "default", "usage": "quota", "usageSource": "native"}}),
+        json!({"team": {"name": "team", "kind": "codex", "source": "default", "usage": "quota", "usageSource": "native"}}),
         json!({}),
     );
     let (usage, inner) = harness(
@@ -668,10 +668,10 @@ async fn two_concurrent_refreshes_share_one_job() {
     );
     let c = ctx(dir.path(), 1000.0);
     let one = usage.clone();
-    let first = tokio::spawn(async move { one.refresh_account_usage(&c, "claude", false).await });
+    let first = tokio::spawn(async move { one.refresh_account_usage(&c, "team", false).await });
     tokio::task::yield_now().await;
     let second = usage
-        .refresh_account_usage(&ctx(dir.path(), 1000.0), "claude", false)
+        .refresh_account_usage(&ctx(dir.path(), 1000.0), "team", false)
         .await
         .unwrap();
     let first = first.await.unwrap().unwrap();
@@ -693,7 +693,7 @@ async fn a_missing_core_link_is_not_memoized_or_saved() {
         ],
         vec![usage_plugin()],
     );
-    let a = account("claude", "claude");
+    let a = account("codex", "claude");
     let first = usage
         .read_account_usage(
             &ctx(dir.path(), 1000.0),
@@ -726,7 +726,7 @@ async fn a_cancelled_refresh_owner_leaves_no_pending_entry() {
     let dir = tempfile::tempdir().unwrap();
     strategy(
         dir.path(),
-        json!({"claude": {"name": "claude", "kind": "claude", "source": "default", "usage": "quota", "usageSource": "native"}}),
+        json!({"team": {"name": "team", "kind": "codex", "source": "default", "usage": "quota", "usageSource": "native"}}),
         json!({}),
     );
     let (usage, inner) = harness(
@@ -735,7 +735,7 @@ async fn a_cancelled_refresh_owner_leaves_no_pending_entry() {
     );
     let c = ctx(dir.path(), 1000.0);
     let one = usage.clone();
-    let owner = tokio::spawn(async move { one.refresh_account_usage(&c, "claude", false).await });
+    let owner = tokio::spawn(async move { one.refresh_account_usage(&c, "team", false).await });
     while inner.lock().unwrap().calls.is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -744,7 +744,7 @@ async fn a_cancelled_refresh_owner_leaves_no_pending_entry() {
     // A leftover entry would hand this caller the hung read; it must make its own.
     let waited = tokio::time::timeout(
         Duration::from_secs(5),
-        usage.refresh_account_usage(&ctx(dir.path(), 1000.0), "claude", false),
+        usage.refresh_account_usage(&ctx(dir.path(), 1000.0), "team", false),
     )
     .await;
     // A later refresh must not wait on the cancelled owner.
@@ -755,4 +755,23 @@ async fn a_cancelled_refresh_owner_leaves_no_pending_entry() {
     let next = waited.unwrap().unwrap();
     assert_eq!(next["outcome"], "updated", "{next}");
     assert_eq!(inner.lock().unwrap().calls.len(), 2);
+}
+
+#[test]
+fn claude_code_quota_names_no_plugin_call_because_sessions_file_their_own_readings() {
+    // ADR 0035: the ledger holds Claude Code's readings, so the call spec is an empty reading
+    // with no plugin, no cache file and no account folder, even when a usage plugin is enabled.
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(dir.path(), 1000.0);
+    let cfg = json!({"id": "claude-code", "usage": "quota"});
+    let account = account("claude", "claude");
+    match usage_call_spec(&c, &cfg, Some(&account), true, false, &[usage_plugin()]) {
+        UsageCall::Immediate(reading) => {
+            assert_eq!(
+                reading,
+                json!({"windows": [], "capturedAt": null, "stale": false})
+            );
+        }
+        UsageCall::Plugin { .. } => panic!("a Claude Code reading is never asked of a plugin"),
+    }
 }
