@@ -37,11 +37,12 @@ const CANDIDATE: [&str; 17] = [
     "learnedFit",
 ];
 
-/// A zod string length counts UTF-16 code units.
+/// A zod 4 string length counts code points (checked against the pinned zod by
+/// `oracle/engine_outcomes.json`).
 fn chars(value: &Value, min: usize, max: usize) -> bool {
     value
         .as_str()
-        .is_some_and(|s| (min..=max).contains(&s.encode_utf16().count()))
+        .is_some_and(|s| (min..=max).contains(&s.chars().count()))
 }
 
 fn name(value: &Value) -> bool {
