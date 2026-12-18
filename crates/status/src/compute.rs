@@ -180,7 +180,7 @@ fn freshness_of(
     if limit.is_some() {
         return "fresh";
     }
-    let has_error = reading.get("error").is_some_and(|e| !e.is_null());
+    // A failed read is reported beside the record; it never ages a reading (ADR 0035).
     let stale = reading
         .get("stale")
         .and_then(Value::as_bool)
@@ -189,7 +189,7 @@ fn freshness_of(
         .get("stale")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    if has_error || stale || binding_stale {
+    if stale || binding_stale {
         "historical"
     } else if !windows.is_empty() {
         "fresh"
@@ -1153,21 +1153,20 @@ async fn compute_budget(
         "budgetRequired": !unlimited, "allowPaid": account.get("allowPaid").cloned().unwrap_or(json!(false)),
         "evidence": snapshot["evidence"], "restrictions": [],
     }));
-    let has_error = reading.get("error").is_some_and(|e| !e.is_null());
     let reading_stale = reading
         .get("stale")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let account_eligibility = if (has_error || reading_stale)
-        && eligibility.get("state").and_then(Value::as_str) == Some("eligible")
-    {
-        let mut e = eligibility;
-        e["state"] = json!("uncertain");
-        e["reasons"] = json!([{"code": "refresh_failed", "evidenceIds": []}]);
-        e
-    } else {
-        eligibility
-    };
+    // A failed read does not make a fresh reading uncertain; only a stale one does (ADR 0035).
+    let account_eligibility =
+        if reading_stale && eligibility.get("state").and_then(Value::as_str) == Some("eligible") {
+            let mut e = eligibility;
+            e["state"] = json!("uncertain");
+            e["reasons"] = json!([{"code": "refresh_failed", "evidenceIds": []}]);
+            e
+        } else {
+            eligibility
+        };
     Ok(json!({
         "account": account, "runners": runners, "reading": reconciled_reading,
         "windows": windows, "binding": binding, "verdict": verdict,
@@ -1425,9 +1424,7 @@ fn provider_row(
         "evidence": snapshot["evidence"], "restrictions": positional["restrictions"],
     }));
     let mut eligibility = eligibility;
-    if (has_error || reading_stale)
-        && eligibility.get("state").and_then(Value::as_str) == Some("eligible")
-    {
+    if reading_stale && eligibility.get("state").and_then(Value::as_str) == Some("eligible") {
         let mut e = eligibility.clone();
         e["state"] = json!("uncertain");
         e["reasons"] = json!([{"code": "refresh_failed", "evidenceIds": []}]);

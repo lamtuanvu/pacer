@@ -18,7 +18,11 @@ const CATALOG: &str = include_str!("../../server-ops/src/op_catalog.json");
 const SLICES: &str = include_str!("../../server-ops/src/op_slices.json");
 
 /// S1 operations whose core-off answer is not native yet, with the step that owns them.
-const NOT_YET: &[(&str, &str)] = &[];
+const NOT_YET: &[(&str, &str)] = &[
+    // main's #1519 (src/tasks/pause.ts): pausing and resuming running work is not ported yet.
+    ("work.pause", "M3 piece M0-N2"),
+    ("work.resume", "M3 piece M0-N2"),
+];
 
 /// Native answers that carry the `unavailable` code: with no desktop client registered, a test
 /// or a permission request cannot be delivered, and says so. A forward without a core answers
@@ -252,10 +256,14 @@ fn every_s1_operation_answers_with_the_core_off() {
 /// Core-on operations that still reach the core, with the reason (the exceptions of S1.15 step 7,
 /// listed in `docs/testing/s1-divergences.md`). The catalog sweep skips them; a dedicated test
 /// below proves each one forwards.
-const CORE_ON_EXCEPTIONS: &[(&str, &str)] = &[(
-    "snapshot.get",
-    "composes over the core's workflow parts while a workflow run is live",
-)];
+const CORE_ON_EXCEPTIONS: &[(&str, &str)] = &[
+    (
+        "snapshot.get",
+        "composes over the core's workflow parts while a workflow run is live",
+    ),
+    ("work.pause", "not ported yet (M3 piece M0-N2)"),
+    ("work.resume", "not ported yet (M3 piece M0-N2)"),
+];
 // S1-X4 to S1-X7 forward only for inputs the sweep does not send (a policy plugin, a remote
 // runner, a stored non-queued task, a quota-metered claude account), so the sweep stays native.
 
