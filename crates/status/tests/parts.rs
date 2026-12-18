@@ -92,10 +92,10 @@ fn usage_plugin() -> Entry {
 
 fn reading() -> Value {
     json!({
-        "windows": [{"lengthS": 18000, "usedPct": 20, "resetsAt": NOW + 7200.0}],
+        "windows": [{"name": "5h", "lengthS": 18000, "usedPct": 20, "resetsAt": NOW + 7200.0, "paced": false}],
         "capturedAt": NOW,
         "stale": false,
-        "source": "claude-code",
+        "source": "provider-cli",
     })
 }
 

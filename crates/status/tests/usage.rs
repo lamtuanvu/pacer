@@ -272,7 +272,8 @@ async fn refresh_while_a_read_is_pending_waits_then_calls_again() {
         vec![usage_plugin()],
     );
     let a = account("codex", "claude");
-    let c = ctx(dir.path(), 1000.0);
+    // Both read at 1100: a capture after the reading's own clock is rejected by the ledger.
+    let c = ctx(dir.path(), 1100.0);
     let usage2 = usage.clone();
     let first_account = a.clone();
     let first = tokio::spawn(async move {
@@ -283,7 +284,7 @@ async fn refresh_while_a_read_is_pending_waits_then_calls_again() {
     tokio::task::yield_now().await;
     let current = usage
         .read_account_usage(
-            &ctx(dir.path(), 1000.0),
+            &ctx(dir.path(), 1100.0),
             &a,
             &[],
             &json!({}),
@@ -295,13 +296,14 @@ async fn refresh_while_a_read_is_pending_waits_then_calls_again() {
         .await
         .unwrap();
     let first = first.await.unwrap().unwrap();
-    assert_eq!(first["windows"][0]["usedPct"], 20.0);
+    // Both answer from the ledger, where the refresh's newer capture has replaced the older one.
+    assert_eq!(first["windows"][0]["usedPct"], 30.0);
     assert_eq!(current["windows"][0]["usedPct"], 30.0);
     assert_eq!(inner.lock().unwrap().calls.len(), 2);
 }
 
 #[tokio::test]
-async fn a_failed_refresh_keeps_the_last_good_reading_stale() {
+async fn a_failed_refresh_keeps_the_last_good_reading_and_reports_the_failure_beside_it() {
     let dir = tempfile::tempdir().unwrap();
     let (usage, _) = harness(
         vec![
@@ -334,9 +336,11 @@ async fn a_failed_refresh_keeps_the_last_good_reading_stale() {
         )
         .await
         .unwrap();
-    assert_eq!(out["stale"], true);
+    // The failure is reported next to the ledger's reading and never ages it (ADR 0035).
+    assert_eq!(out["stale"], false);
     assert_eq!(out["error"], "CoreError: provider offline");
     assert_eq!(out["windows"][0]["usedPct"], 20.0);
+    assert_eq!(out["capturedAt"], 1000.0);
 }
 
 #[tokio::test]
@@ -344,7 +348,7 @@ async fn authentication_failure_replaces_history() {
     let dir = tempfile::tempdir().unwrap();
     let fresh = json!({
         "windows": [{"name": "7d", "usedPct": 42, "resetsAt": null, "lengthS": 604800, "paced": false}],
-        "capturedAt": 1100.0, "stale": false, "source": "session-log",
+        "capturedAt": 1100, "stale": false, "source": "session-log",
         "availability": {"reason": "authentication_failed"},
     });
     let (usage, _) = harness(
@@ -375,7 +379,11 @@ async fn authentication_failure_replaces_history() {
         )
         .await
         .unwrap();
-    assert_eq!(out, fresh);
+    // The reading just filed, with what the source said about the account beside it.
+    assert_eq!(
+        pacer_js_json::stringify(&out),
+        pacer_js_json::stringify(&fresh)
+    );
 }
 
 #[tokio::test]
@@ -433,7 +441,7 @@ async fn a_call_that_never_answers_times_out_after_ten_seconds() {
 }
 
 #[tokio::test]
-async fn cache_only_without_a_memo_or_store_makes_no_call() {
+async fn cache_only_reads_the_ledger_and_makes_no_call() {
     let dir = tempfile::tempdir().unwrap();
     let (usage, inner) = harness(vec![], vec![usage_plugin()]);
     let a = account("codex", "claude");
@@ -452,36 +460,40 @@ async fn cache_only_without_a_memo_or_store_makes_no_call() {
         .unwrap();
     assert_eq!(
         out,
-        json!({"windows": [], "capturedAt": null, "stale": true})
+        json!({"windows": [], "capturedAt": null, "stale": false})
     );
     assert_eq!(inner.lock().unwrap().calls.len(), 0);
 }
 
 #[tokio::test]
-async fn read_only_leaves_no_store_file_or_auth_mark() {
+async fn read_only_files_nothing_and_shows_what_the_source_said() {
     let dir = tempfile::tempdir().unwrap();
     let (usage, _) = harness(
-        vec![Reply::Value(json!({"reading": {
-            "windows": [], "capturedAt": null, "stale": false,
-            "error": "not logged in", "source": "status-line",
-        }}))],
+        vec![
+            Reply::Value(json!({"reading": {
+                "windows": [], "capturedAt": null, "stale": false,
+                "error": "not logged in", "source": "status-line",
+            }})),
+            reply(reading(990.0, 25.0)),
+        ],
         vec![usage_plugin()],
     );
     let a = account("codex", "claude");
+    let read_only = ReadMode {
+        read_only: true,
+        ..ReadMode::default()
+    };
     usage
-        .read_account_usage(
-            &ctx(dir.path(), 1000.0),
-            &a,
-            &[],
-            &json!({}),
-            ReadMode {
-                read_only: true,
-                ..ReadMode::default()
-            },
-        )
+        .read_account_usage(&ctx(dir.path(), 1000.0), &a, &[], &json!({}), read_only)
         .await
         .unwrap();
-    assert!(!dir.path().join(".pacer/state/usage").exists());
+    // A later read, past the memo, finds a reading. A strategy preview files nothing but shows it.
+    let out = usage
+        .read_account_usage(&ctx(dir.path(), 1100.0), &a, &[], &json!({}), read_only)
+        .await
+        .unwrap();
+    assert_eq!(out["windows"][0]["usedPct"], 25.0);
+    assert!(!dir.path().join(".pacer/usage").exists(), "filed");
     assert!(!dir.path().join(".pacer/state/auth-failed.json").exists());
 }
 
@@ -524,23 +536,26 @@ async fn metered_readings_aggregate_per_model() {
 }
 
 #[tokio::test]
-async fn a_newer_cached_remote_reading_comes_first_with_local_alternative() {
+async fn the_newest_of_the_local_and_host_readings_in_the_ledger_is_the_account_reading() {
     let dir = tempfile::tempdir().unwrap();
-    let c = ctx(dir.path(), 1000.0);
+    let c = ctx(dir.path(), 1300.0);
     let a = account("codex", "codex");
-    let remote = reading(1200.0, 70.0);
     let hosts =
         json!({"remote": {"alias": "remote", "ssh": null, "accounts": {"codex": {"home": null}}}});
-    let mut remote_with_host = remote.clone();
-    remote_with_host["remoteHost"] = Value::from("remote");
-    let identity = pacer_config::evidence::evidence_identity(&a, &json!({}));
-    let source_identity = pacer_js_json::stringify(&json!(["remote", null, null]));
-    std::fs::create_dir_all(c.pacer_home.join("cache/remote-usage")).unwrap();
-    std::fs::write(
-        c.pacer_home.join("cache/remote-usage/codex.json"),
-        pacer_js_json::stringify(&json!({"version": 3, "identity": identity, "sourceIdentity": source_identity, "reading": remote_with_host})),
-    )
-    .unwrap();
+    // A host probe filed a newer reading under the account's folder on that host.
+    let remote = pacer_usage_ledger::account_owners(&c, &a, &hosts)
+        .into_iter()
+        .find(|o| o.host.as_deref() == Some("remote"))
+        .unwrap();
+    let filed = pacer_usage_ledger::write_ledger(
+        &c,
+        false,
+        remote.agent,
+        &remote.owner,
+        &reading(1200.0, 70.0),
+        false,
+    );
+    assert_eq!(filed, pacer_usage_ledger::LedgerWrite::Written);
     let (usage, inner) = harness(vec![reply(reading(1000.0, 20.0))], vec![usage_plugin()]);
     let out = usage
         .read_account_usage(&c, &a, &[], &hosts, ReadMode::default())
@@ -548,13 +563,15 @@ async fn a_newer_cached_remote_reading_comes_first_with_local_alternative() {
         .unwrap();
     assert_eq!(inner.lock().unwrap().calls.len(), 1);
     assert_eq!(out["capturedAt"], 1200.0);
-    // The cached reading in the fixture has no remoteHost, so it is the stale
-    // copy; the local sitrep is still carried as an alternative.
-    assert!(
-        out["alternatives"]
-            .as_array()
-            .is_some_and(|a| !a.is_empty())
-    );
+    assert_eq!(out["remoteHost"], "remote");
+    assert_eq!(out["windows"][0]["usedPct"], 70.0);
+    // The local reading was filed under the local folder and is still there.
+    let local = pacer_usage_ledger::account_owners(&c, &a, &hosts)
+        .into_iter()
+        .find(|o| o.host.is_none())
+        .unwrap();
+    let kept = pacer_usage_ledger::read_ledger(&c, local.agent, &local.owner.id).unwrap();
+    assert_eq!(kept.captured_at, 1000.0);
 }
 
 fn strategy(dir: &std::path::Path, accounts: Value, runners: Value) {
@@ -629,9 +646,8 @@ async fn automatic_refresh_twice_within_fifteen_minutes_is_unchanged() {
     );
     let (usage, inner) = harness(
         vec![
-            reply(reading(1100.0, 30.0)), // cache-only prior (never called)
-            reply(reading(1100.0, 30.0)), // first refresh
-            reply(reading(1200.0, 40.0)), // second refresh, suppressed
+            reply(reading(1000.0, 30.0)), // first refresh; the prior reads the ledger and calls nothing
+            reply(reading(1050.0, 40.0)), // second refresh, suppressed
         ],
         vec![usage_plugin()],
     );
@@ -705,7 +721,7 @@ async fn a_missing_core_link_is_not_memoized_or_saved() {
         .await
         .unwrap();
     assert!(first["error"].as_str().unwrap().contains("not ready"));
-    assert!(!dir.path().join(".pacer/state/usage").exists(), "saved");
+    assert!(!dir.path().join(".pacer/usage").exists(), "filed");
     // Ten seconds later, well inside the 60 s memo: it asks again and gets the reading.
     let second = usage
         .read_account_usage(
@@ -730,7 +746,7 @@ async fn a_cancelled_refresh_owner_leaves_no_pending_entry() {
         json!({}),
     );
     let (usage, inner) = harness(
-        vec![Reply::Hang, reply(reading(1100.0, 30.0))],
+        vec![Reply::Hang, reply(reading(1000.0, 30.0))],
         vec![usage_plugin()],
     );
     let c = ctx(dir.path(), 1000.0);

@@ -39,7 +39,8 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `crates/dispatch` | `pacer-dispatch`: the dispatch decision library (model inventory, candidates, decision hash, tier choice, ladder engine, read-only task store view, status-cache observations, learned fit, reason codes and the route explanation builders); library only, used by `pacer-dispatch-ops`; layer 6 |
 | `crates/routing` | `pacer-routing`: routing (rules classifier and `Classifier` seam, tool needs, machine guard and capacity, project policy errors, host-runner and driver exclusions, enforcement exclusions, typed ranking and `route`); library only, used by `pacer-dispatch-ops` and `pacer-task-ops`; layer 6 |
 | `crates/runner` | `pacer-runner`: queue drain and reservation (route admission, policy hook, slot reservation, `DrainHost` and `Launcher` seams); library only, used by `pacer-server`; layer 7 |
-| `crates/status` | `pacer-status`: live status for the native cutover (evidence reconcile/merge, freshness, usage reads and refresh, the usage store, activity profile and service status cache); library only; layer 6 |
+| `crates/status` | `pacer-status`: live status for the native cutover (evidence reconcile/merge, freshness, usage reads and refresh, activity profile and service status cache); library only; layer 6 |
+| `crates/usage-ledger` | `pacer-usage-ledger`: the usage ledger (ADR 0035): per-owner files under `$PACER_HOME/usage`, write rules, owner ids, account owners, `readAccountLedger`, Claude window parser and start-up lifecycle; layer 5 |
 | `crates/client-control-protocol` | `pacer-client-control-protocol`: generated agent discovery and connected-page control types, split under CRATE-3 |
 | `crates/desktop-protocol` | `pacer-desktop-protocol`: generated desktop capture and update operation types, split under CRATE-3 |
 | `crates/limits-protocol` | `pacer-limits-protocol`: generated limits operation types, split under CRATE-3 |

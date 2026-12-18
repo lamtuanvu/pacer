@@ -1,8 +1,5 @@
-//! Passive Codex observations have the same cache identity and source pin as remote/usage.ts.
-use pacer_foundation::{
-    Ctx,
-    fsutil::{read_json, write_json_atomic},
-};
+//! Passive Codex observations of a host, filed in the usage ledger as remote/usage.ts does.
+use pacer_foundation::Ctx;
 use pacer_ssh::{HostTarget, Op, management::HostRunner};
 use serde_json::{Value, json};
 fn timestamp(value: &Value) -> Option<f64> {
@@ -89,7 +86,7 @@ pub(crate) fn probe(
         return;
     }
     let home = host["accounts"][name]["home"].as_str().map(str::to_owned);
-    let Ok(out) = runner.run(target, &Op::CodexUsage { home: home.clone() }) else {
+    let Ok(out) = runner.run(target, &Op::CodexUsage { home }) else {
         return;
     };
     if !out.ok() {
@@ -112,34 +109,24 @@ pub(crate) fn probe(
     if rows.is_empty() {
         return;
     }
-    let mut latest = rows.remove(0);
-    latest["remoteHost"] = host["alias"].clone();
-    latest["alternatives"] = rows.into();
-    let path = ctx
-        .pacer_home
-        .join("cache/remote-usage")
-        .join(format!("{name}.json"));
-    let identity = pacer_config::evidence::evidence_identity(account, &json!({}));
-    let source = json!([host["alias"], host["ssh"], home]).to_string();
-    let previous: Value = read_json(&path).unwrap_or(Value::Null);
-    if previous["version"] == 3
-        && previous["identity"] == identity
-        && previous["reading"]["windows"].is_array()
-        && previous["reading"]["remoteHost"].is_string()
-        && (previous["reading"]["remoteHost"] != host["alias"]
-            || previous["sourceIdentity"] == source)
-        && previous["reading"]["capturedAt"]
-            .as_f64()
-            .is_some_and(|at| at >= latest["capturedAt"].as_f64().unwrap_or(0.0))
-    {
-        return;
-    }
-    if let Err(error) = write_json_atomic(
-        &path,
-        &json!({"version":3,"identity":identity,"sourceIdentity":source,"reading":latest,"at":ctx.now}),
-    ) {
-        eprintln!("pacer: remote usage cache not saved: {error}");
-    }
+    let latest = rows.remove(0);
+    // Filed in the usage ledger under this host's folder (ADR 0035); the reader finds it there.
+    // Filing must not fail a probe that succeeded.
+    let folder = pacer_usage_ledger::remote_codex_folder(host, account);
+    let windows: Vec<Value> = latest["windows"]
+        .as_array()
+        .map(|w| w.iter().filter(|w| w["name"] != "limit").cloned().collect())
+        .unwrap_or_default();
+    let entry = json!({"capturedAt": latest["capturedAt"],
+        "source": latest.get("source").cloned().unwrap_or_else(|| json!("session-log")), "windows": windows});
+    pacer_usage_ledger::write_ledger(
+        ctx,
+        false,
+        pacer_usage_ledger::LedgerAgent::Codex,
+        &pacer_usage_ledger::codex_folder_owner(host["alias"].as_str(), &folder),
+        &entry,
+        false,
+    );
 }
 
 #[cfg(test)]

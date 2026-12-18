@@ -1,8 +1,8 @@
 //! Native `readAccountUsage` / `refreshAccountUsage` (`src/usage/index.ts`,
-//! `src/usage/refresh.ts`). Reads go through the S2 extension door; every
-//! process-local piece of the TypeScript broker — the memo, shared pending
-//! reads, last-good merge, the 10 s race, the persisted store, auth marks and
-//! the single-flight refresh coordinator — is mirrored here.
+//! `src/usage/refresh.ts`). Reads go through the S2 extension door and are filed in the usage
+//! ledger (ADR 0035, `pacer-usage-ledger`); the account's reading is the ledger's. Every
+//! process-local piece of the TypeScript broker — the memo, shared pending reads, last-good merge,
+//! the 10 s race, auth marks and the single-flight refresh coordinator — is mirrored here.
 
 #![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 
@@ -16,7 +16,7 @@ use pacer_foundation::{
     api::{Code, CoreError},
 };
 use pacer_plugin_ops::extension::ExtensionCalls;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     collections::HashMap,
     future::Future,
@@ -29,11 +29,10 @@ use crate::{
     evidence::account_scope,
     freshness::{USAGE_MEMO_S, mark_freshness},
     marks::record_auth_reading,
-    remote_usage::cached_remote_usage,
     trace::StatusTimer,
     usage_spec::UsageCall,
-    usage_store::{read_usage_entry, write_usage_entry},
 };
+use pacer_usage_ledger::{account_owners, read_account_ledger, write_ledger};
 
 pub type UsageFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, CoreError>> + Send + 'a>>;
 
@@ -68,12 +67,6 @@ pub trait UsageReads: Send + Sync {
 /// A plugin call channel per request (S2 `DoorCalls`; B0c Rust-sealed calls).
 pub trait PluginDoor: Send + Sync {
     fn calls(&self) -> Box<dyn ExtensionCalls + '_>;
-    /// Whether Claude Code's readings come from the usage ledger (ADR 0035), so no plugin is asked
-    /// for them. A door whose Rust capture still writes the former cache files says `false` until
-    /// the ledger is ported (docs/testing/m3-m0-divergences.md, M0-N1).
-    fn claude_in_ledger(&self) -> bool {
-        true
-    }
 }
 
 type SharedReading = Shared<BoxFuture<'static, Value>>;
@@ -234,18 +227,6 @@ impl NativeUsage {
         (source, key)
     }
 
-    fn stored_for(
-        &self,
-        ctx: &Ctx,
-        account: Option<&Value>,
-        hosts: &Value,
-        source: &str,
-    ) -> Option<Value> {
-        let account = account?;
-        let scope = account_scope(account, hosts);
-        read_usage_entry(ctx, scope.get("identity")?.as_str()?, source)
-    }
-
     /// One plugin call, with the host-derived spec in the private body.
     async fn base(
         &self,
@@ -257,15 +238,8 @@ impl NativeUsage {
     ) -> Result<Value, CoreError> {
         let mut calls = self.inner.door.calls();
         let entries = calls.entries(ctx).await?;
-        let spec = crate::usage_spec::usage_call_spec_for(
-            ctx,
-            cfg,
-            account,
-            refresh,
-            read_only,
-            &entries,
-            self.inner.door.claude_in_ledger(),
-        );
+        let spec =
+            crate::usage_spec::usage_call_spec(ctx, cfg, account, refresh, read_only, &entries);
         let UsageCall::Plugin {
             plugin,
             params,
@@ -407,6 +381,10 @@ impl NativeUsage {
                 text(&cfg, "id")
             }
         ));
+        // Remember when the source was asked: a failure is an observation of that moment, however
+        // often it is read back.
+        let mut value = value;
+        value["collectedAt"] = Value::from(ctx.now);
         {
             let mut sources = self.inner.sources.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(entry) = sources.get_mut(&key) {
@@ -418,16 +396,6 @@ impl NativeUsage {
                 }
                 entry.pending = None;
             }
-        }
-        if transient {
-            return value;
-        }
-        if let (Some(account), Some(scope)) = (&account, &scope) {
-            if let Some(identity) = scope.get("identity").and_then(Value::as_str) {
-                // A store failure never fails a reading that succeeded.
-                let _ = write_usage_entry(&ctx, identity, &source, &value, mode.read_only);
-            }
-            let _ = account;
         }
         value
     }
@@ -449,10 +417,7 @@ impl NativeUsage {
             .get(&key)
             .cloned();
         if mode.cache_only {
-            let reading = hit
-                .as_ref()
-                .and_then(|h| h.value.clone())
-                .or_else(|| self.stored_for(&ctx, account.as_ref(), &hosts, &source));
+            let reading = hit.as_ref().and_then(|h| h.value.clone());
             return match reading {
                 Some(reading) => mark_freshness(&reading, ctx.now),
                 None => json!({"windows": [], "capturedAt": null, "stale": true}),
@@ -480,8 +445,7 @@ impl NativeUsage {
             .as_ref()
             .and_then(|h| h.value.as_ref())
             .filter(|v| has_windows(v))
-            .cloned()
-            .or_else(|| self.stored_for(&ctx, account.as_ref(), &hosts, &source));
+            .cloned();
         let shared = {
             let mut sources = self.inner.sources.lock().unwrap_or_else(|e| e.into_inner());
             let entry = sources.entry(key.clone()).or_insert(Source {
@@ -534,70 +498,9 @@ impl UsageReads for NativeUsage {
         let hosts = hosts.clone();
         Box::pin(async move {
             let this = NativeUsage { inner };
-            let source = crate::usage_spec::provider_cfg(&account, &runners);
-            let reading = this
-                .cached_base_owned(
-                    ctx.clone(),
-                    source.clone(),
-                    Some(account.clone()),
-                    hosts.clone(),
-                    mode,
-                )
-                .await;
-            if text(&source, "usage") != "metered" {
-                let remote =
-                    if text(&account, "kind") == "codex" && text(&source, "usage") == "quota" {
-                        cached_remote_usage(&ctx, &account, Some(&hosts))
-                    } else {
-                        None
-                    };
-                let Some(remote) = remote else {
-                    return Ok(reading);
-                };
-                let newer = remote
-                    .get("capturedAt")
-                    .and_then(Value::as_f64)
-                    .is_some_and(|at| {
-                        reading
-                            .get("capturedAt")
-                            .and_then(Value::as_f64)
-                            .is_none_or(|local| at > local)
-                    });
-                return Ok(if newer {
-                    merge_alternatives(&remote, &reading)
-                } else {
-                    merge_alternatives(&reading, &remote)
-                });
-            }
-            let mut models: Vec<Value> = Vec::new();
-            for runner in &runners {
-                let model = runner.get("model").cloned().unwrap_or(Value::Null);
-                if !models.contains(&model) {
-                    models.push(model);
-                }
-            }
-            if models.is_empty() {
-                return Ok(reading);
-            }
-            let cfg_for = |model: &Value| {
-                let mut cfg = source.clone();
-                cfg["model"] = model.clone();
-                cfg
-            };
-            let mut readings = Vec::new();
-            for model in &models {
-                readings.push(
-                    this.cached_base_owned(
-                        ctx.clone(),
-                        cfg_for(model),
-                        Some(account.clone()),
-                        hosts.clone(),
-                        mode,
-                    )
-                    .await,
-                );
-            }
-            Ok(aggregate_metered(&readings))
+            Ok(this
+                .read_filed(&ctx, &account, &runners, &hosts, mode)
+                .await)
         })
     }
 
@@ -617,21 +520,316 @@ impl UsageReads for NativeUsage {
     }
 }
 
-/// `{ ...first, alternatives: [...(first.alternatives ?? []), other] }` with
-/// the remote reading first when it is newer (index.ts:99-100).
-fn merge_alternatives(first: &Value, other: &Value) -> Value {
-    let mut out = first.clone();
-    let Some(object) = out.as_object_mut() else {
-        return out;
+const NO_CLAUDE_READING: &str =
+    "no Claude rate-limit data yet (the Claude Code status line writes it)";
+
+fn is_set(reading: &Value, key: &str) -> bool {
+    reading.get(key).is_some_and(truthy)
+}
+
+fn unix(reading: &Value) -> Option<f64> {
+    reading.get("capturedAt").and_then(Value::as_f64)
+}
+
+/// `recordInLedger`: file a successful provider reading in the usage ledger under the account's
+/// local owner. Claude readings are written where they are captured (status line, stream), not here.
+fn record_in_ledger(
+    ctx: &Ctx,
+    read_only: bool,
+    account: &Value,
+    reading: &Value,
+    asked: bool,
+) -> bool {
+    let source = reading.get("source").and_then(Value::as_str);
+    let Some(captured_at) = unix(reading) else {
+        return false;
     };
-    let mut alternatives = object
-        .get("alternatives")
-        .and_then(Value::as_array)
-        .cloned()
+    if text(account, "kind") == "claude"
+        || is_set(reading, "error")
+        || is_set(reading, "stale")
+        || is_set(reading, "remoteHost")
+        || matches!(source, Some("reactive" | "unmetered"))
+    {
+        return false;
+    }
+    let Some(own) = account_owners(ctx, account, &json!({}))
+        .into_iter()
+        .find(|candidate| candidate.host.is_none())
+    else {
+        return false;
+    };
+    let without_limit = |reading: &Value| -> Vec<Value> {
+        reading["windows"]
+            .as_array()
+            .map(|w| w.iter().filter(|w| w["name"] != "limit").cloned().collect())
+            .unwrap_or_default()
+    };
+    // Earlier samples the source also returned go in first, oldest first, so a window only they
+    // carry is kept by the ledger's own rule for omitted windows.
+    let mut earlier: Vec<&Value> = reading["alternatives"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|r| {
+                    !is_set(r, "remoteHost")
+                        && !is_set(r, "error")
+                        && unix(r).is_some_and(|at| at < captured_at)
+                })
+                .collect()
+        })
         .unwrap_or_default();
-    alternatives.push(other.clone());
-    object.insert("alternatives".to_string(), Value::Array(alternatives));
-    out
+    earlier.sort_by(|a, b| {
+        unix(a)
+            .unwrap_or_default()
+            .total_cmp(&unix(b).unwrap_or_default())
+    });
+    // The ledger is a record of what the provider said; failing to save it never fails the read.
+    for sample in earlier {
+        let entry = json!({
+            "capturedAt": unix(sample),
+            "source": sample.get("source").and_then(Value::as_str).or(source).unwrap_or("provider-cli"),
+            "windows": without_limit(sample),
+        });
+        write_ledger(ctx, read_only, own.agent, &own.owner, &entry, false);
+    }
+    let entry = json!({
+        "capturedAt": captured_at,
+        "source": source.unwrap_or("provider-cli"),
+        "windows": without_limit(reading),
+        "spendUsd": reading.get("spendUsd").cloned().unwrap_or(Value::Null),
+    });
+    write_ledger(ctx, read_only, own.agent, &own.owner, &entry, asked)
+        != pacer_usage_ledger::LedgerWrite::Skipped
+}
+
+/// `undatedReading`: a reading with windows but no time, as it is shown. What a failing source said
+/// about the account (signed out, out of credits) was observed when it was asked: an undated reading
+/// has no time to lend it, and a fact without a time excludes nothing, so it travels as a reading
+/// of its own time.
+fn undated_reading(collected: &Value, now: f64) -> Value {
+    let mut undated = collected.clone();
+    let asked = undated
+        .as_object_mut()
+        .and_then(|o| {
+            o.remove("alternatives");
+            o.remove("collectedAt")
+        })
+        .and_then(|v| v.as_f64());
+    if !is_set(collected, "error")
+        || (!is_set(collected, "availability") && !is_set(collected, "spending"))
+    {
+        return undated;
+    }
+    let Some(object) = undated.as_object_mut() else {
+        return undated;
+    };
+    let availability = object.remove("availability").filter(truthy);
+    let spending = object.remove("spending").filter(truthy);
+    let mut observed = json!({"windows": [], "capturedAt": asked.unwrap_or(now), "stale": false});
+    if let Some(source) = collected.get("source").filter(|s| truthy(s)) {
+        observed["source"] = source.clone();
+    }
+    if let Some(availability) = availability {
+        observed["availability"] = availability;
+    }
+    if let Some(spending) = spending {
+        observed["spending"] = spending;
+    }
+    object.insert("alternatives".into(), json!([observed]));
+    undated
+}
+
+impl NativeUsage {
+    /// `readAccountUsage` (ADR 0035): an account's usage straight from the ledger. Collecting from
+    /// a provider and showing a reading are separate: this first lets the account's source file what
+    /// it has (Codex logs, a plan command, measured spend; nothing for Claude, whose sessions file
+    /// their own), then returns the ledger's reading. A source that fails adds `error` and changes
+    /// nothing else.
+    async fn read_filed(
+        &self,
+        ctx: &Ctx,
+        account: &Value,
+        runners: &[Value],
+        known_hosts: &Value,
+        mode: ReadMode,
+    ) -> Value {
+        // A Codex account also reads the folders it has on hosts; a caller that does not pass them
+        // gets the configured ones.
+        let hosts = if known_hosts.is_object() {
+            known_hosts.clone()
+        } else if text(account, "kind") == "codex" {
+            load_strategy(&ctx.pacer_home)
+                .map(|s| s["hosts"].clone())
+                .unwrap_or_else(|_| json!({}))
+        } else {
+            json!({})
+        };
+        let usage = text(account, "usage");
+        if usage == "reactive" || usage == "unmetered" || mode.cache_only {
+            return read_account_ledger(ctx, account, &hosts);
+        }
+        if text(account, "kind") == "claude" {
+            let mut filed = read_account_ledger(ctx, account, &hosts);
+            if filed["capturedAt"].is_null() {
+                filed["error"] = Value::from(NO_CLAUDE_READING);
+            }
+            return filed;
+        }
+        let collected = self
+            .read_unrecorded(ctx, account, runners, &hosts, mode)
+            .await;
+        if matches!(
+            collected.get("source").and_then(Value::as_str),
+            Some("reactive" | "unmetered")
+        ) {
+            let mut contract = collected;
+            if let Some(object) = contract.as_object_mut() {
+                object.remove("collectedAt");
+            }
+            return contract;
+        }
+        let recorded = record_in_ledger(ctx, mode.read_only, account, &collected, mode.refresh);
+        let filed = read_account_ledger(ctx, account, &hosts);
+        let collected_at = unix(&collected);
+        // A read-only context (a strategy preview) files nothing; it shows what the source just
+        // said when that is newer.
+        if !recorded
+            && mode.read_only
+            && !is_set(&collected, "error")
+            && !is_set(&collected, "stale")
+            && collected_at
+                .is_some_and(|at| at <= ctx.now && at > unix(&filed).unwrap_or(f64::NEG_INFINITY))
+        {
+            let mut unfiled = collected;
+            if let Some(object) = unfiled.as_object_mut() {
+                object.remove("alternatives");
+                object.remove("collectedAt");
+            }
+            return unfiled;
+        }
+        // A source that reports windows without saying when (a log line with no timestamp) cannot
+        // be filed. It is shown as a reading of unknown age, unless the ledger already has a dated
+        // one. A later collection that fails keeps it, with the failure beside it.
+        if unix(&filed).is_none() && collected_at.is_none() && has_windows(&collected) {
+            return undated_reading(&collected, ctx.now);
+        }
+        // What the source said about the account itself (signed out, no subscription, credits) was
+        // observed when it was collected. When that is the reading just filed, it belongs to it.
+        // When the collection failed or filed nothing, it travels as a reading of its own time, so
+        // an account that just lost its subscription is excluded at once and never borrows an
+        // older reading's time.
+        let mut said = Map::new();
+        for key in ["availability", "spending"] {
+            if is_set(&collected, key) {
+                said.insert(key.into(), collected[key].clone());
+            }
+        }
+        let mut failure = Map::new();
+        if is_set(&collected, "error") {
+            failure.insert("error".into(), collected["error"].clone());
+            if is_set(&collected, "errorCode") {
+                failure.insert("errorCode".into(), collected["errorCode"].clone());
+            }
+        }
+        let with = |mut base: Value, extra: &Map<String, Value>| {
+            if let Some(object) = base.as_object_mut() {
+                for (k, v) in extra {
+                    object.insert(k.clone(), v.clone());
+                }
+            }
+            base
+        };
+        if !is_set(&collected, "availability") && !is_set(&collected, "spending") {
+            return with(filed, &failure);
+        }
+        if !is_set(&collected, "error") && unix(&filed).is_some() && unix(&filed) == collected_at {
+            return with(filed, &said);
+        }
+        // Stamped with the moment the source was asked (at most once a minute), not with each read
+        // of that answer.
+        let asked = collected
+            .get("collectedAt")
+            .and_then(Value::as_f64)
+            .unwrap_or(ctx.now);
+        let observed_at = if is_set(&collected, "error") {
+            asked
+        } else {
+            collected_at.unwrap_or(asked)
+        };
+        let mut observed = json!({"windows": [], "capturedAt": observed_at, "stale": false});
+        if is_set(&collected, "source") {
+            observed["source"] = collected["source"].clone();
+        }
+        let observed = with(observed, &said);
+        let mut alternatives = vec![observed];
+        if let Some(existing) = filed["alternatives"].as_array() {
+            alternatives.extend(existing.iter().cloned());
+        }
+        let mut out = filed;
+        out["alternatives"] = Value::Array(alternatives);
+        with(out, &failure)
+    }
+
+    /// `readAccountUsageUnrecorded`: ask the source (through the memo), file nothing.
+    async fn read_unrecorded(
+        &self,
+        ctx: &Ctx,
+        account: &Value,
+        runners: &[Value],
+        hosts: &Value,
+        mode: ReadMode,
+    ) -> Value {
+        let source = crate::usage_spec::provider_cfg(account, runners);
+        let mode = ReadMode {
+            cache_only: false,
+            ..mode
+        };
+        if text(&source, "usage") != "metered" {
+            return self
+                .cached_base_owned(
+                    ctx.clone(),
+                    source,
+                    Some(account.clone()),
+                    hosts.clone(),
+                    mode,
+                )
+                .await;
+        }
+        let mut models: Vec<Value> = Vec::new();
+        for runner in runners {
+            let model = runner.get("model").cloned().unwrap_or(Value::Null);
+            if !models.contains(&model) {
+                models.push(model);
+            }
+        }
+        if models.is_empty() {
+            return self
+                .cached_base_owned(
+                    ctx.clone(),
+                    source,
+                    Some(account.clone()),
+                    hosts.clone(),
+                    mode,
+                )
+                .await;
+        }
+        let mut readings = Vec::new();
+        for model in &models {
+            let mut cfg = source.clone();
+            cfg["model"] = model.clone();
+            readings.push(
+                self.cached_base_owned(
+                    ctx.clone(),
+                    cfg,
+                    Some(account.clone()),
+                    hosts.clone(),
+                    mode,
+                )
+                .await,
+            );
+        }
+        aggregate_metered(&readings)
+    }
 }
 
 /// The metered per-model merge from `src/usage/index.ts:102-114`.
@@ -787,11 +985,11 @@ impl NativeUsage {
         let future: BoxFuture<'static, Value> = Box::pin(async move {
             let this = NativeUsage { inner: this };
             let prior: Value = this
-                .cached_base_owned(
-                    ctx.clone(),
-                    provider_cfg(&account, &runners),
-                    Some(account.clone()),
-                    hosts.clone(),
+                .read_filed(
+                    &ctx,
+                    &account,
+                    &runners,
+                    &hosts,
                     ReadMode {
                         cache_only: true,
                         ..ReadMode::default()
@@ -818,11 +1016,11 @@ impl NativeUsage {
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(job_key.clone(), ctx.now);
                 let current: Value = this
-                    .cached_base_owned(
-                        ctx.clone(),
-                        provider_cfg(&account, &runners),
-                        Some(account.clone()),
-                        hosts.clone(),
+                    .read_filed(
+                        &ctx,
+                        &account,
+                        &runners,
+                        &hosts,
                         ReadMode {
                             refresh: true,
                             ..ReadMode::default()
@@ -856,5 +1054,3 @@ impl NativeUsage {
         Ok(shared.await)
     }
 }
-
-use crate::usage_spec::provider_cfg;

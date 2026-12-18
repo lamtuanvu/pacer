@@ -1,4 +1,4 @@
-use pacer_foundation::{Ctx, fsutil::write_json_atomic};
+use pacer_foundation::Ctx;
 use pacer_status::{
     activity::ActivityRebuilds,
     compute::{StatusOptions, StatusRuntime, compute_status},
@@ -48,25 +48,44 @@ pub(super) fn resolve(path: impl AsRef<Path>) -> PathBuf {
     out
 }
 
-fn capture_target(ctx: &Ctx, strategy: Option<&Value>) -> (Option<Value>, bool) {
-    let Some(dir) = ctx.env.get("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) else {
-        return (None, false);
-    };
-    if resolve(dir) == resolve(ctx.home.join(".claude")) {
-        return (None, false);
+/// `accountOnSessionLogin` (`src/install/role.ts`): a Claude Code session in a folder no account
+/// lists is still the account signed in to the same login.
+fn account_on_session_login<'a>(ctx: &Ctx, accounts: &[&'a Value]) -> Option<&'a Value> {
+    let session = pacer_usage_ledger::claude_session_owner(ctx);
+    if session.kind != "login" {
+        return None;
     }
-    let account = strategy
-        .and_then(|s| s["accounts"].as_object())
-        .into_iter()
-        .flat_map(|a| a.values())
-        .find(|a| {
-            a["kind"] == "claude"
-                && a["source"] != "default"
-                && folder(ctx, a).is_some_and(|p| resolve(p) == resolve(dir))
-        })
-        .cloned();
-    let warning = account.is_none();
-    (account, warning)
+    accounts.iter().copied().find(|a| {
+        pacer_usage_ledger::claude_account_owner(ctx, a)
+            .is_some_and(|own| own.kind == "login" && own.id == session.id)
+    })
+}
+
+/// `captureClaudeRateLimits` (`src/install/statusline.ts`): save the limits Claude Code handed to
+/// this status line under whoever is signed in to the session's folder. A session whose owner no
+/// configured account shares still writes its own ledger file; it is never filed under another
+/// account.
+fn capture_claude_rate_limits(ctx: &Ctx, input: &Value) -> bool {
+    let Some(limits) = input["rate_limits"]
+        .as_object()
+        .filter(|l| l.get("seven_day").is_some_and(Value::is_object))
+    else {
+        return false;
+    };
+    let windows = pacer_usage_ledger::claude_windows(limits);
+    if windows.is_empty() {
+        return false;
+    }
+    let entry = json!({"capturedAt": ctx.now, "source": "status-line", "windows": windows});
+    pacer_usage_ledger::write_ledger(
+        ctx,
+        false,
+        pacer_usage_ledger::LedgerAgent::Claude,
+        &pacer_usage_ledger::claude_session_owner(ctx),
+        &entry,
+        false,
+    )
+    .filed()
 }
 
 pub(super) fn status(ctx: &Ctx, agent: Option<&str>) -> Result<Value, String> {
@@ -100,13 +119,19 @@ pub(super) fn status(ctx: &Ctx, agent: Option<&str>) -> Result<Value, String> {
             .filter(|a| a["kind"] == kind)
             .cloned()
             .collect();
-        let matched = accounts.iter().find(|a| {
+        let by_folder = accounts.iter().find(|a| {
             if custom {
                 a["source"] != "default"
                     && folder(ctx, a).is_some_and(|p| Some(resolve(p)) == configured.map(resolve))
             } else {
                 a["source"] == "default"
             }
+        });
+        // A Claude Code session in a folder no account lists is still the account signed in to the same login.
+        let matched = by_folder.or_else(|| {
+            (kind == "claude" && configured.is_some())
+                .then(|| account_on_session_login(ctx, &accounts.iter().collect::<Vec<_>>()))
+                .flatten()
         });
         warning = custom && matched.is_none();
         let selected = matched.or_else(|| accounts.iter().find(|a| a["source"] == "default"));
@@ -156,42 +181,17 @@ pub(super) fn status(ctx: &Ctx, agent: Option<&str>) -> Result<Value, String> {
 }
 
 pub(super) fn statusline(ctx: &Ctx, input: &str) -> String {
-    let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home).ok();
-    let (account, warning) = capture_target(ctx, strategy.as_ref());
-    if let Some(input) = super::input(input)
-        && input["rate_limits"].is_object()
-        && input["rate_limits"]["seven_day"].is_object()
-    {
-        let mut limits = input["rate_limits"].clone();
-        limits["captured_at"] = json!(ctx.now);
-        if warning {
-            limits["warning"] =
-                json!("unknown CLAUDE_CONFIG_DIR; using the default Claude account");
-        }
-        let _ = write_json_atomic(&folders::claude_cache_file(ctx, account.as_ref()), &limits);
+    if let Some(input) = super::input(input) {
+        let _ = capture_claude_rate_limits(ctx, &input);
     }
-    // A torn cache is an empty status line, as required by the hook cutover contract.
-    for path in [
-        folders::claude_cache_file(ctx, account.as_ref()),
-        ctx.pacer_home.join("link/latest.json"),
-    ] {
-        if let Ok(bytes) = std::fs::read(path)
-            && serde_json::from_slice::<Value>(&bytes).is_err()
-        {
-            return String::new();
-        }
+    // A torn link snapshot is an empty status line, as required by the hook cutover contract.
+    if let Ok(bytes) = std::fs::read(ctx.pacer_home.join("link/latest.json"))
+        && serde_json::from_slice::<Value>(&bytes).is_err()
+    {
+        return String::new();
     }
     match status(ctx, None) {
-        Ok(st) => {
-            let line = crate::status_line::render(Some(&st), 80, true);
-            if warning {
-                format!(
-                    "{line}\nWarning: unknown CLAUDE_CONFIG_DIR; using the default Claude account"
-                )
-            } else {
-                line
-            }
-        }
+        Ok(st) => crate::status_line::render(Some(&st), 80, true),
         Err(_) => String::new(),
     }
 }
@@ -231,7 +231,6 @@ fn background_activity(ctx: Ctx) {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use pacer_foundation::fsutil::read_json;
     #[test]
     fn corrupt_strategy_is_silent_but_capture_survives() {
         let temp = tempfile::tempdir().unwrap();
@@ -250,8 +249,15 @@ mod tests {
             ),
             ""
         );
-        let cache: Value = read_json(&folders::claude_cache_file(&ctx, None)).unwrap();
-        assert_eq!(cache["captured_at"], 42.0);
-        assert_eq!(cache["seven_day"]["used_percentage"], 23);
+        let owner = pacer_usage_ledger::claude_session_owner(&ctx);
+        let reading = pacer_usage_ledger::read_ledger(
+            &ctx,
+            pacer_usage_ledger::LedgerAgent::Claude,
+            &owner.id,
+        )
+        .unwrap();
+        assert_eq!(reading.captured_at, 42.0);
+        assert_eq!(reading.source, "status-line");
+        assert_eq!(reading.windows[0].used_pct, Some(23.0));
     }
 }

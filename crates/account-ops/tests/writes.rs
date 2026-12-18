@@ -263,20 +263,34 @@ async fn delete_home_never_touches_another_accounts_folder() {
     fx.add(json!({"kind": "codex", "name": "own"}))
         .await
         .unwrap();
-    let usage = fx.ctx.pacer_home.join("state/usage");
-    std::fs::create_dir_all(&usage).unwrap();
     let s = pacer_config::strategy::load_strategy(&fx.ctx.pacer_home).unwrap();
     let identity = pacer_config::evidence::evidence_identity(&s["accounts"]["own"], &s["hosts"]);
-    let file = usage.join(format!("{identity}.json"));
-    std::fs::write(&file, "{}").unwrap();
+    // The account's reading is the ledger's: it belongs to the folder that reported it and stays.
+    let [own_owner] = <[_; 1]>::try_from(pacer_usage_ledger::account_owners(
+        &fx.ctx,
+        &s["accounts"]["own"],
+        &s["hosts"],
+    ))
+    .unwrap();
+    let reading = json!({"capturedAt": fx.ctx.now - 5.0, "source": "session-log", "windows": [
+        {"name": "weekly", "usedPct": 10, "resetsAt": null, "lengthS": 604800, "paced": true}]});
+    pacer_usage_ledger::write_ledger(
+        &fx.ctx,
+        false,
+        own_owner.agent,
+        &own_owner.owner,
+        &reading,
+        false,
+    );
+    let file =
+        pacer_usage_ledger::ledger_path(&fx.ctx, own_owner.agent, &own_owner.owner.id).unwrap();
+    assert!(file.is_file());
     let reply = account_remove(&fx.ctx, json!({"name": "own", "delete_home": true}))
         .await
         .unwrap();
     assert_eq!(reply["removed"], true);
-    assert!(
-        !own.exists() && !file.exists(),
-        "home and usage store are gone"
-    );
+    assert!(!own.exists(), "home is gone");
+    assert!(file.is_file(), "the reading stays in the ledger");
     assert!(
         fx.ctx
             .pacer_home

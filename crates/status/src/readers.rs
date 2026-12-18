@@ -508,11 +508,6 @@ impl PluginDoor for BuiltinDoor {
             readers: self.readers.clone(),
         })
     }
-
-    /// The built-in readers read the cache files the Rust status line writes.
-    fn claude_in_ledger(&self) -> bool {
-        false
-    }
 }
 
 impl ExtensionCalls for BuiltinCalls {
