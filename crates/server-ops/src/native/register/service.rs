@@ -3,10 +3,26 @@ use pacer_foundation::{
     api::{NativeOp, OpFuture},
 };
 use pacer_install::{agent_ops as agent_ops_mod, install_ops};
-use pacer_planners::detect::agent_detect;
 use pacer_update::{apply, handover, service_status, update_check};
 
+/// `agent.detect`: the canonical bundle's rows, or with it off an installed planner plugin's.
+fn agent_detect(ctx: &Ctx, params: serde_json::Value) -> OpFuture<'_> {
+    match crate::native::plugin_skills::bundle_enabled(ctx) {
+        Ok(bundle) => pacer_planners::detect::agent_detect_with(
+            ctx,
+            params,
+            bundle,
+            crate::native::plugin_skills::lane(ctx),
+        ),
+        Err(e) => Box::pin(async move { Err(e) }),
+    }
+}
+
 pub(crate) fn ops() -> &'static [NativeOp] {
+    // The doctor asks planner plugins through the service's own host.
+    pacer_doctor::set_planner_checker(Some(std::sync::Arc::new(
+        crate::native::planner_lane::DoctorPlannerCheck,
+    )));
     &[
         NativeOp {
             name: "service.status",

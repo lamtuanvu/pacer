@@ -1741,7 +1741,6 @@ dependencies = [
 name = "pacer-agent-connect"
 version = "0.0.0"
 dependencies = [
- "base64 0.22.1",
  "nix 0.31.4",
  "pacer-foundation",
  "pacer-install",
@@ -2577,6 +2576,7 @@ dependencies = [
 name = "pacer-planners"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "hex",
  "pacer-account-ops",
  "pacer-agent-connect",
@@ -2584,6 +2584,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-install",
  "pacer-js-json",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

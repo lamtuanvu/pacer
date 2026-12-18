@@ -16,9 +16,11 @@ pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
 pacer-install = { path = "../install" }
 pacer-js-json = { path = "../js-json" }
+serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 hex = "0.4"
+base64 = "0.22"
 tokio.workspace = true
 toml = "0.8"
 

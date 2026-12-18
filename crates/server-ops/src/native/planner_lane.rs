@@ -1,13 +1,13 @@
 //! The way native operations reach an installed planner plugin (A14): the serving plugin host
-//! of this process, behind `pacer_agent_connect::external::ProviderLane`. Plugins run only in the
+//! of this process, behind `pacer_planners::lease::ProviderLane`. Plugins run only in the
 //! service, so a door with no serving host has no provider (the compiled-in planners still
 //! serve their bundle).
 #![allow(clippy::result_large_err)]
-use pacer_agent_connect::external::{Answer, LaneCall, Provider, ProviderLane, Refusal};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
+use pacer_planners::lease::{Answer, LaneCall, Provider, ProviderLane, Refusal};
 use pacer_plugin_host::ScopeRoots;
 use pacer_plugin_registry::{CallDelegate, CallError, CallSeal, Caller, Host};
 use serde_json::Value;
@@ -68,6 +68,15 @@ fn unavailable(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::PluginUnavailable, message)
 }
 
+/// The runtime the plugin host runs on: this one, or (for a thread of its own, like a doctor
+/// check) the one the serving host was built on.
+fn runtime() -> Result<tokio::runtime::Handle, CoreError> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .or_else(pacer_plugin_registry::serving_runtime)
+        .ok_or_else(|| unavailable("the plugin host is not running"))
+}
+
 /// Runs `work`, which blocks this thread on tasks the runtime must run. A worker of the
 /// multi-threaded service gives its core away first: a task it spawned would otherwise wait in
 /// the worker's own queue for ever.
@@ -85,8 +94,7 @@ fn blocking<T>(work: impl FnOnce() -> T) -> T {
 fn wait<T: Send + 'static>(
     future: impl Future<Output = T> + Send + 'static,
 ) -> Result<T, CoreError> {
-    let handle = tokio::runtime::Handle::try_current()
-        .map_err(|_| unavailable("the plugin host is not running"))?;
+    let handle = runtime()?;
     let (tx, rx) = mpsc::channel();
     handle.spawn(async move {
         let _ = tx.send(future.await);
@@ -94,8 +102,9 @@ fn wait<T: Send + 'static>(
     blocking(|| rx.recv()).map_err(|_| unavailable("the planner call ended without an answer"))
 }
 
-impl ProviderLane for HostLane {
-    fn provider(&self, agent: &str) -> Result<Option<Provider>, CoreError> {
+impl HostLane {
+    /// The enabled plugin (by lexical id) whose planner contribution serves every one of `agents`.
+    fn serving(&self, agents: &[&str]) -> Result<Option<Provider>, CoreError> {
         let mut found: Vec<_> = self
             .host
             .snapshot(&self.ctx)?
@@ -106,7 +115,9 @@ impl ProviderLane for HostLane {
                     .manifest
                     .as_ref()
                     .and_then(|m| m["contributes"]["planner"]["agents"].as_array())
-                    .is_some_and(|agents| agents.iter().any(|a| a == agent))
+                    .is_some_and(|served| {
+                        agents.iter().all(|want| served.iter().any(|a| a == want))
+                    })
             })
             .collect();
         found.sort_by(|a, b| a.id.cmp(&b.id));
@@ -139,6 +150,16 @@ impl ProviderLane for HostLane {
             capabilities,
             granted,
         }))
+    }
+}
+
+impl ProviderLane for HostLane {
+    fn provider(&self, agent: &str) -> Result<Option<Provider>, CoreError> {
+        self.serving(&[agent])
+    }
+
+    fn provider_for_all(&self, agents: &[&str]) -> Result<Option<Provider>, CoreError> {
+        self.serving(agents)
     }
 
     fn declares(
@@ -189,8 +210,7 @@ impl ProviderLane for HostLane {
             call.params,
             call.deadline,
         );
-        let handle = tokio::runtime::Handle::try_current()
-            .map_err(|_| unavailable("the plugin host is not running"))?;
+        let handle = runtime()?;
         handle.spawn(async move {
             let result = host
                 .call_sealed(&ctx, &id, &method, params, deadline, seal)
@@ -208,5 +228,43 @@ impl ProviderLane for HostLane {
                 }
             }
         })
+    }
+}
+
+/// `Planner check <target>` of the doctor: the canonical bundle's own read of the record's files
+/// when it is on, otherwise an installed planner plugin's report (`plannerCheck`).
+pub struct DoctorPlannerCheck;
+
+impl pacer_doctor::PlannerChecker for DoctorPlannerCheck {
+    fn intact(
+        &self,
+        ctx: &Ctx,
+        target: &str,
+        record: &pacer_agent_connect::record::PlannerRecord,
+    ) -> Result<bool, CoreError> {
+        let registry = super::plugin_skills::registry(ctx)?;
+        let fs = pacer_agent_connect::ops::fs_for(ctx, registry.targets())?;
+        if super::plugin_skills::bundle_enabled(ctx)? {
+            pacer_planners::external::check_policy(
+                ctx,
+                registry.targets(),
+                target,
+                record,
+                record.folder.as_deref(),
+            )?;
+            return Ok(pacer_planners::check::check(&fs, record)?.intact);
+        }
+        let lane = super::plugin_skills::lane(ctx)
+            .ok_or_else(|| unavailable("planner check plugin unavailable"))?;
+        let reply = pacer_planners::external::check_record(
+            ctx,
+            &*lane,
+            registry.targets(),
+            &fs,
+            target,
+            record,
+            record.folder.as_deref(),
+        )?;
+        Ok(reply["intact"] == true)
     }
 }

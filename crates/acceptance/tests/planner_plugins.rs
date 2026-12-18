@@ -56,6 +56,23 @@ while IFS= read -r line; do
       planner="$key"; [ "$mode" = badrecord ] && planner=somebody-else
       record="{\"planner\":\"$planner\",\"installedAt\":$now,\"pacerArgv\":$argv,\"folder\":\"$folder\"$(mcp)$(acct),\"files\":[{\"path\":\"$path\",\"action\":\"created\",\"undo\":[],\"afterHash\":\"$h\"}],\"commands\":[],\"notes\":[]}"
       reply "$id" "{\"schema\":1,\"record\":$record,\"files\":[{\"path\":\"$path\",\"before\":null,\"after\":\"external planner\\n\"}],\"touched\":[\"$path\"],\"notes\":[]}";;
+    *'"method":"planner.detect"'*)
+      [ "$mode" = slowdetect ] && continue
+      agent=$(field agent); path=$(printf '%s' "$line" | sed -n 's/.*"binary":{[^}]*"path":"\([^"]*\)".*/\1/p' | head -1)
+      probe=$(printf '%s' "$line" | sed -n 's/.*"probe":\(.*\)}}$/\1/p')
+      version=null
+      if [ -n "$probe" ]; then
+        ask capability.process.spawn "$probe"
+        v=$(tail -1 ans.txt | sed -n 's/.*"stdout":"[^0-9"]*\([0-9][0-9.]*\).*/\1/p')
+        [ -n "$v" ] && version="\"$v\""
+      fi
+      if [ -n "$path" ]; then reply "$id" "{\"agent\":\"$agent\",\"found\":true,\"version\":$version,\"path\":\"$path\",\"install_hint\":\"fixture hint\"}"
+      else reply "$id" "{\"agent\":\"$agent\",\"found\":false,\"version\":null,\"path\":null,\"install_hint\":\"fixture hint\"}"; fi;;
+    *'"method":"planner.check"'*)
+      path=$(printf '%s' "$line" | sed -n 's/.*"path":"\([^"]*\)".*/\1/p' | head -1)
+      ask capability.fs.read "{\"path\":\"$path\"}"
+      if tail -1 ans.txt | grep -q 'external planner'; then ok=true; else ok=false; fi
+      reply "$id" "{\"intact\":$ok,\"files\":[{\"path\":\"$path\",\"intact\":$ok}]}";;
     *'"method":"planner.uninstall"'*)
       folder=$(field folder); key=$(field plannerKey); installed=$(num installedAt)
       argv=$(printf '%s' "$line" | sed -n 's/.*"pacerArgv":\(\[[^]]*\]\).*/\1/p' | head -1)
@@ -96,6 +113,10 @@ fn off() -> String {
 
 /// The provider folder; `write_scope` false leaves `fs.write` out of its manifest.
 fn install(sb: &Sandbox, mode: &str, write_scope: bool) -> PathBuf {
+    install_with(sb, mode, write_scope, true)
+}
+
+fn install_with(sb: &Sandbox, mode: &str, write_scope: bool, spawn: bool) -> PathBuf {
     let root = sb.pacer_home().join("plugins");
     let dir = root.join("fx-planner");
     fs::create_dir_all(&dir).unwrap();
@@ -107,13 +128,16 @@ fn install(sb: &Sandbox, mode: &str, write_scope: bool) -> PathBuf {
         json!({"name": "log"}),
         json!({"name": "fs.read", "scopes": scopes}),
     ];
+    if spawn {
+        caps.push(json!({"name": "process.spawn"}));
+    }
     if write_scope {
         caps.push(json!({"name": "fs.write", "scopes": scopes}));
     }
     let manifest = json!({
         "id": "fx-planner", "version": "1.0.0", "publisher": "fixture", "host": ">=1.13.0",
         "tier": "free", "reentrant": false, "entry": "run.sh", "capabilities": caps,
-        "contributes": {"planner": {"agents": ["cursor"]}}
+        "contributes": {"planner": {"agents": ["claude-code", "codex", "cursor", "opencode"]}}
     });
     let file = dir.join("pacer-plugin.json");
     fs::write(&file, manifest.to_string()).unwrap();
@@ -389,5 +413,208 @@ fn with_no_provider_the_config_change_keeps_its_fixed_refusal() {
     assert_eq!(
         fs::read_to_string(sb.pacer_home().join("strategy.yaml")).unwrap(),
         before
+    );
+}
+
+fn row<'a>(rows: &'a Value, agent: &str) -> &'a Value {
+    rows.as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["agent"] == agent)
+        .unwrap_or_else(|| panic!("no row for {agent}: {rows}"))
+}
+
+/// `planner.detect`: with the bundle off the provider fills the picker rows, probing the version
+/// through the one command the host admits; none installed is the TypeScript error; a silent
+/// plugin times out with the person's wording.
+#[test]
+fn the_provider_detects_agents_when_the_bundle_is_off() {
+    let mut sb = sandbox(&off());
+    sb.set_env("PACER_TEST_SEAM_PLANNER_DEADLINE_MS", "1500");
+    sb.stub_script("claude", "#!/bin/sh\necho 'claude 9.8.7 (stub)'\n");
+    let plugin = install(&sb, "ok", true);
+    let service = sb.serve_ready();
+    let (_, error) = refused(&sb, &service, "agent.detect", json!({}));
+    assert_eq!(error["code"], "plugin_unavailable", "{error}");
+    assert_eq!(
+        error["message"], "planner detection plugin unavailable",
+        "{error}"
+    );
+    enable(&sb, &service);
+
+    fs::write(plugin.join("mode"), "slowdetect").unwrap();
+    let (_, error) = refused(&sb, &service, "agent.detect", json!({}));
+    assert_eq!(error["code"], "plugin_timeout", "{error}");
+    assert_eq!(
+        error["message"], "Detecting Claude Code timed out",
+        "{error}"
+    );
+
+    fs::write(plugin.join("mode"), "ok").unwrap();
+    let rows = ok(&sb, &service, "agent.detect", json!({}));
+    let claude = row(&rows, "claude-code");
+    assert_eq!(claude["found"], true, "{rows}");
+    assert_eq!(claude["version"], "9.8.7", "{rows}");
+    assert_eq!(claude["install_hint"], "fixture hint", "{rows}");
+    // The agent CLIs of this sandbox are stubs that fail: found, with no version.
+    assert_eq!(row(&rows, "codex")["version"], Value::Null, "{rows}");
+    assert_eq!(
+        row(&rows, "codex")["install_hint"],
+        "fixture hint",
+        "{rows}"
+    );
+    assert!(!sb.marker_present(), "the core tripwire ran");
+}
+
+/// With the bundle on, the compiled-in planners detect and the provider is never started.
+#[test]
+fn the_bundle_detects_agents_first() {
+    let sb = sandbox(STRATEGY);
+    let plugin = install(&sb, "ok", true);
+    let service = sb.serve_ready();
+    enable(&sb, &service);
+    let rows = ok(&sb, &service, "agent.detect", json!({}));
+    assert_ne!(row(&rows, "claude-code")["install_hint"], "fixture hint");
+    assert!(!plugin.join("pid.txt").exists(), "the plugin started");
+}
+
+fn doctor_check(report: &Value, name: &str) -> Value {
+    report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+        .cloned()
+        .unwrap_or_else(|| panic!("no check {name}: {}", report["checks"]))
+}
+
+/// `planner.check`: the doctor's `Planner check cursor` row is the provider's own report on the
+/// record's files, intact or not.
+#[test]
+fn the_doctor_asks_the_provider_whether_its_files_are_intact() {
+    let sb = sandbox(&off());
+    install(&sb, "ok", true);
+    let service = sb.serve_ready();
+    enable(&sb, &service);
+    ok(
+        &sb,
+        &service,
+        "agent.connect",
+        connect_params(&sb, &service),
+    );
+    let report = ok(&sb, &service, "doctor.run", json!({}));
+    let check = doctor_check(&report, "Planner check cursor");
+    assert_eq!(check["level"], "ok", "{check}");
+    assert_eq!(check["detail"], "planner reports files intact", "{check}");
+
+    fs::write(ext(&sb), "edited by the person\n").unwrap();
+    let report = ok(&sb, &service, "doctor.run", json!({}));
+    let check = doctor_check(&report, "Planner check cursor");
+    assert_eq!(check["level"], "warn", "{check}");
+    assert_eq!(
+        check["detail"], "planner reports missing or changed files",
+        "{check}"
+    );
+    assert_eq!(
+        fs::read_to_string(ext(&sb)).unwrap(),
+        "edited by the person\n"
+    );
+
+    // The provider goes away: the TypeScript wording, as a warning that nothing was verified.
+    ok(&sb, &service, "plugin.disable", json!({"id": "fx-planner"}));
+    let report = ok(&sb, &service, "doctor.run", json!({}));
+    let check = doctor_check(&report, "Planner check cursor");
+    assert_eq!(check["level"], "warn", "{check}");
+    assert_eq!(
+        check["detail"], "planner check plugin unavailable",
+        "{check}"
+    );
+    assert!(!sb.marker_present(), "the core tripwire ran");
+}
+
+/// With the core on there is no serving host, so what only a plugin host can do goes to the
+/// TypeScript core, which runs the provider: the native door neither refuses nor does less. The
+/// operations are not answered natively (`PACER_DEBUG_NATIVE` logs each native one), unlike with
+/// the bundle on.
+#[test]
+fn with_the_core_on_and_the_bundle_off_provider_operations_go_to_the_core() {
+    let native = |strategy: String| -> Vec<String> {
+        let mut sb = Sandbox::new(Opts {
+            strategy_yaml: Some(strategy),
+            ..Opts::core_on()
+        });
+        for name in [
+            "launchctl",
+            "systemctl",
+            "claude",
+            "codex",
+            "cursor",
+            "cursor-agent",
+            "opencode",
+        ] {
+            sb.stub(name, Recipe::Broken);
+        }
+        let stable = sb.home().join("pacer-stub");
+        fs::write(&stable, "fixture").unwrap();
+        sb.set_env("PACER_BIN", &stable.to_string_lossy());
+        sb.set_env("PACER_DEBUG_NATIVE", "1");
+        install(&sb, "ok", true);
+        let service = sb.serve_ready();
+        for (op, params) in [
+            ("agent.detect", json!({})),
+            ("agent.preview", cursor()),
+            ("agent.connect", json!({"agent": "cursor", "consent": true})),
+            (
+                "config.set",
+                json!({"key": "planner", "value": "cursor", "integrations": "install"}),
+            ),
+        ] {
+            let _ = sb.http(&service, op, params);
+        }
+        sb.stderr_lines()
+            .into_iter()
+            .filter(|line| line.starts_with("native "))
+            .collect()
+    };
+    let with_bundle = native(STRATEGY.to_owned());
+    assert!(
+        with_bundle.iter().any(|l| l == "native agent.detect"),
+        "{with_bundle:?}"
+    );
+    let without = native(off());
+    // (`agent.preview` and `agent.connect` are admitted natively and hand their effects to the
+    // core, which owns the plugin host.)
+    for op in ["agent.detect", "config.set"] {
+        assert!(
+            !without.iter().any(|l| l == &format!("native {op}")),
+            "{op} was answered natively with no plugin host: {without:?}"
+        );
+    }
+}
+
+/// A record whose files lie outside its folder is refused by the check policy before any planner
+/// reads them, bundle or plugin alike (`planner check path outside selected file policy`).
+#[test]
+fn the_check_policy_refuses_files_outside_the_records_folder() {
+    let sb = sandbox(STRATEGY);
+    let outside = sb.home().join("elsewhere/AGENTS.md");
+    fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    fs::write(&outside, "x\n").unwrap();
+    let record = json!({"version": 1, "planners": {"codex": {
+        "planner": "codex", "installedAt": 1, "pacerArgv": ["pacer"],
+        "files": [{"path": outside, "action": "created", "undo": []}]
+    }}});
+    fs::write(
+        sb.pacer_home().join("install-manifest.json"),
+        record.to_string(),
+    )
+    .unwrap();
+    let service = sb.serve_ready();
+    let report = ok(&sb, &service, "doctor.run", json!({}));
+    let check = doctor_check(&report, "Planner check codex");
+    assert_eq!(check["level"], "warn", "{check}");
+    assert_eq!(
+        check["detail"], "planner check path outside selected file policy",
+        "{check}"
     );
 }

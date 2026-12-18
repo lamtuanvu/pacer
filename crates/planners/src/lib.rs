@@ -13,6 +13,7 @@ pub mod cursor;
 pub mod detect;
 pub mod external;
 pub mod js;
+pub mod lease;
 pub mod manage;
 pub mod mcp;
 pub mod opencode;
@@ -130,7 +131,7 @@ pub fn registry_for(
     ctx: &pacer_foundation::Ctx,
     skills: Option<Arc<dyn skill_sources::SkillSources>>,
     bundle: bool,
-    lane: Option<Arc<dyn pacer_agent_connect::external::ProviderLane>>,
+    lane: Option<Arc<dyn crate::lease::ProviderLane>>,
 ) -> Registry {
     let targets: Arc<dyn pacer_agent_connect::ops::Targets> =
         Arc::new(target::StrategyTargets { skills });
@@ -141,7 +142,7 @@ pub fn registry_for(
     } else {
         planners()
             .into_iter()
-            .map(|p| Arc::new(pacer_agent_connect::external::FilesOnly(p)) as Arc<dyn Planner>)
+            .map(|p| Arc::new(crate::lease::FilesOnly(p)) as Arc<dyn Planner>)
             .collect()
     };
     match lane {

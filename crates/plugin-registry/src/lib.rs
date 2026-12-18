@@ -37,7 +37,7 @@ pub mod usage_state;
 
 pub use caller::{BEARER_ENV, PluginCaller};
 pub use error::CallError;
-pub use host::{DEFAULT_CALL, HELLO_DEADLINE, Host, HostConfig, serving_host};
+pub use host::{DEFAULT_CALL, HELLO_DEADLINE, Host, HostConfig, serving_host, serving_runtime};
 pub use runtime::NativeRuntime;
 #[cfg(feature = "test-seams")]
 pub use seal::FileSealer;

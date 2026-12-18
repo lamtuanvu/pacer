@@ -9,7 +9,6 @@
 
 pub mod blocks;
 pub mod engine;
-pub mod external;
 pub mod fsio;
 pub mod fsx;
 pub mod hookjson;

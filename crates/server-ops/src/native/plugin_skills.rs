@@ -111,18 +111,23 @@ pub fn check(ctx: &Ctx) -> Result<(), CoreError> {
 /// agent has no planner (TypeScript answers `planner plugin unavailable` with no provider).
 #[allow(clippy::result_large_err)]
 pub fn registry(ctx: &Ctx) -> Result<pacer_agent_connect::ops::Registry, CoreError> {
-    let lane = pacer_plugin_registry::serving_host().map(|host| {
-        Arc::new(super::planner_lane::HostLane {
-            host,
-            ctx: ctx.clone(),
-        }) as Arc<dyn pacer_agent_connect::external::ProviderLane>
-    });
+    let lane = lane(ctx);
     Ok(pacer_planners::registry_for(
         ctx,
         Some(Arc::new(PluginSkillSources)),
         bundle_enabled(ctx)?,
         lane,
     ))
+}
+
+/// The way to the serving host's planner plugins, when this process runs one.
+pub fn lane(ctx: &Ctx) -> Option<Arc<dyn pacer_planners::lease::ProviderLane>> {
+    pacer_plugin_registry::serving_host().map(|host| {
+        Arc::new(super::planner_lane::HostLane {
+            host,
+            ctx: ctx.clone(),
+        }) as Arc<dyn pacer_planners::lease::ProviderLane>
+    })
 }
 
 /// Whether this process can answer for a planner plugin: the bundle is on, or a serving host

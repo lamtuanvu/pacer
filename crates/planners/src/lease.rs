@@ -7,12 +7,12 @@
 //! prepared plan. The host checks that plan against the lease (roots, declared scopes, the
 //! identity of the record, the commands it ran) before anything is staged, then the engine
 //! commits it exactly as it commits a compiled-in planner's.
-use crate::fsio::Fs;
-use crate::fsx::sha256_hex;
-use crate::journal::PendingFile;
-use crate::plan::{CmdResult, Plan};
-use crate::record::PlannerRecord;
-use crate::undo::apply_undo;
+use pacer_agent_connect::fsio::Fs;
+use pacer_agent_connect::fsx::sha256_hex;
+use pacer_agent_connect::journal::PendingFile;
+use pacer_agent_connect::plan::{CmdResult, Plan};
+use pacer_agent_connect::record::PlannerRecord;
+use pacer_agent_connect::undo::apply_undo;
 use pacer_foundation::api::{Code, CoreError};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -82,6 +82,9 @@ pub struct LaneCall<'a> {
 pub trait ProviderLane: Send + Sync {
     /// The enabled plugin serving `agent`, if any (state `idle`, `starting` or `ready`).
     fn provider(&self, agent: &str) -> Result<Option<Provider>, CoreError>;
+    /// The first enabled plugin serving every one of `agents` (`planner.detect` needs one that
+    /// serves them all).
+    fn provider_for_all(&self, agents: &[&str]) -> Result<Option<Provider>, CoreError>;
     /// Whether the plugin's declared scopes of `capability` cover `path` (or, for a directory,
     /// something under it).
     fn declares(
@@ -100,7 +103,8 @@ pub trait ProviderLane: Send + Sync {
 
 /// What the host does for the lease: the file layer and one command at a time.
 pub trait Io {
-    fn fs(&self) -> &Fs;
+    /// The file layer; a call that reads nothing has none.
+    fn fs(&self) -> Option<&Fs>;
     /// Runs `argv` with exactly `env`; `undo` is noted for compensation before it starts.
     fn run(
         &mut self,
@@ -111,8 +115,8 @@ pub trait Io {
 }
 
 impl Io for Plan<'_> {
-    fn fs(&self) -> &Fs {
-        Plan::fs(self)
+    fn fs(&self) -> Option<&Fs> {
+        Some(Plan::fs(self))
     }
     fn run(
         &mut self,
@@ -126,12 +130,12 @@ impl Io for Plan<'_> {
 
 /// An `Io` with no plan to compensate: reads, and commands that carry no undo.
 pub struct Bare<'a> {
-    pub fs: &'a Fs,
-    pub runner: &'a dyn crate::plan::CommandRunner,
+    pub fs: Option<&'a Fs>,
+    pub runner: &'a dyn pacer_agent_connect::plan::CommandRunner,
 }
 
 impl Io for Bare<'_> {
-    fn fs(&self) -> &Fs {
+    fn fs(&self) -> Option<&Fs> {
         self.fs
     }
     fn run(
@@ -167,6 +171,8 @@ pub struct Lease<'a> {
     /// The environment of a command: the planner filter of the request's.
     pub env: BTreeMap<String, String>,
     pub account_home: Option<String>,
+    /// The one version probe `planner.detect` may spawn (`capability.process.spawn`).
+    pub probe: Option<Vec<String>>,
 }
 
 pub type Identity = (u64, u64, u64, i64, u32);
@@ -307,7 +313,7 @@ fn glob_segments(segments: &[&str], name: &[&str]) -> bool {
         None => name.is_empty(),
         Some((&"**", rest)) => (0..=name.len()).any(|n| glob_segments(rest, &name[n..])),
         Some((first, rest)) => name.split_first().is_some_and(|(n, tail)| {
-            crate::plan::glob_match(first, n) && glob_segments(rest, tail)
+            pacer_agent_connect::plan::glob_match(first, n) && glob_segments(rest, tail)
         }),
     }
 }
@@ -367,6 +373,7 @@ impl Call<'_, '_> {
             }
             "capability.fs.list" => self.list(params),
             "capability.planner.run" => self.run(io, params),
+            "capability.process.spawn" => self.probe(io, params),
             "capability.planner.readPriorRange" => self.prior_range(params),
             _ => Err(denied(format!(
                 "{method} is not available to a planner call"
@@ -396,7 +403,12 @@ impl Call<'_, '_> {
         if method == "capability.fs.read" && not_regular_skill_file(&path) {
             return Ok(json!({"text": NOT_A_REGULAR_FILE, "mode": 0o600}));
         }
-        let Some(image) = io.fs().read(Path::new(&path)).map_err(from_core)? else {
+        let Some(fs) = io.fs() else {
+            return Err(denied(
+                "planner source outside selected root or declared scope",
+            ));
+        };
+        let Some(image) = fs.read(Path::new(&path)).map_err(from_core)? else {
             return Ok(json!({"missing": true}));
         };
         let meta =
@@ -533,6 +545,30 @@ impl Call<'_, '_> {
             return Err(denied("planner executable changed since admission"));
         }
         Ok((scope.clone(), path.clone()))
+    }
+
+    /// The detection probe: exactly the command the host issued, run once and bounded by its own
+    /// runner.
+    fn probe(&self, io: &mut dyn Io, params: &Value) -> Result<Value, Refusal> {
+        let argv: Vec<String> = params["argv"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if self.lease.probe.as_deref() != Some(&argv) || argv.is_empty() {
+            return Err(denied("command is not admitted"));
+        }
+        let env = BTreeMap::new();
+        let result = io
+            .run(&argv, None, &env)
+            .map_err(|e| ("plugin_unavailable".to_owned(), e))?;
+        Ok(json!({
+            "code": result.code, "stdout": result.stdout, "stderr": result.stderr,
+            "timedOut": false,
+        }))
     }
 
     fn run(&mut self, io: &mut dyn Io, params: &Value) -> Result<Value, Refusal> {
@@ -1012,7 +1048,10 @@ pub fn check(
     }
     // The before images are what is on disk now.
     for file in pending.values() {
-        let image = io.fs().read(Path::new(&file.path))?;
+        let fs = io
+            .fs()
+            .ok_or_else(|| refused("planner has no file layer"))?;
+        let image = fs.read(Path::new(&file.path))?;
         let mode_differs = image.as_ref().is_some_and(|_| {
             std::fs::symlink_metadata(&file.path)
                 .map_or(true, |m| m.mode() & 0o700 != file.before_mode.unwrap_or(0))
@@ -1052,9 +1091,9 @@ pub fn check(
 
 /// A planner that only undoes files: what a compiled-in planner becomes when its bundle is off
 /// and no provider serves the agent. A record with command undos pending cannot be removed.
-pub struct FilesOnly(pub std::sync::Arc<dyn crate::engine::Planner>);
+pub struct FilesOnly(pub std::sync::Arc<dyn pacer_agent_connect::engine::Planner>);
 
-impl crate::engine::Planner for FilesOnly {
+impl pacer_agent_connect::engine::Planner for FilesOnly {
     fn agent(&self) -> &str {
         self.0.agent()
     }
@@ -1063,9 +1102,9 @@ impl crate::engine::Planner for FilesOnly {
     }
     fn preview_files(
         &self,
-        env: &crate::plan::PlanEnv,
+        env: &pacer_agent_connect::plan::PlanEnv,
         fs: &Fs,
-    ) -> Result<crate::engine::PreviewFiles, CoreError> {
+    ) -> Result<pacer_agent_connect::engine::PreviewFiles, CoreError> {
         self.0.preview_files(env, fs)
     }
     fn config_variable(&self) -> Option<&str> {

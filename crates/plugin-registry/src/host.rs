@@ -124,6 +124,26 @@ pub fn serving_host() -> Option<Arc<Host>> {
         .upgrade()
 }
 
+/// The runtime the serving host was built on, for callers on a thread of their own (a doctor
+/// check) that must wait for one of its tasks.
+static RUNTIME: Mutex<Option<tokio::runtime::Handle>> = Mutex::new(None);
+
+/// The runtime of the serving host, when one runs.
+pub fn serving_runtime() -> Option<tokio::runtime::Handle> {
+    RUNTIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+fn note_runtime() {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        *RUNTIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle);
+    }
+}
+
 fn core_error(code: Code, message: impl Into<String>) -> CoreError {
     CoreError::new(code, message.into())
 }
@@ -173,6 +193,7 @@ impl Host {
             budget: StagingBudget::new(HOST_BUDGET),
         });
         if host.cfg.serving {
+            note_runtime();
             *SERVING
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::downgrade(&host);

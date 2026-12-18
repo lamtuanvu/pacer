@@ -238,13 +238,19 @@ fn write_guard(ctx: &Ctx) -> Result<Guard, CoreError> {
     pacer_install::engine_guard(&env, &exe).map_err(denied)
 }
 
-pub fn engine(ctx: &Ctx, registry: &Registry) -> Result<Engine, CoreError> {
+/// The file layer under the install guard, with the roots the targets trust.
+pub fn fs_for(ctx: &Ctx, targets: &dyn Targets) -> Result<Fs, CoreError> {
     let guard = write_guard(ctx)?;
-    let roots = trusted_roots(ctx, registry.targets());
+    let roots = trusted_roots(ctx, targets);
     let fs = Fs::new(guard, ctx.pacer_home.clone(), roots);
-    for file in registry.targets().sources(ctx) {
+    for file in targets.sources(ctx) {
         fs.allow_file(&file);
     }
+    Ok(fs)
+}
+
+pub fn engine(ctx: &Ctx, registry: &Registry) -> Result<Engine, CoreError> {
+    let fs = fs_for(ctx, registry.targets())?;
     let runner = crate::plan::ProcessRunner {
         cwd: Some(ctx.home.clone()),
     };

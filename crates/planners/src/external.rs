@@ -3,13 +3,13 @@
 //! planner's. As `installViaPlugin` of `src/install/index.ts`, `plannerPreview`, `reconcile.ts`
 //! and `uninstall.ts`.
 use crate::claude;
+use crate::lease::{
+    self as external, Bare, Expected, Lease, Provider, ProviderLane, Purpose, READ_DEADLINE,
+    Request, WRITE_DEADLINE,
+};
 use pacer_agent_connect::{
     engine::{
         Planner, PreviewChange, PreviewFiles, UninstallInput, UninstallPlan, UninstallReport,
-    },
-    external::{
-        self, Bare, Expected, Lease, Provider, ProviderLane, Purpose, READ_DEADLINE, Request,
-        WRITE_DEADLINE,
     },
     fsio::Fs,
     journal::PendingFile,
@@ -251,6 +251,7 @@ impl Planner for External {
             pacer_argv: env.pacer_argv.clone(),
             env: Self::command_env(&plan.command_environment()),
             account_home: env.folder.clone(),
+            probe: None,
         };
         let (reply, admitted) = external::call(
             &*self.lane,
@@ -346,13 +347,14 @@ impl Planner for External {
             pacer_argv: vec![],
             env: BTreeMap::new(),
             account_home: Some(folder.clone()),
+            probe: None,
         };
         let runner = NoCommands;
         let (reply, _) = external::call(
             &*self.lane,
             &provider,
             &mut Bare {
-                fs,
+                fs: Some(fs),
                 runner: &runner,
             },
             Request {
@@ -493,9 +495,10 @@ impl External {
             pacer_argv: prior.pacer_argv.clone(),
             env: Self::command_env(&env_in),
             account_home: Some(folder.clone()),
+            probe: None,
         };
         let mut io = Bare {
-            fs: input.fs,
+            fs: Some(input.fs),
             runner: input.runner,
         };
         let (reply, admitted) = external::call(
@@ -547,4 +550,216 @@ impl External {
             },
         ))
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// `planner.detect` and `planner.check`: the read-only methods of a provider.
+
+/// The four agents of the picker, which `planner.detect` selects a provider for.
+pub const DETECTED_AGENTS: [&str; 4] = ["claude-code", "codex", "cursor", "opencode"];
+/// `DETECT_DEADLINE_MS` of `src/install/detection.ts`.
+const DETECT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
+
+fn agent_name(agent: &str) -> &str {
+    match agent {
+        "claude-code" => "Claude Code",
+        "codex" => "Codex",
+        "cursor" => "Cursor",
+        "opencode" => "OpenCode",
+        other => other,
+    }
+}
+
+/// The plugin that probes every agent of the picker (`detectAgents` of `src/install/detection.ts`).
+pub fn detection_provider(lane: &dyn ProviderLane) -> Result<Provider, CoreError> {
+    lane.provider_for_all(&DETECTED_AGENTS)?
+        .ok_or_else(|| unavailable("planner detection plugin unavailable"))
+}
+
+/// The version command of a found binary (never Cursor's), as TypeScript issues it.
+pub fn detection_probe(binary: Option<(&str, &str)>) -> Option<Vec<String>> {
+    let (name, path) = binary?;
+    (name != "cursor").then(|| vec![path.to_owned(), "--version".to_owned()])
+}
+
+/// One agent's row from the provider: `planner.detect` with the binary the host found and the
+/// one probe it admits.
+pub fn detect_row(
+    ctx: &Ctx,
+    lane: &dyn ProviderLane,
+    provider: &Provider,
+    agent: &str,
+    binary: Option<(&str, &str)>,
+    runner: &dyn pacer_agent_connect::plan::CommandRunner,
+) -> Result<Value, CoreError> {
+    let probe = detection_probe(binary);
+    let mut params = json!({
+        "agent": agent,
+        "binary": binary.map(|(name, path)| json!({"name": name, "path": path})),
+    });
+    if let Some(argv) = &probe {
+        params["probe"] = json!({
+            "argv": argv, "timeoutMs": 5000, "cwd": ctx.home.to_string_lossy(),
+            "env": {"HOME": ctx.home.to_string_lossy(), "PATH": ctx.env.get("PATH").cloned().unwrap_or_default()},
+        });
+    }
+    let private = |_: &Path| false;
+    let lease = Lease {
+        purpose: Purpose::Preview,
+        roots: vec![],
+        files: vec![],
+        private: &private,
+        binaries: vec![],
+        pacer_argv: vec![],
+        env: BTreeMap::new(),
+        account_home: None,
+        probe,
+    };
+    let result = external::call(
+        lane,
+        provider,
+        &mut Bare { fs: None, runner },
+        Request {
+            method: "planner.detect",
+            deadline: DETECT_DEADLINE,
+            params,
+            lease: &lease,
+        },
+    );
+    match result {
+        Ok((row, _)) => Ok(row),
+        Err(e) if e.code == Code::PluginTimeout => Err(CoreError::new(
+            Code::PluginTimeout,
+            format!("Detecting {} timed out", agent_name(agent)),
+        )),
+        Err(e) => Err(e),
+    }
+}
+
+/// The folder a check reads under and the exact files beside it (`plannerCheck` before it calls).
+fn check_scope(
+    ctx: &Ctx,
+    agent: &str,
+    record: &PlannerRecord,
+    selected_folder: Option<&str>,
+) -> (String, Vec<PathBuf>) {
+    let folder = selected_folder
+        .map(str::to_owned)
+        .or_else(|| record.folder.clone())
+        .unwrap_or_else(|| {
+            let sub = match agent {
+                "claude-code" => ".claude".to_owned(),
+                "opencode" => ".config/opencode".to_owned(),
+                other => format!(".{other}"),
+            };
+            ctx.home.join(sub).to_string_lossy().into_owned()
+        });
+    let selected: Vec<PathBuf> = if agent == "claude-code" {
+        claude::statusline_source(&ctx.home.to_string_lossy(), &ctx.pacer_home, &folder)
+            .map(PathBuf::from)
+            .into_iter()
+            .collect()
+    } else {
+        vec![]
+    };
+    // A legacy default Codex record may keep only its skill in `CODEX_HOME`: that exact file.
+    let legacy = record
+        .files
+        .iter()
+        .filter(|f| f.path.ends_with("/skills/pacer/SKILL.md"))
+        .map(|f| PathBuf::from(&f.path));
+    let files = selected.into_iter().chain(legacy).collect();
+    (folder, files)
+}
+
+fn check_paths(record: &PlannerRecord) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for file in &record.files {
+        paths.push(file.path.clone());
+        paths.extend(file.backup.clone());
+    }
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// Whether a check may read the record's files at all: they must lie under the record's folder
+/// (or be one of the exact files beside it). The same refusal whichever planner then reads them.
+pub fn check_policy(
+    ctx: &Ctx,
+    targets: &dyn Targets,
+    key: &str,
+    record: &PlannerRecord,
+    selected_folder: Option<&str>,
+) -> Result<(), CoreError> {
+    let agent = key.split('#').next().unwrap_or(key);
+    let (folder, files) = check_scope(ctx, agent, record, selected_folder);
+    let private = |path: &Path| targets.private(ctx, path);
+    let policy = Lease {
+        purpose: Purpose::Preview,
+        roots: vec![PathBuf::from(&folder)],
+        files,
+        private: &private,
+        binaries: vec![],
+        pacer_argv: vec![],
+        env: BTreeMap::new(),
+        account_home: Some(folder),
+        probe: None,
+    };
+    if check_paths(record).iter().any(|p| !policy.permits(p)) {
+        return Err(denied("planner check path outside selected file policy"));
+    }
+    Ok(())
+}
+
+/// `plannerCheck` (`src/plugins/planner-check.ts`): the plugin reports whether a record's files
+/// are intact. It may read only those files and their backups.
+pub fn check_record(
+    ctx: &Ctx,
+    lane: &dyn ProviderLane,
+    targets: &dyn Targets,
+    fs: &Fs,
+    key: &str,
+    record: &PlannerRecord,
+    selected_folder: Option<&str>,
+) -> Result<Value, CoreError> {
+    let agent = key.split('#').next().unwrap_or(key);
+    let provider = lane
+        .provider(agent)?
+        .ok_or_else(|| unavailable("planner check plugin unavailable"))?;
+    check_policy(ctx, targets, key, record, selected_folder)?;
+    let (folder, _) = check_scope(ctx, agent, record, selected_folder);
+    let private = |path: &Path| targets.private(ctx, path);
+    // The plugin reads exactly these paths and nothing beside them.
+    let lease = Lease {
+        purpose: Purpose::Preview,
+        roots: vec![],
+        files: check_paths(record).iter().map(PathBuf::from).collect(),
+        private: &private,
+        binaries: vec![],
+        pacer_argv: vec![],
+        env: BTreeMap::new(),
+        account_home: Some(folder),
+        probe: None,
+    };
+    let runner = NoCommands;
+    let params = json!({
+        "agent": agent,
+        "files": serde_json::to_value(&record.files).unwrap_or(Value::Null),
+    });
+    let (reply, _) = external::call(
+        lane,
+        &provider,
+        &mut Bare {
+            fs: Some(fs),
+            runner: &runner,
+        },
+        Request {
+            method: "planner.check",
+            deadline: READ_DEADLINE,
+            params,
+            lease: &lease,
+        },
+    )?;
+    Ok(reply)
 }

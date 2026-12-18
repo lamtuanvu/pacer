@@ -47,6 +47,7 @@ pub const DELEGATED: &[(&str, &str)] = &[
     ("capability.fs.readRange", "fs.read"),
     ("capability.planner.readPriorRange", "fs.read"),
     ("capability.planner.run", "process.spawn"),
+    ("capability.process.spawn", "process.spawn"),
     ("capability.process.outputChunk", "process.spawn"),
 ];
 
