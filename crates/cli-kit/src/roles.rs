@@ -26,6 +26,9 @@ impl RoleSet {
     pub const ASSISTANT: Self = Self(32);
     /// An executor in strict mode with its enforcement token: the guard only.
     pub const EXECUTOR_STRICT: Self = Self(64);
+    /// A work grant running one of the canvas commands a design step's prompts use (`form` decides
+    /// which; `isGrantCanvasCommand`). The service still decides each call.
+    pub const GRANT_CANVAS: Self = Self(128);
 
     pub const fn or(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -98,6 +101,7 @@ pub fn gate(env: &CliEnv, verb: &Verb, rest: &[String]) -> Gate {
         let allowed = verb.roles.has(RoleSet::WORK)
             || (verb.roles.has(RoleSet::EXECUTOR_STRICT) && env.strict_executor())
             || step
+            || (verb.roles.has(RoleSet::GRANT_CANVAS) && verb.form.is_none_or(|form| form(rest)))
             || verb.roles.has(RoleSet::PARTICIPANT);
         if !allowed {
             return Gate::Refuse(WORK_REFUSAL);
@@ -116,6 +120,31 @@ pub fn gate(env: &CliEnv, verb: &Verb, rest: &[String]) -> Gate {
 /// `STEP_WORKER` and `PARTICIPANT` count when the verb lists them.
 pub fn permits(role: RoleSet, verb: &Verb) -> bool {
     verb.roles.has(role)
+}
+
+/// The `pacer canvas` commands a design step may run under its work grant, each calling only canvas
+/// operations the work grant already allows (`isGrantCanvasCommand`): never a comment of its own,
+/// sending, closing, restoring, export, project settings or kinds. `rest` is what follows `canvas`,
+/// flags included, as the TypeScript read it.
+pub fn is_grant_canvas(rest: &[String]) -> bool {
+    const COMMANDS: [&str; 13] = [
+        "open",
+        "create",
+        "show",
+        "boards",
+        "findings",
+        "check",
+        "screenshot",
+        "attach",
+        "detach",
+        "comments",
+        "reply",
+        "addressed",
+        "wait",
+    ];
+    let sub = rest.first().map(String::as_str).unwrap_or("");
+    COMMANDS.contains(&sub)
+        || sub == "board" && matches!(rest.get(1).map(String::as_str), Some("get" | "set"))
 }
 
 /// `ask` with a structured flag is the step worker's form; the plain question is the assistant's.

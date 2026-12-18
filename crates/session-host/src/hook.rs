@@ -156,17 +156,15 @@ pub(crate) fn report_run(path: &str) -> Result<ReportRun, String> {
         "invalid PACER_RUN_DIR layout; expected <pacerHome>/runs/<task-id>/<attempt> without symlink escapes".to_owned()
     };
     let dir = fs::canonicalize(path).map_err(|_| invalid())?;
-    let attempt = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let attempt = attempt_of_run_dir(name);
     let id_dir = dir.parent().ok_or_else(invalid)?;
     let id = id_dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let runs_dir = id_dir.parent().ok_or_else(invalid)?;
     let runs_name = runs_dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let home = runs_dir.parent().ok_or_else(invalid)?;
 
-    let valid_attempt = !attempt.is_empty()
-        && attempt.bytes().all(|b| b.is_ascii_digit())
-        && !attempt.starts_with('0');
-    if runs_name != "runs" || !is_task_id(id) || !valid_attempt {
+    if runs_name != "runs" || !is_task_id(id) || attempt.is_none() {
         return Err(invalid());
     }
 
@@ -188,8 +186,46 @@ pub(crate) fn report_run(path: &str) -> Result<ReportRun, String> {
         dir: dir.clone(),
         home: home.to_path_buf(),
         id: id.to_owned(),
-        attempt: attempt.to_owned(),
+        attempt: attempt.unwrap_or_default().to_owned(),
     })
+}
+
+/// The attempt a run folder belongs to: `<attempt>`, or `<attempt>-resume<n>` for a run resumed after a
+/// pause for an update, which keeps its attempt number (`^([1-9][0-9]*)(?:-resume[1-9][0-9]*)?$`).
+fn attempt_of_run_dir(name: &str) -> Option<&str> {
+    let counted = |text: &str| {
+        !text.is_empty() && !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit())
+    };
+    let (attempt, resume) = match name.split_once("-resume") {
+        Some((attempt, resume)) => (attempt, Some(resume)),
+        None => (name, None),
+    };
+    (counted(attempt) && resume.is_none_or(counted)).then_some(attempt)
+}
+
+#[cfg(test)]
+mod run_dir_tests {
+    use super::attempt_of_run_dir;
+
+    #[test]
+    fn a_resumed_run_folder_keeps_its_attempt() {
+        assert_eq!(attempt_of_run_dir("3"), Some("3"));
+        assert_eq!(attempt_of_run_dir("12-resume2"), Some("12"));
+        for bad in [
+            "",
+            "0",
+            "03",
+            "1-resume",
+            "1-resume0",
+            "1-resume01",
+            "1-resumex",
+            "-resume1",
+            "1-resume1-resume1",
+            "a",
+        ] {
+            assert_eq!(attempt_of_run_dir(bad), None, "{bad:?}");
+        }
+    }
 }
 
 fn resolve_lexical(path: &Path) -> PathBuf {

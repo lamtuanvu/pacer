@@ -334,6 +334,58 @@ pub fn task_diff<G: GitRun>(
     })
 }
 
+/// `persistTaskDiff`: preserves the attempt's review evidence (`runs/<id>/<attempt>/diff.json`)
+/// before its checkout can be removed. A remote task's changes are not here, so nothing is saved.
+pub fn persist_task_diff<G: GitRun>(
+    pacer_home: &Path,
+    task: &Value,
+    git: &G,
+) -> Result<(), TaskDiffError> {
+    use std::{
+        io::Write,
+        os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    };
+    let diff = task_diff(
+        pacer_home,
+        task,
+        DiffOptions {
+            path: None,
+            summary_only: false,
+            snapshot: true,
+        },
+        git,
+    )?;
+    if diff.note.is_some() {
+        return Ok(());
+    }
+    let file = snapshot_path(pacer_home, task);
+    if let Some(dir) = file.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+    }
+    let tmp = file.with_extension(format!("json.{:016x}.tmp", rand_suffix()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(task_diff_to_json(&diff).to_string().as_bytes()))
+        .and_then(|()| std::fs::rename(&tmp, &file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(written?)
+}
+
+fn rand_suffix() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish()
+}
+
 pub fn task_diff_to_json(diff: &TaskDiff) -> Value {
     let mut value = json!({
         "base": diff.base,

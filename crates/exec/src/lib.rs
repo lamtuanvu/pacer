@@ -6,6 +6,7 @@
 //! blocking client through `spawn_blocking`.
 
 pub mod broken;
+pub mod build_cache;
 pub mod client;
 pub mod driver;
 pub mod env;

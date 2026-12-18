@@ -6,7 +6,6 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
-import { main } from "../src/cli";
 import { authorizeWorkOperation } from "../src/core/work";
 import { gitInfo } from "../src/core/git";
 import { issueEnforcementToken } from "../src/dispatch/enforcement-token";
@@ -22,6 +21,7 @@ import { addDefinition, getRun, stepsOfRun, workflowDatabase } from "../src/work
 import { advanceRuns } from "../src/workflow/tick";
 import { insertTurn, openWakeups } from "../src/workflow/wakeups";
 import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
+import { rustMain, startRustService, type RustService } from "./rust-cli";
 
 const SOURCE = `id: t/person-review
 version: 1
@@ -38,16 +38,16 @@ edges:
   - [critique, done]
 `;
 
-const ttyBefore = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-afterEach(() => { if (ttyBefore) Object.defineProperty(process.stdin, "isTTY", ttyBefore); else delete (process.stdin as { isTTY?: boolean }).isTTY; });
-const terminal = (isTTY: boolean) => Object.defineProperty(process.stdin, "isTTY", { value: isTTY, configurable: true });
+// `pacer review` is the Rust CLI's, and it records a verdict through the running service: one Rust service over the test's state.
+const services: RustService[] = [];
+afterEach(async () => { await Promise.all(services.splice(0).map(s => s.stop())); });
 
 async function parked() {
   const home = tmpDir();
   const ctx = fakeCtx({ run: realRun, home, pacerHome: join(home, ".pacer"), now: Math.floor(Date.now() / 1000), which: () => "/usr/bin/fake" });
   workflowDatabase(ctx);
   mkdirSync(ctx.pacerHome, { recursive: true });
-  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders:\n  codex: {}\n");
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\nrunners:\n  codex: {max_tasks: 4}\nrouting:\n  - default: [codex]\n");
   const repo = gitRepo();
   const git = (cwd: string, ...args: string[]) => {
     const r = Bun.spawnSync(["git", "-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args]);
@@ -100,7 +100,9 @@ async function parked() {
   updateTask(ctx, orch.id, t => { t.state = "running"; });
   insertTurn(ctx, { id: "turn_person1", runId: run.id, planner: "claude-code", status: "running", startedAt: ctx.now, deadline: ctx.now + 1200, taskId: orch.id });
   const orchestrator: Ctx = { ...ctx, env: { ...ctx.env, PACER_RUN_GRANT: issueRunGrant(ctx, { runId: run.id, turnId: "turn_person1", deadline: ctx.now + 600 }), PACER_ROLE: "orchestrator", PACER_TASK_ID: orch.id } };
-  return { ctx, run, a, b, variantA, orchestrator, finish, tick, stepOf, git, repo };
+  const service = await startRustService(ctx);
+  services.push(service);
+  return { ctx, run, a, b, variantA, orchestrator, finish, tick, stepOf, git, repo, service };
 }
 
 test("a review: person step parks for the person: no review_due wake-up reaches the orchestrator", async () => {
@@ -122,7 +124,7 @@ test("the orchestrator's run grant cannot accept, reject, send back or skip a va
   }
   expect(() => authorizeWorkOperation(w.orchestrator, "step.skip", { id: w.run.id, step: "variants", branch: "b" })).toThrow(PERSON_REVIEW_REFUSAL);
   // `pacer review` in the orchestrator's turn, as it ran it live.
-  const cli = await main(["review", w.b, "--accept"], w.orchestrator);
+  const cli = await rustMain(["review", w.b, "--accept"], w.orchestrator, { service: w.service });
   expect(cli.code).not.toBe(0);
   expect(cli.err).toContain("the person's choice");
   expect(readTask(w.ctx, w.a)!.review).toBeUndefined();
@@ -140,8 +142,7 @@ test("C7: a variant the person rejected (failed, held) is not the orchestrator's
   const w = await parked();
   await w.finish(w.a);
   await callOp(w.ctx, "task.review", { id: w.a, verdict: "accept", expect_rev: readTask(w.ctx, w.a)!.rev }, { appAuthenticated: true });
-  terminal(true);
-  expect((await main(["review", w.b, "--reject"], w.ctx)).code).toBe(0);
+  expect((await rustMain(["review", w.b, "--reject"], w.ctx, { tty: true, service: w.service })).code).toBe(0);
   await w.tick();
   expect(w.stepOf("b").status).toBe("failed");
   for (const params of [{ id: w.run.id, step: "variants" }, { id: w.run.id, step: "variants", branch: "b" }]) {
@@ -169,8 +170,7 @@ test("a variant's strict grant, a planner session and an unknown local caller ar
   await expect(callOp(planner, "task.review", params(), { participant: "human" })).rejects.toThrow(PERSON_REVIEW_REFUSAL);
   await expect(callOp(planner, "dispatch.review", { id: w.b, accepted: true, expect_rev: readTask(w.ctx, w.b)!.rev })).rejects.toThrow(PERSON_REVIEW_REFUSAL);
   await expect(callOp(w.ctx, "task.review", params())).rejects.toThrow(PERSON_REVIEW_REFUSAL);
-  terminal(false);
-  const piped = await main(["review", w.b, "--accept"], w.ctx);
+  const piped = await rustMain(["review", w.b, "--accept"], w.ctx, { service: w.service });
   expect(piped.code).not.toBe(0);
   expect(piped.err).toContain("the person's choice");
   expect(readTask(w.ctx, w.b)!.review).toBeUndefined();
@@ -183,8 +183,7 @@ test("the person accepts from the app and rejects from their own terminal; the r
   const accepted = await callOp(w.ctx, "task.review", { id: w.a, verdict: "accept", expect_rev: readTask(w.ctx, w.a)!.rev }, { appAuthenticated: true });
   expect(accepted).toMatchObject({ task: { id: w.a } });
   expect(readTask(w.ctx, w.a)!.review?.accepted).toBe(true);
-  terminal(true);
-  const rejected = await main(["review", w.b, "--reject"], w.ctx);
+  const rejected = await rustMain(["review", w.b, "--reject"], w.ctx, { tty: true, service: w.service });
   expect(rejected.err).toBe("");
   expect(rejected.code).toBe(0);
   expect(readTask(w.ctx, w.b)!.review?.accepted).toBe(false);

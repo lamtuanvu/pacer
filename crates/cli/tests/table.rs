@@ -208,10 +208,41 @@ fn work_grant_runs_only_the_scoped_verbs() {
         &["run", "show", "r"],
         &["workflow", "list"],
         &["ask", "--type", "q"],
+        // The canvas commands a design step's prompts use (`isGrantCanvasCommand`).
+        &["canvas", "open", "."],
+        &["canvas", "create", ".", "--name", "x"],
+        &["canvas", "show", "p"],
+        &["canvas", "boards", "p"],
+        &["canvas", "board", "get", "p", "b"],
+        &["canvas", "board", "set", "p", "b"],
+        &["canvas", "findings", "p"],
+        &["canvas", "check", "p"],
+        &["canvas", "screenshot", "p", "b"],
+        &["canvas", "attach", "p"],
+        &["canvas", "detach", "p"],
+        &["canvas", "comments", "p"],
+        &["canvas", "reply", "t", "x"],
+        &["canvas", "addressed", "t"],
+        &["canvas", "wait", "p"],
     ] {
         assert_eq!(gate_of(&e, allowed), Gate::Allow, "{allowed:?}");
     }
     for refused in [
+        // Never a comment of its own, sending, closing, restoring, export, settings or kinds; a
+        // flag before the subcommand is not one the gate reads.
+        &["canvas"][..],
+        &["canvas", "list"],
+        &["canvas", "board", "remove", "p", "b"],
+        &["canvas", "board"],
+        &["canvas", "comment", "p", "b", "x"],
+        &["canvas", "send", "p"],
+        &["canvas", "close", "p"],
+        &["canvas", "restore", "p", "b", "h"],
+        &["canvas", "export", "p", "--out", "d"],
+        &["canvas", "set", "p"],
+        &["canvas", "kinds"],
+        &["canvas", "resolve", "t"],
+        &["canvas", "--json", "show", "p"],
         &["tasks"][..],
         &["delegate"],
         &["status"],

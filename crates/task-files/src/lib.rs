@@ -5,5 +5,5 @@ pub mod files_search;
 mod task_diff;
 pub use task_diff::{
     CommandGit, DiffFile, DiffOptions, GitRun, GitRunResult, TaskDiff, TaskDiffError,
-    progress_base, task_diff, task_diff_to_json,
+    persist_task_diff, progress_base, task_diff, task_diff_to_json,
 };

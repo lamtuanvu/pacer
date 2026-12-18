@@ -22,7 +22,7 @@ pub fn auto_clean_enabled(ctx: &Ctx) -> Result<bool, String> {
 }
 
 /// The verdict activity line a kept worktree leaves, with the repo, executor and host of the task.
-fn task_activity(ctx: &Ctx, task: &Value, text: String) {
+pub(crate) fn task_activity(ctx: &Ctx, task: &Value, text: String) {
     let executor = task
         .pointer("/result/executor")
         .filter(|v| truthy(Some(v)))
@@ -185,5 +185,11 @@ pub fn auto_clean_sweep(ctx: &Ctx, stop: &dyn Fn() -> bool) -> Result<Option<Cle
     if !auto_clean_enabled(ctx)? {
         return Ok(None);
     }
-    Ok(Some(clean_until(ctx, CleanOpts::default(), stop)))
+    let swept = clean_until(ctx, CleanOpts::default(), stop);
+    // Settled tasks that are not yet reviewed: build output, clean worktrees and old run logs
+    // (`src/tasks/settle.ts`, #1538).
+    crate::settle::settle_sweep(ctx, stop);
+    let (days, max) = pacer_config::execution::run_log_limits(&ctx.pacer_home);
+    crate::settle::prune_run_logs(ctx, days, max);
+    Ok(Some(swept))
 }

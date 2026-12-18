@@ -1847,6 +1847,7 @@ dependencies = [
  "pacer-repos",
  "pacer-sessions",
  "pacer-store",
+ "pacer-task-files",
  "serde_json",
  "sha1",
  "sha2",

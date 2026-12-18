@@ -397,3 +397,123 @@ fn an_error_frame_stops_the_wrapper_before_the_attempt_settles() {
 fn a_connect_timeout_stops_the_wrapper_before_the_attempt_settles() {
     lost_contact("connect");
 }
+
+/// The Claude stub, recording the compiler wrapper its environment names (#1538 `build_cache`).
+fn recording_claude(sb: &Sandbox) -> std::path::PathBuf {
+    let file = sb.scratch("claude-scenario").join("scenario.json");
+    let scenario = Scenario {
+        turns: vec![vec![Act::text("built"), Act::ok("built")]],
+        ..Scenario::default()
+    };
+    fs::write(&file, scenario.to_json().to_string()).unwrap();
+    let seen = sb.scratch("agent-env").join("wrapper");
+    sb.stub("claude-probe", pacer_acceptance::Recipe::Ok);
+    sb.stub_script(
+        "claude",
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*) echo \"wrapper=$RUSTC_WRAPPER\" > '{}'; PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
+            seen.display(),
+            file.display(),
+            env!("CARGO_BIN_EXE_pacer-stub-claude")
+        ),
+    );
+    seen
+}
+
+fn build_cache_run(execution: &str) -> String {
+    let sb = setup(&format!("{CLAUDE}execution:\n{execution}"));
+    sb.stub("sccache", pacer_acceptance::Recipe::Ok);
+    let seen = recording_claude(&sb);
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "build it");
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    let line = fs::read_to_string(seen).unwrap();
+    drop(service);
+    line.trim().to_owned()
+}
+
+#[test]
+fn n7_build_cache_points_cargo_at_sccache_unless_it_is_off() {
+    let on = build_cache_run("  build_cache: true\n");
+    assert!(
+        on.starts_with("wrapper=/") && on.ends_with("/sccache"),
+        "{on}"
+    );
+    let default = build_cache_run("  auto_clean: true\n");
+    assert!(default.ends_with("/sccache"), "on by default: {default}");
+    assert_eq!(build_cache_run("  build_cache: false\n"), "wrapper=");
+}
+
+#[test]
+fn n7_a_settled_task_gives_up_its_clean_worktree_before_any_review() {
+    // A settled task stays open for messages for `messaging.keep_worktree_days` and keeps its
+    // checkout meanwhile (the next test); with no retention the clean checkout goes.
+    let sb = setup(&format!("{CLAUDE}messaging:\n  keep_worktree_days: 0\n"));
+    claude(
+        &sb,
+        &Scenario {
+            turns: vec![vec![Act::text("nothing to change"), Act::ok("done")]],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "look around");
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    // The runner settles on its own thread right after the slot is freed: the checkout (a clean
+    // worktree) goes while the task is still unreviewed; the branch and the saved diff stay.
+    let worktrees = sb.pacer_home().join("worktrees");
+    let gone = || {
+        fs::read_dir(&worktrees)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .all(|tag| !tag.path().join(&id).exists())
+    };
+    assert!(
+        sb.wait_until(Duration::from_secs(30), gone),
+        "the worktree stayed: {:?} {:?}",
+        pacer_store::read_activity(
+            &pacer_foundation::Ctx::with(sb.home(), sb.pacer_home(), Default::default(), 1.0),
+            &pacer_store::ActivityOptions::default()
+        )
+        .map(|a| a.entries),
+        fs::read_dir(&worktrees).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>())
+    );
+    assert!(t["review"].is_null(), "the task is still unreviewed: {t}");
+    drop(service);
+}
+
+#[test]
+fn n7_a_settled_task_open_for_messages_keeps_its_worktree_and_says_why() {
+    let sb = setup(CLAUDE);
+    claude(
+        &sb,
+        &Scenario {
+            turns: vec![vec![Act::text("nothing to change"), Act::ok("done")]],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "look around");
+    let t = settled(&sb, &service, &id);
+    let ctx = pacer_foundation::Ctx::with(sb.home(), sb.pacer_home(), Default::default(), 1.0);
+    let said = || {
+        pacer_store::read_activity(&ctx, &pacer_store::ActivityOptions::default())
+            .map(|a| a.entries)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|e| e["text"].as_str().map(str::to_owned))
+            .find(|text| text.starts_with("Settled: kept the worktree: task is open for messages"))
+    };
+    assert!(
+        sb.wait_until(Duration::from_secs(30), || said().is_some()),
+        "no settle line"
+    );
+    assert!(
+        std::path::Path::new(t["worktree"].as_str().unwrap()).exists(),
+        "{t}"
+    );
+    drop(service);
+}

@@ -3,7 +3,7 @@
 //! role gate cover them from the start. A row moves to `Native` when its piece ports the verb.
 use crate::table::{Arg, ErrMap, Flag, Group, Op, Verb, exit};
 use crate::{
-    roles::{RoleSet as R, is_structured_ask},
+    roles::{self, RoleSet as R, is_structured_ask},
     table::HookKind,
     verbs,
 };
@@ -428,7 +428,8 @@ pub static VERBS: &[Verb] = &[
         .op(Op::Local)
         .native(verbs::run::workflow)
         .strict_sub(),
-    Verb::new(&["canvas"], Workflow, "design canvas projects, boards and comments", P.or(W))
+    Verb::new(&["canvas"], Workflow, "design canvas projects, boards and comments", P.or(R::GRANT_CANVAS))
+        .form(roles::is_grant_canvas)
         .args(verbs::canvas::ARGS)
         .flags(verbs::canvas::FLAGS)
         .native(verbs::canvas::canvas)

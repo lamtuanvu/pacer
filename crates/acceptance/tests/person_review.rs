@@ -168,3 +168,83 @@ fn a_run_grant_cannot_stop_or_skip_a_person_reviewed_step_with_the_core_off() {
         assert!(!refused(&reply), "{op}: {} {}", reply.status, reply.body);
     }
 }
+
+/// `pacer review` is the person's alone on a `review: person` step (main #1535/#1537): a pipe or a
+/// session that is not a terminal is refused with the step's text before anything is recorded; the
+/// person at a terminal decides as the human.
+#[test]
+fn the_cli_review_of_a_person_step_is_the_persons_alone_with_the_core_off() {
+    let (mut sb, service, _) = fixture(Opts::core_off());
+    sb.set_env("PACER_PORT", &service.port.to_string());
+    let piped = sb.cli(&["review", PERSON, "--accept"]);
+    assert_ne!(piped.code, 0, "{}", piped.stdout);
+    assert!(piped.stderr.contains(REFUSAL), "{}", piped.stderr);
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    assert!(store.read(PERSON).unwrap().unwrap()["review"].is_null());
+    // A planner's session is not the person either, terminal or not.
+    sb.set_env("CLAUDECODE", "1");
+    let planner = sb.cli_pty(&["review", PERSON, "--accept"], &[]);
+    assert_ne!(planner.code, 0, "{}", planner.stdout);
+    assert!(
+        planner.stderr.contains(REFUSAL) || planner.stdout.contains(REFUSAL),
+        "{} {}",
+        planner.stdout,
+        planner.stderr
+    );
+    sb.unset_env("CLAUDECODE");
+    // The person at a terminal.
+    let person = sb.cli_pty(&["review", PERSON, "--reject"], &[]);
+    assert_eq!(person.code, 0, "{} {}", person.stdout, person.stderr);
+    assert!(
+        person.stdout.contains(&format!("{PERSON} reviewed")),
+        "{}",
+        person.stdout
+    );
+    assert_eq!(
+        store.read(PERSON).unwrap().unwrap()["review"]["accepted"],
+        false
+    );
+    // A task that is not person-reviewed is any caller's, a pipe included.
+    let other = sb.cli(&["review", OTHER, "--accept"]);
+    assert_eq!(other.code, 0, "{} {}", other.stdout, other.stderr);
+}
+
+/// A work grant runs only the canvas commands a design step's prompts use; every other canvas
+/// command stays on the scoped-dispatch refusal (`isGrantCanvasCommand`).
+#[test]
+fn a_work_grant_runs_only_the_canvas_commands_a_design_step_uses() {
+    let mut sb = Sandbox::new(Opts::core_off());
+    let service = sb.serve();
+    sb.set_env("PACER_PORT", &service.port.to_string());
+    sb.set_env("PACER_WORK_GRANT", &format!("pwg_{}", "a".repeat(64)));
+    for args in [
+        vec!["canvas", "close", "p"],
+        vec!["canvas", "list"],
+        vec!["canvas", "board", "remove", "p", "b"],
+        vec!["canvas", "comment", "p", "b", "x"],
+        vec!["canvas", "export", "p", "--out", "d"],
+        vec!["canvas", "--json", "show", "p"],
+    ] {
+        let out = sb.cli(&args);
+        assert_eq!(out.code, 2, "{args:?}: {}", out.stdout);
+        assert_eq!(
+            out.stderr.trim(),
+            "pacer: work grants only allow scoped dispatch commands",
+            "{args:?}"
+        );
+    }
+    // The allowed ones pass the gate: the service, not the CLI, judges the (unknown) grant.
+    for args in [
+        vec!["canvas", "boards", "p"],
+        vec!["canvas", "board", "get", "p", "b"],
+        vec!["canvas", "findings", "p"],
+        vec!["canvas", "wait", "p", "--lease", "l"],
+    ] {
+        let out = sb.cli(&args);
+        assert!(
+            !out.stderr.contains("work grants only allow"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+}

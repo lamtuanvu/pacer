@@ -37,13 +37,27 @@ fn drain(mut stream: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
 /// (SIGKILL) and the output read so far is returned after a two second grace. Only the child
 /// this call started is signalled.
 pub fn run(argv: &[&str], cwd: Option<&Path>, timeout: Duration) -> RunOut {
+    run_with_input(argv, cwd, None, timeout)
+}
+
+/// [`run`] with `input` written to the command's stdin, which is then closed.
+pub fn run_with_input(
+    argv: &[&str],
+    cwd: Option<&Path>,
+    input: Option<&str>,
+    timeout: Duration,
+) -> RunOut {
     let Some((program, args)) = argv.split_first() else {
         return failed("empty argv".to_owned());
     };
     let mut command = Command::new(program);
     command
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
@@ -54,6 +68,13 @@ pub fn run(argv: &[&str], cwd: Option<&Path>, timeout: Duration) -> RunOut {
         Ok(child) => child,
         Err(error) => return failed(error.to_string()),
     };
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        let bytes = input.as_bytes().to_vec();
+        thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&bytes);
+        });
+    }
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
     let deadline = Instant::now() + timeout;

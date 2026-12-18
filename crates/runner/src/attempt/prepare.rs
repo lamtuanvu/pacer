@@ -453,6 +453,12 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
     let base = inner.login.terminal_env(&service, &placed.workdir);
     let built = executor_env(&base, &service, &account.env, &id, &placed.workdir);
     let mut env = built.env.clone();
+    // `execution.build_cache`: share compiled Rust dependencies across tasks through sccache (#1538).
+    env.extend(pacer_exec::build_cache::build_cache_env(
+        &env,
+        pacer_config::execution::build_cache_configured(&ctx.pacer_home),
+        task["brief"]["repo"].as_str(),
+    ));
     let drivers = pacer_agents::registry();
     let driver = drivers.get(driver_id).ok_or_else(|| {
         refuse(

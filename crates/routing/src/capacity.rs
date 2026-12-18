@@ -11,6 +11,9 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+/// Local tasks that run at once when `execution.local_max_tasks` is unset (`DEFAULT_LOCAL_MAX_TASKS`).
+pub const DEFAULT_LOCAL_MAX_TASKS: usize = 3;
+
 /// Task states that can hold a slot.
 pub const SLOT_STATES: &[&str] = &["running", "needs_input"];
 
@@ -97,11 +100,14 @@ pub fn slot_limit(strategy: &Value, runner_id: &str) -> SlotLimits {
         .map(|n| n as usize)
         .or(host)
         .unwrap_or(1);
-    let local = host.is_none().then(|| {
-        strategy["execution"]["local_max_tasks"]
-            .as_u64()
-            .map(|n| n as usize)
-    });
+    // Unset is the default cap (`DEFAULT_LOCAL_MAX_TASKS`); "unlimited" opts out.
+    let local = host
+        .is_none()
+        .then(|| match &strategy["execution"]["local_max_tasks"] {
+            Value::Null => Some(DEFAULT_LOCAL_MAX_TASKS),
+            v if v == "unlimited" => None,
+            v => v.as_u64().map(|n| n as usize),
+        });
     SlotLimits {
         executor,
         host,

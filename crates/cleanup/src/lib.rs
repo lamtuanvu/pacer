@@ -4,6 +4,8 @@
 //!   the `--force` path, run-file pruning, and the sizes a dry run reports (FIX19).
 //! - [`auto`]: the best-effort clean after a verdict, a dismissal or `msg close`, and the
 //!   hourly sweep, both off when `execution.auto_clean` is false (FIX20).
+//! - [`settle`] (#1538): build output and clean worktrees go as a task settles, before any review;
+//!   the sweep also prunes old run logs.
 //! - [`resolution`] (R57): partial or failed work already on its base becomes `resolved`.
 //! - [`retention`] (R56): the daily archive, draft expiry and change-log trim.
 //!
@@ -19,6 +21,7 @@ pub mod resolution;
 pub mod retention;
 pub mod root;
 mod runs;
+pub mod settle;
 pub mod sweep;
 
 pub use auto::{
