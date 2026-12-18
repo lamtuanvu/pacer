@@ -109,7 +109,7 @@ pub fn check(ctx: &Ctx) -> Result<(), CoreError> {
 #[allow(clippy::result_large_err)]
 pub fn registry(ctx: &Ctx) -> Result<pacer_agent_connect::ops::Registry, CoreError> {
     let lane = lane(ctx);
-    Ok(pacer_planners::registry_for(
+    Ok(pacer_planner_host::registry_for(
         ctx,
         Some(Arc::new(PluginSkillSources)),
         bundle_enabled(ctx)?,
@@ -118,13 +118,13 @@ pub fn registry(ctx: &Ctx) -> Result<pacer_agent_connect::ops::Registry, CoreErr
 }
 
 /// The way to the serving host's planner plugins, when this process runs one.
-pub fn lane(ctx: &Ctx) -> Option<Arc<dyn pacer_planners::lease::ProviderLane>> {
+pub fn lane(ctx: &Ctx) -> Option<Arc<dyn pacer_planner_host::lease::ProviderLane>> {
     pacer_plugin_registry::serving_host().map(|host| {
         Arc::new(super::planner_lane::HostLane {
             host,
             ctx: ctx.clone(),
             handle: None,
-        }) as Arc<dyn pacer_planners::lease::ProviderLane>
+        }) as Arc<dyn pacer_planner_host::lease::ProviderLane>
     })
 }
 

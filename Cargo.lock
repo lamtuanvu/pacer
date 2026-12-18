@@ -2578,12 +2578,14 @@ dependencies = [
 name = "pacer-planner-host"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "pacer-agent-connect",
  "pacer-doctor",
  "pacer-foundation",
  "pacer-planners",
  "pacer-plugin-host",
  "pacer-plugin-registry",
+ "serde",
  "serde_json",
  "tokio",
 ]
@@ -2592,7 +2594,6 @@ dependencies = [
 name = "pacer-planners"
 version = "0.0.0"
 dependencies = [
- "base64 0.22.1",
  "hex",
  "pacer-account-ops",
  "pacer-agent-connect",
@@ -2601,7 +2602,6 @@ dependencies = [
  "pacer-install",
  "pacer-js-json",
  "pacer-plugin-ops",
- "serde",
  "serde_json",
  "sha2",
  "tempfile",

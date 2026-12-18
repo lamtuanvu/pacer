@@ -6,10 +6,7 @@
 //! cache file name hashes `JSON.stringify([binaries, PATH, host])`, so a changed `PATH` or a
 //! different binary is a different file, and either runtime reads what the other wrote.
 use crate::check::{Detected, detect, install_hint};
-use crate::external;
-use crate::lease::ProviderLane;
 use pacer_agent_connect::engine::which;
-use pacer_agent_connect::plan::{CmdResult, CommandRunner};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
@@ -17,7 +14,6 @@ use pacer_foundation::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -28,7 +24,7 @@ const CACHE_S: f64 = 3600.0;
 const PLANNER_PROBE: Duration = Duration::from_secs(5);
 const BUILD_PROBE: Duration = Duration::from_secs(3);
 /// `AGENT_BINS`, in declaration order.
-const AGENTS: [(&str, &[&str]); 4] = [
+pub const AGENTS: [(&str, &[&str]); 4] = [
     ("claude-code", &["claude"]),
     ("codex", &["codex"]),
     ("cursor", &["cursor-agent", "cursor"]),
@@ -250,7 +246,7 @@ fn row(d: &Detected) -> Value {
     })
 }
 
-type Binary = Option<(&'static str, String)>;
+pub type Binary = Option<(&'static str, String)>;
 
 /// The first name of each agent found on `PATH` (none at all for a named host).
 fn binaries(ctx: &Ctx, host: Option<&str>) -> Vec<Binary> {
@@ -342,88 +338,36 @@ fn write_cache(ctx: &Ctx, file: &Path, rows: &[Value]) {
     let _ = pacer_install::atomic::write_atomic(&guard, file, body.as_bytes(), 0o600);
 }
 
-/// Where the planner rows come from: the compiled-in canonical bundle, or an installed planner
-/// plugin (`detectAgents` asks the first plugin serving all four agents, bundle first).
-#[derive(Clone, Copy)]
-pub enum Source<'a> {
-    Bundle,
-    Provider(Option<&'a dyn ProviderLane>),
-}
-
-/// The version probe the host admits a provider's `planner.detect` to run.
-struct ProbeRunner<'a>(&'a Ctx);
-
-impl CommandRunner for ProbeRunner<'_> {
-    fn run(&self, argv: &[String], _: &BTreeMap<String, String>) -> Result<CmdResult, String> {
-        let (path, args) = argv.split_first().ok_or("no command")?;
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        run_probe(path, &args, self.0, PLANNER_PROBE, 1 << 20)
-            .map(|stdout| CmdResult {
-                code: 0,
-                stdout,
-                stderr: String::new(),
-            })
-            .ok_or_else(|| "the probe failed".to_owned())
-    }
-}
-
-/// The rows a provider answers, one `planner.detect` call per agent.
-fn provider_rows(
-    ctx: &Ctx,
-    lane: Option<&dyn ProviderLane>,
-    binaries: &[Binary],
-) -> Result<Vec<Value>, CoreError> {
-    let lane = lane.ok_or_else(|| {
-        CoreError::new(
-            Code::PluginUnavailable,
-            "planner detection plugin unavailable",
-        )
-    })?;
-    let provider = external::detection_provider(lane)?;
-    let runner = ProbeRunner(ctx);
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = AGENTS
-            .iter()
-            .zip(binaries)
-            .map(|((agent, _), binary)| {
-                let (provider, runner) = (&provider, &runner);
-                scope.spawn(move || {
-                    let found = binary.as_ref().map(|(n, p)| (*n, p.as_str()));
-                    external::detect_row(ctx, lane, provider, agent, found, runner)
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or_else(|_| Err(CoreError::new(Code::Internal, "detection panicked")))
-            })
-            .collect()
-    })
+/// The version probe of a provider's `planner.detect`: the output of `path args` when it exited 0
+/// within the planner deadline and the output cap.
+pub fn probe(path: &str, args: &[&str], ctx: &Ctx) -> Option<String> {
+    run_probe(path, args, ctx, PLANNER_PROBE, 1 << 20)
 }
 
 /// The public picker rows: the planner rows, Cursor's CLI identity from its banner, and the
 /// executor-only Grok Build when one is installed.
 pub fn detect_agents(ctx: &Ctx, host: Option<&str>) -> Vec<Value> {
-    detect_agents_from(ctx, host, Source::Bundle).unwrap_or_default()
+    detect_agents_from(ctx, host, &|found| Ok(planner_rows(ctx, found))).unwrap_or_default()
 }
 
-/// [`detect_agents`] with the planner rows from `source`.
+/// The planner rows of the agents found on `PATH`, from where the caller gets them.
+pub type Rows = dyn Fn(&Ctx, &[Binary]) -> Result<Vec<Value>, CoreError> + Send + Sync;
+
+/// The planner rows of the binaries found, as one caller makes them.
+pub type BinaryRows<'a> = dyn Fn(&[Binary]) -> Result<Vec<Value>, CoreError> + 'a;
+
+/// [`detect_agents`] with the planner rows from `rows` (an installed planner plugin's).
 pub fn detect_agents_from(
     ctx: &Ctx,
     host: Option<&str>,
-    source: Source<'_>,
+    rows: &BinaryRows<'_>,
 ) -> Result<Vec<Value>, CoreError> {
     let found = binaries(ctx, host);
     let file = cache_path(ctx, &found, host);
     let mut rows = match read_cache(&file, ctx.now) {
         Some(rows) => rows,
         None => {
-            let rows = match source {
-                Source::Bundle => planner_rows(ctx, &found),
-                Source::Provider(lane) => provider_rows(ctx, lane, &found)?,
-            };
+            let rows = rows(&found)?;
             if host.is_none() {
                 write_cache(ctx, &file, &rows);
             }
@@ -463,17 +407,15 @@ pub fn detect_agents_from(
 
 /// The native `agent.detect` with the canonical bundle.
 pub fn agent_detect(ctx: &Ctx, params: Value) -> OpFuture<'_> {
-    agent_detect_with(ctx, params, true, None)
+    agent_detect_with(
+        ctx,
+        params,
+        std::sync::Arc::new(|ctx, found| Ok(planner_rows(ctx, found))),
+    )
 }
 
-/// The native `agent.detect`: the bundle's rows when it is on, otherwise an installed planner
-/// plugin's (`lane`), and `plugin_unavailable` when there is none.
-pub fn agent_detect_with(
-    ctx: &Ctx,
-    params: Value,
-    bundle: bool,
-    lane: Option<std::sync::Arc<dyn ProviderLane>>,
-) -> OpFuture<'_> {
+/// The native `agent.detect` with the planner rows from `rows`.
+pub fn agent_detect_with(ctx: &Ctx, params: Value, rows: std::sync::Arc<Rows>) -> OpFuture<'_> {
     Box::pin(async move {
         if ctx
             .env
@@ -488,12 +430,7 @@ pub fn agent_detect_with(
         let host = host_param(&params)?;
         let ctx = ctx.clone();
         tokio::task::spawn_blocking(move || {
-            let source = if bundle {
-                Source::Bundle
-            } else {
-                Source::Provider(lane.as_deref())
-            };
-            detect_agents_from(&ctx, host.as_deref(), source).map(Value::Array)
+            detect_agents_from(&ctx, host.as_deref(), &|found| rows(&ctx, found)).map(Value::Array)
         })
         .await
         .map_err(|e| CoreError::new(Code::Internal, format!("agent detection failed: {e}")))?

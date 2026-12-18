@@ -1,12 +1,12 @@
 //! The way native operations reach an installed planner plugin (A14): a plugin host of this
 //! process (the service's, or the CLI's own for the life of a verb) behind
-//! `pacer_planners::lease::ProviderLane`.
+//! `crate::lease::ProviderLane`.
 #![allow(clippy::result_large_err)]
+use crate::lease::{Answer, LaneCall, Provider, ProviderLane, Refusal};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
-use pacer_planners::lease::{Answer, LaneCall, Provider, ProviderLane, Refusal};
 use pacer_plugin_host::ScopeRoots;
 use pacer_plugin_registry::{CallDelegate, CallError, CallSeal, Caller, Host};
 use serde_json::Value;

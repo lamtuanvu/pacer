@@ -11,9 +11,7 @@ pub mod claude;
 pub mod codex;
 pub mod cursor;
 pub mod detect;
-pub mod external;
 pub mod js;
-pub mod lease;
 pub mod manage;
 pub mod mcp;
 pub mod opencode;
@@ -130,47 +128,6 @@ pub fn bundle_enabled(ctx: &pacer_foundation::Ctx) -> Result<bool, CoreError> {
 /// or retired).
 pub fn registry_with(skills: Option<Arc<dyn skill_sources::SkillSources>>) -> Registry {
     Registry::with_targets(planners(), Arc::new(target::StrategyTargets { skills }))
-}
-
-/// The registry for one request: the compiled-in planners while their bundle is on, then the
-/// installed planner plugins `lane` reaches (`registry.find` of TypeScript: the bundle first).
-/// With the bundle off the compiled-in planners remain only to undo files.
-pub fn registry_for(
-    ctx: &pacer_foundation::Ctx,
-    skills: Option<Arc<dyn skill_sources::SkillSources>>,
-    bundle: bool,
-    lane: Option<Arc<dyn crate::lease::ProviderLane>>,
-) -> Registry {
-    let targets: Arc<dyn pacer_agent_connect::ops::Targets> =
-        Arc::new(target::StrategyTargets { skills });
-    let registry =
-        Registry::with_targets(if bundle { planners() } else { vec![] }, targets.clone());
-    let generic: Vec<Arc<dyn Planner>> = if bundle {
-        vec![]
-    } else {
-        planners()
-            .into_iter()
-            .map(|p| Arc::new(crate::lease::FilesOnly(p)) as Arc<dyn Planner>)
-            .collect()
-    };
-    match lane {
-        Some(lane) => registry.with_external(
-            Arc::new(external::Providers {
-                ctx: ctx.clone(),
-                lane,
-                targets,
-            }),
-            generic,
-        ),
-        None => registry.with_external(Arc::new(NoProviders), generic),
-    }
-}
-
-struct NoProviders;
-impl pacer_agent_connect::ops::PlannerSource for NoProviders {
-    fn find(&self, _: &str) -> Option<Arc<dyn Planner>> {
-        None
-    }
 }
 
 /// Whether this build serves `agent` natively.

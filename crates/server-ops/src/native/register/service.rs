@@ -8,7 +8,7 @@ use pacer_update::{apply, handover, service_status, update_check};
 /// `agent.detect`: the canonical bundle's rows, or with it off an installed planner plugin's.
 fn agent_detect(ctx: &Ctx, params: serde_json::Value) -> OpFuture<'_> {
     match crate::native::plugin_skills::bundle_enabled(ctx) {
-        Ok(bundle) => pacer_planners::detect::agent_detect_with(
+        Ok(bundle) => pacer_planner_host::detect::agent_detect(
             ctx,
             params,
             bundle,

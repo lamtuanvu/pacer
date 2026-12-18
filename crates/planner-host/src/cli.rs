@@ -47,13 +47,57 @@ fn started(ctx: &Ctx) -> Option<Arc<Cli>> {
         let _inside = runtime.enter();
         Host::serving(cfg)
     };
+    guard_exits(&runtime, &host);
     let cli = Arc::new(Cli { runtime, host });
     *slot = Some(Arc::clone(&cli));
     Some(cli)
 }
 
+/// Stops the children, from a thread that may block, within a bound.
+fn stop(handle: &tokio::runtime::Handle, host: &Arc<Host>) {
+    let (handle, host) = (handle.clone(), Arc::clone(host));
+    let _ = std::thread::spawn(move || {
+        handle.block_on(async {
+            let _ = tokio::time::timeout(Duration::from_secs(5), host.shutdown()).await;
+        });
+    })
+    .join();
+}
+
+/// The ways out that skip [`shutdown`]: a panic that ends the main thread, and SIGTERM or SIGINT.
+/// Both stop the children first (TypeScript's CLI does neither: its children end when their
+/// stdin closes with the process, if they read it). A signal ends the process with 128 plus its
+/// number, as a shell reports it.
+fn guard_exits(runtime: &tokio::runtime::Runtime, host: &Arc<Host>) {
+    let (handle, owned) = (runtime.handle().clone(), Arc::clone(host));
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        previous(info);
+        // A panic of another thread is caught and handled by whoever joined it.
+        if std::thread::current().name() == Some("main") {
+            stop(&handle, &owned);
+        }
+    }));
+    let owned = Arc::clone(host);
+    runtime.spawn(async move {
+        use tokio::signal::unix::{SignalKind, signal};
+        let (Ok(mut term), Ok(mut int)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) else {
+            return;
+        };
+        let code = tokio::select! {
+            _ = term.recv() => 143,
+            _ = int.recv() => 130,
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(5), owned.shutdown()).await;
+        std::process::exit(code);
+    });
+}
+
 /// The way to the planner plugins this process runs, started on first use.
-pub fn lane(ctx: &Ctx) -> Option<Arc<dyn pacer_planners::lease::ProviderLane>> {
+pub fn lane(ctx: &Ctx) -> Option<Arc<dyn crate::lease::ProviderLane>> {
     let cli = started(ctx)?;
     Some(Arc::new(HostLane {
         host: Arc::clone(&cli.host),
@@ -67,7 +111,7 @@ pub fn lane(ctx: &Ctx) -> Option<Arc<dyn pacer_planners::lease::ProviderLane>> {
 /// process runs.
 pub fn registry(ctx: &Ctx) -> Registry {
     let bundle = pacer_planners::bundle_enabled(ctx).unwrap_or(true);
-    pacer_planners::registry_for(ctx, None, bundle, lane(ctx))
+    crate::registry_for(ctx, None, bundle, lane(ctx))
 }
 
 /// Stops every plugin child this process started. Call it once, when the verb has ended and
@@ -91,7 +135,7 @@ impl PlannerChecker for CliPlannerCheck {
     fn intact(&self, ctx: &Ctx, target: &str, record: &PlannerRecord) -> Result<bool, CoreError> {
         let bundle = pacer_planners::bundle_enabled(ctx)?;
         let lane = lane(ctx);
-        let registry = pacer_planners::registry_for(ctx, None, bundle, lane.clone());
+        let registry = crate::registry_for(ctx, None, bundle, lane.clone());
         planner_check(ctx, &registry, bundle, lane.as_deref(), target, record)
     }
 }

@@ -12,7 +12,7 @@ const STRATEGY: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude
 const BUNDLE_OFF: &str = "plugins:\n  disabled: [pacer-planners]\n";
 
 /// A planner provider for `cursor`. `mode` (a file beside it) picks the behaviour: `ok`, `fail`,
-/// `slow` (never answers an install or plan), `slowpreview`, `escape` (a destination outside the
+/// `slow` (never answers an install or plan), `stubborn` (stops reading stdin during an install), `slowpreview`, `escape` (a destination outside the
 /// lease), `badrecord` (a record that changed the captured identity). Every answer the host gave
 /// a request of the plugin is appended to `ans.txt`; a `$/cancel` to `cancel.txt`.
 const SCRIPT: &str = r#"#!/bin/sh
@@ -43,6 +43,8 @@ while IFS= read -r line; do
       reply "$id" "{\"files\":[\"$path\"],\"changes\":[{\"path\":\"$path\",\"change\":\"$change\"}],\"undo\":\"pacer uninstall $key\",\"detail\":\"fixture detail\"}";;
     *'"method":"planner.install"'*|*'"method":"planner.plan"'*)
       [ "$mode" = slow ] && continue
+      # Never reads its stdin again, so only a signal from the host ends it.
+      if [ "$mode" = stubborn ]; then while :; do sleep 1; done; fi
       if [ "$mode" = fail ]; then
         printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"fixture failure","data":{"code":"plugin_unavailable"}}}\n' "$id"
         continue
@@ -882,4 +884,60 @@ fn the_cli_runs_the_provider_with_the_core_on_too() {
     assert_eq!(out.code, 0, "{out:?}");
     assert!(!ext(&sb).exists(), "{out:?}");
     assert_plugin_gone(&plugin);
+}
+
+/// A signal or a panic that ends the CLI mid-call still stops the provider: the host shuts its
+/// children down before the process leaves (TypeScript's CLI does not; this is stricter).
+#[test]
+fn a_sigterm_mid_call_leaves_no_provider_process() {
+    let sb = cli_sandbox(&off());
+    let plugin = install(&sb, "stubborn", true);
+    granted(&sb);
+    let mut cli = sb.terminal_cli(&["install", "cursor"], std::process::Stdio::null());
+    let started = std::time::Instant::now();
+    while !plugin.join("pid.txt").exists() {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "the provider never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let pid = fs::read_to_string(plugin.join("pid.txt")).unwrap();
+    assert!(alive(&pid), "the provider should be mid-call");
+    let sent = std::process::Command::new("kill")
+        .args(["-TERM", &cli.pid().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    assert_eq!(
+        cli.wait(std::time::Duration::from_secs(15)),
+        Some(143),
+        "the CLI did not end on SIGTERM"
+    );
+    assert_plugin_gone(&plugin);
+    assert!(!ext(&sb).exists());
+}
+
+/// A provider that is installed but not granted is refused as TypeScript refuses it and is never
+/// started, by any CLI verb or the doctor row.
+#[test]
+fn the_cli_never_starts_a_provider_without_its_grant() {
+    let sb = cli_sandbox(&off());
+    let plugin = install(&sb, "ok", true);
+    let out = sb.cli(&["install", "cursor"]);
+    assert_eq!(out.code, 1, "{out:?}");
+    assert!(
+        out.stderr.contains("planner plugin unavailable: cursor"),
+        "{out:?}"
+    );
+    seed_record(&sb, "pacer\n");
+    let check = doctor_check(&doctor_cli(&sb), "Planner check codex");
+    assert_eq!(
+        check["detail"], "planner check plugin unavailable",
+        "{check}"
+    );
+    sb.cli(&["integrations", "refresh"]);
+    sb.cli(&["uninstall", "cursor"]);
+    assert!(!plugin.join("pid.txt").exists(), "the provider started");
+    assert!(!sb.home().join(".cursor").exists());
 }

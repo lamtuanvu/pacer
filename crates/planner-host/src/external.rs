@@ -2,7 +2,6 @@
 //! connect engine commits what an outside plugin prepared exactly as it commits a compiled-in
 //! planner's. As `installViaPlugin` of `src/install/index.ts`, `plannerPreview`, `reconcile.ts`
 //! and `uninstall.ts`.
-use crate::claude;
 use crate::lease::{
     self as external, Bare, Expected, Lease, Provider, ProviderLane, Purpose, READ_DEADLINE,
     Request, WRITE_DEADLINE,
@@ -21,6 +20,7 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
+use pacer_planners::claude;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -727,7 +727,7 @@ pub fn check_bundle(
         record.folder.as_deref(),
     )?;
     let fs = pacer_agent_connect::ops::fs_for(ctx, registry.targets())?;
-    Ok(crate::check::check(&fs, record)?.intact)
+    Ok(pacer_planners::check::check(&fs, record)?.intact)
 }
 
 /// `plannerCheck` (`src/plugins/planner-check.ts`): the plugin reports whether a record's files
