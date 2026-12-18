@@ -2468,11 +2468,15 @@ name = "pacer-message-turns"
 version = "0.0.0"
 dependencies = [
  "pacer-cleanup",
+ "pacer-config",
+ "pacer-dispatch-ops",
+ "pacer-engine",
  "pacer-foundation",
  "pacer-hooks",
  "pacer-lifecycle",
  "pacer-messaging-ops",
  "pacer-read-model",
+ "pacer-routing",
  "pacer-runner",
  "pacer-store",
  "serde_json",

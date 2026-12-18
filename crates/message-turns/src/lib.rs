@@ -295,11 +295,12 @@ fn deliver_with(
             (None, None) => return Ok(delivery("closed")),
             (None, Some(t)) => t,
         };
-        if let Some(held) = admit_or_hold(ctx, &mut store, id, false)? {
-            return Ok(held);
-        }
+        let executor = match admit_or_hold(ctx, &mut store, id, false)? {
+            Ok(executor) => executor,
+            Err(held) => return Ok(held),
+        };
         between(&mut store);
-        if let Some(done) = start_turn(ctx, &mut store, &task, source)? {
+        if let Some(done) = start_turn(ctx, &mut store, &task, source, executor)? {
             return Ok(done);
         }
         // The task changed between the check and the queue: look again.
@@ -310,18 +311,21 @@ fn deliver_with(
 }
 
 /// `beginTurn`'s admission: policy is asked before anything starts. A hold leaves the messages
-/// pending, tells their senders why, and is the delivery.
+/// pending, tells their senders why, and is the delivery. Otherwise the executor the turn runs on.
 fn admit_or_hold(
     ctx: &Ctx,
     store: &mut TaskStore,
     id: &str,
     live: bool,
-) -> Result<Option<Value>, CoreError> {
-    let Some(hold) = admit::admit(ctx, store, id, live)? else {
-        return Ok(None);
-    };
-    admit::report_hold(ctx, id, &hold)?;
-    Ok(Some(json!({"delivery": "held", "hold": hold.value()})))
+) -> Result<Result<Option<String>, Value>, CoreError> {
+    match admit::admit(ctx, store, id, live)? {
+        None => Ok(Ok(None)),
+        Some(Ok(executor)) => Ok(Ok(Some(executor))),
+        Some(Err(hold)) => {
+            admit::report_hold(ctx, id, &hold)?;
+            Ok(Err(json!({"delivery": "held", "hold": hold.value()})))
+        }
+    }
 }
 
 /// `startTurnIfIdle` after its checks: the turn is queued on the task's own executor; the drain
@@ -332,13 +336,17 @@ fn start_turn(
     store: &mut TaskStore,
     t: &Value,
     source: Source,
+    admitted: Option<String>,
 ) -> Result<Option<Value>, CoreError> {
     let id = text(t, "id").unwrap_or_default();
-    let Some(executor) = session_agent(t) else {
+    let Some(prior) = session_agent(t) else {
         return Ok(Some(delivery("no_session")));
     };
+    // Admission picks the prior executor while policy allows it; another one replays the thread.
+    let executor = admitted.unwrap_or_else(|| prior.clone());
+    let replay = source.replay || executor != prior;
     let rev = t["rev"].as_i64().unwrap_or(0);
-    match queue_message_turn(store, id, rev, &executor, source.replay, ctx.now) {
+    match queue_message_turn(store, id, rev, &executor, replay, ctx.now) {
         Ok(_) => {
             if let Ok(Some(task)) = store.read(id) {
                 bridge::publish_task(ctx, &task);
@@ -377,7 +385,7 @@ fn live(
     }
     // A steer types into the running session: policy admits it first, over the one executor
     // that can take it (`admitTurn` with `live`). A hold leaves the messages pending.
-    if let Some(held) = admit_or_hold(ctx, store, &id, true)? {
+    if let Err(held) = admit_or_hold(ctx, store, &id, true)? {
         return Ok(held);
     }
     match pacer_runner::steer::steer_live(&dir, pid, ctx.now, LIVE_WAIT) {

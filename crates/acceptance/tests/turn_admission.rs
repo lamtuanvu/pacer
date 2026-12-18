@@ -50,7 +50,11 @@ while IFS= read -r line; do
           printf '%s\n' "$ans" >> ans.txt
         done 3< reqs.txt
       fi
-      reply "$id" "$(cat verdict.txt 2>/dev/null || echo '{"verdict":"allow"}')";;
+      case "$line" in
+        *'"decision":"route"'*) f=route-verdict.txt;;
+        *) f=verdict.txt;;
+      esac
+      reply "$id" "$(cat $f 2>/dev/null || cat verdict.txt 2>/dev/null || echo '{"verdict":"allow"}')";;
     *) reply "$id" '{}';;
   esac
 done
@@ -340,4 +344,94 @@ fn t5_a_closed_policy_with_no_plugin_able_to_answer_holds_and_an_open_one_goes_o
             settled_after(&sb, &id, 2);
         }
     }
+}
+
+fn cli_send(sb: &Sandbox, port: u16, id: &str, body: &str) -> pacer_acceptance::Output {
+    let port = port.to_string();
+    sb.cli_with_env(
+        &[
+            ("PACER_PLANNER_SESSION", "ta-planner"),
+            ("PACER_PORT", &port),
+        ],
+        &["msg", "send", "--to", &format!("task:{id}"), body, "--json"],
+    )
+}
+
+fn thread(sb: &Sandbox, id: &str) -> usize {
+    pacer_store::TaskStore::open(sb.pacer_home())
+        .ok()
+        .and_then(|mut store| pacer_store::messages::thread(&mut store, id, None, Some(100)).ok())
+        .map_or(0, |m| m.len())
+}
+
+#[test]
+fn t6_the_cli_sends_through_the_service_so_its_policy_plugin_is_asked() {
+    let (mut sb, service, id, log, dir) = settled("closed", "");
+    enable(&sb, &service);
+    sb.set_env("PACER_PORT", &service.port.to_string());
+    let to = format!("task:{id}");
+    // A person at a terminal goes through a local-human session of the service.
+    fs::write(
+        dir.join("verdict.txt"),
+        r#"{"verdict":"veto","reason":"cli not today"}"#,
+    )
+    .unwrap();
+    let out = sb.cli_tty(&["msg", "send", "--to", &to, "from the cli", "--json"], "");
+    assert_eq!(out.code, 0, "{out:?}");
+    let reply: Value = serde_json::from_str(&out.stdout).unwrap();
+    held(
+        &sb,
+        &id,
+        &log,
+        reply.get("result").unwrap_or(&reply),
+        "cli not today",
+    );
+    // Allowed, the same door starts the turn.
+    fs::write(dir.join("verdict.txt"), r#"{"verdict":"allow"}"#).unwrap();
+    let out = sb.cli_tty(&["msg", "send", "--to", &to, "and again", "--json"], "");
+    assert_eq!(out.code, 0, "{out:?}");
+    settled_after(&sb, &id, 2);
+    assert_eq!(starts(&log), 2);
+}
+
+/// A planner session is sent to the service as itself, not answered in process.
+#[test]
+fn t6b_a_planner_session_message_is_decided_by_the_service() {
+    let (sb, service, id, _log, _dir) = settled("closed", "");
+    enable(&sb, &service);
+    let out = cli_send(&sb, service.port, &id, "as a planner");
+    assert_ne!(out.code, 0, "{out:?}");
+    assert!(out.stderr.contains("msg_forbidden"), "{out:?}");
+}
+
+#[test]
+fn t7_with_no_service_the_cli_refuses_a_message_a_policy_plugin_could_veto() {
+    let (sb, service, id, log, _dir) = settled("closed", "");
+    enable(&sb, &service);
+    let before = thread(&sb, &id);
+    let port = service.port;
+    drop(service);
+    let out = cli_send(&sb, port, &id, "nobody answers");
+    assert_ne!(out.code, 0, "{out:?}");
+    assert_eq!(thread(&sb, &id), before, "a refused message was stored");
+    assert_eq!(starts(&log), 1);
+    let t = stored(&sb, &id);
+    assert!(t["pendingTurn"].is_null() && t["state"] == "done", "{t}");
+}
+
+/// A queued turn asks `route` at admission, so a route veto holds the messages and the settled
+/// task stays done (it is not failed by the drain).
+#[test]
+fn t8_a_route_veto_holds_the_messages_and_leaves_the_task_done() {
+    let (sb, service, id, log, dir) = settled("closed", "");
+    enable(&sb, &service);
+    fs::write(
+        dir.join("route-verdict.txt"),
+        r#"{"verdict":"veto","reason":"route closed"}"#,
+    )
+    .unwrap();
+    let reply = send(&sb, &service, &id, "route me");
+    held(&sb, &id, &log, &reply, "route closed");
+    let asked = fs::read_to_string(dir.join("all.txt")).unwrap();
+    assert!(asked.contains("\"decision\":\"route\""), "{asked}");
 }

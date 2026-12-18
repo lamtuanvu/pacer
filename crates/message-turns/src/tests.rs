@@ -397,8 +397,8 @@ mod admission {
     struct Stub {
         delegate: Mutex<Option<AdapterError>>,
         route: Mutex<Option<AdapterError>>,
-        /// Answer a route decision with no candidates left.
-        exclude_all: Mutex<bool>,
+        /// Candidates the route decision removes.
+        exclude: Mutex<Vec<String>>,
         seen: Mutex<Vec<(PolicyPoint, Value)>>,
     }
 
@@ -426,8 +426,16 @@ mod admission {
                 return Err(error);
             }
             let mut input = input.clone();
-            if point == PolicyPoint::Route && *self.0.exclude_all.lock().unwrap() {
-                input["candidates"] = json!([]);
+            if point == PolicyPoint::Route {
+                let gone = self.0.exclude.lock().unwrap().clone();
+                let kept: Vec<Value> = input["candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|c| !gone.iter().any(|g| Some(g.as_str()) == c.as_str()))
+                    .cloned()
+                    .collect();
+                input["candidates"] = json!(kept);
             }
             Ok(PolicyReceipt { input })
         }
@@ -452,6 +460,11 @@ mod admission {
         Ctx,
         Option<pacer_lifecycle::policy::ProviderGuard>,
     ) {
+        // A delegated task has its repository resolved already.
+        let mut task = task;
+        if task["repo"].is_null() {
+            task["repo"] = json!({"key": "github.com/a/b"});
+        }
         let (dir, ctx) = home(task);
         std::fs::write(
             dir.path().join("strategy.yaml"),
@@ -497,7 +510,8 @@ mod admission {
         send(&ctx, "human", "one more thing", None);
         assert_eq!(deliver_now(&ctx)["delivery"], "turn_started");
         let seen = stub.seen.lock().unwrap();
-        assert_eq!(seen.len(), 1, "{seen:?}");
+        let points: Vec<_> = seen.iter().map(|(p, _)| *p).collect();
+        assert_eq!(points, [PolicyPoint::Delegate, PolicyPoint::Route]);
         assert_eq!(seen[0].0, PolicyPoint::Delegate);
         assert_eq!(seen[0].1["goal"], "g");
         assert_eq!(seen[0].1["repo"], "/r");
@@ -589,10 +603,8 @@ mod admission {
             done(json!({"state": "running", "run": {"dir": "/x", "pid": 1, "attempt": 2}})),
         );
         let mut store = open(&ctx).unwrap();
-        assert_eq!(
-            crate::admit::admit(&ctx, &mut store, ID, true).unwrap(),
-            None
-        );
+        let mut verdict = |live| crate::admit::admit(&ctx, &mut store, ID, live).unwrap();
+        assert_eq!(verdict(true), Some(Ok("codex".to_owned())));
         let seen = stub.seen.lock().unwrap().clone();
         let points: Vec<_> = seen.iter().map(|(p, _)| *p).collect();
         assert_eq!(
@@ -603,31 +615,124 @@ mod admission {
         assert_eq!(seen[1].1, json!({"taskId": ID, "candidates": ["codex"]}));
         // A route veto holds the steer with the plugin's reason ...
         *stub.route.lock().unwrap() = Some(AdapterError::Veto("busy".into()));
-        let hold = crate::admit::admit(&ctx, &mut store, ID, true)
-            .unwrap()
-            .unwrap();
+        let hold = verdict(true).unwrap().unwrap_err();
         assert_eq!(
             (hold.reason.as_str(), hold.plugin.as_deref()),
             ("busy", Some(PLUGIN))
         );
         // ... and so does a route that leaves no executor.
         *stub.route.lock().unwrap() = None;
-        *stub.exclude_all.lock().unwrap() = true;
-        let hold = crate::admit::admit(&ctx, &mut store, ID, true)
-            .unwrap()
-            .unwrap();
+        *stub.exclude.lock().unwrap() = vec!["codex".into()];
+        let hold = verdict(true).unwrap().unwrap_err();
         assert_eq!(
             hold.reason,
             "No executor is admitted for this task's next turn"
         );
-        // A queued (not live) turn asks no route decision: the drain asks it at launch.
-        stub.seen.lock().unwrap().clear();
-        *stub.exclude_all.lock().unwrap() = false;
+    }
+
+    /// Two local headless runners under one routing rule, and a planner on neither.
+    fn two_runners(dir: &std::path::Path, extra: &str) {
+        std::fs::write(
+            dir.join("strategy.yaml"),
+            format!("planner: codex#plan\naccounts:\n  plan: {{kind: codex, home: {home}/plan}}\n  claude: {{kind: claude}}\n  codex: {{kind: codex}}\nrunners:\n  codex: {{}}\n  claude-code: {{}}\nrouting:\n  - default: [codex, claude-code]\nplugins:\n  policy:\n    mode: closed\n  installed:\n    {PLUGIN}: {{version: 1.0.0, capabilities: [log], policy: true}}\n{extra}", home = dir.display()),
+        )
+        .unwrap();
+    }
+
+    fn pending_turn(ctx: &Ctx) -> Value {
+        read(ctx)["pendingTurn"].clone()
+    }
+
+    #[test]
+    fn a_queued_turn_asks_route_over_its_candidates_and_a_veto_holds_the_messages() {
+        let stub = Arc::new(Stub::default());
+        let (d, ctx, _g) = policy_home("closed", Some(stub.clone()), done(json!({})));
+        two_runners(d.path(), "");
         *stub.route.lock().unwrap() = Some(AdapterError::Veto("busy".into()));
+        send(&ctx, "task:other", "one more thing", None);
+        let reply = deliver_now(&ctx);
+        assert_eq!(reply["delivery"], "held", "{reply}");
+        assert_eq!(reply["hold"]["reason"], "busy");
+        assert_eq!(reply["hold"]["plugin"], PLUGIN);
+        // The task stays as it was; the sender is told.
+        nothing_started(&ctx);
+        let route = stub
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(p, _)| *p == PolicyPoint::Route)
+            .cloned();
         assert_eq!(
-            crate::admit::admit(&ctx, &mut store, ID, false).unwrap(),
-            None
+            route.unwrap().1,
+            json!({"taskId": ID, "candidates": ["codex", "claude-code"]})
         );
-        assert_eq!(stub.seen.lock().unwrap().len(), 1);
+        let told = messages::pending_for(&mut open(&ctx).unwrap(), "task:other").unwrap();
+        assert!(
+            told.iter()
+                .any(|m| m["body"].as_str().unwrap().contains("busy"))
+        );
+    }
+
+    #[test]
+    fn an_excluded_prior_executor_replays_the_thread_on_the_first_admitted_one() {
+        let stub = Arc::new(Stub::default());
+        let (d, ctx, _g) = policy_home("closed", Some(stub.clone()), done(json!({})));
+        two_runners(d.path(), "");
+        *stub.exclude.lock().unwrap() = vec!["codex".into()];
+        send(&ctx, "human", "one more thing", None);
+        assert_eq!(deliver_now(&ctx)["delivery"], "turn_started");
+        let turn = pending_turn(&ctx);
+        assert_eq!(turn["executor"], "claude-code", "{turn}");
+        assert_eq!(turn["replay"], true, "{turn}");
+        assert!(turn.get("session").is_none(), "{turn}");
+        // Every candidate excluded: held, nothing queued.
+        let (d, ctx, _g) = policy_home("closed", Some(stub.clone()), done(json!({})));
+        two_runners(d.path(), "");
+        *stub.exclude.lock().unwrap() = vec!["codex".into(), "claude-code".into()];
+        send(&ctx, "human", "one more thing", None);
+        let reply = deliver_now(&ctx);
+        assert_eq!(reply["delivery"], "held", "{reply}");
+        assert_eq!(
+            reply["hold"]["reason"],
+            "No executor is admitted for this task's next turn"
+        );
+        nothing_started(&ctx);
+    }
+
+    #[test]
+    fn project_policy_that_forbids_the_prior_executor_picks_another_or_holds() {
+        let stub = Arc::new(Stub::default());
+        let task = done(json!({"repo": {"key": "github.com/a/b"}}));
+        let (d, ctx, _g) = policy_home("closed", Some(stub.clone()), task.clone());
+        two_runners(d.path(), "");
+        let projects = |executors: Value| {
+            json!({"version": 1, "projects": {"github.com/a/b": {"rev": 1, "executors": executors}}})
+                .to_string()
+        };
+        std::fs::write(
+            d.path().join("project-strategies.json"),
+            projects(json!(["claude-code#claude@local"])),
+        )
+        .unwrap();
+        send(&ctx, "human", "one more thing", None);
+        assert_eq!(deliver_now(&ctx)["delivery"], "turn_started");
+        assert_eq!(pending_turn(&ctx)["executor"], "claude-code");
+        // Nothing the project allows can run the turn: the messages are held, the task is not failed.
+        let (d, ctx, _g) = policy_home("closed", Some(stub), task);
+        two_runners(d.path(), "");
+        std::fs::write(
+            d.path().join("project-strategies.json"),
+            projects(json!(["cursor#none@local"])),
+        )
+        .unwrap();
+        send(&ctx, "human", "one more thing", None);
+        let reply = deliver_now(&ctx);
+        assert_eq!(reply["delivery"], "held", "{reply}");
+        assert_eq!(
+            reply["hold"]["reason"],
+            "No executor that project policy allows for github.com/a/b can run this task's next turn"
+        );
+        nothing_started(&ctx);
     }
 }
