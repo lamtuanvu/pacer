@@ -211,6 +211,58 @@ fn plugin_skills_follow_the_planner_and_are_retired_with_it() {
     assert!(!sb.marker_present(), "the core tripwire ran");
 }
 
+const DESIGN_MARK: &str = "# Design on pacer's canvas";
+
+/// `STRATEGY` with the bundled pacer-design plugin's `plugins` block as given.
+fn design_strategy(plugins: &str) -> String {
+    format!("{STRATEGY}plugins:\n{plugins}")
+}
+
+const DESIGN_ON: &str = "  installed:\n    pacer-design: {version: 0.1.0, capabilities: [fs.tree, canvas.projects], agentSkills: [pacer-design]}\n";
+
+#[test]
+fn the_bundled_design_skill_is_installed_when_on_and_kept_across_a_connect() {
+    let sb = sandbox_with(&design_strategy(DESIGN_ON));
+    let service = sb.serve_ready();
+    let body = set(&sb, &service, "codex", "install");
+    assert_eq!(body["result"]["key"], "planner", "{body}");
+    assert!(
+        mentions(&sb.home().join(".codex"), DESIGN_MARK),
+        "no design skill after the first connect\n{body}"
+    );
+    // A connect to the same planner again must not retire the skill the person turned on.
+    let body = set(&sb, &service, "codex", "install");
+    assert_eq!(body["result"]["key"], "planner", "{body}");
+    assert!(
+        mentions(&sb.home().join(".codex"), DESIGN_MARK),
+        "the second connect retired the design skill\n{body}"
+    );
+    // It follows the planner like any plugin skill.
+    let body = set(&sb, &service, "cursor", "install");
+    assert_eq!(body["result"]["key"], "planner", "{body}");
+    assert!(mentions(&sb.home().join(".cursor"), DESIGN_MARK));
+    assert!(!mentions(&sb.home().join(".codex"), DESIGN_MARK));
+    assert!(!sb.marker_present(), "the core tripwire ran");
+}
+
+#[test]
+fn the_bundled_design_skill_is_absent_when_off_or_disabled() {
+    // Off by default: a fresh install has no design skill.
+    let sb = sandbox();
+    let service = sb.serve_ready();
+    let body = set(&sb, &service, "codex", "install");
+    assert_eq!(body["result"]["key"], "planner", "{body}");
+    assert!(!mentions(&sb.home().join(".codex"), DESIGN_MARK));
+    // Installed but disabled: absent too.
+    let sb = sandbox_with(&design_strategy(&format!(
+        "{DESIGN_ON}  disabled: [pacer-design]\n"
+    )));
+    let service = sb.serve_ready();
+    let body = set(&sb, &service, "codex", "install");
+    assert_eq!(body["result"]["key"], "planner", "{body}");
+    assert!(!mentions(&sb.home().join(".codex"), DESIGN_MARK), "{body}");
+}
+
 #[test]
 fn a_disabled_planner_bundle_refuses_like_a_missing_provider() {
     let sb = sandbox_with(&format!(

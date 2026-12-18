@@ -26,7 +26,8 @@ mod service;
 mod tests;
 
 pub use check::{
-    checks_enabled, compare_versions, is_version, update_channel_is_nightly, update_check,
+    checks_enabled, compare_versions, current_version, is_version, update_channel_is_nightly,
+    update_check,
 };
 pub use feed::normalize_base as normalize_release_base;
 pub use handover::{service_handover, service_work};

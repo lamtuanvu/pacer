@@ -8,8 +8,7 @@ import { list as accountsList } from "../src/core/accounts";
 import { check as limitsCheck } from "../src/core/limits";
 import { renderHook } from "../src/render/hook";
 import { markExhausted } from "../src/usage/reactive";
-import { claudeCachePaths } from "../src/usage/claude";
-import { writeUsageEntry } from "../src/usage/store";
+import { fileClaudeReading } from "./usage-ledger-fixtures";
 import { clearUsageMemo } from "../src/usage";
 import { accountEvidenceScope, recordExecutionEvidence } from "../src/core/evidence";
 import { fakeCtx, withLoginIndicators, localTs } from "./helpers";
@@ -37,10 +36,10 @@ function load(ctx: Ctx, text: string): Strategy {
   return loadStrategy(ctx);
 }
 
-function claudeRateLimit(ctx: Ctx, account: Parameters<typeof claudeCachePaths>[1], body: Record<string, unknown>): void {
-  const file = claudeCachePaths(ctx, account)[0]!;
-  mkdirSync(dirname(file), {recursive: true});
-  writeFileSync(file, JSON.stringify(body));
+/** File a Claude Code reading in the usage ledger for the account, as its status line would. */
+function claudeRateLimit(ctx: Ctx, account: Parameters<typeof fileClaudeReading>[2], body: Record<string, unknown>): void {
+  const { captured_at: capturedAt, ...limits } = body;
+  fileClaudeReading(ctx, limits, account, typeof capturedAt === "number" ? capturedAt : ctx.now);
 }
 
 function claudeReading(capturedAt: number, weekly: number, fiveHour: number, reset: {weekly?: number; fiveHour?: number} = {}) {
@@ -140,31 +139,23 @@ test("(b) a reactive account without a mark has no figure, not a zero", async ()
   expect(text).toContain("Eligible");
 });
 
-test("(c) a failed read over an older stored reading is historical for the account and the runner", async () => {
+test("(c) a reading inside its freshness cap is fresh on every surface, with no error beside it", async () => {
   const ctx = withLoginIndicators(fakeCtx({now}));
   const s = load(ctx, CLAUDE);
   const account = s.accounts.claude!;
-  writeUsageEntry(ctx, accountEvidenceScope(account, s.hosts).identity, "claude-code", {
-    source: "session-log", capturedAt: now - 3 * 3600, stale: false,
-    availability: {state: "ready", reason: "usage_observed", validUntil: null},
-    windows: [{name: "weekly", usedPct: 40, resetsAt: now + 3 * 86400, lengthS: 7 * 86400, paced: true}],
-  });
+  claudeRateLimit(ctx, account, {seven_day: {used_percentage: 40, resets_at: now + 3 * 86400}, captured_at: now - 3 * 3600});
   const {record} = await surfaces(ctx, s, "claude");
   expect(record.figure).toEqual({usedPct: 40, window: "weekly", lengthS: 7 * 86400, resetsAt: now + 3 * 86400});
-  expect(record.freshness).toBe("historical");
-  // The stored window is still inside its freshness cap, so the measured verdict stands;
-  // the failed refresh shows as history and an uncertain fallback instead.
+  // Freshness follows from the capture time alone (ADR 0035): three hours is inside the weekly cap.
+  expect(record.freshness).toBe("fresh");
+  expect(record.observedAt).toBe(now - 3 * 3600);
   expect(record.verdict).toBe("ON_PACE");
-  expect(record.error?.message).toContain("no Claude rate-limit data");
-  // The failed read is stamped with the time of the read, not the stored reading's capture.
-  expect(record.error?.at).toBe(now);
-  expect(record.eligibility.state).toBe("uncertain");
-  expect(record.eligibility.reasons.map(r => r.code)).toContain("refresh_failed");
+  expect(record.error).toBeNull();
+  expect(record.eligibility.state).toBe("eligible");
   const runner = (await computeStatus(ctx, s, {profile: null})).providers.find(p => p.id === "claude-code")!.usageState!;
-  expect(runner.freshness).toBe("historical");
-  expect(runner.eligibility.state).toBe("uncertain");
-  expect(runner.eligibility.reasons.map(r => r.code)).toContain("refresh_failed");
-  // The account and runner histories agree: same figure, same freshness.
+  expect(runner.freshness).toBe("fresh");
+  expect(runner.eligibility.state).toBe("eligible");
+  // The account and runner records agree: same figure, same freshness.
   expect(runner.figure).toEqual(record.figure);
 });
 
@@ -203,7 +194,8 @@ test("(e) a runner-scoped limit blocks one of two runners without exhausting the
   expect(remote.limit).toBeNull();
   expect(remote.figure).toBeNull();
   expect(remote.verdict).toBe("UNKNOWN");
-  expect(remote.freshness).toBe("historical");
+  // No reading is a state of its own; the note that nothing was reported does not make it history.
+  expect(remote.freshness).toBe("unknown");
   expect(remote.error?.message).toContain("no Claude rate-limit data");
   // The account lists the blocked runner but is not EXHAUSTED: not every runner is blocked.
   expect(record.blockedRunners).toEqual([{runner: "claude-code", model: "default", until: now + 3600, reason: "quota_failure"}]);
@@ -239,15 +231,12 @@ test("(i) a 5h window that already reset does not make a fresh weekly-only readi
   const ctx = withLoginIndicators(fakeCtx({now}));
   const s = load(ctx, `${PLANNER}accounts:\n  claude-code: {kind: claude, usage: quota}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n`);
   const account = s.accounts["claude-code"]!;
-  const [cache, legacy] = claudeCachePaths(ctx, account);
-  // A months-old status line left both windows in the legacy budget file; the 5h period ended long ago.
-  mkdirSync(dirname(legacy!), {recursive: true});
-  writeFileSync(legacy!, JSON.stringify(claudeReading(now - 55 * 86400, 26, 14)));
+  // A months-old status line reported both windows; the 5h period ended long ago.
+  claudeRateLimit(ctx, account, claudeReading(now - 55 * 86400, 26, 14));
   await computeStatus(ctx, s, {profile: null});
   clearUsageMemo();
   // Then a usage check runs: Claude Code 2.1.332 reports only seven_day.
-  claudeRateLimit(ctx, account, {seven_day: {used_percentage: 48, resets_at: now + 3 * 86400}, captured_at: now - 60, source: "session-log"});
-  expect(cache).toBe(claudeCachePaths(ctx, account)[0]);
+  claudeRateLimit(ctx, account, {seven_day: {used_percentage: 48, resets_at: now + 3 * 86400}, captured_at: now - 60});
   const {st, record} = await surfaces(ctx, s, "claude-code");
   expect(record.figure).toMatchObject({usedPct: 48, window: "weekly"});
   expect(record.freshness).toBe("fresh");
@@ -387,11 +376,7 @@ test("an active limit makes the record fresh even when the reading under it is h
   const ctx = withLoginIndicators(fakeCtx({now}));
   const s = load(ctx, CLAUDE);
   const account = s.accounts.claude!;
-  writeUsageEntry(ctx, accountEvidenceScope(account, s.hosts).identity, "claude-code", {
-    source: "session-log", capturedAt: now - 3 * 3600, stale: false,
-    availability: {state: "ready", reason: "usage_observed", validUntil: null},
-    windows: [{name: "weekly", usedPct: 40, resetsAt: now + 3 * 86400, lengthS: 7 * 86400, paced: true}],
-  });
+  claudeRateLimit(ctx, account, {seven_day: {used_percentage: 40, resets_at: now + 3 * 86400}, captured_at: now - 3 * 86400});
   markExhausted(ctx, "claude", now + 3600, {manual: true});
   const {record} = await surfaces(ctx, s, "claude");
   expect(record.limit?.until).toBe(now + 3600);
@@ -400,4 +385,69 @@ test("an active limit makes the record fresh even when the reading under it is h
   expect(record.freshness).toBe("fresh");
   // Eligibility is unchanged by presentation freshness: the limit still forbids launches.
   expect(record.eligibility.state).toBe("ineligible");
+});
+
+test("a window is listed once for any sequence of readings, and no measured window is stored as evidence (ADR 0035)", async () => {
+  const { readEvidence } = await import("../src/core/evidence");
+  const ctx = withLoginIndicators(fakeCtx({now}));
+  const s = load(ctx, CLAUDE);
+  const account = s.accounts.claude!;
+  const names = async () => (await computeStatus(ctx, s, {profile: null})).accounts!.find(a => a.name === "claude")!.usageState!.windows.map(w => w.name).sort();
+  claudeRateLimit(ctx, account, claudeReading(now - 1800, 30, 10));
+  expect(await names()).toEqual(["5h", "weekly"]);
+  expect(await names()).toEqual(["5h", "weekly"]);
+  clearUsageMemo();
+  // A pacer-run task reports the week only; the five-hour window stays, once, with its own time.
+  claudeRateLimit(ctx, account, {seven_day: {used_percentage: 31, resets_at: now + 3 * 86400}, captured_at: now - 600});
+  expect(await names()).toEqual(["5h", "weekly"]);
+  clearUsageMemo();
+  claudeRateLimit(ctx, account, claudeReading(now - 60, 32, 11));
+  expect(await names()).toEqual(["5h", "weekly"]);
+  const record = (await computeStatus(ctx, s, {profile: null})).accounts!.find(a => a.name === "claude")!.usageState!;
+  expect(record.windows.map(w => [w.name, w.usedPct]).sort()).toEqual([["5h", 11], ["weekly", 32]]);
+  expect(record.freshness).toBe("fresh");
+  const stored = readEvidence(ctx, accountEvidenceScope(account, s.hosts));
+  expect(stored.evidence.facts.budget.filter(f => f.reason === "quota_observed")).toEqual([]);
+  expect(stored.evidence.conflicts).toEqual([]);
+});
+
+test("a 38-day-old reading is old, is not rewritten and does not decide routing (ADR 0035)", async () => {
+  const { statSync, readFileSync } = await import("node:fs");
+  const { ledgerPath } = await import("../src/usage/ledger");
+  const { accountOwners } = await import("../src/usage/owner");
+  const ctx = withLoginIndicators(fakeCtx({now}));
+  const s = load(ctx, CLAUDE);
+  const account = s.accounts.claude!;
+  claudeRateLimit(ctx, account, claudeReading(now - 38 * 86400, 100, 0, {weekly: now - 37 * 86400, fiveHour: now - 38 * 86400 + 18000}));
+  const [own] = accountOwners(ctx, account);
+  const path = ledgerPath(ctx, own!.agent, own!.owner.id);
+  const before = [readFileSync(path, "utf8"), statSync(path).mtimeMs];
+  const {record, st} = await surfaces(ctx, s, "claude");
+  await computeStatus(ctx, s, {profile: null});
+  expect([readFileSync(path, "utf8"), statSync(path).mtimeMs]).toEqual(before);
+  expect(record.freshness).toBe("historical");
+  expect(record.observedAt).toBe(now - 38 * 86400);
+  expect(record.windows.every(w => w.stale)).toBe(true);
+  // The exhausted figure from last month neither blocks nor permits: the budget is unknown.
+  expect(record.verdict).toBe("UNKNOWN");
+  expect(record.eligibility.budget).toBe("unknown");
+  expect(st.providers.find(p => p.id === "claude-code")!.usageState!.eligibility.state).not.toBe("eligible");
+});
+
+test("a ledger file that cannot be understood is no reading; the last shown state does not become history", async () => {
+  const { writeFileSync } = await import("node:fs");
+  const { ledgerPath } = await import("../src/usage/ledger");
+  const { accountOwners } = await import("../src/usage/owner");
+  const ctx = withLoginIndicators(fakeCtx({now}));
+  const s = load(ctx, CLAUDE);
+  const account = s.accounts.claude!;
+  claudeRateLimit(ctx, account, claudeReading(now - 60, 40, 10));
+  expect((await surfaces(ctx, s, "claude")).record.freshness).toBe("fresh");
+  const [own] = accountOwners(ctx, account);
+  writeFileSync(ledgerPath(ctx, own!.agent, own!.owner.id), "{not json");
+  clearUsageMemo();
+  const {record} = await surfaces(ctx, s, "claude");
+  expect(record.figure).toBeNull();
+  expect(record.freshness).toBe("unknown");
+  expect(record.error?.message).toContain("no Claude rate-limit data");
 });

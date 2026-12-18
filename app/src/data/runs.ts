@@ -37,6 +37,8 @@ export interface RunQuestionView {
   options?: { value: string; note?: string }[];
   recommended?: string;
   artifact?: { id: string; label?: string };
+  /** The canvas project the question points at (`question.link`); shown as "Open canvas" above the answer controls. */
+  link?: { canvas: string };
   suggestedAnswer?: string;
   stepId?: string;
   attempt?: number;
@@ -137,6 +139,12 @@ function optionShape(raw: unknown): { value: string; note?: string } | undefined
   return { value: raw.value, ...(typeof raw.note === "string" ? { note: raw.note } : {}) };
 }
 
+/** A question's canvas link: only the service's own project id shape, so nothing else is ever put in a route. */
+export function linkOf(raw: unknown): { canvas: string } | undefined {
+  const canvas = isObj(raw) ? raw.canvas : undefined;
+  return typeof canvas === "string" && /^cnv_[A-Za-z0-9]{1,64}$/.test(canvas) ? { canvas } : undefined;
+}
+
 /** Fail closed on malformed attention questions (same rules as the TUI). */
 export function questionFromAttention(item: AttentionItem): RunQuestionView | undefined {
   const q = item.question;
@@ -172,6 +180,7 @@ export function questionFromAttention(item: AttentionItem): RunQuestionView | un
     ...(options ? { options } : {}),
     ...(typeof q.recommended === "string" ? { recommended: q.recommended } : {}),
     ...(artifact ? { artifact } : {}),
+    ...(linkOf(q.link) ? { link: linkOf(q.link)! } : {}),
     ...(suggested ? { suggestedAnswer: suggested } : {}),
     ...(typeof q.stepId === "string" ? { stepId: q.stepId } : {}),
     ...(typeof q.attempt === "number" && Number.isFinite(q.attempt) ? { attempt: q.attempt } : {}),
@@ -221,6 +230,7 @@ export function questionFromEntity(data: Record<string, unknown>, runId: string)
     ...(options ? { options } : {}),
     ...(typeof data.recommended === "string" ? { recommended: data.recommended } : {}),
     ...(artifact ? { artifact } : {}),
+    ...(linkOf(data.link) ? { link: linkOf(data.link)! } : {}),
     ...(suggested ? { suggestedAnswer: suggested } : {}),
     ...(typeof data.stepId === "string" ? { stepId: data.stepId } : {}),
     ...(typeof data.attempt === "number" && Number.isFinite(data.attempt) ? { attempt: data.attempt } : {}),

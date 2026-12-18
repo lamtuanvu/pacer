@@ -174,6 +174,8 @@ self.onmessage = async (event: MessageEvent<WorkerMessage>) => {
   armHeartbeat();
   // Start-up: revoke orphan prg_ grants and settle live turns with no process.
   void recoverOrphanTurns(fresh()).catch(() => { /* recovery is best-effort */ });
+  // Resume work paused for an update or left without a live agent by a crash (ADR 0034 decision 7).
+  void import("../tasks/api").then(({ resumeAtStart }) => resumeAtStart(fresh(), spawnRunner ?? undefined)).catch(() => { /* the sweep retries */ });
   try {
     runLoops();
   } catch (error) {

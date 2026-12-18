@@ -25,6 +25,9 @@ pub struct Entry {
     pub id: String,
     pub manifest: Option<Value>,
     pub bundled: bool,
+    /// A bundled plugin that stays off until the person turns on the canvas kind it serves.
+    #[serde(default, rename = "offByDefault")]
+    pub off_by_default: bool,
     pub grant: Value,
     pub state: String,
     pub error: Option<String>,

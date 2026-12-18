@@ -46,8 +46,8 @@ test("stale meter is dimmed and says when it was read in the record's words", ()
   const staleAt = Date.UTC(2026, 9, 16, 4, 40) / 1000; // 11:40 in the test time zone
   const html = renderToString(<UsageMeter used={50} pace={40} tone="warn" size="top" label="x" stale staleAt={staleAt} now={staleAt + 600} />);
   expect(html).toContain("pc-meter--stale");
-  expect(html).toContain("Reading 10m old · refresh");
-  expect(html).toContain("reading 10m old, refresh");
+  expect(html).toContain("Last reported 10m ago");
+  expect(html).toContain("last reported 10m ago");
 });
 
 test("fill width is a custom property, not a colour", () => {

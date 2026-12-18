@@ -231,6 +231,30 @@ test("doctor service check diagnoses install, restart and binary mismatch", asyn
     expect(checks.find(c => c.name === "Service")?.detail).toContain(`installed: ${s.installed}`);
   }
 });
+test("doctor offers a working remedy for an installed service that is not loaded", async () => {
+  const { ctx, d } = fixture();
+  const s = { ...(await serviceBackend(ctx, d).status()), installed: true, binaryMatches: true, loaded: false, running: false, healthy: false };
+  const check = (await runDoctor(ctx, { service: async () => s })).find(c => c.name === "Service");
+  expect(check).toMatchObject({ level: "warn", fix: "pacer service install", remedy: { op: "service.install", label: "Start service" } });
+  expect(check?.detail).toContain("loaded: false");
+});
+test("service restart loads an installed registration that launchd no longer has", async () => {
+  const { ctx, calls, d, path } = fixture();
+  put(path, "<plist/>");
+  ctx.run = async argv => { calls.push(argv); return argv[1] === "kickstart" ? { code: 113, stdout: "", stderr: "Could not find service \"com.pacer.serve\" in domain for user gui: 501" } : { code: 0, stdout: "", stderr: "" }; };
+  await serviceBackend(ctx, d).restart();
+  expect(calls.slice(-2)).toEqual([["launchctl", "kickstart", "-k", "gui/501/com.pacer.serve"], ["launchctl", "bootstrap", "gui/501", path]]);
+});
+test("service restart still fails when nothing is installed or launchctl fails another way", async () => {
+  const { ctx, calls, d, path } = fixture();
+  ctx.run = async argv => { calls.push(argv); return { code: 113, stdout: "", stderr: "Could not find service" }; };
+  await expect(serviceBackend(ctx, d).restart()).rejects.toThrow("Could not find service");
+  expect(calls.some(c => c[1] === "bootstrap")).toBe(false);
+  put(path, "<plist/>");
+  ctx.run = async argv => { calls.push(argv); return { code: 1, stdout: "", stderr: "Operation not permitted" }; };
+  await expect(serviceBackend(ctx, d).restart()).rejects.toThrow("Operation not permitted");
+  expect(calls.some(c => c[1] === "bootstrap")).toBe(false);
+});
 test("cached service-installed snapshot field reflects adoption and uninstall", async () => {
   const { ctx, d } = fixture(); expect(serviceInstalled(ctx, "darwin")).toBe(false);
   await serviceBackend(ctx, d).install(); expect(serviceInstalled(ctx, "darwin")).toBe(true);

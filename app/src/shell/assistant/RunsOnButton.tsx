@@ -2,17 +2,17 @@ import { createPortal } from "preact/compat";
 import { useState } from "preact/hooks";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
-import { useFrame } from "../slots";
 import { answeredBy, useCandidates } from "./chats";
 import { contextView } from "./model";
 import type { Assistant } from "./engine";
 import { RunsOnDialog } from "./RunsOn";
+import { usePanels } from "./FullView";
 
 /** The composer's agent pill: who answers here, and the way to "Where this chat runs". */
 export function RunsOnButton({ assistant }: { assistant: Assistant }) {
   const [open, setOpen] = useState(false), { status } = assistant;
-  // The full view has the meter in its right panel, while that is open.
-  const inPanel = !!useFrame()?.right && assistant.onPage, context = inPanel ? null : contextView(assistant.contextFigure)?.short;
+  // The full view has the meter in its details panel, while that shows.
+  const inPanel = usePanels(assistant).details, context = inPanel ? null : contextView(assistant.contextFigure)?.short;
   const account = assistant.place?.account ?? status?.account;
   // The status describes the agent of a chat that runs where the assistant does, unless that agent is gone (no CLI is named); any other is read.
   const backend = assistant.place ? assistant.place.backend : status?.backend, here = !!status && (!!status.cli || status.backend !== "executor") && account === status.account && (backend ?? status.backend) === status.backend;

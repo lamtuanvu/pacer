@@ -286,3 +286,15 @@ export function rejectedResumeOwed(task: ResumeTask): boolean {
 export function rejectedResumePending(task: ResumeTask): boolean {
   return rejectedResumeOwed(task) && !task?.result?.resumeClaim;
 }
+
+/**
+ * Any agent refused to resume `sessionId`: Claude's structured refusal, or an error line that names the id and says
+ * the session is missing. A line that does not name the requested id is never this refusal.
+ */
+export function sessionResumeRejected(input: { code: number; timedOut?: boolean; limitHit?: boolean;
+  stdout: string; stderr: string; sessionId: string }): boolean {
+  if (nativeResumeRejected({ ...input, resumed: true })) return true;
+  if (input.code === 0 || input.timedOut || input.limitHit || !input.sessionId) return false;
+  const missing = /not found|no (?:such |matching )?(?:session|conversation|chat|thread)|does(?: not|n't) exist|unknown (?:session|conversation|chat|thread)|could not (?:find|load|resume)|cannot (?:find|load|resume)|invalid (?:session|conversation|chat)/i;
+  return `${input.stdout}\n${input.stderr}`.split("\n").some(line => line.includes(input.sessionId) && missing.test(line));
+}

@@ -1,7 +1,7 @@
 // Skills that enabled plugins contribute (`contributes.agentSkill`, protocol 1.13.0): reading each body from the plugin
 // bundle, and choosing what the planner installer gets. The installer writes them (plugins/pacer-planners/skill.ts).
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, realpathSync, rmSync } from "node:fs";
-import { join, sep } from "node:path";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, rmdirSync, rmSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import { z } from "zod";
 import { readJson, writeJsonAtomic } from "../fsutil";
 import { pluginRegistry } from "../plugins";
@@ -207,6 +207,22 @@ export function assertKeptSkillsUntouched(files: readonly { path: string; before
 /** `<folder>/skills/<name>/SKILL.md` where the folder name is a plugin skill's, never pacer's own. */
 export const isPluginSkillFile = (path: string): boolean => /\/skills\/(?!pacer\/)[a-z0-9][a-z0-9-]{1,63}\/SKILL\.md$/.test(path);
 
+/** The folders of the plugin skill files the install records name. */
+function recordedSkillFolders(ctx: Ctx): string[] {
+  try {
+    return [...new Set(Object.values(readManifest(ctx).planners).flatMap(record => record.files.map(file => file.path).filter(isPluginSkillFile)).map(path => dirname(path)))];
+  } catch { return []; }
+}
+/** A skill folder whose file went away is removed when nothing else is in it: a file the person put there keeps it. A link is never followed. */
+function dropEmptySkillFolders(folders: readonly string[]): void {
+  for (const dir of folders) {
+    try {
+      if (!lstatSync(dir).isDirectory() || readdirSync(dir).length) continue;
+      rmdirSync(dir);
+    } catch { /* gone already, or not ours to remove */ }
+  }
+}
+
 /** What changing a plugin did to the connected harnesses, in words for the person. */
 export interface SkillSync { results: IntegrationResult[]; notes: string[] }
 
@@ -237,9 +253,12 @@ export async function syncPluginSkills(ctx: Ctx, pluginId: string, options: { ta
     appendPluginLog(ctx, pluginId, "skills", `install records could not be read: ${error instanceof Error ? error.message : String(error)}`);
   }
   let results: IntegrationResult[] = [];
+  // The folders plugin skills were installed in, to tidy once their files are gone.
+  const folders = recorded ? recordedSkillFolders(ctx) : [];
   if (recorded || contributes) {
     const { reconcileIntegrations } = await import("./reconcile");
     results = await reconcileIntegrations(ctx);
+    dropEmptySkillFolders(folders);
     for (const result of results) {
       if (result.state === "conflict" || result.state === "failed") notes.push(`${result.target}: plugin skills were not updated: ${result.detail ?? result.state}`);
       for (const note of result.notes ?? []) if (/\/skills\/|plugin skill/i.test(note)) notes.push(`${result.target}: ${note}`);

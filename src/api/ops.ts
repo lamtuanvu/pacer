@@ -4,6 +4,7 @@ import { validBase } from "../tasks/api";
 import { id, interactive } from "@pacer/protocol-schema/client/op-schemas/core";
 export { draft } from "@pacer/protocol-schema/client/op-schemas/core";
 import { isUpgradeOperation, UPGRADE_REFUSAL } from "./caller-policy";
+import { assertPersonReview } from "../workflow/person-review";
 import { sharedHandover, triggerHandover } from "../tasks/handover-service";
 import { runningWork, workCounts } from "../service/running-work";
 import { restartAfterUpdate } from "../service";
@@ -33,7 +34,6 @@ import { desktopUpdateOps } from "./ops-desktop-update";
 import { desktopReconciliationOps } from "./ops-desktop-reconciliation";
 import { captureBroker } from "../desktop/capture-broker";
 import { desktopOps } from "./ops-desktop";
-import type { DesktopUpdateRuntime } from "../update/desktop/service";
 import { resolvePolicyRepoInput } from "../core/project-policy";
 import * as projectStrategies from "../core/project-strategies";
 import { pruneTasks, restoreTask } from "../tasks/retention";
@@ -111,7 +111,6 @@ export interface OpDeps {
   /** Set only by the running service for a request it answers. It holds the one plugin host that plugin tools run on. */
   inService?: true;
   usageRefreshDone?: () => Promise<void>;
-  desktopUpdates?: DesktopUpdateRuntime;
   onboardingRoute?: import("../onboarding/try").TryDeps["route"];
   snapshotProbe?: boolean;
   terminalPresetsOnly?: boolean;
@@ -348,15 +347,24 @@ export const OPS: Record<string, OpDef> = {
   "onboarding.try": op({ ...OP_SCHEMAS["onboarding.try"], handler: (ctx, _p, deps) => mutation(ctx, "setup", () => setup.onboardingTry(ctx, {route: deps.onboardingRoute, delegate: deps.delegate, spawnRunner: deps.spawnRunner})) }),
   "onboarding.skip": op({ ...OP_SCHEMAS["onboarding.skip"], handler: ctx => mutation(ctx, "setup", () => setup.onboardingSkip(ctx)) }),
   "service.status": op({ ...OP_SCHEMAS["service.status"], handler: ctx => setup.serviceStatus(ctx) }),
+  "work.pause": op({ ...OP_SCHEMAS["work.pause"], handler: async (ctx, p) => {
+    const { pauseRunningWork, PAUSE_WAIT_DEFAULT_S } = await import("../tasks/pause");
+    return pauseRunningWork(ctx, p.wait_s ?? PAUSE_WAIT_DEFAULT_S);
+  } }),
+  "work.resume": op({ ...OP_SCHEMAS["work.resume"], handler: async (ctx, _p, deps) => {
+    const [{ clearPauseHold }, { resumeStalledWork }] = await Promise.all([import("../tasks/pause"), import("../tasks/api")]);
+    const held = clearPauseHold(ctx);
+    await resumeStalledWork(ctx, deps.spawnRunner ?? spawnRunner);
+    return { held };
+  } }),
   "service.handover": op({ ...OP_SCHEMAS["service.handover"], handler: async (ctx, p) => {
-    // While a desktop update can still roll back, or any reservation still refuses new work, signal
-    // nothing: the update's commit (after release) or the caller's next try hands over (ADR 2026-11-25).
-    if ((await import("../update/desktop/store")).desktopTransactionOpen(ctx) || (await import("../update/desktop/admission")).admissionReserved(ctx)) {
+    // While a reservation still refuses new work, signal nothing: the caller's next try hands over.
+    if ((await import("../tasks/admission")).admissionReserved(ctx)) {
       const w = await runningWork(ctx), c = workCounts(w);
       return {pacer: w.pacer, tasks: c.tasks, sessions: c.sessions, handed_over: 0, kept_on_previous_runner: 0, deferred: true,
         summary: "A desktop update is still finishing; running work hands over when it commits."};
     }
-    const fixture = (await import("../update/desktop/native-fixture")).compiledNativeFixture();
+    const fixture = (await import("../service/native-fixture")).compiledNativeFixture();
     const r = await (await import("../service/upgrade")).recoverFixtureHandover(ctx.pacerHome, fixture,
       () => sharedHandover(() => triggerHandover(ctx, {waitMs: (p.wait_s ?? 60) * 1000})));
     return {pacer: r.pacer, tasks: r.tasks, sessions: r.sessions, handed_over: r.handedOver, kept_on_previous_runner: r.keptOnPreviousRunner, summary: r.summary};
@@ -451,6 +459,7 @@ export const OPS: Record<string, OpDef> = {
   "task.request_review": op({ ...OP_SCHEMAS["task.request_review"], handler: (ctx, p) => ({ task: apiTask(ctx, core.tasks.requestReview(ctx, p.id, p)) }) }),
   "task.review": op({ ...OP_SCHEMAS["task.review"], handler: async (ctx, p, deps) => {
       if ((p.verdict === "send_back" || p.verdict === "retry") && isExecutorSession(ctx)) throw new CoreError("not_allowed", EXECUTOR_DELEGATE_ERROR);
+      assertPersonReview(ctx, p.id, deps);
       const work=getWork(ctx,p.id)?readTask(ctx,p.id):null;
       let result: unknown;
       if(work&&!(p.verdict==="send_back"&&core.tasks.canContinue(ctx,work))){
@@ -541,7 +550,7 @@ export const OPS: Record<string, OpDef> = {
   "dispatch.list": op({ ...OP_SCHEMAS["dispatch.list"], handler:(ctx,p)=>listWork(ctx,{...p,excludeRunSteps:p.exclude_run_steps}) }),
   "dispatch.events": op({ ...OP_SCHEMAS["dispatch.events"], handler:(ctx,p)=>scopedWorkEvents(ctx,p.id,p.after??0) }),
   "dispatch.wait": op({ ...OP_SCHEMAS["dispatch.wait"], handler:async(ctx,p)=>summarizeTask(await waitWork(ctx,p.id,p.timeout_s??600)) }),
-  "dispatch.review": op({ ...OP_SCHEMAS["dispatch.review"], handler:(ctx,p)=>reviewWork(ctx,p.id,p.accepted,p.note,p.expect_rev) }),
+  "dispatch.review": op({ ...OP_SCHEMAS["dispatch.review"], handler:(ctx,p,deps)=>{assertPersonReview(ctx,p.id,deps);return reviewWork(ctx,p.id,p.accepted,p.note,p.expect_rev);} }),
   "dispatch.retry": op({ ...OP_SCHEMAS["dispatch.retry"], handler:async(ctx,p,deps)=>summarizeTask(await retryWork(ctx,p.id,{expectRev:p.expect_rev,requestId:p.requestId,feedback:p.feedback},deps.spawnRunner??spawnRunner)) }),
   "dispatch.answer": op({ ...OP_SCHEMAS["dispatch.answer"], handler:async(ctx,p,deps)=>summarizeTask(await answerWork(ctx,p.id,{expectRev:p.expect_rev,requestId:p.requestId,text:p.text},deps.spawnRunner??spawnRunner)) }),
   "dispatch.stop": op({ ...OP_SCHEMAS["dispatch.stop"], handler:(ctx,p)=>summarizeTask(stopWork(ctx,p.id,p.expect_rev)) }),

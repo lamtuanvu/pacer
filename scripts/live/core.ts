@@ -1,6 +1,6 @@
 import { transitionalCoreArgv } from "../lib/ts-core";
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, realpathSync } from "node:fs";
-import { join, relative, resolve, basename, dirname } from "node:path";
+import { join, relative, resolve, basename, dirname, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { sourceFingerprint, type SourceFingerprint } from "./control/fingerprint
 import { seedPluginRemove, seedUi, validateSeed } from "./seed";
 import { deleteSandboxKeychainItems, prepareKeychain } from "./keychain";
 import { processIdentity, signalSameProcess, type ProcessIdentity } from "../lib/process-identity";
+import { assertNotRealInstall } from "../lib/real-install-guard";
 
 /** The default ports of the fixed local model servers (Ollama, LM Studio); mirrors `local_servers` in crates/config-ops. */
 const LOCAL_SERVERS = [{ provider: "ollama", port: 11434 }, { provider: "lmstudio", port: 1234 }];
@@ -28,7 +29,29 @@ function controlDirPath(pacerHome: string): { dir: string; short: boolean } {
 }
 
 export const checkout = resolve(import.meta.dir, "../..");
-export const liveRoot = join(checkout, ".work/live");
+/**
+ * Where sandboxes live: `<checkout>/.work/live`, or `PACER_LIVE_ROOT` when set. Fixture builds
+ * accept only homes of the form `<anything>/.work/live/<id>/home`, so an override must end in
+ * `/.work/live`. Use it to keep sandboxes on the boot volume when the checkout is on an
+ * external disk (macOS asks about removable volumes and launchd refuses logs there).
+ */
+export const liveRoot = liveRootFrom(process.env.PACER_LIVE_ROOT, checkout);
+export function liveRootFrom(override: string | undefined, root: string): string {
+  if (!override) return join(root, ".work/live");
+  if (!isAbsolute(override) || resolve(override) !== override || !override.endsWith("/.work/live")) throw Error("PACER_LIVE_ROOT must be an absolute normalized path ending in /.work/live");
+  assertNotRealInstall(override, "keep live sandboxes there");
+  return override;
+}
+/**
+ * `path` resolved, when it lies strictly inside `root` and outside the real install; throws otherwise.
+ * Compares resolved paths, so `..` segments cannot leave the sandbox.
+ */
+export function insideSandbox(path: string, root: string, what: string): string {
+  const target = resolve(path), base = resolve(root);
+  if (!isAbsolute(path) || !target.startsWith(base + "/")) throw Error(`${what} must be inside the sandbox`);
+  assertNotRealInstall(target, `use ${what}`);
+  return target;
+}
 export interface Session {
   id: string;
   root: string;
@@ -568,7 +591,7 @@ export function stopProcess(pid: number): void {
 }
 export async function down(session: Session, keep = false): Promise<void> {
   if (session.stopped && !existsSync(session.root)) return;
-  // OTA owns its own resource ledger; never remove it through generic sandbox teardown.
+  // The desktop fixture lease owns its resources; never remove them through generic sandbox teardown.
   if (existsSync(join(session.root, "ota"))) {
     const { cleanupOta } = await import("./ota");
     await cleanupOta(session.id, { base: dirname(session.root) });

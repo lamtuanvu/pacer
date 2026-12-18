@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Result } from "../commands/types";
 import { serviceBackend, type ServiceDeps } from "../service";
 import { runningWork, workCounts } from "../service/running-work";
-import { DESKTOP_IDENTIFIERS } from "../update/desktop/bundle-identity";
+import { DESKTOP_IDENTIFIERS } from "./bundle-identity";
 import type { Ctx } from "../types";
 import { writeInstallFile } from "./atomic";
 import { isInsideAppBundle, readOwner, writeOwner } from "./owner";

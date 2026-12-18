@@ -362,7 +362,9 @@ export function diagnosticSummary(check: Pick<Check, 'name' | 'detail' | 'level'
       ['healthy: false', 'The service did not pass its health check'],
       ['binary matches current: false', 'The service uses a different installed version'],
     ].filter(([flag]) => detail.includes(flag!)).map(([, message]) => message);
-    return problems.length ? `${problems.join('. ')}.` : 'The installed service is running, healthy and uses the current version.';
+    // "binary matches" compares the service with the command it was registered from, not with the
+    // desktop app, which may be newer: say nothing about being current.
+    return problems.length ? `${problems.join('. ')}.` : 'The installed service is running and healthy.';
   }
   if (name.startsWith('CLI ')) {
     if (/missing launch flags/.test(detail)) return 'The installed agent does not advertise required launch options.';

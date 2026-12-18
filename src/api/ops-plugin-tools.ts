@@ -16,9 +16,11 @@ import { authorizeWorkGrant } from "../dispatch/work";
 import { isExecutorSession, isOrchestratorSession } from "../install/role";
 import { publishConfigChange } from "../core/events";
 import { callerParticipant } from "../messaging/participants";
+import { neverEnabled, OFF_BY_DEFAULT_HINT } from "../core/plugins";
 import { pluginRegistry } from "../plugins";
 import { callPluginTool, listedPluginTools, runPluginCommand } from "../plugins/tool-call";
 import { setPlannerTools } from "../plugins/tool-consent";
+import { assertLocalTask } from "../plugins/tree-grant";
 import type { PluginCaller } from "../plugins/tools-protocol";
 import { readTask } from "../tasks/store";
 import type { Ctx } from "../types";
@@ -40,6 +42,8 @@ export function pluginCallerOf(ctx: Ctx, deps: OpDeps): PluginCaller {
 function executorCaller(ctx: Ctx, grant: string): PluginCaller {
   const { taskId } = authorizeWorkGrant(ctx, grant);
   const task = readTask(ctx, taskId);
+  // First, so a task on another machine lists nothing and is refused before its input or the plugin is looked at.
+  if (task) assertLocalTask(task);
   const workdir = task?.worktree ?? task?.run?.workdir;
   if (!workdir || !isAbsolute(workdir)) return refuse("This task has no local folder to call plugin tools from");
   const repo = task?.brief.repo;
@@ -73,7 +77,7 @@ export const pluginToolOps: Record<string, OpDef> = {
         const plugin = pluginRegistry(ctx).list(ctx).find(candidate => candidate.id === p.plugin);
         if (!plugin) throw new CoreError("unknown_plugin", `unknown plugin ${p.plugin}`);
         if (!plugin.contributes.includes("mcpTools") && !plugin.contributes.includes("commands")) throw new CoreError("invalid_input", `plugin ${p.plugin} has no tools or commands`);
-        if (!plugin.bundled && !plugin.grant) throw new CoreError("plugin_unavailable", `plugin ${p.plugin} is not enabled`, `Enable it first: pacer plugin enable ${p.plugin}`);
+        if ((!plugin.bundled && !plugin.grant) || neverEnabled(plugin)) throw new CoreError("plugin_unavailable", `plugin ${p.plugin} is not enabled`, pluginRegistry(ctx).offByDefault(p.plugin) ? OFF_BY_DEFAULT_HINT : `Enable it first: pacer plugin enable ${p.plugin}`);
       }
       await setPlannerTools(ctx, p.plugin, p.allow);
       await publishConfigChange(ctx, "plugins");

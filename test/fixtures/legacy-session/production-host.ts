@@ -1,5 +1,5 @@
 // Snapshot of 8df5fe2eb^:src/session/host.ts; only import paths relocated.
-import { beginWorkSync, claimWorkSync, attachRunEvidenceSync, finishWorkSync, markSurvivorSync } from "../../../src/update/desktop/admission.ts";
+import { beginWorkSync, claimWorkSync, attachRunEvidenceSync, finishWorkSync } from "../../../src/tasks/admission.ts";
 import { makeCtx } from "../../../src/ctx.ts";
 import { nativeTerminalEnv } from "../../../src/session/environment.ts";
 import { readReport, writeReport, clearHeldReport } from "../../../src/session/reports.ts";
@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { ViewerHub } from "./production-viewers.ts";
-import { ownProcessIdentity } from "../../../src/update/desktop/process-identity.ts";
+import { ownProcessIdentity } from "../../../src/tasks/process-identity.ts";
 import { currentVersion } from "../../../src/update/version.ts";
 import { SESSION_PROTOCOL, writeSessionVersion } from "../../../src/session/protocol.ts";
 import { Recording } from "../../../src/session/recording.ts";
@@ -70,8 +70,6 @@ export async function sessionHost(dir:string):Promise<number> {
   const lease = inherited ?? beginWorkSync(ctx, { kind: "session", id: createHash("sha256").update(dir).digest("hex"), label: "Executor session" });
   claimWorkSync(ctx, lease);
   attachRunEvidenceSync(ctx, lease, dir);
-  // A session host keeps its terminal across service and desktop updates (ADR 2026-11-25).
-  try { markSurvivorSync(ctx, lease); } catch { /* best effort: an unmarked lease still blocks updates */ }
   // Executor subprocesses must not inherit the private admission capability.
   delete process.env.PACER_ADMISSION_SESSION; delete process.env.PACER_ADMISSION_DIR; delete process.env.PACER_COMPLETION_NONCE;
   // Interactive roots a person started keep their terminal after reporting done; the report stays in

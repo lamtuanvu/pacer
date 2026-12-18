@@ -2,6 +2,7 @@ import { authorizeRoute } from "./policy-route";
 import { requireAgentWorkspaceBackend } from '../session/agents-state';
 import { agentChecksPending } from "../session/agents-checks";
 import { autoCleanTask } from "./cleanup";
+import { autoSettleTask } from "./settle";
 import { getWork, pendingChildren, issueWorkGrant, revokeWorkGrants } from "../dispatch/work";
 import { issueEnforcementToken, revokeEnforcementTokens } from "../dispatch/enforcement-token";
 import { certificateEvidence, enforcementExclusion, resolveEnforcementTarget, STRICT_INTERACTIVE_REASON } from "../dispatch/enforcement";
@@ -18,11 +19,13 @@ import { selectModel } from "../dispatch/tier-select";
 import { fallbackTier } from "../dispatch/tier-fallback";
 import { storedObservations } from "../dispatch/refresh";
 import { ensureRunnerIntegration } from "../core/integrations";
-import { beginWorkSync, claimWorkSync, finishWorkSync } from "../update/desktop/admission";
+import { beginWorkSync, claimWorkSync, finishWorkSync } from "./admission";
 import { installHandoverHandler, registerRunnerLease } from "./handover";
+import { pausedForUpdate } from "./pause";
+import { readRun } from "../supervisor/run";
 import { appendActivity } from "../activity/log";
 import { currentVersion } from "../update/version";
-import { processIdentity } from "../update/desktop/process-identity";
+import { processIdentity } from "./process-identity";
 import { restrictEligibility } from "../engine/eligibility";
 import { accountEvidenceScope, recordExecutionEvidence } from "../core/evidence";
 import { prepareLaunch, launchEvidenceCurrent } from "./eligibility";
@@ -160,6 +163,7 @@ async function finish(ctx: Ctx, id: string, result: TaskResult): Promise<TaskRec
     delete t.childIdentity;
     delete t.runnerPid;
     delete t.handover;
+    delete t.pausedForUpdate;
   }));
   if (finished.state === "done") {
     const seen = new Set<string>([id]);
@@ -211,6 +215,9 @@ export async function runTask(ctx: Ctx, id: string, deps: RunnerDeps = DEFAULTS)
       await drainQueue({...ctx, now: ctx.now + (Date.now() - startedAt)/1000}, deps.spawnRunner, {
         loadStrategy: deps.loadStrategy, computeStatus: deps.computeStatus, hooks: deps.hooks,
       }).catch(() => {});
+      // Build output and a clean worktree go now, before any review (src/tasks/settle.ts); after the drain so the
+      // next queued task does not wait for a large target/ to be deleted.
+      await autoSettleTask(ctx, id);
     }
   }
 }
@@ -323,6 +330,13 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
     }
     for (let i = 0; i < attemptBudget; i++) {
       const resuming = i === 0 && task.run && task.run.attempt > task.attempts.length ? task.run : null;
+      // A paused owned attempt continues its agent session through the direct launcher, as a takeover does:
+      // the provider's run claim covers only the run it started.
+      if (resuming && task.executorProvider === "pacer-exec-direct" && pausedForUpdate(task) && !resuming.host &&
+        !task.stopPending && !readRun(resuming.dir).alive) task = updateTask(ctx, id, current => {
+        delete current.executorProvider; delete current.startIntent; delete current.runClaim;
+        delete current.executorExitReceipt; delete current.executorReportReceipt;
+      });
       if (resuming && task.executorProvider && task.stopPending)
         return updateTask(ctx, id, current => { if (current.runnerPid === process.pid) delete current.runnerPid; });
       if (resuming && task.executorProvider && task.executorProvider !== "pacer-exec-direct")
@@ -781,7 +795,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
       const localTop = localGit && !("error" in localGit) ? realpathSafe(localGit.top) : realpathSafe(task.brief.repo);
       const localBusy = localOwnerCandidate && listTasksWhere(ctx, { states: ["running"] }).some(other => {
         const path = realpathSafe(other.worktree ?? other.result?.worktree ?? other.brief.repo);
-        return other.id !== task.id && !!other.runnerPid && pidAlive(other.runnerPid) &&
+        return other.id !== task.id && (!!other.runnerPid && pidAlive(other.runnerPid) || pausedForUpdate(other)) &&
           other.placement?.mode === "current" && (path === localTop || path.startsWith(`${localTop}/`));
       });
       const localPlacement = localOwnerCandidate && task.worktree ?
@@ -1067,6 +1081,23 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         return finish(ctx, id, { status: deadline ? "failed" : "stopped", executor: pick, model: cfg.model,
           files: "", report: out.report, backend: "direct" });
       }
+      const paused = readTask(ctx, id);
+      // Paused for an update: the agent was stopped, not finished. Leave the attempt open for the resume.
+      if (paused && pausedForUpdate(paused)) {
+        return updateTask(ctx, id, current => {
+          if (current.runnerPid === process.pid) delete current.runnerPid;
+          delete current.childPid; delete current.childIdentity;
+        });
+      }
+      if (out.sessionLost) {
+        task = updateTask(ctx, id, current => {
+          current.attempts.push(out.attempt);
+          delete current.pendingAttempt; delete current.childPid; delete current.childIdentity; delete current.pausedForUpdate;
+        });
+        if (work) { releaseDispatch(ctx, id); revokeWorkGrants(ctx, id); revokeEnforcementTokens(ctx, id); }
+        return finish(ctx, id, { status: "failed", executor: pick, model: cfg.model, files: "", report: out.sessionLost,
+          backend: out.backend ?? attemptedBackend, ...(out.worktree ? { worktree: out.worktree } : {}) });
+      }
       const marked = readTask(ctx, id);
       if (marked?.unresponsive) {
         // The broker stopped this run for pings that went unanswered; consume the mark and carry it on the attempt.
@@ -1234,6 +1265,12 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
     return finish(ctx, id, { status: failure || !excluded.some(e => e.reason === "exhausted" || e.eligibility?.budget === "exhausted") && !lastLimitReport ? "failed" : "limit", executor: failure?.brokenExecutor ?? attemptedExecutor, model: attemptedModel, files: "", report: failure ? `executor not working: ${failure.brokenReason}` : [why, lastLimitReport].filter(Boolean).join("\n\n"), backend: attemptedBackend, ...failure });
   } catch (error) {
     const message = error instanceof CoreError ? [error.message, error.hint].filter(Boolean).join(". ") : error instanceof Error ? error.message : String(error);
+    const latest = readTask(ctx, id);
+    // A runner error while its attempt is paused leaves the task to the resume, not to a failure.
+    if (latest && pausedForUpdate(latest)) {
+      console.error(`pacer: ${id} runner error while paused: ${message}`);
+      return updateTask(ctx, id, current => { if (current.runnerPid === process.pid) delete current.runnerPid; });
+    }
     return finish(ctx, id, { status: "failed", executor: attemptedExecutor, model: attemptedModel, files: "", report: `pacer runner error: ${message}`, backend: attemptedBackend });
   }
 }

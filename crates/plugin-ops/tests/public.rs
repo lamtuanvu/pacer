@@ -50,6 +50,7 @@ fn fixture() -> (tempfile::TempDir, Ctx, Host, PublicOperations) {
             id: "fx-ui".into(),
             manifest: Some(manifest),
             bundled: false,
+            off_by_default: false,
             grant: Value::Null,
             state: "needs_grant".into(),
             error: None,

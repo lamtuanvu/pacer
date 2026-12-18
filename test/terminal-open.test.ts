@@ -5,7 +5,7 @@ import { openInTerminal, type TerminalDeps } from "../src/terminal/open";
 import { detectTerminal } from "../src/session/targets";
 import * as config from "../src/core/config";
 import { fakeCtx, realRun } from "./helpers";
-import { reserveIdle } from "../src/update/desktop/admission";
+import { reserveIdle } from "../src/tasks/admission";
 import { closeTerminal, getTerminal } from "../src/terminal/workspace";
 
 function deps(overrides: Partial<TerminalDeps> = {}) {

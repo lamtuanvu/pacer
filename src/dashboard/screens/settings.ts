@@ -7,7 +7,7 @@ import { cols, flex, glyph, heading, span, statusSpans, wrap, type Line, cellWid
 import type { Act, Item } from "../state";
 import { blank, defined, empty, executorName, GAP, MARK, opAct, time, updateState } from "./common";
 import { desktopAdoptionConfirmation, desktopUpdateIndicator, desktopUpdateView, updateIntent, type DesktopAction } from "../../view-model/updates";
-import type { UpdateStatus } from "../../update/desktop/types";
+import type { UpdateStatus } from "../../update/desktop-status";
 import { errorRows } from "./review";
 import type { Resource, Row, ScreenCtx, ScreenView, SettingsData } from "./types";
 

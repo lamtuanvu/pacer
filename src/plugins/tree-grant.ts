@@ -64,6 +64,13 @@ export function withTrees(ctx: Pick<Ctx, "home" | "pacerHome">, requests: readon
 
 export type TreeTask = Pick<TaskRecord, "id" | "worktree" | "run" | "runClaim" | "remotePrepareIntent">;
 
+/** Refuses a task that runs on another machine: its paths mean nothing here, so no plugin call is made for it. */
+export function assertLocalTask(task: Omit<TreeTask, "id">): void {
+  const folder = task.worktree ?? task.run?.workdir;
+  if (task.run?.host || task.run?.remoteWorktree || task.runClaim?.host || task.remotePrepareIntent || (folder !== undefined && !isAbsolute(folder)))
+    denied("the task runs on another machine, so its directory cannot be granted");
+}
+
 /**
  * The trees a caller brings to the call: a user or planner none, an executor the directory of its own task, read and
  * write. That is the whole worktree pacer made for the task, or else the folder the task works in. The latter can be
@@ -74,8 +81,7 @@ export function callerTrees(ctx: Pick<Ctx, "pacerHome">, caller: PluginCaller, t
   if (caller.kind !== "executor") return [];
   if (!task || task.id !== caller.taskId) return denied("that is another task's directory");
   const folder = task.worktree ?? task.run?.workdir;
-  if (task.run?.host || task.run?.remoteWorktree || task.runClaim?.host || task.remotePrepareIntent || (folder !== undefined && !isAbsolute(folder)))
-    return denied("the task runs on another machine, so its directory cannot be granted");
+  assertLocalTask(task);
   if (folder === undefined) return [];
   const inside = relative(join(ctx.pacerHome, "worktrees"), folder).split(sep);
   if (inside[0] === "..") return [{ name: "worktree", root: folder, mode: "read-write" }];

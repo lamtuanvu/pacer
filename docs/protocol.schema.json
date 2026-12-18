@@ -1262,6 +1262,20 @@
         "view": {
           "type": "string",
           "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "pictures": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "built",
+                "board"
+              ]
+            }
+          ]
         }
       },
       "required": [
@@ -1875,6 +1889,117 @@
       ],
       "additionalProperties": false
     },
+    "CanvasKindBuildParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "boards": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          }
+        },
+        "workflow": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "id",
+        "boards"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasKindDisableParams": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasKindEnableParams": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+        },
+        "preview": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasKindListParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "CanvasKindStartParams": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+        },
+        "repo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "brief": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 7900
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "inputs": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "number"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "repo",
+        "brief"
+      ],
+      "additionalProperties": false
+    },
     "CanvasProjectCloseParams": {
       "type": "object",
       "properties": {
@@ -1979,6 +2104,57 @@
       },
       "required": [
         "id"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasUrlReportParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "viewport": {
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8000
+            },
+            "h": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8000
+            }
+          },
+          "required": [
+            "w",
+            "h"
+          ],
+          "additionalProperties": false
+        },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "board",
+        "url"
       ],
       "additionalProperties": false
     },
@@ -8526,6 +8702,22 @@
       "additionalProperties": false
     },
     "VersionGetParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "WorkPauseParams": {
+      "type": "object",
+      "properties": {
+        "wait_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 30
+        }
+      },
+      "additionalProperties": false
+    },
+    "WorkResumeParams": {
       "type": "object",
       "properties": {},
       "additionalProperties": false

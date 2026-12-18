@@ -34,7 +34,7 @@ import { panelCommands, usePanelState } from "./panels";
 import { FrameContext, type FrameHeading } from "./slots";
 import { DOCK_ID, TerminalDock } from "./TerminalDock";
 import { activeRepo } from "./narrow";
-import { assistantPage, useAssistantHost } from "./assistant-entry";
+import { assistantPage, assistantView, useAssistantHost, useAssistantView } from "./assistant-entry";
 
 /** The sheet loads after first paint so it stays out of the main bundle. Older services never load it. */
 function AssistantLoader(props: { route: Route; narrow: boolean; repo: string | null; repoLabel: string | null; onNewTask: () => void }) {
@@ -44,7 +44,8 @@ function AssistantLoader(props: { route: Route; narrow: boolean; repo: string | 
 }
 
 interface LayoutCloseState {
-  chatPanels?: boolean; dockAvailable: boolean; dockOpen: boolean; workPanels: boolean; newTaskPanels: boolean; tasksPanels: boolean; tracePanels: boolean; agentsPanels: boolean; setupPanels: boolean; inspectorOpen: boolean; taskPanels: boolean; detailsOpen: boolean; scopeOpen: boolean; tasksOpen: boolean; hasLeft: boolean; leftOpen: boolean;
+  /** The assistant's full view is up: ⌘W collapses it before anything behind it closes. */
+  assistant?: () => boolean; dockAvailable: boolean; dockOpen: boolean; workPanels: boolean; newTaskPanels: boolean; tasksPanels: boolean; tracePanels: boolean; agentsPanels: boolean; setupPanels: boolean; inspectorOpen: boolean; taskPanels: boolean; detailsOpen: boolean; scopeOpen: boolean; tasksOpen: boolean; hasLeft: boolean; leftOpen: boolean;
   setDockOpen: (open: boolean) => void; setInspectorOpen: (open: boolean) => void; setDetailsOpen: (open: boolean) => void; setScopeOpen: (open: boolean) => void; setTasksOpen: (open: boolean) => void; setLeftOpen: (open: boolean) => void;
 }
 interface LayoutCloseDocument {
@@ -63,7 +64,8 @@ export function closeOpenDialog(document: { querySelectorAll(selector: string): 
 }
 /** The same close cascade used by the desktop command, with a small document seam for tests. */
 export function closeLayoutView(state: LayoutCloseState, document: LayoutCloseDocument): boolean {
-  const { chatPanels, dockAvailable, dockOpen, workPanels, newTaskPanels, tasksPanels, tracePanels, agentsPanels, setupPanels, inspectorOpen, taskPanels, detailsOpen, scopeOpen, tasksOpen, hasLeft, leftOpen, setDockOpen, setInspectorOpen, setDetailsOpen, setScopeOpen, setTasksOpen, setLeftOpen } = state;
+  const { assistant, dockAvailable, dockOpen, workPanels, newTaskPanels, tasksPanels, tracePanels, agentsPanels, setupPanels, inspectorOpen, taskPanels, detailsOpen, scopeOpen, tasksOpen, hasLeft, leftOpen, setDockOpen, setInspectorOpen, setDetailsOpen, setScopeOpen, setTasksOpen, setLeftOpen } = state;
+  if (assistant?.()) return true;
   // Reuse the selected workspace tab's existing close action, including its state cleanup.
   const tab = document.querySelector('[id^="workspace-panels-"][role="tab"][aria-selected="true"]');
   const close = tab?.parentElement?.querySelector('button[aria-label^="Close "]');
@@ -71,7 +73,7 @@ export function closeLayoutView(state: LayoutCloseState, document: LayoutCloseDo
   if (dockAvailable && dockOpen) { setDockOpen(false); return true; }
   if ((workPanels || newTaskPanels || tasksPanels || tracePanels || agentsPanels) && inspectorOpen) { setInspectorOpen(false); return true; }
   if (taskPanels && detailsOpen) { setDetailsOpen(false); return true; }
-  if ((workPanels || chatPanels) && scopeOpen) { setScopeOpen(false); return true; }
+  if (workPanels && scopeOpen) { setScopeOpen(false); return true; }
   if (taskPanels && tasksOpen) { setTasksOpen(false); return true; }
   if ((hasLeft || setupPanels) && leftOpen) { setLeftOpen(false); return true; }
   return false;
@@ -139,18 +141,19 @@ export function Layout({ route, loadingRoute = route, state, title, onDelegate =
   // Panels beside a session, or a chat and its list, start open only where they leave it room; a saved choice always wins.
   const roomy = typeof matchMedia === "function" && matchMedia("(min-width: 1100px)").matches;
   const assistantAvailable = !!context && route.name !== "setup" && route.name !== "loading" && !state.sessionEnded && state.features.ops.has("assistant.status");
-  // The assistant's full view fills the left panel with its chats, while its host is there to do so.
-  const host = useAssistantHost(), chatPanels = !narrow && wide && route.name === "assistant" && !!host && assistantAvailable, scopePanel = workPanels || chatPanels;
+  const scopePanel = workPanels;
+  // The assistant's full view covers the content area: the page's own side panels are hidden (not unmounted) and the
+  // panel toggles, ⌘B and ⌥⌘B, show or hide the full view's chats and details instead, where there is room for them.
+  const assistantPanels = useAssistantView(), assistantFull = assistantPanels.full && !narrow && wide;
+  const assistantRoom = useMedia("(min-width: 1100px)", true) && assistantFull;
   // Dispatcher › Agents opens the inspector for its agent list itself; other settings pages keep it closed.
-  const [inspectorOpen, setInspectorOpen] = usePanelState(`${route.name}.inspector`, route.name !== "dispatch" && route.name !== "settings" && (route.name !== "assistant" || roomy), route.name === "dispatch");
+  const [inspectorOpen, setInspectorOpen] = usePanelState(`${route.name}.inspector`, route.name !== "dispatch" && route.name !== "settings", route.name === "dispatch");
   const newTaskPanels = !narrow && wide && route.name === "new-task";
   // The Tasks board fills the right panel with the selected task; its own task route (with an id) renders Trace instead.
   const tasksPanels = !narrow && wide && route.name === "sessions" && !route.id;
   const tracePanels = !narrow && wide && ((route.name === "sessions" && !!route.id) || route.name === "task-review" || route.name === "task-failure");
-  // Between both panels a chat needs 1100px; with less, where it runs shows here once its list is closed (the composer's agent pill opens it too).
-  const chatRoom = useMedia("(min-width: 1100px)", true) || !scopeOpen;
-  // Dispatcher › Agents puts its agent list, Who can run what its profiles and task preview, and the assistant where its chat runs, in the right panel.
-  const agentsPanels = !narrow && wide && (chatPanels && chatRoom || route.name === "settings" && (route.section === "agents" || route.section === "rules"));
+  // Dispatcher › Agents puts its agent list, and Who can run what its profiles and task preview, in the right panel.
+  const agentsPanels = !narrow && wide && route.name === "settings" && (route.section === "agents" || route.section === "rules");
   const setupPanels = !narrow && wide && route.name === "setup";
   // The canvas lists its boards and revisions in the right panel.
   const canvasPanels = !narrow && wide && route.name === "canvas";
@@ -174,16 +177,21 @@ export function Layout({ route, loadingRoute = route, state, title, onDelegate =
     setDockOpen(!dockOpen);
   };
   useLayoutEffect(() => {
+    if (assistantFull) {
+      const toggle = (side: "chats" | "details") => () => assistantView.set({ [side]: !assistantView.get()[side] });
+      const offs = panelCommands(assistantRoom ? toggle("chats") : undefined, dockAvailable ? toggleDock : undefined, assistantRoom ? toggle("details") : undefined).map(command => commands.register(command));
+      return () => offs.forEach(off => off());
+    }
     const offs = panelCommands(scopePanel ? () => setScopeOpen(!scopeOpen) : hasLeft || setupPanels ? () => setLeftOpen(!leftOpen) : taskPanels ? () => setTasksOpen(!tasksOpen) : undefined,
       dockAvailable ? toggleDock : undefined, rightInspector ? () => setInspectorOpen(!inspectorOpen) : taskPanels ? () => setDetailsOpen(!detailsOpen) : undefined).map(command => commands.register(command));
     return () => offs.forEach(off => off());
-  }, [hasLeft, leftOpen, taskPanels, tasksOpen, detailsOpen, dockAvailable, dockOpen, scopePanel, scopeOpen, inspectorOpen, newTaskPanels, tasksPanels, tracePanels, agentsPanels, setupPanels, rightInspector, route.name]);
+  }, [hasLeft, leftOpen, taskPanels, tasksOpen, detailsOpen, dockAvailable, dockOpen, scopePanel, scopeOpen, inspectorOpen, newTaskPanels, tasksPanels, tracePanels, agentsPanels, setupPanels, rightInspector, route.name, assistantFull, assistantRoom]);
   useLayoutEffect(() => {
     if (!isDesktop()) return;
     return registerViewClose(commands, { apple: isMacPlatform(), hide: () => { void windowControls().close(); }, close: () => {
-      return closeOpenDialog(document) || closeLayoutView({ chatPanels, dockAvailable, dockOpen, workPanels, newTaskPanels, tasksPanels, tracePanels, agentsPanels, setupPanels, inspectorOpen, taskPanels, detailsOpen, scopeOpen, tasksOpen, hasLeft, leftOpen, setDockOpen, setInspectorOpen, setDetailsOpen, setScopeOpen, setTasksOpen, setLeftOpen }, document);
+      return closeOpenDialog(document) || closeLayoutView({ assistant: assistantView.close, dockAvailable, dockOpen, workPanels, newTaskPanels, tasksPanels, tracePanels, agentsPanels, setupPanels, inspectorOpen, taskPanels, detailsOpen, scopeOpen, tasksOpen, hasLeft, leftOpen, setDockOpen, setInspectorOpen, setDetailsOpen, setScopeOpen, setTasksOpen, setLeftOpen }, document);
     } });
-  }, [chatPanels, dockAvailable, dockOpen, workPanels, newTaskPanels, tasksPanels, tracePanels, agentsPanels, setupPanels, inspectorOpen, taskPanels, detailsOpen, scopeOpen, tasksOpen, hasLeft, leftOpen, route.name]);
+  }, [dockAvailable, dockOpen, workPanels, newTaskPanels, tasksPanels, tracePanels, agentsPanels, setupPanels, inspectorOpen, taskPanels, detailsOpen, scopeOpen, tasksOpen, hasLeft, leftOpen, route.name]);
   // Dispatcher commands exist only where the service offers the operation (UI-13).
   const paused = !!state.snapshot?.pause, ops = state.features.ops, api = context?.api;
   // The UI has its own API client, separate from the store's snapshot transport.
@@ -226,7 +234,11 @@ export function Layout({ route, loadingRoute = route, state, title, onDelegate =
   const loading = !state.snapshot;
   const outdated = !loading && NEEDS_READ_MODEL.has(route.name) && !state.features.readModel;
   // Dispatcher still relies on the shell for its h1 on narrow layouts; settings (including Assistant) own PageHead.
-  const topBar = <TopBar narrow={narrow} title={title} planner={state.snapshot?.planner ?? null} mode={state.snapshot?.mode?.mode ?? ""} connected={state.connected} lastUpdate={state.snapshot?.at ?? null} onDelegate={onDelegate} delegate={route.name !== "dispatch"} pageTitle={narrow && route.name === "dispatch" || route.name !== "new-task" && (route.name !== "sessions" || !!route.id) && route.name !== "terminal" && !pageOwnsTitle(route) && route.name !== "dispatch" && route.name !== "review" && route.name !== "plugin" && route.name !== "settings" && route.name !== "add-executor" && (route.name !== "hosts" || (!!route.alias && !!state.snapshot?.hosts?.some(host => host.alias === route.alias)))} plannerFigure={route.name !== "dispatch"} search={searchable ? <CommandTrigger onOpen={togglePalette} /> : undefined} narrowSearch={searchable ? <CommandTrigger narrow onOpen={togglePalette} /> : undefined} brand={<AppLink className="pc-topbar__home" to={routes.dispatch()} query={route.query} aria-label="pacer home"><Mark size={18} wordmark={false} /></AppLink>} panels={{ ...(scopePanel ? { left: { open: scopeOpen, toggle: () => setScopeOpen(!scopeOpen) } } : hasLeft || setupPanels ? { left: { open: leftOpen, toggle: () => setLeftOpen(!leftOpen) } } : taskPanels ? { left: { open: tasksOpen, toggle: () => setTasksOpen(!tasksOpen) } } : {}),
+  const assistantToggles = assistantRoom ? {
+    left: { open: assistantPanels.chats, toggle: () => assistantView.set({ chats: !assistantPanels.chats }) },
+    right: { open: assistantPanels.details, toggle: () => assistantView.set({ details: !assistantPanels.details }), label: "chat details", keys: isMacPlatform() ? "Alt+Meta+B" : "Alt+Control+B" },
+  } : {};
+  const topBar = <TopBar narrow={narrow} title={assistantFull ? "Assistant" : title} planner={state.snapshot?.planner ?? null} mode={state.snapshot?.mode?.mode ?? ""} connected={state.connected} lastUpdate={state.snapshot?.at ?? null} onDelegate={onDelegate} delegate={route.name !== "dispatch"} pageTitle={assistantFull || narrow && route.name === "dispatch" || route.name !== "new-task" && (route.name !== "sessions" || !!route.id) && route.name !== "terminal" && !pageOwnsTitle(route) && route.name !== "dispatch" && route.name !== "review" && route.name !== "plugin" && route.name !== "settings" && route.name !== "add-executor" && (route.name !== "hosts" || (!!route.alias && !!state.snapshot?.hosts?.some(host => host.alias === route.alias)))} plannerFigure={route.name !== "dispatch"} search={searchable ? <CommandTrigger onOpen={togglePalette} /> : undefined} narrowSearch={searchable ? <CommandTrigger narrow onOpen={togglePalette} /> : undefined} brand={<AppLink className="pc-topbar__home" to={routes.dispatch()} query={route.query} aria-label="pacer home"><Mark size={18} wordmark={false} /></AppLink>} panels={assistantFull ? { ...assistantToggles, ...(dockAvailable ? { dock: { open: dockOpen, toggle: toggleDock } } : {}) } : { ...(scopePanel ? { left: { open: scopeOpen, toggle: () => setScopeOpen(!scopeOpen) } } : hasLeft || setupPanels ? { left: { open: leftOpen, toggle: () => setLeftOpen(!leftOpen) } } : taskPanels ? { left: { open: tasksOpen, toggle: () => setTasksOpen(!tasksOpen) } } : {}),
       ...(dockAvailable ? { dock: { open: dockOpen, toggle: toggleDock } } : {}), ...(rightInspector ? { right: { open: inspectorOpen, toggle: () => setInspectorOpen(!inspectorOpen), label: "Inspector", keys: isMacPlatform() ? "Alt+Meta+B" : "Alt+Control+B" } } : taskPanels ? { right: { open: detailsOpen, toggle: () => setDetailsOpen(!detailsOpen), label: "details panel", keys: isMacPlatform() ? "Alt+Meta+B" : "Alt+Control+B" } } : {}) }}
     heading={heading} context={setTitleSlot} actions={setActionSlot} showActions={route.name !== "setup"} />;
   const settings = SETTINGS.has(route.name) && (hasLeft
@@ -235,11 +247,11 @@ export function Layout({ route, loadingRoute = route, state, title, onDelegate =
   const setupRail = setupPanels && <SidePanel side="left" label="Setup steps" wide bar={false} open={leftOpen} onToggle={setLeftOpen}><div id="pc-side-panel-left" ref={setLeftSlot} className="pc-frame-slot" /></SidePanel>;
   const tasks = taskPanels && <SidePanel side="left" label="Workspace" resize={{key:"pacer.workspace.left-width",initial:272,min:200,max:480}} wide bar={false} contentToggle open={tasksOpen} onToggle={setTasksOpen}><div ref={setLeftSlot} className="pc-frame-slot" /></SidePanel>;
   const details = taskPanels && <SidePanel side="right" label="Task" resize={{key:"pacer.workspace.right-width",initial:320,min:260,max:560}} open={detailsOpen} onToggle={setDetailsOpen} bar={false}><div ref={setRightSlot} className="pc-frame-slot" /></SidePanel>;
-  return <NarrowContext.Provider value={narrow}><FrameContext.Provider value={slots}><DensityProvider value={density}><AppFrame narrow={narrow}
+  return <NarrowContext.Provider value={narrow}><FrameContext.Provider value={slots}><DensityProvider value={density}><AppFrame narrow={narrow} covered={assistantFull}
     header={setHeaderSlot}
     top={narrow && route.name === "setup" ? null : topBar}
     activity={<Rail terminal={dockAvailable ? {open:dockOpen,toggle:toggleDock} : undefined} route={route} counts={counts} narrow={narrow} settingsAttention={settingsAttention(state.snapshot)} />}
-    left={settings || setupRail || tasks || (scopePanel && scopeOpen && <aside className="pc-side-panel pc-side-panel--left pc-side-panel--wide pc-scope-panel" aria-label={chatPanels ? "Assistant" : "Scope"}><div id="pc-side-panel-left" ref={setLeftSlot} className="pc-frame-slot" /></aside>)}
+    left={settings || setupRail || tasks || (scopePanel && scopeOpen && <aside className="pc-side-panel pc-side-panel--left pc-side-panel--wide pc-scope-panel" aria-label="Scope"><div id="pc-side-panel-left" ref={setLeftSlot} className="pc-frame-slot" /></aside>)}
     right={details || (rightInspector && inspectorOpen && <aside className="pc-side-panel pc-side-panel--right" aria-label="Inspector"><div id="pc-side-panel-right" ref={setRightSlot} className="pc-frame-slot" /></aside>)}
     live={offlineBanner && !state.connected && state.snapshot ? <OfflineNotice lastUpdate={state.snapshot.at} updating={updateInProgress(state.jobs)} /> : desktopWarning ? <DesktopWarningBar warning={desktopWarning} /> : state.connected && state.snapshot?.service?.waiting?.kind === "folder" ? <div className="connection-bar"><span className="connection-bar__glyph" aria-hidden="true">◐</span><span>pacer is waiting to read {state.snapshot.service.waiting.path}. The app remains available while it waits.</span></div> : null}
     mainClass={`pc-main${taskPanels?" pc-main--workbench":""}${loading || !outdated && ["task-failure","task-review","new-task","insights","assistant","canvas","dispatch","review","settings","hosts","add-executor","sessions","terminal","setup"].includes(route.name)?" pc-main--canvas":""}${!loading && !outdated && FILL_ROUTES.has(route.name)?" pc-main--fill":""}`}

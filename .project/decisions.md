@@ -35,6 +35,9 @@ whichever occurs first. It cannot authorize subsequent changes or deployments.
 | Date | Decision | Rules affected | Decided by | Source |
 |------|----------|----------------|------------|--------|
 | 2026-12-04 | OD-7 partially resolved (M3 A5): `src/console/`, `src/api/cmd.ts`, the unreachable `src/exec/caller-wake.ts` and the dead desktop waiting-intent store `src/update/desktop/reconciliation-store.ts` are deleted with their dedicated tests; the `changes.py` and CI-selection mappings for them are removed. `src/link/` is the live outbox and event pipeline (pump, publish, store, envelope), ported in B1 and deleted with `src/` in D3; ARCH-10 stays proposed until then. Kept by the A5 reachability proof and plan rule 5: `src/usage/{byteplus,cache,metered}.ts` and `src/plugins/executor-session-state.ts` (cutover and flag-off references in parity tests), `src/update/desktop/bootstrap/{identity,types}.ts` (the Rust `bootstrap_identity.rs` port and its fingerprint test; `releases.json` is read by Rust via `include_str!`), `src/dashboard/render.ts` (TUI golden reference), `src/update/desktop/fixture-request-stage.ts` (copied by `scripts/live/ota-baseline-request-stages.ts`). | Rules unchanged; ARCH-10 and REPO-9 remain open for `src/link/` | Maintainer-approved plan (A5); proof in the PR | PR #1454 |
+| 2026-12-10 | Accepted residual of the design canvas: a planner session keeps the operator's authority, so it can disable a check plugin (`plugin.disable`, or by editing `strategy.yaml`) and its boards are then no longer held by that plugin's findings. Executor sessions are refused `plugin.disable` and `plugin.remove`; a planner is not, because a planner acts for the operator. It sits next to an earlier design canvas ruling of phase 3: a project first opened with a kind no plugin declares gets no checks, and only a person approves (so an agent that creates a project can avoid checks from the start). Cost: an agent can turn off the checks that would block its own boards. The person sees the plugin state (the plugin is listed as disabled in the app and in `pacer plugin list`) and can enable it again, after which boards are checked again. No code changes with this entry. Granted by @lamtuanvu on 2026-12-10, who chose "Accept as residual". | None amended | @lamtuanvu | Design canvas phase 3 Task 4 review (planner session can disable a check plugin) |
+| 2026-12-08 | Desktop updates are never blocked ([ADR 0034](../docs/decisions/0034-desktop-updates-never-blocked.md)). The maintainer decided the principle "nothing may stop the app from reaching the latest version" and approved the design the same day; the ADR is accepted when its PR merges. The app replaces itself with no preconditions and makes the service match itself; running work is paused and resumed with each agent's session resume; there is no rollback, journal or recovery job; the release signature is the trust boundary. It supersedes the transaction, recovery, admission and native identity decisions of ADR 0001 and the 2026-11-25 desktop update with running work ADR. The previous updater stays in the build as a bridge, and `stable-2.json` and `nightly-2.json` are published beside the first-generation feeds. No rule text changes in this entry. | None amended. REL-9 (feed list) needs a later amendment | @lamtuanvu | [ADR 0034](../docs/decisions/0034-desktop-updates-never-blocked.md); [design](../docs/specs/2026-12-08-desktop-updates-never-blocked-design.md) |
+| 2026-12-08 | Panels floating on the aurora background are the intended general pattern, not a one-off. Confirmed by the maintainer on 2026-12-08, who chose "Make it the general pattern". In the assistant's full view, the chats and the chat's details are panels floating on the aurora inside the expanded sheet (the `AuroraSheet` overlay's own `start`/`end` slots), not the frame's side regions; the frame's side panels are hidden behind the overlay. A separate amendment PR will change UI-28 to allow such panels; until it merges, PR #1513 relies on this entry. Screens inside the frame still fill `FrameSlot name="left"` or `"right"` until then. | UI-28 | @lamtuanvu | PR #1513; maintainer choice "Make it the general pattern" |
 | 2026-12-06 | Proposed amendment 0.28.0 with ADR 0033: pacer owns a canvas frame in the core (projects, boards, isolated preview, comment threads, delivery to agents, findings, `canvas.*` operations) and design is the bundled `pacer-design` plugin. ADR 0016 is adopted in part (plugin tools and commands; not the sandboxed web surface) and its skills row is reversed by a new `agentSkill` contribution. SEC-8 amendment: the desktop CSP may frame only `http://127.0.0.1:*/canvas-preview/`, with no Tauri capability and no IPC; a Tauri-side protocol and browser-only previews were rejected. | P13; ARCH-12; SEC-8; ADR 0016 | @lamtuanvu (decided 2026-12-06; adoption on merge) | [ADR 0033](../docs/decisions/0033-canvas-frame.md); [design canvas design](../docs/specs/2026-12-06-design-canvas-design.md) |
 | 2026-12-02 | Two separate notes on API-5b. First, a correction of the grant that already shipped: `retry` is `step.retry` of a failed step, and `task.review` verdict `retry` stays refused because it would delegate a new task. That correction does not add operations. The shipped grant's read was own-tree `run.get` only. Second, the approved Phase 6 route, which this change implements: a resolved run participant may call read-only `run.get`, `run.list`, `workflow.list` and `workflow.validate` on another run. Those reads omit the decision log. The route is narrowed when the reader's messaging policy or the destination run's tree or project policy denies `run_peer`; list and get use the same decision. The own-run set is review, send-back, `step.retry`, stop, skip, escalate, sub-workflow submission, workflow choice, step results, step artifacts, `question.ask`, `question.get`, `question.list`, `question.answer`, `question.escalate`, `run.decide` (step or `kind: summary`), `run.submit_graph`, `run.sync_base` and `run.publish`. The question reads and the summary decision were already own-run operations; naming them does not add a write. Mutating operations stay on the grant's own run. | API-5b; ADR 0011 run-participant route; ADR 0029 | Correction of shipped retry wording, distinct from the Phase 6 read route; adoption with this change | [ADR 0029](../docs/decisions/0029-workflow-frame.md); [workflow frame design](../docs/specs/2026-11-19-workflow-frame-design.md) |
 | 2026-12-03 | Proposed: the native terminal screen is an in-tree xterm-compatible emulator (`pacer-screen`, a port of xterm.js's parser table and decoder; no dependencies), gated by `scripts/replay-gate` against the xterm.js 6 UnicodeV6 oracle; B5-1 and B5-2 add no engine dependency; B5-2 meets the gate except 48 of 2,000 fuzz replay round trips. Published engines are not chosen because each needs a width patch (15,883 code points differ from `unicode-width` 0.2.3, 14,858 from 0.2.2) plus parser and wrap patches; `wezterm-term` is not published. | ARCH-1; RUST-1, RUST-7; CRATE-5, CRATE-9 | Proposed; accepted on maintainer merge | [ADR 0032](../docs/decisions/0032-native-terminal-screen.md) |
@@ -151,6 +154,61 @@ Follow-up: on the first installed build that contains #1497, check the canvas in
 
 Expiry of the desktop part: that first installed build, or 2026-12-31, whichever comes first.
 
+### UI24-1543 — design canvas final sweep, merge with checks outstanding
+
+Granted by @lamtuanvu on 2026-12-10, for PR #1543 only. After independent review passed (code, UI and QA, six rounds) and the live checks passed, the planner listed what could not be checked; the maintainer chose "Merge with exception".
+
+Scope: CT-11 and UI-24. These may be outstanding at merge: the canvas in the desktop app's WKWebView (toolbar, Fit floor, pan limits, theme following the app); the phone "Board i of N" announcement after an automatic refit when a failed branch's slot arrives (needs a real design run; unit-tested); the Build tab with a really built board and a real New design run. Manual VoiceOver has its own entry in the table below. The QA report stays UNVERIFIED in the PR's evidence manifest, and this entry permits merge although the UI review readiness check fails on that verdict alone. It waives nothing else: failed checks, DCO and other evidence stay required.
+
+Follow-up: on the first installed build that contains #1543, check the desktop canvas toolbar at 1024 and 1440, Fit and panning on a wide canvas, and the phone canvas, with the UI24-1542 checks.
+
+Expiry: the first installed build that contains #1543, or 2026-12-31, whichever comes first.
+
+### UI24-1542 — design canvas batch 3, merge with checks outstanding
+
+Granted by @lamtuanvu on 2026-12-10, for PR #1542 only. After code review, UI review and QA passed with no defects, the planner listed what could not be checked; the maintainer chose "Merge with exception".
+
+Scope: CT-11 and UI-24. These may be outstanding at merge: the measured page colour (`pageBackground`) produced inside the desktop app's WKWebView; the phone "Board i of N" announcement spoken by VoiceOver (it has its own row in the table below). The QA report stays UNVERIFIED in the PR's evidence manifest, and this entry permits merge although the UI review readiness check fails on that verdict alone. It waives nothing else: failed checks, DCO and other evidence stay required.
+
+Follow-up: on the first installed build that contains #1542, check a dark board's contrast findings and the phone canvas announcement in the desktop app with the UI24-1540 checks.
+
+Expiry: the first installed build that contains #1542, or 2026-12-31, whichever comes first.
+
+### UI24-1540 — design canvas phone Fit width, merge with checks outstanding
+
+Granted by @lamtuanvu on 2026-12-10, for PR #1540 only. The planner listed what could not be checked after independent UI review and re-review passed and QA found no defect; the maintainer chose "Merge with exception".
+
+Scope: CT-11 and UI-24. These may be outstanding at merge: touch-drag panning of a wide row on a real phone; iOS Safari; the desktop app's WKWebView; pruning of the pages-seen memory inside a running service (unit-tested). Manual VoiceOver has its own entry in the table below. The QA report stays UNVERIFIED in the PR's evidence manifest, and this entry permits merge although the UI review readiness check fails on that verdict alone. It waives nothing else: failed checks, DCO and other evidence stay required.
+
+Follow-up: on the first installed build that contains #1540, check Fit width, scrolling and sideways panning on a phone and in the desktop app with the UI24-1537 checks.
+
+Expiry: the first installed build that contains #1540, or 2026-12-31, whichever comes first.
+
+### UI24-1537 — design canvas UI fixes and phone layout, merge with checks outstanding
+
+Granted by @lamtuanvu on 2026-12-10, for PR #1537 only. The planner listed the surfaces that cannot be checked in the sandbox after independent UI review (nine rounds, final PASS) and QA passed and the live check showed 17 PASS, 0 FAIL; the maintainer chose "Merge with exception".
+
+Scope: CT-11 and UI-24. These may be outstanding at merge: the iPhone on-screen keyboard over the New design sheet's sticky footer; the phone layout and focus ring in the desktop app's WKWebView; comment mode and the Enable dialog at 375 px; in the live run, the failed-branch slot (stub executors) and Escape while focus is inside a sandboxed board frame. Manual VoiceOver has its own entry in the table below. The QA report stays UNVERIFIED in the PR's evidence manifest, and this entry permits merge although the UI review readiness check fails on that verdict alone. It waives nothing else: failed checks, DCO and other evidence stay required.
+
+Follow-up: on the first installed build that contains #1537, check the canvas on a phone-width window and in the desktop app with the UI24-1520 checks, and the New design sheet with an on-screen keyboard on an iPhone.
+
+Expiry: the first installed build that contains #1537, or 2026-12-31, whichever comes first.
+
+### UI24-1520 — design canvas 3c, phase 4 and phase 5, merge with checks outstanding
+
+Granted by @lamtuanvu on 2026-12-09, for PRs #1520 (phase 3c, the pacer-design plugin), #1521 (phase 4, the design workflow) and #1523 (phase 5, handoff and verify) only. After the planner listed what each PR still needed, the maintainer answered "merge all then trigger new release".
+
+Scope:
+- **Person-only checks of UI24-1510 waived.** UI24-1510 asked a person to run the planner opt-in, `pacer x` and override checks in a sandbox before phase 3c merged. They were prepared but not run by the maintainer. Agent-driven runs in a sandbox, with the agent markers removed, passed all three; that is recorded, not claimed as the person's check.
+- **CT-11 and UI-24, QA UNVERIFIED at merge:** Codex, Cursor and OpenCode acceptance (budget or tooling unavailable); in phase 4, "Author dismissed" live (unit-tested), the critic on a different executor (best effort by spec decision 16) and a crashing branch; in phase 5, the build run's own executor building and verifying (the sandbox cannot connect a Claude account without writing the real Claude configuration); the desktop app for all three.
+- **`verify` loopback exposure accepted.** `verify` and `canvas.url.report` can load any unauthenticated page on this computer's loopback addresses other than pacer's own ports, and show its content and a picture to the caller. The consent text for the design kind says so.
+
+The PRs' QA reports stay UNVERIFIED, and this entry permits merge although the UI review readiness check fails on that verdict alone. It waives nothing else: failed checks, DCO and other evidence stay required.
+
+Follow-up: on the first installed build that contains these PRs, check the canvas panels, New design and the verify panel in the desktop app with the UI24-1497 checks; run the Codex, Cursor and OpenCode acceptance when those harnesses are usable.
+
+Expiry: the first installed build that contains #1523, or 2026-12-31, whichever comes first.
+
 ### UI24-1510 — design canvas phase 3b, merge before the person-only and desktop checks
 
 Granted by @lamtuanvu on 2026-12-08, for PR #1510 only. The planner asked how phase 3b (plugin tools, canvas checks and agent skills, protocol 1.13.0) should merge while QA is UNVERIFIED for surfaces that need a person or the desktop app. The maintainer chose "Merge with exception".
@@ -226,8 +284,14 @@ All other accessibility requirements remain mandatory: accessible names and sema
 
 | Date | Rule | Scope | Granted by | Expires | Reason |
 |------|------|-------|------------|---------|--------|
+| 2026-12-08 | UI-2 (manual VoiceOver pass) | PR #1513 only: the assistant's full view as the expanded aurora sheet (Expand/Collapse and Close, frosted chats and details panels, panel toggles, tooltips) | @lamtuanvu | When #1513 merges | Maintainer chose "Waive for both" (#1512 and #1513) when asked, after disclosure that VoiceOver was untested. Accessible names, keyboard and focus (Escape order, focus handoff between panels and menus, tooltips on focus), contrast on the frosted panels, reduced motion and the 375, 1024 and 1440 px layouts were checked in Chromium and live in a sandbox. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. #1512 records its own row. |
 | 2026-12-08 | UI-2 (manual VoiceOver pass) | PR #1512 only: the assistant's streaming answer, running spinner and caret | @lamtuanvu | When #1512 merges | Maintainer chose "Waive for both" (#1512 and #1513) when asked, after disclosure that VoiceOver was untested. Only the finished answer is announced; streaming text is hidden from reading. Keyboard, focus, reduced motion and Still aurora were checked in Chrome. VoiceOver stays UNVERIFIED; this exception waives no other check. |
 | 2026-12-08 | UI-2 (manual VoiceOver pass) | PRs #1504, #1506, #1507 and #1508 only: the assistant's journal chat, chat list and full view, runs-on panel, and composer menus and context meter | @lamtuanvu | For each PR, when it merges | Maintainer chose "Merge all, waive VoiceOver" when asked whether to merge the assistant PRs, after disclosure that VoiceOver was untested. Accessibility trees, keyboard and focus behavior, reduced motion and the 375 px and 1440 px layouts were checked in Chromium. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
+| 2026-12-10 | UI-2 (manual VoiceOver pass) | PR #1543 only: the canvas board header states, the one-row and narrow desktop toolbar with its View menu, the desktop Fit cue, and panning feedback | @lamtuanvu | When #1543 merges | Maintainer chose "Merge with exception" after the outstanding checks were listed. Accessible names, disclosure semantics, keyboard order, Escape and focus return (including the menu closing on widen) and the 375, 1024 and 1440 px layouts, light and dark, were checked in Chromium and tests. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
+| 2026-12-10 | UI-2 (manual VoiceOver pass) | PR #1542 only: the phone canvas "Board i of N" polite announcement, now spoken only after a pan | @lamtuanvu | When #1542 merges | Maintainer chose "Merge with exception" after the outstanding checks were listed. The live region text, when it fires (pan, not Fit) and the 375 px layout were checked in Chromium and tests. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
+| 2026-12-10 | UI-2 (manual VoiceOver pass) | PR #1540 only: the phone canvas Fit width, the "Board i of N" position chip and its polite announcement, and the View menu Fit width button | @lamtuanvu | When #1540 merges | Maintainer chose "Merge with exception" after the outstanding checks were listed. The live region, keyboard panning, aria-hidden fades and bar, and the 375 px and 1440 px layouts, light and dark, were checked in Chromium and tests. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
+| 2026-12-10 | UI-2 (manual VoiceOver pass) | PR #1537 only: the canvas findings badge, board headers, preview focus ring, verify panel, and the phone toolbar View menu, Build and New design sheets | @lamtuanvu | When #1537 merges | Maintainer chose "Merge with exception" after the outstanding checks were listed. Accessible names, disclosure semantics, keyboard and focus (Escape order, focus return, sheet focus trap, tab order), contrast and the 375 px and 1440 px layouts, light and dark, were checked in Chromium. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
+| 2026-12-09 | UI-2 (manual VoiceOver pass) | PRs #1520, #1521 and #1523 only: the canvas findings, design system and enable panels, New design and the run strip, and the verify panel | @lamtuanvu | For each PR, when it merges | Maintainer answered "merge all then trigger new release" after the outstanding checks were listed. Keyboard, focus and the 375 px and 1440 px layouts were checked in Chromium. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
 | 2026-12-08 | UI-2 (manual VoiceOver pass) | PR #1510 only: plugin card label and the held-board message on the Canvas screen, design canvas phase 3b | @lamtuanvu | When #1510 merges | Maintainer chose "Merge with exception" when asked how to merge with the person-only, desktop and VoiceOver checks outstanding. Plugin cards, grant prompts and the canvas Ready flow were checked in Chromium at 375 px and 1440 px, light and dark. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
 | 2026-12-08 | UI-2 (manual VoiceOver pass) | PR #1509 only: layout reports and screenshots, design canvas phase 3a | @lamtuanvu | When #1509 merges | Maintainer chose "Merge with exception" when asked whether to merge without the desktop app and VoiceOver checks. Keyboard, focus, scrolling and the accessibility tree at 375 px and 1440 px, light and dark, were checked in Chromium while reports ran. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
 | 2026-12-08 | UI-2 (manual VoiceOver pass) | PR #1505 only: comments on the Canvas screen, design canvas phase 2 | @lamtuanvu | When #1505 merges | Maintainer answered "Yes, merge it" when asked whether to merge without testing the desktop app and VoiceOver. Keyboard and focus behavior and the 375 px and 1440 px layouts were checked in Chromium. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
@@ -289,6 +353,31 @@ Scope: PR #1477 only. It covers UI-2, UI-18, UI-24 and CT-11 for these observati
 
 The live run on the reviewed head passed five rows and left these open. Unit, interleave and parity tests, the independent code review and typecheck passed. The exception expires when the next release is published.
 
+### UI24-1519 — desktop updates are never blocked, merge before the remaining UI and live checks
+
+Granted by @lamtuanvu on 2026-12-09 in chat ("ok", then "merge your work and trigger new release"), after the planner listed the open checks below.
+
+Scope: PR #1519 only. It covers UI-2, UI-24 and CT-11 for these items, which stay open at merge:
+- VoiceOver on Settings → Updates, the update notice, the tray update row and the shell failure pages.
+- The real Tauri window and native tray popover, and the independent QA report.
+- Re-review of the UI follow-ups in `9f0233f31`.
+- The maintenance timeout path, and a harness-green run of a released v0.22.1 app updating into this branch. Run 2 of that scenario passed on the product checks: the install committed, the new app signed in, and it owns a healthy service.
+
+CI, the desktop Rust tests, typecheck, the UI source check, live validation of the other scenarios and independent project reviews 1 to 6 passed; review 6's should-fix findings are fixed. The ARCH-1/ARCH-2 question about app-only update commands and the REL-9 feed-list amendment stay open. The exception expires when the next release is published.
+
+
+### UI24-1530 — old desktop updater removed, merge before the remaining UI and live checks
+
+Granted by @lamtuanvu on 2026-12-10 in chat ("merge"), after the planner listed the open checks below.
+
+Scope: PR #1530 only. It covers UI-2, UI-24 and CT-11 for these items, which stay open at merge:
+- A release-signed service starting from the app's bundled CLI end to end; only the `serve_start.rs` unit test covers it.
+- The "can't move the service" notification, which the fixture build compiles out.
+- VoiceOver on Settings → Updates and the takeover confirmation.
+- The text of the opened **Technical details** on the service failure notice.
+- Signed and notarised release builds.
+
+CI tests, Rust, typecheck, live validation of fresh consent, second launch, takeover, Keep mine, failed install with retry, missing CLI and app update with running work, and independent project reviews 1 to 6 passed; the last review had no blocking or should-fix findings. The exception expires when the next release is published.
 
 ## Open decisions
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { handoverCandidates, triggerHandover, upgradeSummary } from "../src/tasks/handover-service";
 import { runningWork, runningWorkLines, workCounts } from "../src/service/running-work";
-import { processIdentity } from "../src/update/desktop/process-identity";
+import { processIdentity } from "../src/tasks/process-identity";
 import { currentVersion } from "../src/update/version";
 import type { RunnerHandover } from "../src/tasks/types";
 import { fakeCtx, tmpDir } from "./helpers";
@@ -101,4 +101,15 @@ test("upgrade summary counts a waiting lane with an owned live worker", async ()
   const report = await triggerHandover(ctx, { waitMs: 0 });
   expect(report).toMatchObject({ tasks: 1, sessions: 0, handedOver: 0, keptOnPreviousRunner: 1 });
   expect(report.summary).toBe(`Updated to v${V}. 1 task and 0 sessions kept running; 1 stayed on the previous runner.`);
+});
+
+test("the caller chooses the summary's wording; an update is the default, also with no work", async () => {
+  const ctx = fakeCtx({ now: Date.now() / 1000 });
+  const signal = () => { throw new Error("nothing to signal"); };
+  // update.apply recovery with nothing running is still an update.
+  expect((await triggerHandover(ctx, { pollMs: 5, signal })).summary)
+    .toBe(`Updated to v${V}. 0 tasks and 0 sessions kept running; 0 stayed on the previous runner.`);
+  running(ctx, 701, advert(701, V), V);
+  const report = await triggerHandover(ctx, { pollMs: 5, signal, prefix: v => `Service restarted on v${v}.` });
+  expect(report.summary).toBe(`Service restarted on v${V}. 1 task and 0 sessions kept running; 0 stayed on the previous runner.`);
 });

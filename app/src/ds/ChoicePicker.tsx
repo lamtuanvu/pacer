@@ -136,8 +136,16 @@ export const ChoicePicker = forwardRef<HTMLButtonElement, ChoicePickerProps>(fun
       const tokens = getComputedStyle(root.current!);
       const bounds = button.getBoundingClientRect();
       const gap = parseFloat(tokens.getPropertyValue('--space-1')) || 0;
-      const below = window.innerHeight - bounds.bottom - gap;
-      const above = bounds.top - gap;
+      // The room is the window's, cut by any ancestor that clips its content (the assistant sheet's layer stops at the status bar).
+      let top = 0, bottom = window.innerHeight;
+      for (let el = root.current!.parentElement; el; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        if (style.overflowY === 'visible' && style.overflowX === 'visible') continue;
+        const rect = el.getBoundingClientRect();
+        top = Math.max(top, rect.top); bottom = Math.min(bottom, rect.bottom);
+      }
+      const below = bottom - bounds.bottom - gap;
+      const above = bounds.top - top - gap;
       const contentHeight = (listbox.current?.scrollHeight ?? popup.scrollHeight) + (search.current?.offsetHeight ?? 0) + gap * 4;
       const desired = Math.min(contentHeight, parseFloat(tokens.getPropertyValue('--size-360')), window.innerHeight / 2);
       const next = below < desired && above > below ? 'above' : 'below';

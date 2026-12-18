@@ -11,7 +11,8 @@ import { callerTrees, withTrees, type TreeRequest } from "../src/plugins/tree-gr
 import {
   CALL_TREES_MAX, TREE_DEPTH_MAX, TREE_LIST_MAX, TREE_LIST_MAX_BYTES, TREE_PATH_MAX_BYTES, TREE_READ_MAX_BYTES, TREE_SCAN_MAX, TREE_WRITE_MAX_BYTES,
 } from "../src/plugins/tree-protocol";
-import { libcNames, writeNative } from "../src/plugins/write-native";
+import { libcNames, NativeWriteError, writeNative } from "../src/plugins/write-native";
+import { constants as osConstants } from "node:os";
 import { createTrees } from "../packages/plugin-sdk/src/trees";
 import { fakeCtx, tmpDir } from "./helpers";
 
@@ -119,6 +120,32 @@ describe("a read-write tree", () => {
     expect(await code(f.write("file"))).not.toBe("ok");
     expect(inside(f.root)).toEqual(["file"]);
     expect(fs.readFileSync(join(f.root, "file"), "utf8")).toBe("old");
+  });
+
+  test("C3/M6: a file no one may write is refused, not replaced", async () => {
+    const f = await fixture(), file = join(f.root, "locked");
+    fs.writeFileSync(file, "old");
+    fs.chmodSync(file, 0o444);
+    expect(await code(f.write("locked"))).toBe("capability_denied");
+    expect(fs.readFileSync(file, "utf8")).toBe("old");
+    expect(fs.statSync(file).mode & 0o777).toBe(0o444);
+    expect(inside(f.root)).toEqual(["locked"]);
+  });
+
+  test("C3/M7: a full disk is reported as a full disk, not as a link", async () => {
+    const f = await fixture(), native = writeNative(), real = native.openAt;
+    spies.push(spyOn(native, "openAt").mockImplementation((...args: Parameters<typeof real>) => {
+      if (String(args[1]).startsWith(".pacer-write-")) throw new NativeWriteError(osConstants.errno.ENOSPC);
+      return real.apply(native, args);
+    }));
+    await expect(f.write("file")).rejects.toMatchObject({ code: "plugin_unavailable", message: expect.stringContaining("ENOSPC") });
+  });
+
+  test("C3/M5: when removing the staged file fails too, the write's own error is reported", async () => {
+    const f = await fixture();
+    spies.push(spyOn(writeNative(), "renameAt").mockImplementation(() => { throw new NativeWriteError(osConstants.errno.EROFS); }));
+    spies.push(spyOn(writeNative(), "unlinkAt").mockImplementation(() => { throw new NativeWriteError(osConstants.errno.EPERM); }));
+    await expect(f.write("file")).rejects.toMatchObject({ code: "plugin_unavailable", message: expect.stringContaining("EROFS") });
   });
 });
 

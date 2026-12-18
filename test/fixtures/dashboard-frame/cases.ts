@@ -7,7 +7,7 @@ import { PLAIN_THEME } from "../../../src/dashboard/theme";
 import type { ClientSnapshot } from "../../../src/view-model/snapshot";
 import type { DashData, SettingsData, TaskDetail } from "../../../src/dashboard/screens/types";
 import type { RenderOptions } from "../../../src/dashboard/render";
-import type { UpdateStatus } from "../../../src/update/desktop/types";
+import type { UpdateStatus } from "../../../src/update/desktop-status";
 import type { UiState } from "../../../src/dashboard/state";
 import type { ThreadDetail } from "../../../src/dashboard/screens/thread";
 import { withUsageState } from "../../usage-fixtures";

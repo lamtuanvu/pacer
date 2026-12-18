@@ -15,6 +15,7 @@
  */
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
+import { constants as osConstants } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { CoreError } from "../core/errors";
 import type { Ctx } from "../types";
@@ -66,10 +67,17 @@ export function treeParts(path: string): string[] {
 
 const errnoOf = (error: unknown) => error instanceof NativeWriteError ? error.errno : undefined;
 const ENOENT = 2, EEXIST = 17;
+/** Failures of the disk, not of the path: told apart so a full or read-only disk is not reported as a link. */
+const DISK_ERRORS = new Map((["ENOSPC", "EDQUOT", "EROFS", "EIO"] as const).flatMap(name => {
+  const errno = (osConstants.errno as Record<string, number | undefined>)[name];
+  return errno === undefined ? [] : [[errno, name] as const];
+}));
 
 function refused(error: unknown): never {
   if (error instanceof CoreError) throw error;
   if (errnoOf(error) === ENOENT) throw new CoreError("not_found", "no such file or directory in the granted directory");
+  const disk = DISK_ERRORS.get(errnoOf(error) ?? -1);
+  if (disk) throw new CoreError("plugin_unavailable", `file operation failed (${disk})`);
   if (error instanceof NativeWriteError) return denied("path is a link, has the wrong type or cannot be opened");
   throw new CoreError("plugin_unavailable", `file operation failed (${(error as NodeJS.ErrnoException).code ?? "unknown"})`);
 }
@@ -270,6 +278,8 @@ function write(authority: CallAuthority, tree: Tree, parts: string[], bytes: Buf
       const existing = openEntry(directory, name, false);
       mode = closeOnError(existing, () => fs.fstatSync(existing).mode & 0o777);
       fs.closeSync(existing);
+      // A file nobody may write is not replaced, as a plain write to it would fail.
+      if (!(mode & 0o222)) denied("file is read-only");
     } catch (error) { if (errnoOf(error) !== ENOENT) throw error; }
     const native = writeNative(), staged = `.pacer-write-${randomUUID()}.tmp`;
     const file = native.openAt(directory, staged,
@@ -290,7 +300,8 @@ function write(authority: CallAuthority, tree: Tree, parts: string[], bytes: Buf
       published = true;
     } finally {
       fs.closeSync(file);
-      if (!published) native.unlinkAt(directory, staged, false);
+      // Removing the staged file can fail too; the write's own error is the one to report.
+      if (!published) try { native.unlinkAt(directory, staged, false); } catch { /* left behind as a hidden .tmp file */ }
     }
     return { bytes: bytes.length };
   } finally { fs.closeSync(directory); }

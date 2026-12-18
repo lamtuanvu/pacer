@@ -6,14 +6,12 @@ pub mod core_process;
 pub mod core_secrets;
 pub mod hello;
 pub(crate) mod http_ipc;
-pub(crate) mod native_start;
 pub mod stdio_events;
 pub(crate) mod stdio_off;
 pub(crate) mod stdio_plugins;
 pub(crate) mod stdio_proxy;
 
 pub use http_ipc::http_link;
-pub use native_start::NativeStart;
 pub use stdio_proxy::{DoorCheck, run_stdio, run_stdio_blocking};
 
 #[cfg(test)]

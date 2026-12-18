@@ -1,6 +1,7 @@
 import { accountUsageCapability } from "./account-usage-check";
 import { accountEvidenceScope, retireEvidence } from "./evidence";
-import { deleteUsageStore } from "../usage/store";
+import { ledgerOwnersInHome, unlinkedLedgerOwners } from "../usage/ledger-lifecycle";
+import { accountOwners, type AccountOwner } from "../usage/owner";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve, sep, parse } from "node:path";
 import { parseSize, type AccountCfg } from "../config/accounts";
@@ -133,6 +134,35 @@ function publicValue<T>(value: T): T {
  * `usage` comes from one `computeStatus` for the whole listing (passed in by the caller, or computed here), so the
  * record matches the snapshot and nothing is recomputed per account. Raw readings are diagnostics.
  */
+/**
+ * Where the account's reading lives in the usage ledger: the kind of owner, whether another
+ * account reads the same owner (two accounts on one login), and for Claude accounts how many
+ * owners report usage without belonging to any account. No owner id is exposed.
+ */
+function ledgerDiagnostics(ctx: Ctx, s: Strategy, a: AccountCfg): { owner: { kind: string; shared: boolean } | null; unlinkedOwners?: number } {
+  try {
+    const { owners, unlinked } = ledgerIndex(ctx, s);
+    const own = owners.get(a.name);
+    const shared = !!own && [...owners].some(([name, other]) => name !== a.name && other.agent === own.agent && other.owner.id === own.owner.id);
+    return { owner: own ? { kind: own.owner.kind, shared } : null, ...(a.kind === "claude" ? { unlinkedOwners: unlinked } : {}) };
+  } catch { return { owner: null }; }
+}
+
+/** Each account's local ledger owner and the count of unlinked Claude owners, resolved once per strategy and moment. */
+const ledgerIndexes = new WeakMap<Strategy, { now: number; home: string; owners: Map<string, AccountOwner>; unlinked: number }>();
+function ledgerIndex(ctx: Ctx, s: Strategy) {
+  const cached = ledgerIndexes.get(s);
+  if (cached && cached.now === ctx.now && cached.home === ctx.pacerHome) return cached;
+  const owners = new Map<string, AccountOwner>();
+  for (const account of Object.values(s.accounts)) {
+    const own = accountOwners(ctx, account, s.hosts).find(candidate => candidate.host === null);
+    if (own) owners.set(account.name, own);
+  }
+  const index = { now: ctx.now, home: ctx.pacerHome, owners, unlinked: unlinkedLedgerOwners(ctx, ledgerOwnersInHome(ctx)).filter(o => o.agent === "claude").length };
+  ledgerIndexes.set(s, index);
+  return index;
+}
+
 export async function accountListPart(ctx: Ctx, s: Strategy, orca: Awaited<ReturnType<typeof readOrcaAccounts>>, a: AccountCfg, status?: Status,
   readings?: Map<string, UsageReading>, endpoints?: Map<string, EndpointCell>) {
   const st = status ?? await computeStatus({...ctx, readOnly: true}, s);
@@ -141,6 +171,7 @@ export async function accountListPart(ctx: Ctx, s: Strategy, orca: Awaited<Retur
   // Reuse the reading the listing's computeStatus already made; read only when it
   // was not passed through (ADR 0030: the computation is the single owner).
   const usageReading = markFreshness(readings?.get(a.name) ?? await readAccountUsage({...ctx,readOnly:true},a,runners,false,false,s.hosts), ctx.now);
+  const observedAvailability = usageReading.availability ?? usageReading.alternatives?.find(r => r.availability)?.availability;
   // The same per-runner sign-in derivation the snapshot's account rows use (ADR 0030 D6):
   // local non-planner runners are checked individually. Accounts with no checked local runner
   // (no runners, planner-only, or all remote) keep the account-scope check, which the snapshot
@@ -160,7 +191,8 @@ export async function accountListPart(ctx: Ctx, s: Strategy, orca: Awaited<Retur
     : checked.length ? true
     : accountSignIn(ctx, a, scope).signedIn ?? (accountAuthFailure(ctx, scope) ? false : null);
   return {label: identity?.label, signedIn: signedIn ?? (identity ? true : null), usageReading, usageState: st.accounts?.find(row => row.name === a.name)?.usageState,
-    diagnostics: {readings: [usageReading, ...(usageReading.alternatives ?? [])]}, endpoint: endpoints?.get(a.name) ?? await endpointRow(ctx, a)};
+    // Diagnostics keep the first reading as the place clients look for the source's own word on the account.
+    diagnostics: {readings: [{...usageReading, ...(observedAvailability ? {availability: observedAvailability} : {})}, ...(usageReading.alternatives ?? [])], ...ledgerDiagnostics(ctx, s, a)}, endpoint: endpoints?.get(a.name) ?? await endpointRow(ctx, a)};
 }
 export async function list(ctx: Ctx) {
   const s = loadStrategy(ctx);
@@ -252,8 +284,8 @@ export async function remove(ctx: Ctx, name: string, {deleteHome = false}: {dele
     const folder = deleteHome ? deletionHome(ctx, s, name) : null;
     const diff = await edit(doc => doc.removeMappingEntry('accounts', name));
     retireEvidence(ctx, accountEvidenceScope(a, s.hosts));
-    // The account is already gone; a cache file that cannot be removed is retried by nothing and harmless.
-    try { deleteUsageStore(ctx, accountEvidenceScope(a, s.hosts).identity); } catch { /* best effort */ }
+    // The account's reading stays in the usage ledger: it belongs to the login or folder that
+    // reported it, which another account or strategy may share, and it ages out once nothing reads it.
     if (folder) rmSync(folder, {recursive: true, force: true});
     return {removed: true as const, diff, ...(migrated ? {migrated} : {})};
   } catch (e) {

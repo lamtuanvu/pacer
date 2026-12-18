@@ -126,7 +126,7 @@ test("reinstall and sideload cannot bypass workflow consent", async () => {
 
 test("bundled plugins never need a workflow grant", () => {
   const withWorkflow = BUNDLED.filter(b => workflowNames(b.manifest).length > 0);
-  // Bundled path skips grantCovers; pacer-dev contributes workflows and never prompts.
-  expect(withWorkflow.map(b => b.manifest.id)).toEqual(["pacer-dev"]);
+  // Bundled path skips grantCovers; pacer-dev and pacer-design contribute workflows and never prompt.
+  expect(withWorkflow.map(b => b.manifest.id)).toEqual(["pacer-dev", "pacer-design"]);
   expect(workflowNames(withWorkflow[0]!.manifest).sort()).toEqual(["ask", "bug", "feature", "router"]);
 });

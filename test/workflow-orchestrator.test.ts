@@ -29,6 +29,18 @@ import { issueRunGrant, verifyRunGrant } from "../src/workflow/run-grant";
 import { isExecutorSession, isOrchestratorSession } from "../src/install/role";
 import type { WorkflowDef } from "../src/workflow/schema";
 import * as blocked from "../src/executors/blocked";
+/** Measured windows live in the usage ledger, not in the stored evidence (ADR 0035): file the same ones there. */
+async function fileMeasured(ctx: import("../src/types").Ctx, account: import("../src/config/accounts").AccountCfg, facts: import("../src/evidence/types").AccountEvidence): Promise<void> {
+  const { mkdirSync } = await import("node:fs");
+  const { writeLedger } = await import("../src/usage/ledger");
+  const { accountOwners, localAccountFolder } = await import("../src/usage/owner");
+  const folder = localAccountFolder(ctx, account);
+  if (folder) mkdirSync(folder, { recursive: true });
+  const [own] = accountOwners(ctx, account);
+  for (const fact of facts.budget.filter(f => f.reason === "quota_observed")) {
+    writeLedger(ctx, own.agent, own.owner, { capturedAt: fact.observedAt!, source: "session-log", windows: [fact.value] });
+  }
+}
 
 const NOW = 1_700_000_000;
 /** Wake-ups must age past the coalesce window before a turn starts. */
@@ -567,14 +579,15 @@ describe("Task 5: failed, limited and overdue turns", () => {
     facts.budget.push(evidenceFact(scope, "session-log", NOW - 60, null, "quota_observed", {
       name: "5h", usedPct: 100, resetsAt, lengthS: 18000, paced: false,
     }));
-    await mergeEvidence(ctx, scope, facts);
+    const merged = await mergeEvidence(ctx, scope, facts);
+    await fileMeasured(ctx, account, facts);
     // Same local guard the runner uses for budget refusals.
     expect(executorExclusion(ctx, s, "claude-code")).toBe("exhausted");
     const decision = evaluateEligibility({
       now: ctx.now,
       scope: { ...scope, runner: runner.id, model: runner.model ?? "default", host: runner.host ?? "local" },
       usage: account.usage, allowPaid: account.allowPaid,
-      evidence: readEvidence(ctx, scope).evidence, restrictions: [],
+      evidence: merged.evidence, restrictions: [],
     });
     expect(decision.state).toBe("ineligible");
     expect(decision.reasons.some(r => r.code === "budget_exhausted")).toBe(true);
@@ -610,6 +623,7 @@ describe("Task 5: failed, limited and overdue turns", () => {
       name: "5h", usedPct: 10, resetsAt: afterReset + 10_000, lengthS: 18000, paced: false,
     }));
     await mergeEvidence({ ...ctx, now: afterReset }, scope, recovered);
+    await fileMeasured({ ...ctx, now: afterReset }, account, recovered);
     expect(executorExclusion({ ...ctx, now: afterReset }, s, "claude-code")).toBeUndefined();
     await advanceRuns({ ...ctx, now: afterReset }, spawn);
     expect(launched).toBe(1);
@@ -635,12 +649,13 @@ describe("Task 5: failed, limited and overdue turns", () => {
     facts.budget.push(evidenceFact(scope, "session-log", NOW - 60, null, "quota_observed", {
       name: "5h", usedPct: 100, resetsAt, lengthS: 18000, paced: false,
     }));
-    await mergeEvidence(ctx, scope, facts);
+    const merged = await mergeEvidence(ctx, scope, facts);
+    await fileMeasured(ctx, account, facts);
     const decision = evaluateEligibility({
       now: ctx.now,
       scope: { ...scope, runner: runner.id, model: runner.model ?? "default", host: runner.host ?? "local" },
       usage: account.usage, allowPaid: account.allowPaid,
-      evidence: readEvidence(ctx, scope).evidence, restrictions: [],
+      evidence: merged.evidence, restrictions: [],
     });
     expect(decision.validUntil).toBeGreaterThan(NOW);
     expect(decision.validUntil!).toBeLessThan(resetsAt);
@@ -740,6 +755,7 @@ describe("Task 5: failed, limited and overdue turns", () => {
       name: "5h", usedPct: 100, resetsAt: NOW + 7200, lengthS: 18000, paced: false,
     }));
     await mergeEvidence(ctx, scope, facts);
+    await fileMeasured(ctx, account, facts);
     expect(executorExclusion(ctx, s, "claude-code")).toBe("exhausted");
     expect(executorExclusion(ctx, s, "codex")).toBeUndefined();
 
@@ -799,6 +815,7 @@ describe("Task 5: failed, limited and overdue turns", () => {
       name: "5h", usedPct: 100, resetsAt, lengthS: 18000, paced: false,
     }));
     await mergeEvidence(ctx, scope, facts);
+    await fileMeasured(ctx, account, facts);
     expect(executorExclusion(ctx, s, "claude-code")).toBe("exhausted");
 
     const run = insertRun(ctx, {

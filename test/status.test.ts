@@ -1,10 +1,10 @@
 import { withLoginIndicators } from "./helpers";
+import { fileClaudeReading } from "./usage-ledger-fixtures";
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { validateStrategy } from "../src/config/strategy";
 import { binaryFor, computeStatus, displayName } from "../src/engine/status";
-import { claudeCachePaths } from "../src/usage/claude";
 import { markExhausted } from "../src/usage/reactive";
 import type { RunFn } from "../src/types";
 import { fakeCtx, localTs, tmpDir } from "./helpers";
@@ -35,13 +35,10 @@ const run: RunFn = async (argv) => argv[0] === "arkcli"
 
 test("assembles verdicts, planner mode and the default executor ranking", async () => {
   const ctx = withLoginIndicators(fakeUsageCtx({ now, run }));
-  const claude = claudeCachePaths(ctx)[0];
-  mkdirSync(dirname(claude), { recursive: true });
-  await Bun.write(claude, JSON.stringify({
+  fileClaudeReading(ctx, {
     seven_day: { used_percentage: 4, resets_at: localTs(2026, 10, 17, 12, 0) },
     five_hour: { used_percentage: 2, resets_at: now + 3600 },
-    captured_at: now - 60,
-  }));
+  }, undefined, now - 60);
   const st = await computeStatus(ctx, s, { profile: null });
   expect(st.calendarPace).toBe(true);
   expect(st.mode).toBe("normal");

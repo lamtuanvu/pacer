@@ -127,6 +127,17 @@ test("Codex hooks use per-invocation config with a run-local script and preserve
   expect(prepared.argv).not.toContain("CODEX_HOME");
 });
 
+test("Codex gets only hook events it knows, so it starts (codex 0.175.0+ refuses unknown -c hooks keys)", () => {
+  const dir = tmpDir();
+  const codex = planInteractive("codex", dir, {argv: ["codex", "PROMPT"], cwd: dir});
+  const events = codex.launch.argv.filter((_, i, a) => i > 0 && a[i - 1] === "-c")
+    .filter(f => f.startsWith("hooks.")).map(f => f.slice("hooks.".length, f.indexOf("=")));
+  expect(events).toEqual(["PermissionRequest", "Stop", "UserPromptSubmit", "PreToolUse", "PostToolUse"]);
+  const claude = planInteractive("claude-code", tmpDir(), {argv: ["claude", "PROMPT"], cwd: dir});
+  const settings = JSON.parse(claude.files.find(f => f.name === "claude-settings.json")!.content);
+  expect(Object.keys(settings.hooks)).toContain("PostToolUseFailure");
+});
+
 test("Codex transcript hook extracts assistant messages and question signals", () => {
   const dir = tmpDir(), transcript = join(dir, "rollout.jsonl");
   writeFileSync(transcript, JSON.stringify({type: "response_item", payload: {type: "message", role: "assistant", content: [{type: "output_text", text: "Codex result"}]}}) + "\n");

@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpDir } from "./helpers";
-import { buildDesktopFeed, desktopAssetName, desktopDiskImageName, publishDesktopRelease, verifyUpdateSignature, DESKTOP_ARCHES, DESKTOP_FEED_FILE, DESKTOP_FEED_URL, DESKTOP_FEED_URLS, type DesktopChannel, type DesktopReleaseOptions } from "../scripts/release/desktop-feed";
+import { buildDesktopFeed, desktopAssetName, desktopDiskImageName, publishDesktopRelease, verifyUpdateSignature, DESKTOP_ARCHES, DESKTOP_FEED_FILE, FROZEN_DESKTOP_FEED_FILE, DESKTOP_FEED_URL, DESKTOP_FEED_URLS, type DesktopChannel, type DesktopReleaseOptions } from "../scripts/release/desktop-feed";
 
 function signingFixture() {
   const keys = generateKeyPairSync("ed25519"), id = Buffer.from("fixture1");
@@ -28,8 +28,8 @@ function fixture(version = "1.2.3") {
   }
   const options: DesktopReleaseOptions = {
     mode: "fixture", publicKey: signing.publicKey, pins: { appleTeamId: "FIXTURE123" },
-    verifyArchive: async (_bytes, arch) => ({ schema: 1, version, arch, bundleId: "dev.pacer.desktop.fixture", protocolMajors: [3], admissionProtocol: 1, nativeTransportAbi: 1, rollbackCompatible: true, fixture: true, appTree: "a".repeat(64) }),
-    verifyDiskImage: async (_bytes, arch) => ({ schema: 1, version, arch, bundleId: "dev.pacer.desktop.fixture", protocolMajors: [3], admissionProtocol: 1, nativeTransportAbi: 1, rollbackCompatible: true, fixture: true, appTree: "a".repeat(64) }),
+    verifyArchive: async (_bytes, arch) => ({ schema: 1, version, arch, bundleId: "dev.pacer.desktop.fixture", protocolMajors: [3], admissionProtocol: 1, rollbackCompatible: true, fixture: true, appTree: "a".repeat(64) }),
+    verifyDiskImage: async (_bytes, arch) => ({ schema: 1, version, arch, bundleId: "dev.pacer.desktop.fixture", protocolMajors: [3], admissionProtocol: 1, rollbackCompatible: true, fixture: true, appTree: "a".repeat(64) }),
   };
   let promotions = 0;
   const assets = new Map<string, Uint8Array>();
@@ -203,29 +203,30 @@ function feedGit(root: string, ...args: string[]): string {
   return result.stdout.toString();
 }
 
-test("each channel has its own feed file and compiled URL", () => {
-  expect(DESKTOP_FEED_FILE).toEqual({ stable: "stable.json", nightly: "nightly.json" });
-  expect(DESKTOP_FEED_URLS.nightly).toBe("https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/nightly.json");
+test("each channel has its own feed file and compiled URL; the first-generation feeds are frozen", () => {
+  expect(DESKTOP_FEED_FILE).toEqual({ stable: "stable-2.json", nightly: "nightly-2.json" });
+  expect(FROZEN_DESKTOP_FEED_FILE).toEqual({ stable: "stable.json", nightly: "nightly.json" });
+  expect(DESKTOP_FEED_URLS.nightly).toBe("https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/nightly-2.json");
   expect(DESKTOP_FEED_URL).toBe(DESKTOP_FEED_URLS.stable);
 });
 
-test("nightly feed promotes a nightly version to nightly.json and leaves stable.json untouched", async () => {
+test("nightly feed promotes a nightly version to nightly-2.json and leaves stable-2.json untouched", async () => {
   const { localFixturePublisher } = await import("../scripts/release/desktop-publisher");
   const root = tmpDir(), stable = fixture();
   await publishDesktopRelease(stable.dir, "1.2.3", await localFixturePublisher(root, "1.2.3"), stable.options);
-  const stableFeed = feedGit(root, "show", "desktop-updates:stable.json");
+  const stableFeed = feedGit(root, "show", "desktop-updates:stable-2.json");
   const nightly = fixture(NIGHTLY);
   await publishDesktopRelease(nightly.dir, NIGHTLY, await localFixturePublisher(root, NIGHTLY, "nightly"), nightly.options, "nightly");
-  const feed = feedGit(root, "show", "desktop-updates:nightly.json");
+  const feed = feedGit(root, "show", "desktop-updates:nightly-2.json");
   expect(feed).toBe(await buildDesktopFeed(nightly.dir, NIGHTLY, nightly.options, "nightly"));
   expect(JSON.parse(feed).platforms["darwin-aarch64"].url).toBe(`https://github.com/lamtuanvu/pacer/releases/download/v${NIGHTLY}/desktop-pacer-${NIGHTLY}-darwin-aarch64.app.tar.gz`);
-  expect(feedGit(root, "show", "desktop-updates:stable.json")).toBe(stableFeed);
+  expect(feedGit(root, "show", "desktop-updates:stable-2.json")).toBe(stableFeed);
   expect(feedGit(root, "log", "-1", "--format=%s", "desktop-updates").trim()).toBe(`release: desktop nightly ${NIGHTLY}`);
-  // A later stable promotion keeps nightly.json too.
+  // A later stable promotion keeps nightly-2.json too.
   const next = fixture("1.2.4");
   await publishDesktopRelease(next.dir, "1.2.4", await localFixturePublisher(root, "1.2.4"), next.options);
-  expect(feedGit(root, "show", "desktop-updates:nightly.json")).toBe(feed);
-  expect(JSON.parse(feedGit(root, "show", "desktop-updates:stable.json")).version).toBe("1.2.4");
+  expect(feedGit(root, "show", "desktop-updates:nightly-2.json")).toBe(feed);
+  expect(JSON.parse(feedGit(root, "show", "desktop-updates:stable-2.json")).version).toBe("1.2.4");
 });
 
 test("stable feed refuses a nightly version and nightly feed refuses a stable or rc version", async () => {
@@ -243,7 +244,7 @@ test("nightly feed refuses downgrade by timestamp", async () => {
   const f = fixture(NIGHTLY);
   const newer = { ...f.publisher, readFeed: async () => ({ head: "newer", feed: '{"version":"1.3.0-nightly.202611180000"}' }) };
   await expect(publishDesktopRelease(f.dir, NIGHTLY, newer, f.options, "nightly")).rejects.toThrow("cannot downgrade the nightly feed");
-  // A stable version in nightly.json is never a valid previous feed.
+  // A stable version in nightly-2.json is never a valid previous feed.
   const foreign = { ...f.publisher, readFeed: async () => ({ head: "old", feed: '{"version":"1.2.3"}' }) };
   await expect(publishDesktopRelease(f.dir, NIGHTLY, foreign, f.options, "nightly")).rejects.toThrow();
   expect(f.promotions()).toBe(0); expect(f.assets.size).toBe(0);
@@ -256,4 +257,20 @@ test("identical nightly retry is a no-op", async () => {
   await publishDesktopRelease(f.dir, NIGHTLY, f.publisher, f.options, "nightly");
   expect(f.promotions()).toBe(1);
   expect(await f.publisher.readFeed()).toEqual(before);
+});
+
+test("the local publisher writes only stable-2.json; stable.json stays as the last bridge release left it", async () => {
+  const { localFixturePublisher } = await import("../scripts/release/desktop-publisher");
+  const f = fixture(), root = tmpDir();
+  try {
+    const publisher = await localFixturePublisher(root, "1.2.3");
+    await publishDesktopRelease(f.dir, "1.2.3", publisher, f.options);
+    const first = feedGit(root, "show", `desktop-updates:${DESKTOP_FEED_FILE.stable}`);
+    expect(() => feedGit(root, "show", `desktop-updates:${FROZEN_DESKTOP_FEED_FILE.stable}`)).toThrow();
+    const document = JSON.parse(first);
+    // The Tauri static format: a version and, per target, a url and a signature.
+    expect(typeof document.version).toBe("string");
+    expect(Object.keys(document.platforms).sort()).toEqual(["darwin-aarch64", "darwin-x86_64"]);
+    for (const target of Object.values(document.platforms) as { url: string; signature: string }[]) { expect(target.url).toStartWith("https://"); expect(target.signature.length).toBeGreaterThan(0); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

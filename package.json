@@ -19,7 +19,7 @@
     "typescript": "^7.0.2",
     "ws": "8.22.0"
   },
-  "version": "0.22.0",
+  "version": "0.26.2",
   "bin": {
     "pacer": "src/cli.ts"
   },

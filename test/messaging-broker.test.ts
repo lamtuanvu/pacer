@@ -6,7 +6,7 @@ import type { CallerReach } from "../src/messaging/caller-reach";
 import * as callerReach from "../src/messaging/caller-reach";
 import { getLiveness } from "../src/messaging/liveness-store";
 import { byRequest, insertMessage, markRead, messagesDatabase } from "../src/messaging/store";
-import { ownProcessIdentity } from "../src/update/desktop/process-identity";
+import { ownProcessIdentity } from "../src/tasks/process-identity";
 import type { Ctx } from "../src/types";
 import * as runs from "../src/supervisor/run";
 import * as turns from "../src/messaging/turns";

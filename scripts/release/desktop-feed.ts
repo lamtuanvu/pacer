@@ -10,15 +10,25 @@ import { isNightlyVersion } from "./nightly";
 
 /** The desktop update channels. Each has one feed file on the `desktop-updates` branch and one compiled feed URL. */
 export type DesktopChannel = "stable" | "nightly";
-export const DESKTOP_FEED_FILE: Record<DesktopChannel, string> = { stable: "stable.json", nightly: "nightly.json" };
+/**
+ * The feed the app's own updater reads (ADR 0034), in the Tauri static format with extra
+ * fields. Releases compare-and-swap only these files.
+ */
+export const DESKTOP_FEED_FILE: Record<DesktopChannel, string> = { stable: "stable-2.json", nightly: "nightly-2.json" };
 export const DESKTOP_FEED_URLS: Record<DesktopChannel, string> = {
-  stable: "https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/stable.json",
-  nightly: "https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/nightly.json",
+  stable: "https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/stable-2.json",
+  nightly: "https://raw.githubusercontent.com/lamtuanvu/pacer/desktop-updates/nightly-2.json",
 };
 export const DESKTOP_FEED_URL = DESKTOP_FEED_URLS.stable;
+/**
+ * The first-generation feeds, read by the old updater in versions up to 0.22.x. They stay on
+ * 0.24.0, the last bridge release, which carries the app's own updater, so an old version
+ * still reaches the current one through it. No release writes them any more.
+ */
+export const FROZEN_DESKTOP_FEED_FILE: Record<DesktopChannel, string> = { stable: "stable.json", nightly: "nightly.json" };
 export const DESKTOP_ARCHES = ["aarch64", "x86_64"] as const;
 export type DesktopArch = typeof DESKTOP_ARCHES[number];
-export type BundleMetadata = { schema: number; version: string; arch: string; bundleId: string; protocolMajors: number[]; admissionProtocol: number; nativeTransportAbi: number; rollbackCompatible: boolean; fixture: boolean };
+export type BundleMetadata = { schema: number; version: string; arch: string; bundleId: string; protocolMajors: number[]; admissionProtocol: number; rollbackCompatible: boolean; fixture: boolean };
 /** Verified app metadata plus the content digest that binds the disk image to the update archive. */
 export type VerifiedDesktopApp = BundleMetadata & { appTree: string };
 export interface DesktopReleaseOptions {
@@ -94,7 +104,7 @@ async function validate(releaseDir: string, version: string, options: DesktopRel
     verifyUpdateSignature(bytes, signature, options.publicKey, version, channel);
     const metadata = options.mode === "fixture" ? await options.verifyArchive?.(bytes, arch) : await verifyProductionArchive(bytes, arch, options.pins);
     if (!metadata || metadata.schema !== 1 || metadata.version !== version || metadata.arch !== arch || metadata.bundleId !== (options.mode === "fixture" ? FIXTURE_IDENTIFIERS.desktop : "dev.pacer.desktop") ||
-        metadata.protocolMajors.length !== 1 || metadata.protocolMajors[0] !== 3 || metadata.admissionProtocol !== 1 || metadata.nativeTransportAbi !== 1 || !metadata.rollbackCompatible || metadata.fixture !== (options.mode === "fixture")) throw Error("Signed desktop metadata/identity mismatch");
+        metadata.protocolMajors.length !== 1 || metadata.protocolMajors[0] !== 3 || metadata.admissionProtocol !== 1 || !metadata.rollbackCompatible || metadata.fixture !== (options.mode === "fixture")) throw Error("Signed desktop metadata/identity mismatch");
     platforms[`darwin-${arch}`] = { url: `https://github.com/lamtuanvu/pacer/releases/download/v${version}/${name}`, signature, sha256: digest(bytes), bundleId: metadata.bundleId, protocolMajors: metadata.protocolMajors, admissionProtocol: 1, rollbackCompatible: true };
     const imageName = desktopDiskImageName(version, arch, channel), image = input(join(releaseDir, imageName));
     const mounted = options.mode === "fixture" ? await options.verifyDiskImage?.(image, arch) : await verifyProductionDiskImage(image, arch, options.pins);
@@ -122,8 +132,9 @@ export async function publishDesktopRelease(releaseDir: string, version: string,
     }
     if (!existing || existing.byteLength !== bytes.byteLength || digest(existing) !== digest(bytes)) throw Error(`Desktop immutable asset conflict: ${name}`);
   }
-  if (previous.feed === validated.feed) return;
-  if (previous.feed && JSON.parse(previous.feed).version === version) throw Error("Desktop immutable version conflict");
-  try { await publisher.compareAndSwap(previous.head, validated.feed); }
-  catch (error) { if ((await publisher.readFeed()).feed !== validated.feed) throw error; }
+  if (previous.feed !== validated.feed) {
+    if (previous.feed && JSON.parse(previous.feed).version === version) throw Error("Desktop immutable version conflict");
+    try { await publisher.compareAndSwap(previous.head, validated.feed); }
+    catch (error) { if ((await publisher.readFeed()).feed !== validated.feed) throw error; }
+  }
 }

@@ -77,6 +77,8 @@ pub fn core_capability(method: &str) -> Option<&'static str> {
         | "capability.fs.tree.list"
         | "capability.fs.tree.read"
         | "capability.fs.tree.write" => Some("fs.tree"),
+        // The call's canvas project and the built screens asked about it stay in Core too.
+        "capability.canvas.urlReport" | "capability.canvas.verifyRecord" => Some("canvas.projects"),
         "$/resultChunk" => Some("result"),
         _ => None,
     }
@@ -88,7 +90,7 @@ const NO_OWNING_CALL: &str = "scoped capability requires an active owning call";
 /// The capability of a method TypeScript answers only inside an owning call
 /// (`answerCapability`, `src/plugins/host.ts`): every known method of fs.read,
 /// fs.write, process.spawn, usage.state, net.http, secrets.resolve, hosts,
-/// worktree, orca, assistant.tool and fs.tree, except `capability.secrets.resolve`.
+/// worktree, orca, assistant.tool, fs.tree and canvas.projects, except `capability.secrets.resolve`.
 fn owning_call_capability(method: &str) -> Option<&'static str> {
     match method {
         "capability.fs.read"
@@ -134,6 +136,8 @@ fn owning_call_capability(method: &str) -> Option<&'static str> {
         | "capability.fs.tree.list"
         | "capability.fs.tree.read"
         | "capability.fs.tree.write" => Some("fs.tree"),
+        // The call's canvas project and the built screens asked about it stay in Core too.
+        "capability.canvas.urlReport" | "capability.canvas.verifyRecord" => Some("canvas.projects"),
         "capability.hosts.open"
         | "capability.hosts.run"
         | "capability.hosts.fetch"

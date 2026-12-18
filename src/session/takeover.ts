@@ -1,4 +1,4 @@
-import { withWork } from "../update/desktop/admission";
+import { withWork } from "../tasks/admission";
 import { repoFs, withTimeout } from "../core/path-probe";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

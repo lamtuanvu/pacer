@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeCtx } from "../src/ctx";
-import { beginWorkSync, finishUnlaunchedWorkSync, finishWorkSync, reserveIdle } from "../src/update/desktop/admission";
-import { withDesktopCoordinator } from "../src/update/desktop/coordinator";
-import { storedBlockers } from "../src/update/desktop/blockers";
+import { beginWorkSync, finishUnlaunchedWorkSync, finishWorkSync, reserveIdle } from "../src/tasks/admission";
+import { withDesktopCoordinator } from "../src/tasks/admission-coordinator";
+import { storedBlockers } from "../src/tasks/admission-blockers";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });

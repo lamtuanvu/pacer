@@ -229,7 +229,9 @@ test.skipIf(!front)("work-grant status gate lets only the installed hook form th
   } finally { rmSync(root,{recursive:true,force:true}); }
 }, 60000);
 
-test.skipIf(!front)("bootstrap validation precedes native guard routing", () => {
+// ADR 0036 removed the paired native startup: an inherited PACER_INTERNAL_NATIVE_BOOTSTRAP is
+// ignored by both runtimes, which must still agree on the guard's answer.
+test.skipIf(!front)("an inherited native bootstrap variable changes nothing in guard routing", () => {
   const root = mkdtempSync(join(tmpdir(), "pacer-guard-bootstrap-"));
   try {
     for (const value of ["invalid", JSON.stringify({schema:1, argv:["pacer", "serve"], frontVersion:"1.0.0"})]) {
@@ -240,7 +242,9 @@ test.skipIf(!front)("bootstrap validation precedes native guard routing", () => 
       const run = (program:string, prefix:string[] = []) => spawnSync(program,[...prefix,...args],{env,encoding:"utf8",timeout:5000});
       const ts = run(process.execPath,[cli]), rust = run(front!);
       expect([rust.status,rust.stdout,rust.stderr]).toEqual([ts.status,ts.stdout,ts.stderr]);
-      expect(ts.status).toBe(2);
+      const { PACER_INTERNAL_NATIVE_BOOTSTRAP: _ignored, ...without } = env;
+      const plain = spawnSync(process.execPath,[cli,...args],{env:without,encoding:"utf8",timeout:5000});
+      expect([ts.status,ts.stdout,ts.stderr]).toEqual([plain.status,plain.stdout,plain.stderr]);
     }
   } finally { rmSync(root,{recursive:true,force:true}); }
 }, 10000);

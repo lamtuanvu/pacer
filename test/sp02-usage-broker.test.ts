@@ -19,14 +19,16 @@ test("reactive and unmetered readings never start a plugin child", async () => {
   } finally { await shutdownPlugins(ctx); }
 });
 
-test("actual bundled Claude reader receives only host-derived telemetry resources", async () => {
+test("the host asks no plugin for Claude usage, even with a pre-ledger cache file present", async () => {
   const ctx = fakeCtx({ now: 100 });
   mkdirSync(ctx.pacerHome, { recursive: true });
   mkdirSync(join(ctx.pacerHome, "cache"), { recursive: true });
   writeFileSync(join(ctx.pacerHome, "cache", "claude-rate-limits.json"), JSON.stringify({ captured_at: 90, seven_day: { used_percentage: 25, resets_at: 200 }, five_hour: { used_percentage: 4, resets_at: 110 } }));
   try {
-    const result = await readPluginUsage(ctx, cfg("quota", "claude-code"));
-    expect(result.capturedAt).toBe(90); expect(result.windows[0]?.usedPct).toBe(25);
+    // Claude Code sessions file their own readings in the usage ledger (ADR 0035).
+    expect(await readPluginUsage(ctx, cfg("quota", "claude-code"))).toEqual({ windows: [], capturedAt: null, stale: false });
+    const { pluginRegistry } = await import("../src/plugins");
+    expect(pluginRegistry(ctx).list(ctx).every(plugin => plugin.pid === null)).toBe(true);
   } finally { await shutdownPlugins(ctx); }
 });
 
@@ -62,8 +64,7 @@ test("actual bundled provider cache uses only the pinned synthetic executable an
 test("public usage dispatch reports a disabled contribution without falling back to a built-in reader", async () => {
   const ctx = fakeCtx({ now: 100 }); mkdirSync(join(ctx.pacerHome, "cache"), { recursive: true });
   writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders:\n  claude-code: {}\nplugins:\n  disabled: [pacer-usage]\n");
-  writeFileSync(join(ctx.pacerHome, "cache", "claude-rate-limits.json"), JSON.stringify({ captured_at: 90, seven_day: { used_percentage: 25 } }));
-  try { expect((await readPluginUsage(ctx, cfg("quota", "claude-code"))).error).toContain("no enabled plugin reads claude-code usage"); }
+  try { expect((await readPluginUsage(ctx, cfg("quota", "codex"))).error).toContain("no enabled plugin reads codex usage"); }
   finally { await shutdownPlugins(ctx); }
 });
 
@@ -72,7 +73,8 @@ test("readOnly passive telemetry does not require or create a pacer home directo
   const dir = join(ctx.home, ".claude", "state", "budget"); mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "claude.json"), JSON.stringify({ captured_at: 90, seven_day: { used_percentage: 25 } }));
   try {
-    expect((await readPluginUsage(ctx, cfg("quota", "claude-code"))).windows[0]?.usedPct).toBe(25);
+    // The legacy budget file under the Claude folder is no longer a source.
+    expect((await readPluginUsage(ctx, cfg("quota", "claude-code"))).windows).toEqual([]);
     const { existsSync } = await import("node:fs"); expect(existsSync(ctx.pacerHome)).toBe(false);
   } finally { await shutdownPlugins(ctx); }
 });

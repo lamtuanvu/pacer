@@ -5,72 +5,73 @@ use std::os::unix::fs::{symlink, DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
-use sha2::{Digest, Sha256};
 
-fn matches_takeover_identity(path: &Path, expected: &pacer_desktop::ota::bootstrap_identity::LegacyExecutable) -> Result<bool, String> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if !metadata.is_file() || metadata.nlink() != 1 || metadata.dev().to_string() != expected.device
-        || metadata.ino().to_string() != expected.inode || metadata.len() != expected.size { return Ok(false) }
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    Ok(format!("{:x}", Sha256::digest(bytes)) == expected.sha256)
-}
-
-fn restore_takeover_backup(backup: &Path, link: &Path) -> Result<(), String> {
+/// Renames `from` to `to` only when `to` does not exist.
+fn rename_exclusive(from: &Path, to: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
-        let old = CString::new(backup.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-        let new = CString::new(link.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+        let old = CString::new(from.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+        let new = CString::new(to.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
         if unsafe { libc::renamex_np(old.as_ptr(), new.as_ptr(), libc::RENAME_EXCL) } != 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        fs::hard_link(backup, link).map_err(|e| e.to_string())?;
-        fs::remove_file(backup).map_err(|e| e.to_string())?;
+        // An exclusive hard link never overwrites an existing entry.
+        fs::hard_link(from, to).map_err(|e| e.to_string())?;
+        fs::remove_file(from).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-pub fn relink_after_takeover(home: &Path, bundled: &Path, expected: &pacer_desktop::ota::bootstrap_identity::LegacyExecutable, now: SystemTime) -> Result<PathBuf, String> {
-    let link = link_path(home);
-    if !matches_takeover_identity(&link, expected)? { return Err("The terminal command changed since confirmation".into()) }
+/// `pacer.pre-app-<UTC time>`, the backup name hand-back restores from.
+fn backup_name(now: SystemTime) -> Result<String, String> {
     let seconds = now.duration_since(SystemTime::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
     let stamp = unsafe {
         let raw = seconds as libc::time_t;
         let mut utc: libc::tm = std::mem::zeroed();
-        if libc::gmtime_r(&raw, &mut utc).is_null() { return Err("Unable to format backup time".into()) }
-        format!("{:04}{:02}{:02}T{:02}{:02}{:02}Z", utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec)
+        if libc::gmtime_r(&raw, &mut utc).is_null() {
+            return Err("Unable to format backup time".into());
+        }
+        format!(
+            "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
+            utc.tm_year + 1900,
+            utc.tm_mon + 1,
+            utc.tm_mday,
+            utc.tm_hour,
+            utc.tm_min,
+            utc.tm_sec
+        )
     };
-    let backup = link.with_file_name(format!("pacer.pre-app-{stamp}"));
-    if fs::symlink_metadata(&backup).is_ok() { return Err("The terminal backup already exists".into()) }
-    #[cfg(target_os = "macos")]
-    {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
-        let old = CString::new(link.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-        let new = CString::new(backup.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-        if unsafe { libc::renamex_np(old.as_ptr(), new.as_ptr(), libc::RENAME_EXCL) } != 0 { return Err(std::io::Error::last_os_error().to_string()) }
+    Ok(format!("pacer.pre-app-{stamp}"))
+}
+
+/// Takeover (ADR 0036): the terminal command becomes the app's CLI. Another command at
+/// `~/.local/bin/pacer` (a file, or a link to another install) is moved to
+/// `pacer.pre-app-<UTC time>`, which hand-back restores; a missing or broken command is
+/// just linked, and the app's own link is left alone. Returns the backup, if one was made.
+pub fn take_over_terminal(home: &Path, bundled: &Path, now: SystemTime) -> Result<Option<PathBuf>, String> {
+    let link = link_path(home);
+    match state(home, bundled) {
+        LinkState::Ours => return Ok(None),
+        LinkState::Missing | LinkState::Broken => return create(home, bundled, false).map(|()| None),
+        LinkState::Foreign(_) => {}
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        // Exclusive hard link prevents overwriting an existing backup.
-        fs::hard_link(&link, &backup).map_err(|e| e.to_string())?;
-        fs::remove_file(&link).map_err(|e| e.to_string())?;
+    let backup = link.with_file_name(backup_name(now)?);
+    if fs::symlink_metadata(&backup).is_ok() {
+        return Err("The terminal backup already exists".into());
     }
-    // The move may have raced a write. Never link to the app if the backed-up file changed.
-    let backed = fs::symlink_metadata(&backup).map_err(|e| e.to_string())?;
-    use std::os::unix::fs::MetadataExt;
-    if !backed.is_file() || backed.dev().to_string() != expected.device || backed.ino().to_string() != expected.inode || backed.len() != expected.size
-        || format!("{:x}", Sha256::digest(fs::read(&backup).map_err(|e| e.to_string())?)) != expected.sha256 {
-        restore_takeover_backup(&backup, &link).map_err(|e| format!("The terminal command changed during backup; restoring it failed: {e}"))?;
-        return Err("The terminal command changed during backup".into());
+    rename_exclusive(&link, &backup)?;
+    if let Err(error) = symlink(bundled, &link) {
+        return match rename_exclusive(&backup, &link) {
+            Ok(()) => Err(error.to_string()),
+            Err(restore) => Err(format!("{error}; putting the previous command back also failed: {restore}")),
+        };
     }
-    symlink(bundled, &link).map_err(|e| e.to_string())?;
-    Ok(backup)
+    Ok(Some(backup))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -204,73 +205,65 @@ mod tests {
     use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn expected(path: &Path) -> pacer_desktop::ota::bootstrap_identity::LegacyExecutable {
-        let m = fs::symlink_metadata(path).unwrap();
-        pacer_desktop::ota::bootstrap_identity::LegacyExecutable {
-            device: m.dev().to_string(), inode: m.ino().to_string(), size: m.len(), modified_ns: "0".into(), changed_ns: "0".into(),
-            sha256: format!("{:x}", Sha256::digest(fs::read(path).unwrap())), cdhash: "a".repeat(40),
-        }
-    }
-
     #[test]
-    fn takeover_relink_backs_up_exact_file_and_never_follows_a_symlink() {
+    fn takeover_backs_up_another_command_and_links_the_app() {
         let dir = TempDir::new();
         let bundled = dir.bundled();
         let link = dir.link();
         fs::write(&link, "other build").unwrap();
-        let identity = expected(&link);
         let now = SystemTime::UNIX_EPOCH;
-        let backup = relink_after_takeover(&dir.0, &bundled, &identity, now).unwrap();
-        assert!(backup.file_name().unwrap().to_string_lossy().starts_with("pacer.pre-app-"));
+        let backup = take_over_terminal(&dir.0, &bundled, now).unwrap().unwrap();
+        assert_eq!(backup.file_name().unwrap(), "pacer.pre-app-19700101T000000Z");
         assert_eq!(fs::read(&backup).unwrap(), b"other build");
         assert_eq!(fs::read_link(&link).unwrap(), bundled);
-        assert!(relink_after_takeover(&dir.0, &bundled, &identity, now).is_err());
+        // Already the app's: nothing to back up, nothing changes.
+        assert_eq!(take_over_terminal(&dir.0, &bundled, now).unwrap(), None);
+        assert_eq!(fs::read(&backup).unwrap(), b"other build");
     }
 
     #[test]
-    fn takeover_relink_rejects_changed_content_inode_and_existing_backup() {
+    fn takeover_moves_a_link_to_another_install_without_following_it() {
         let dir = TempDir::new();
         let bundled = dir.bundled();
         let link = dir.link();
-        fs::write(&link, "other build").unwrap();
-        let identity = expected(&link);
-        let now = SystemTime::UNIX_EPOCH;
-        fs::write(&link, "changed").unwrap();
-        assert!(relink_after_takeover(&dir.0, &bundled, &identity, now).is_err());
-        // Replace the file with an identical-content lookalike whose inode is
-        // guaranteed to differ. Write it to a separate path while the original
-        // inode is still allocated (so the fresh inode cannot be a reuse of
-        // it), then atomically rename it over the link. A plain
-        // remove_file + create could hand back the same inode on filesystems
-        // that eagerly reuse freed inodes (ext4), which would make the
-        // expected inode-derived rejection unreliable.
-        let replacement = dir.0.join("replacement");
-        fs::write(&replacement, "other build").unwrap();
-        fs::rename(&replacement, &link).unwrap();
-        assert!(relink_after_takeover(&dir.0, &bundled, &identity, now).is_err());
-        let new_identity = expected(&link);
-        let backup = link.with_file_name("pacer.pre-app-19700101T000000Z");
-        fs::write(&backup, "existing").unwrap();
-        assert!(relink_after_takeover(&dir.0, &bundled, &new_identity, now).is_err());
-        assert_eq!(fs::read(&backup).unwrap(), b"existing");
-        assert_eq!(fs::read(&link).unwrap(), b"other build");
-        fs::remove_file(&link).unwrap();
-        symlink(&backup, &link).unwrap();
-        assert!(relink_after_takeover(&dir.0, &bundled, &new_identity, now).is_err());
-        assert_eq!(fs::read(&backup).unwrap(), b"existing");
+        let formula = dir.0.join("Cellar/pacer/bin/pacer");
+        fs::create_dir_all(formula.parent().unwrap()).unwrap();
+        fs::write(&formula, "formula").unwrap();
+        symlink(&formula, &link).unwrap();
+        let backup = take_over_terminal(&dir.0, &bundled, SystemTime::UNIX_EPOCH).unwrap().unwrap();
+        assert_eq!(fs::read_link(&backup).unwrap(), formula);
+        assert_eq!(fs::read(&formula).unwrap(), b"formula");
+        assert_eq!(fs::read_link(&link).unwrap(), bundled);
     }
 
     #[test]
-    fn takeover_backup_restore_is_exclusive_and_restores_the_command() {
+    fn takeover_links_a_missing_command_and_never_overwrites_a_backup() {
+        let dir = TempDir::new();
+        let bundled = dir.bundled();
+        let link = dir.link();
+        fs::remove_dir_all(link.parent().unwrap()).ok();
+        assert_eq!(take_over_terminal(&dir.0, &bundled, SystemTime::UNIX_EPOCH).unwrap(), None);
+        assert_eq!(fs::read_link(&link).unwrap(), bundled);
+        fs::remove_file(&link).unwrap();
+        fs::write(&link, "other build").unwrap();
+        let backup = link.with_file_name("pacer.pre-app-19700101T000000Z");
+        fs::write(&backup, "existing").unwrap();
+        assert!(take_over_terminal(&dir.0, &bundled, SystemTime::UNIX_EPOCH).is_err());
+        assert_eq!(fs::read(&backup).unwrap(), b"existing");
+        assert_eq!(fs::read(&link).unwrap(), b"other build");
+    }
+
+    #[test]
+    fn an_exclusive_rename_never_replaces_an_entry() {
         let dir = TempDir::new();
         let link = dir.link();
         let backup = link.with_file_name("pacer.pre-app-test");
         fs::write(&backup, "original command").unwrap();
         fs::write(&link, "racing command").unwrap();
-        assert!(restore_takeover_backup(&backup, &link).is_err());
+        assert!(rename_exclusive(&backup, &link).is_err());
         assert_eq!(fs::read(&link).unwrap(), b"racing command");
         fs::remove_file(&link).unwrap();
-        restore_takeover_backup(&backup, &link).unwrap();
+        rename_exclusive(&backup, &link).unwrap();
         assert_eq!(fs::read(&link).unwrap(), b"original command");
         assert!(!backup.exists());
     }

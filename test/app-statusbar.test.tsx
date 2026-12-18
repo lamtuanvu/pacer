@@ -78,11 +78,24 @@ test("usage details list every quota window and distinguish stale and unknown re
   expect(html).toContain("week");
   expect(html).toContain("47%");
   expect(html).toContain("resets");
-  expect(html).toContain("Reading 26h old · refresh");
+  expect(html).toContain("Last reported 1d ago");
   expect(html).toContain("Reading failed");
   expect(html).not.toContain("session-log");
-  expect(html).toContain("Session logs");
+  expect(html).toContain("Codex session logs");
   expect(html).toContain("Usage unknown");
+});
+
+test("usage details name who reported each reading and say when a login is shared", () => {
+  const now = snapshot.at;
+  const html = renderToString(<UsageDetails accounts={[
+    { name: "personal", kind: "claude", diagnostics: { owner: { kind: "login", shared: true } }, usageState: usageStateFor({ usedPct: 47, window: "weekly", resetsAt: now + 86400, source: "session-log" }, now) },
+    { name: "work", kind: "codex", diagnostics: { owner: { kind: "folder", shared: false } }, usageState: usageStateFor({ usedPct: 12, window: "weekly", resetsAt: now + 86400, source: "session-log" }, now) },
+    { name: "spare", kind: "cursor", usageState: usageStateFor({ usedPct: null, window: "weekly", source: "reactive" }, now) },
+  ]} now={now} />).replace(/<!-- -->/g, "");
+  expect(html).toContain("Reported by Claude Code sessions · Shares a login with another account");
+  expect(html).toContain("Codex session logs");
+  expect(html).toContain("Limits learned from failed runs");
+  expect(html.match(/Shares a login/g)).toHaveLength(1);
 });
 
 test("usage details do not call a measured window unavailable just because observation time is missing", () => {

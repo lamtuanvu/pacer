@@ -1,7 +1,7 @@
 import { directInputAvailable } from "../session/send";
 import { answerLiveTask } from "./tasks";
 import { prepareCreationAdmission } from "../tasks/creation-admission";
-import { beginWorkSync,finishUnlaunchedWorkSync,validatePendingWorkSync } from "../update/desktop/admission";
+import { beginWorkSync,finishUnlaunchedWorkSync,validatePendingWorkSync } from "../tasks/admission";
 import { validateInput } from "../tasks/api";
 import { requireProjectExecutor,requirePolicyIdentity } from "./project-policy";
 import { readProjectStrategies } from "../config/project-strategies";

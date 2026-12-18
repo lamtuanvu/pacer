@@ -525,7 +525,7 @@ test("planner half shows a historical figure as stale once, with its age in the 
   expect(html).toContain("Usage reading is out of date.");
   expect(html).toContain("pc-meter--stale");
   expect(html).toContain('aria-valuenow="28"');
-  expect(strip(html)).toContain("28% of 5 h used · Reading of unknown age · refresh");
+  expect(strip(html)).toContain("28% of 5 h used · Last reported at an unknown time");
   // A historical reading has no current pace, so no pace pill sits above the meter.
   expect(html).not.toMatch(/Usage unknown|Under pace|On pace|Ahead of pace/);
   expect(html).not.toContain("5h window 99%");

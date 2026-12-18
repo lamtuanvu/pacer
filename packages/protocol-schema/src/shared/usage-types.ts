@@ -76,6 +76,8 @@ export interface UsageReading {
   windows: UsageWindow[];
   capturedAt: number | null;
   stale: boolean;
+  /** Internal to the usage reader: when the source was last asked. Never part of a returned reading. */
+  collectedAt?: number;
   source?: UsageSource;
   remoteHost?: string;
   error?: string;

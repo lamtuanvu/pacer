@@ -1,21 +1,16 @@
 use reqwest::Url;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
+/// "Not now" for one build of another service program. Older records also carry the
+/// program's code-directory hash, which is no longer compared.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TakeoverDismissal {
     schema: u32,
     sha256: String,
-    cdhash: String,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct TakeoverAcknowledgement {
-    schema: u32,
-    transaction_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cdhash: Option<String>,
 }
 
 /// Reads a small private record without following a symlink at its name.
@@ -52,27 +47,16 @@ fn write_private_record(config: &Path, name: &str, bytes: &[u8]) -> Result<(), S
     result.map_err(|e| e.to_string())
 }
 
-pub fn takeover_dismissed(config: &Path, identity: &pacer_desktop::ota::bootstrap_identity::LegacyExecutable) -> bool {
+/// Whether "Not now" was chosen for the service program with this SHA-256.
+pub fn takeover_dismissed(config: &Path, sha256: &str) -> bool {
     let Some(bytes) = read_private_record(config, "takeover-dismissed.json") else { return false };
     let Ok(record) = serde_json::from_slice::<TakeoverDismissal>(&bytes) else { return false };
-    record.schema == 1 && record.sha256 == identity.sha256 && record.cdhash == identity.cdhash
+    record.schema == 1 && record.sha256 == sha256
 }
 
-pub fn dismiss_takeover(config: &Path, identity: &pacer_desktop::ota::bootstrap_identity::LegacyExecutable) -> Result<(), String> {
-    let bytes = serde_json::to_vec(&TakeoverDismissal { schema: 1, sha256: identity.sha256.clone(), cdhash: identity.cdhash.clone() }).map_err(|e| e.to_string())?;
+pub fn dismiss_takeover(config: &Path, sha256: &str) -> Result<(), String> {
+    let bytes = serde_json::to_vec(&TakeoverDismissal { schema: 1, sha256: sha256.into(), cdhash: None }).map_err(|e| e.to_string())?;
     write_private_record(config, "takeover-dismissed.json", &bytes)
-}
-
-/// Whether the user already saw the restored outcome of this transaction.
-pub fn takeover_acknowledged(config: &Path, transaction_id: &str) -> bool {
-    read_private_record(config, "takeover-acknowledged.json")
-        .and_then(|bytes| serde_json::from_slice::<TakeoverAcknowledgement>(&bytes).ok())
-        .is_some_and(|record| record.schema == 1 && record.transaction_id == transaction_id)
-}
-
-pub fn acknowledge_takeover(config: &Path, transaction_id: &str) -> Result<(), String> {
-    let bytes = serde_json::to_vec(&TakeoverAcknowledgement { schema: 1, transaction_id: transaction_id.into() }).map_err(|e| e.to_string())?;
-    write_private_record(config, "takeover-acknowledged.json", &bytes)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,140 +74,245 @@ pub fn launch_offer(keep: bool, dismissed: bool) -> bool {
     !keep && launch_gate(true, dismissed) == LaunchGate::Takeover
 }
 
-/// A plain kebab-case word is the only thing a reason code may name; a path,
-/// a label or a PID reads as `None`.
-fn safe_reason_word(value: &str) -> Option<&str> {
-    (!value.is_empty()
-        && value.len() <= 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
-    .then_some(value)
-}
-
-/// Splits a public takeover reason code (`<step>:<error>` or
-/// `<step>:<error>:<predicate>`) into the step that failed and the check inside
-/// it. Only these short public names are ever logged: anything that is not a
-/// plain kebab-case word reads as `unknown`.
-pub fn takeover_failure_step(reason: &str) -> (&str, &str) {
-    let mut parts = reason.split(':');
-    let step = parts.next().unwrap_or("");
-    let error = parts.next().unwrap_or("");
-    let predicate = parts.next().unwrap_or("");
-    let step = safe_reason_word(step).unwrap_or("unknown");
-    let predicate = safe_reason_word(predicate)
-        .or_else(|| safe_reason_word(error))
-        .unwrap_or("unknown");
-    (step, predicate)
-}
-
-/// What the desktop does about unfinished takeover transactions.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum UnfinishedTakeoverNext {
-    /// A recovery job or a running helper owns the transaction.
-    Wait,
-    /// No recovery job is loaded for this transaction, for example because
-    /// the helper was killed before it armed one: run recovery once.
-    Recover(String),
-    /// Recovery cannot finish on its own.
-    Failed(StuckTakeover),
-}
-
-/// Why an unfinished transaction needs attention.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StuckTakeover {
-    /// This desktop's recovery run left it unfinished.
-    Unrecovered,
-    /// Its manifest or journal cannot be read or validated.
-    Unreadable,
-    /// Another app copy or an earlier boot started it, so this desktop does not
-    /// run its recovery.
-    NotThisApp,
-}
-
-/// `started_here` says whether a transaction's recorded origin is this
-/// running app in this boot (see [`started_by_this_app`]).
-pub fn unfinished_takeover_next(
-    unfinished: &[pacer_desktop::ota::takeover::journal::UnfinishedTakeover],
-    recovery_loaded: impl Fn(&str) -> bool,
-    attempted: &std::collections::HashSet<String>,
-    started_here: impl Fn(&pacer_desktop::ota::takeover::journal::TakeoverOrigin) -> bool,
-) -> Option<UnfinishedTakeoverNext> {
-    if unfinished.is_empty() {
+/// The program (first argument) of a loaded launchd job, from `launchctl print` output,
+/// unless the job belongs to another pacer home or port.
+pub fn loaded_program(text: &str, home: &Path, port: u16, default_home: &Path) -> Option<PathBuf> {
+    if foreign_owner(&launchd_environment(text), &default_home.to_string_lossy(), home, port).is_some() {
         return None;
     }
-    if unfinished.iter().any(|tx| !tx.readable) {
-        return Some(UnfinishedTakeoverNext::Failed(StuckTakeover::Unreadable));
-    }
-    if let Some(tx) = unfinished.iter().find(|tx| !recovery_loaded(&tx.transaction_id)) {
-        if !tx.origin.as_ref().is_some_and(&started_here) {
-            return Some(UnfinishedTakeoverNext::Failed(StuckTakeover::NotThisApp));
-        }
-        if attempted.contains(&tx.transaction_id) {
-            return Some(UnfinishedTakeoverNext::Failed(StuckTakeover::Unrecovered));
-        }
-        return Some(UnfinishedTakeoverNext::Recover(tx.transaction_id.clone()));
-    }
-    Some(UnfinishedTakeoverNext::Wait)
+    let mut lines = text.lines().skip_while(|line| *line != "\targuments = {");
+    lines.next();
+    lines
+        .next()
+        .map(str::trim)
+        .filter(|line| line.starts_with('/'))
+        .map(PathBuf::from)
 }
 
-/// Whether a transaction was authorized from this running app bundle (its
-/// bundled CLI, compared after resolving both paths) during the current boot.
-/// Anything unknown is not this app.
-pub fn started_by_this_app(
-    recorded: &pacer_desktop::ota::takeover::journal::TakeoverOrigin,
-    app_cli: Option<&Path>,
-    boot_id: Option<&str>,
-) -> bool {
-    let (Some(app_cli), Some(boot_id)) = (app_cli, boot_id) else {
-        return false;
-    };
-    match (recorded.bundled_cli.canonicalize(), app_cli.canonicalize()) {
-        (Ok(recorded_cli), Ok(app_cli)) => recorded_cli == app_cli && recorded.boot_id == boot_id,
+/// Both paths resolve to the same file. Two unresolved paths never count as the same.
+pub fn same_program(program: &Path, bundled: &Path) -> bool {
+    match (std::fs::canonicalize(program), std::fs::canonicalize(bundled)) {
+        (Ok(program), Ok(bundled)) => program == bundled,
         _ => false,
     }
 }
 
-/// An unanswerable recovery-job query (`None`: no release trust; `Err`:
-/// launchd failed) counts as not loaded for recovery: a job that is in fact
-/// running holds the transaction lock, so recovery waits for it.
-pub fn recovery_job_loaded_for_recovery<E>(query: Option<Result<bool, E>>) -> bool {
-    matches!(query, Some(Ok(true)))
+/// The job runs the app's CLI: its program is the bundled CLI, or a link (such as the
+/// terminal command) that resolves to it. A link that resolves elsewhere, a CLI install or a
+/// formula, is another executable and is converged (ADR 0036 decision 6). The app's own
+/// installs register the bundle path itself (`client::install_binary`).
+pub fn is_app_program(program: &Path, bundled: &Path) -> bool {
+    same_program(program, bundled)
 }
 
-/// For pruning the same query counts as loaded, so a job's program (the
-/// transaction's helper copy) is never deleted while the job may exist.
-pub fn recovery_job_loaded_for_pruning<E>(query: Option<Result<bool, E>>) -> bool {
-    !matches!(query, Some(Ok(false)))
+/// Failed owned installs (`service install` from the app's CLI) while the old service still
+/// answers. The app stays connected to that service, Settings shows the reason with
+/// **Try again**, and the next try waits: 20 s for the first three failures, then 5 minutes
+/// (ADR 0034 service sync). The wait applies to every owned install, with or without an
+/// owner record.
+#[derive(Debug, Default)]
+pub struct OwnedInstall {
+    failures: u32,
+    retry_at: Option<std::time::Instant>,
+    error: Option<String>,
+    /// The failure cannot clear by trying again (the bundled CLI is missing).
+    reinstall: bool,
+    /// The notification for this run of failures was shown.
+    notified: bool,
 }
-
-/// The public reason shown with a stuck transaction's recovery-failed page.
-pub fn takeover_failure_reason(next: &UnfinishedTakeoverNext) -> Option<&'static str> {
-    match next {
-        UnfinishedTakeoverNext::Failed(StuckTakeover::Unreadable) => Some("journal:unreadable"),
-        UnfinishedTakeoverNext::Failed(StuckTakeover::NotThisApp) => Some("journal:foreign"),
-        _ => None,
+impl OwnedInstall {
+    pub fn backoff(failures: u32) -> std::time::Duration {
+        std::time::Duration::from_secs(if failures <= 3 { 20 } else { 300 })
+    }
+    /// Records a failure; true for the first of a run, which the app also notifies about.
+    pub fn failed(&mut self, now: std::time::Instant, error: &str) -> bool {
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at = Some(now + Self::backoff(self.failures));
+        self.error = Some(error.into());
+        !std::mem::replace(&mut self.notified, true)
+    }
+    /// A failure no retry can fix: no automatic retries until the user reinstalls pacer
+    /// (which restarts the app) or chooses Try again.
+    pub fn failed_for_good(&mut self, error: &str) -> bool {
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at = None;
+        self.error = Some(error.into());
+        self.notified = true;
+        // Notify when the reinstall advice is new, even after earlier retryable failures.
+        !std::mem::replace(&mut self.reinstall, true)
+    }
+    pub fn succeeded(&mut self) {
+        *self = Self::default();
+    }
+    /// "Try again": the next connection installs at once.
+    /// A failure after it waits from the start again (20 s).
+    pub fn retry_now(&mut self) {
+        self.retry_at = None;
+        self.reinstall = false;
+        self.failures = 0;
+    }
+    /// The last failure holds off the next install: its wait has not ended, or it needs a
+    /// reinstall.
+    pub fn holds(&self, now: std::time::Instant) -> bool {
+        self.reinstall || self.retry_at.is_some_and(|at| at > now)
+    }
+    /// Seconds until the next automatic try, for the log; `None` when none is scheduled.
+    pub fn retry_in(&self, now: std::time::Instant) -> Option<u64> {
+        self.retry_at.filter(|at| *at > now).map(|at| at.duration_since(now).as_secs().max(1))
+    }
+    /// A failure is on record and not yet followed by a successful install.
+    pub fn failing(&self) -> bool {
+        self.error.is_some()
+    }
+    pub fn needs_reinstall(&self) -> bool {
+        self.reinstall
     }
 }
 
-/// The bundled page takeover transactions hold before the desktop may install,
-/// start, sign in to or otherwise act on the service. `latest` is the newest
-/// finished transaction and whether its restored outcome was already shown.
-pub fn takeover_gate(
-    unfinished: Option<UnfinishedTakeoverNext>,
-    latest: Option<(pacer_desktop::ota::takeover::journal::TakeoverState, bool)>,
-) -> Option<&'static str> {
-    use pacer_desktop::ota::takeover::journal::TakeoverState;
-    match unfinished {
-        Some(UnfinishedTakeoverNext::Failed { .. }) => return Some("takeoverFailed"),
-        Some(_) => return Some("takeoverProgress"),
-        None => {}
+/// The headline every surface uses for a failed owned install.
+pub const OWNED_INSTALL_HEADLINE: &str = "pacer couldn't move the service to this app's copy";
+/// The headline when this copy of the app is missing its command-line tool, whether or not the
+/// app was moving the service.
+pub const INCOMPLETE_APP_HEADLINE: &str = "This copy of pacer is incomplete";
+
+pub fn owned_install_headline(install: &OwnedInstall) -> &'static str {
+    if install.reinstall { INCOMPLETE_APP_HEADLINE } else { OWNED_INSTALL_HEADLINE }
+}
+
+/// A missing bundled CLI counts only once it is still missing on a check at least a minute
+/// after it was first seen, and never while an app update installs or a relaunch is pending:
+/// a bundle being copied over the running app reads as incomplete for a moment.
+#[derive(Debug, Default)]
+pub struct MissingCli {
+    since: Option<std::time::Instant>,
+}
+impl MissingCli {
+    pub const CONFIRM: std::time::Duration = std::time::Duration::from_secs(60);
+    /// True when the missing CLI is confirmed and should be reported.
+    pub fn observe(&mut self, missing: bool, updating: bool, now: std::time::Instant) -> bool {
+        if !missing || updating {
+            self.since = None;
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        now.saturating_duration_since(since) >= Self::CONFIRM
     }
-    match latest {
-        Some((TakeoverState::RecoveryFailed, _)) => Some("takeoverFailed"),
-        Some((TakeoverState::Restored, false)) => Some("takeoverRestored"),
-        _ => None,
+}
+
+/// Plain words for a failed owned install (UI-12). The raw error stays a detail.
+pub fn owned_install_reason(install: &OwnedInstall) -> &'static str {
+    if install.reinstall {
+        "This copy of pacer is missing its command-line tool. Reinstall pacer to fix it."
+    } else if install.error.as_deref().is_some_and(|error| {
+        ["EACCES", "EPERM", "Permission denied", "Operation not permitted"].iter().any(|word| error.contains(word))
+    }) {
+        "pacer doesn't have permission to register the service with this app's copy. pacer tries again automatically."
+    } else if install.error.as_deref().is_some_and(|error| error.contains("timed out")) {
+        "Registering the service with this app's copy took too long. pacer tries again automatically."
+    } else {
+        "The service couldn't be registered with this app's copy. pacer tries again automatically."
     }
+}
+
+/// What a connection does about an owned install the restart decision asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnedInstallGate {
+    /// Pause work and install now.
+    Install,
+    /// The last install failed and its wait has not ended: keep using the current service.
+    Wait,
+    /// Nothing to install.
+    Nothing,
+}
+pub fn owned_install_gate(decision: ServiceRestartDecision, held: bool) -> OwnedInstallGate {
+    match (decision, held) {
+        (ServiceRestartDecision::Restart, true) => OwnedInstallGate::Wait,
+        (ServiceRestartDecision::Restart, false) => OwnedInstallGate::Install,
+        _ => OwnedInstallGate::Nothing,
+    }
+}
+
+/// Settings' view of a failed owned install: plain words, the raw error as a detail, and
+/// whether only a reinstall helps. Static: no countdown to re-announce (UI-2).
+pub fn owned_install_notice(install: &OwnedInstall) -> Option<serde_json::Value> {
+    let detail = install.error.as_deref()?;
+    Some(serde_json::json!({
+        "title": owned_install_headline(install),
+        "reason": owned_install_reason(install),
+        "detail": detail,
+        "reinstall": install.reinstall,
+    }))
+}
+
+/// The old service cannot be used at all (an older protocol) while the owned install that
+/// would replace it is failing: the failure page shows why, with **Try again**, instead.
+pub fn unusable_old_service_page(page: &str, owned_install_failing: bool) -> bool {
+    owned_install_failing && matches!(page, "oldService" | "protocol")
+}
+
+/// While the owned install that would update an **older** service is failing, the app keeps
+/// using that service as if the user chose to: the app stays usable, shows the older-service
+/// indicators, and Settings shows the failure. Callers derive it from the failure each time and
+/// never record it, so it ends when the failure clears. A service whose release can't be compared
+/// (a prerelease, a dev build, another executable's version) still gets its review page.
+/// Returns the version to record as accepted, if any.
+pub fn implicit_old_service_ack(owned_install_failing: bool, app: &str, live: Option<&str>) -> Option<String> {
+    (owned_install_failing && service_release(app, live) == ServiceRelease::Older).then(|| live.unwrap_or("").to_owned())
+}
+
+/// The CLI's last error line, for the failure detail and the log: the last non-empty stderr
+/// line, at most 200 characters, with the home folder as `~`. A line that looks like it carries
+/// a credential or a link (token, bearer, grant and key prefixes, secret, password, `://`, an
+/// `@` in a link-like word) is dropped instead.
+pub fn cli_error_tail(stderr: &[u8], home: Option<&str>) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
+    let lower = line.to_ascii_lowercase();
+    let sensitive = ["token", "bearer", "pwg_", "prg_", "sk-", "key=", "secret", "password", "://"]
+        .iter()
+        .any(|word| lower.contains(word))
+        || line.split_whitespace().any(|word| word.contains('@') && (word.contains('/') || word.contains('.')));
+    if sensitive {
+        return None;
+    }
+    let line = match home.filter(|home| !home.is_empty()) {
+        Some(home) => line.replace(home, "~"),
+        None => line.to_owned(),
+    };
+    let chars: Vec<char> = line.chars().collect();
+    if chars.len() <= 200 {
+        return Some(line);
+    }
+    // Keep the end, starting at a word, never mid-word.
+    let tail: String = chars[chars.len() - 200..].iter().collect();
+    let start = tail.find(char::is_whitespace).map_or(0, |space| space + 1);
+    Some(format!("…{}", &tail[start..]))
+}
+
+/// A process's executable path, for the event replay identity. `None` when unknown.
+pub fn process_executable(pid: u32) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let length = unsafe {
+            libc::proc_pidpath(pid as i32, buffer.as_mut_ptr().cast(), buffer.len() as u32)
+        };
+        (length > 0).then(|| String::from_utf8_lossy(&buffer[..length as usize]).into_owned())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(|path| path.to_string_lossy().into_owned())
+    }
+}
+
+/// 64 random hex digits for a single-use page token.
+pub fn random_token() -> Result<String, String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|error| error.to_string())?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// The offer's best-effort facts are read again on every pass, also while the
@@ -233,29 +322,16 @@ pub fn refresh_takeover_work(inspection: &mut Value, version: Option<&str>, task
     inspection["work"] = serde_json::json!({"tasks":tasks,"terminals":terminals});
 }
 
-/// Shown when the service was replaced but the terminal command was not
-/// switched. The error itself goes only to the log.
+/// Shown when the app took the service but could not switch the terminal command.
+/// The error itself goes only to the log.
 pub const TAKEOVER_RELINK_FAILED: (&str, &str) = (
     "Terminal command not changed",
-    "The app's service is running, but the terminal command still runs another build. To switch it, move ~/.local/bin/pacer aside and reopen pacer, which offers to recreate the command.",
+    "The app runs the pacer service now, but the terminal command still runs another build. To switch it, move ~/.local/bin/pacer aside and reopen pacer, which offers to recreate the command.",
 );
-
-/// What follows a takeover the helper did not commit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TakeoverFailureNext {
-    /// A transaction started: show its journal's page now.
-    Show(&'static str),
-    /// Nothing changed: offer the choice again with an error.
-    Reoffer,
-}
-
-pub fn takeover_failure_next(gate: Option<&'static str>) -> TakeoverFailureNext {
-    gate.map_or(TakeoverFailureNext::Reoffer, TakeoverFailureNext::Show)
-}
 
 /// Pages that wait for the user's choice; the lifecycle reconnects slowly there.
 pub fn waiting_for_choice(page: Option<&str>) -> bool {
-    matches!(page, Some("outdatedService" | "unverifiedService" | "takeover" | "takeoverRestored" | "takeoverFailed"))
+    matches!(page, Some("outdatedService" | "unverifiedService" | "takeover"))
 }
 
 pub fn recovery_for(bundle_app: bool, bundled_cli: bool, external_cli: bool) -> Option<&'static str> {
@@ -272,164 +348,20 @@ pub fn relink_needed(consented: bool, keep: bool, bundled: bool, missing: bool) 
     consented && !keep && bundled && missing
 }
 
-/// How Consent / UseApp should move an existing service in a release-trust build.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConsentServicePlan {
-    /// Create/replace the terminal link and let managed install own the service.
-    Managed { replace_link: bool, reinstall: bool },
-    /// Record consent only; ADR 0011 takeover moves the service and relinks after commit.
-    Takeover,
-}
 
-/// OTA-trusted UseApp over a registration detect_takeover would offer must not
-/// relink first (that hides the candidate). Plain Consent (replace=false) keeps
-/// today's Existing page / Keep mine path. Fresh installs and non-OTA builds keep
-/// the managed path.
-pub fn consent_service_plan(
-    ota_trusted: bool,
-    takeover_offerable: bool,
-    replace: bool,
-) -> ConsentServicePlan {
-    if ota_trusted && takeover_offerable && replace {
-        ConsentServicePlan::Takeover
-    } else {
-        ConsentServicePlan::Managed {
-            replace_link: replace,
-            reinstall: replace,
-        }
-    }
-}
 
-/// An Identity refusal on managed install is not transient: stop masking a Running
-/// job as NotLoaded so Connect / takeover detection can run.
-pub fn reinstall_after_install_error(reinstall: bool, action: &str, identity: bool) -> bool {
-    if reinstall && identity && action == "install" {
-        false
-    } else {
-        reinstall
-    }
-}
 
-/// Consent-authorized takeover commits once active work counts are known and idle.
-/// Unknown counts (`None`) are never idle; for a pending UseApp takeover they open
-/// the review offer on the first evaluation (see [`service_move_decision`]).
-pub fn consent_takeover_idle(tasks: Option<usize>, terminals: Option<usize>) -> bool {
-    matches!((tasks, terminals), (Some(0), Some(0)))
-}
 
-/// True when either work-count probe failed or timed out.
-pub fn consent_takeover_counts_unknown(tasks: Option<usize>, terminals: Option<usize>) -> bool {
-    tasks.is_none() || terminals.is_none()
-}
 
-/// Busy deferrals allowed per launch. Each watcher recheck (about every 20 s) and each
-/// lifecycle retry counts as one, so the cap can be reached well before ten minutes when
-/// no service is loaded.
-pub const OWN_LINK_BUSY_DEFER_CAP: u32 = 30;
 
-/// True when Busy deferrals for this launch have hit the cap.
-pub fn own_link_busy_deferrals_exhausted(deferrals: u32) -> bool {
-    deferrals >= OWN_LINK_BUSY_DEFER_CAP
-}
 
-/// Busy refusals do not consume the once-per-launch attempt; every other outcome does.
-pub fn own_link_repair_claims_launch_attempt(busy_refusal: bool) -> bool {
-    !busy_refusal
-}
 
-/// First automatic service-move attempt for this app launch.
-/// Own-link: claim on any outcome except a transient Busy (Busy may retry while
-/// connected, up to [`OWN_LINK_BUSY_DEFER_CAP`]). Consent takeover: claim when the
-/// helper path is entered; reset only for failures before the helper was spawned.
-pub fn claim_once_per_launch(attempted: &AtomicBool) -> bool {
-    !attempted.swap(true, Ordering::SeqCst)
-}
 
-/// User-facing managed-service failure stays generic; the log must keep the cause.
-pub fn managed_service_failure_log(action: &str, error: &str) -> String {
-    format!("pacer lifecycle: managed service {action} refused: {error}")
-}
 
-/// Session / watcher decision for deferred automatic service moves.
-/// Mutating work must run in `run()` after the session ends — never inside
-/// `connected()` or a `select!` arm raced with listen/heartbeat/health.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServiceMoveDecision {
-    /// Nothing pending.
-    None,
-    /// Stay connected; re-check later (work busy or counts unknown).
-    Defer,
-    /// End the session so the lifecycle can repair outside any select!.
-    ReadyOwnLinkRepair,
-    /// End the session so the lifecycle can take over outside any select!.
-    ReadyConsentTakeover,
-    /// Cancel automatic moves and show the ADR 0011 review offer.
-    OfferReview,
-}
-
-/// Inputs for [`service_move_decision`]. Flags for repair and UseApp takeover are separate.
-/// `consent_authorized` is true only after Use the app's service in this launch
-/// (`first_run.consent_takeover` / pending flag) — never inferred from disk alone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ServiceMoveInput {
-    pub pending_own_link_repair: bool,
-    pub pending_consent_takeover: bool,
-    pub repair_attempted: bool,
-    pub consent_attempted: bool,
-    pub dismissed: bool,
-    pub reviewing: bool,
-    pub idle: bool,
-    /// Work-count probes failed or timed out (`None`).
-    pub counts_unknown: bool,
-    pub repair_eligible: bool,
-    pub consent_authorized: bool,
-    pub candidate_present: bool,
-}
-
-/// Pure lifecycle decision: when to schedule a move, defer, or honour dismissal.
-pub fn service_move_decision(input: ServiceMoveInput) -> ServiceMoveDecision {
-    // User decisions win: Keep mine / Not now / Review cancel the automatic path.
-    if input.dismissed {
-        return ServiceMoveDecision::None;
-    }
-    if input.reviewing && input.candidate_present {
-        return ServiceMoveDecision::OfferReview;
-    }
-    if input.repair_eligible && !input.repair_attempted {
-        return if input.idle {
-            ServiceMoveDecision::ReadyOwnLinkRepair
-        } else {
-            ServiceMoveDecision::Defer
-        };
-    }
-    if input.consent_authorized && input.candidate_present && !input.consent_attempted {
-        // Unknown counts on the first evaluation: stop waiting and let the user
-        // decide on the existing takeover offer (do not wait forever silently).
-        if input.counts_unknown {
-            return ServiceMoveDecision::OfferReview;
-        }
-        return if input.idle {
-            ServiceMoveDecision::ReadyConsentTakeover
-        } else {
-            ServiceMoveDecision::Defer
-        };
-    }
-    ServiceMoveDecision::None
-}
-
-/// Session end codes that schedule a mutating move in `run()` (outside select!).
-pub fn service_move_ready_code(decision: ServiceMoveDecision) -> Option<&'static str> {
-    match decision {
-        ServiceMoveDecision::ReadyOwnLinkRepair => Some("own-link-repair-ready"),
-        ServiceMoveDecision::ReadyConsentTakeover => Some("consent-takeover-ready"),
-        ServiceMoveDecision::OfferReview => Some("takeover"),
-        ServiceMoveDecision::None | ServiceMoveDecision::Defer => None,
-    }
-}
 
 /// Whether a lifecycle connection error means a deferred service move should run next.
 pub fn is_service_move_ready(error: &str) -> bool {
-    matches!(error, "own-link-repair-ready" | "consent-takeover-ready" | "owned-service-restart-ready")
+    error == "owned-service-restart-ready"
 }
 
 /// How `run()`'s Connect arm should handle a connection / resume error.
@@ -534,39 +466,42 @@ pub struct ServiceRestartInput<'a> {
     pub app: &'a str,
     pub live_service: Option<&'a str>,
     pub job_state: JobState,
+    /// The installation record names this app's bundled CLI (ADR 0021).
+    pub owner: bool,
+    /// The loaded job runs the bundled CLI. Consulted only when the app is not the
+    /// recorded owner.
     pub owned: bool,
+    /// The owner's loaded job runs another executable than the bundled CLI (ADR 0036).
+    pub registered_elsewhere: bool,
     pub attached: bool,
-    pub maintenance: bool,
-    pub update_transaction: bool,
-    pub adoption: bool,
     pub already_attempted: bool,
 }
 
-/// Whether an older service owned by this desktop may be restarted onto the
-/// bundled binary. Pure decision used by `connected()` and the outdated-service
-/// page's **Update service** action.
+/// Whether to put the answering service onto the bundled binary.
+///
+/// The recorded owner restarts any version difference, and an unloaded job; no update
+/// state gates it (ADR 0034). `maintenance` is an old version's helper still working.
+/// Without an owner record only an older, running job of this bundle is restarted.
 pub fn service_restart_decision(input: ServiceRestartInput<'_>) -> ServiceRestartDecision {
-    if input.already_attempted
-        || input.attached
-        || input.maintenance
-        || input.update_transaction
-        || input.adoption
-        || !input.owned
-        || input.job_state != JobState::Running
-        || service_release(input.app, input.live_service) != ServiceRelease::Older
-    {
-        return ServiceRestartDecision::NoRestart;
+    let blocked = input.already_attempted || input.attached || input.job_state == JobState::Foreign;
+    let wanted = if input.owner {
+        input.live_service != Some(input.app)
+            || input.job_state == JobState::NotLoaded
+            || input.registered_elsewhere
+    } else {
+        input.owned
+            && input.job_state == JobState::Running
+            && service_release(input.app, input.live_service) == ServiceRelease::Older
+    };
+    if !blocked && wanted {
+        ServiceRestartDecision::Restart
+    } else {
+        ServiceRestartDecision::NoRestart
     }
-    ServiceRestartDecision::Restart
 }
 
-pub fn handover_decision(
-    remembered: Option<&str>,
-    connected: &str,
-    attached: bool,
-    update_transaction: bool,
-) -> HandoverDecision {
-    if attached || update_transaction {
+pub fn handover_decision(remembered: Option<&str>, connected: &str, attached: bool) -> HandoverDecision {
+    if attached {
         return HandoverDecision::None;
     }
     let remembered = match remembered {
@@ -583,6 +518,22 @@ pub fn handover_decision(
     }
 }
 
+/// The handover reply for the log. After a takeover onto the app's own version the service
+/// restarted rather than updated, so its summary's opening is reworded from its counts.
+pub fn handover_log(reply: &serde_json::Value, restarted: bool) -> String {
+    match (restarted, reply["pacer"].as_str(), reply["tasks"].as_u64(), reply["sessions"].as_u64(), reply["kept_on_previous_runner"].as_u64()) {
+        (true, Some(version), Some(tasks), Some(sessions), Some(kept)) => {
+            let plural = |n: u64, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+            format!(
+                "Service restarted on v{version}. {} and {} kept running; {kept} stayed on the previous runner.",
+                plural(tasks, "task"),
+                plural(sessions, "session")
+            )
+        }
+        _ => reply.to_string(),
+    }
+}
+
 /// `service.handover` settled the upgrade unless it answered `deferred: true`.
 pub fn handover_reply_settled(reply: &serde_json::Value) -> bool {
     reply.get("deferred") != Some(&serde_json::Value::Bool(true))
@@ -593,6 +544,13 @@ mod handover_tests {
     use super::*;
 
     #[test]
+    fn a_takeover_onto_the_same_version_logs_a_restart_not_an_update() {
+        let reply = serde_json::json!({"pacer":"1.0.0","tasks":2,"sessions":1,"handed_over":0,"kept_on_previous_runner":0,"summary":"Updated to v1.0.0. 2 tasks and 1 session kept running; 0 stayed on the previous runner."});
+        assert_eq!(handover_log(&reply, true), "Service restarted on v1.0.0. 2 tasks and 1 session kept running; 0 stayed on the previous runner.");
+        assert_eq!(handover_log(&reply, false), reply.to_string());
+        assert_eq!(handover_log(&serde_json::json!({"deferred":true}), true), r#"{"deferred":true}"#);
+    }
+    #[test]
     fn deferred_handover_reply_is_not_settled() {
         assert!(handover_reply_settled(&serde_json::json!({"summary": "ok"})));
         assert!(handover_reply_settled(&serde_json::json!({"deferred": false})));
@@ -601,7 +559,7 @@ mod handover_tests {
     #[test]
     fn handover_calls_when_service_is_newer() {
         assert_eq!(
-            handover_decision(Some("0.1.0"), "0.2.0", false, false),
+            handover_decision(Some("0.1.0"), "0.2.0", false),
             HandoverDecision::Call
         );
     }
@@ -609,7 +567,7 @@ mod handover_tests {
     #[test]
     fn handover_does_not_call_when_same() {
         assert_eq!(
-            handover_decision(Some("0.1.0"), "0.1.0", false, false),
+            handover_decision(Some("0.1.0"), "0.1.0", false),
             HandoverDecision::None
         );
     }
@@ -618,7 +576,7 @@ mod handover_tests {
     fn handover_does_not_call_when_older() {
         // Downgrade: store the connected (older) version instead of calling.
         assert_eq!(
-            handover_decision(Some("0.2.0"), "0.1.0", false, false),
+            handover_decision(Some("0.2.0"), "0.1.0", false),
             HandoverDecision::StoreOnly
         );
     }
@@ -626,23 +584,16 @@ mod handover_tests {
     #[test]
     fn handover_does_not_call_when_attached() {
         assert_eq!(
-            handover_decision(Some("0.1.0"), "0.2.0", true, false),
+            handover_decision(Some("0.1.0"), "0.2.0", true),
             HandoverDecision::None
         );
     }
 
-    #[test]
-    fn handover_does_not_call_during_update_transaction() {
-        assert_eq!(
-            handover_decision(Some("0.1.0"), "0.2.0", false, true),
-            HandoverDecision::None
-        );
-    }
 
     #[test]
     fn handover_first_run_stores_only() {
         assert_eq!(
-            handover_decision(None, "0.2.0", false, false),
+            handover_decision(None, "0.2.0", false),
             HandoverDecision::StoreOnly
         );
     }
@@ -650,7 +601,7 @@ mod handover_tests {
     #[test]
     fn handover_first_run_none_remembered() {
         assert_eq!(
-            handover_decision(None, "1.0.0", false, false),
+            handover_decision(None, "1.0.0", false),
             HandoverDecision::StoreOnly
         );
     }
@@ -659,33 +610,26 @@ mod handover_tests {
     fn handover_no_call_unparsable_or_prerelease() {
         // Unparsable connected version.
         assert_eq!(
-            handover_decision(Some("0.1.0"), "not-a-version", false, false),
+            handover_decision(Some("0.1.0"), "not-a-version", false),
             HandoverDecision::None
         );
         // Prerelease connected version.
         assert_eq!(
-            handover_decision(Some("0.1.0"), "0.2.0-rc.1", false, false),
+            handover_decision(Some("0.1.0"), "0.2.0-rc.1", false),
             HandoverDecision::None
         );
         // Prerelease remembered version.
         assert_eq!(
-            handover_decision(Some("0.2.0-rc.1"), "0.3.0", false, false),
+            handover_decision(Some("0.2.0-rc.1"), "0.3.0", false),
             HandoverDecision::None
         );
     }
 
-    #[test]
-    fn handover_no_call_update_transaction_in_progress() {
-        assert_eq!(
-            handover_decision(Some("0.1.0"), "0.2.0", false, true),
-            HandoverDecision::None
-        );
-    }
 
     #[test]
     fn handover_downgrade_stores_connected() {
         assert_eq!(
-            handover_decision(Some("1.2.0"), "1.1.0", false, false),
+            handover_decision(Some("1.2.0"), "1.1.0", false),
             HandoverDecision::StoreOnly
         );
     }
@@ -698,7 +642,7 @@ mod service_restart_tests {
     #[test]
     fn owned_older_restarts() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owner: false, owned: true, attached: false, registered_elsewhere: false, already_attempted: false }),
             ServiceRestartDecision::Restart
         );
     }
@@ -706,7 +650,7 @@ mod service_restart_tests {
     #[test]
     fn foreign_does_not_restart() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: false, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owner: false, owned: false, attached: false, registered_elsewhere: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
     }
@@ -714,23 +658,7 @@ mod service_restart_tests {
     #[test]
     fn attached_does_not_restart() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: true, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
-            ServiceRestartDecision::NoRestart
-        );
-    }
-
-    #[test]
-    fn in_flight_does_not_restart() {
-        assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: false, maintenance: true, update_transaction: false, adoption: false, already_attempted: false }),
-            ServiceRestartDecision::NoRestart
-        );
-        assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: true, adoption: false, already_attempted: false }),
-            ServiceRestartDecision::NoRestart
-        );
-        assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: true, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owner: false, owned: true, attached: true, registered_elsewhere: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
     }
@@ -738,7 +666,7 @@ mod service_restart_tests {
     #[test]
     fn already_attempted_does_not_restart() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: true }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owner: false, owned: true, attached: false, registered_elsewhere: false, already_attempted: true }),
             ServiceRestartDecision::NoRestart
         );
     }
@@ -746,11 +674,11 @@ mod service_restart_tests {
     #[test]
     fn same_or_newer_does_not_restart() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.5"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.5"), job_state: JobState::Running, owner: false, owned: true, attached: false, registered_elsewhere: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.6"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.6"), job_state: JobState::Running, owner: false, owned: true, attached: false, registered_elsewhere: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
     }
@@ -758,9 +686,228 @@ mod service_restart_tests {
     #[test]
     fn stopped_does_not_restart() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Stopped, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Stopped, owner: false, owned: true, attached: false, registered_elsewhere: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
+    }
+
+    fn owner(live_service: Option<&str>, job_state: JobState) -> ServiceRestartInput<'_> {
+        ServiceRestartInput {
+            app: "0.18.5",
+            live_service,
+            job_state,
+            owner: true,
+            owned: false,
+            registered_elsewhere: false,
+            attached: false,
+            already_attempted: false,
+        }
+    }
+
+    #[test]
+    fn the_owner_converges_every_version_difference() {
+        use JobState::{Running, Stopped, Unknown};
+        use ServiceRestartDecision::{NoRestart, Restart};
+        for job in [Running, Stopped, Unknown] {
+            for live in [Some("0.18.4"), Some("0.18.6"), Some("0.18.5-nightly.1"), None] {
+                assert_eq!(service_restart_decision(owner(live, job)), Restart, "{live:?} {job:?}");
+            }
+            assert_eq!(service_restart_decision(owner(Some("0.18.5"), job)), NoRestart, "{job:?}");
+        }
+        // An unloaded job is registered again even when the answering version matches.
+        assert_eq!(service_restart_decision(owner(Some("0.18.5"), JobState::NotLoaded)), Restart);
+        // A job serving another pacer folder is never touched.
+        assert_eq!(service_restart_decision(owner(Some("0.18.4"), JobState::Foreign)), NoRestart);
+    }
+
+    #[test]
+    fn the_owner_is_deferred_only_by_an_attached_job_or_an_earlier_attempt() {
+        use ServiceRestartDecision::NoRestart;
+        let older = owner(Some("0.18.4"), JobState::Running);
+        for deferred in [
+            ServiceRestartInput { attached: true, ..older },
+            ServiceRestartInput { already_attempted: true, ..older },
+        ] {
+            assert_eq!(service_restart_decision(deferred), NoRestart, "{deferred:?}");
+        }
+    }
+
+    #[test]
+    fn the_owner_takes_over_a_service_registered_to_another_executable() {
+        use ServiceRestartDecision::{NoRestart, Restart};
+        // ADR 0036: same version, but the job runs a CLI install, a formula or the terminal link.
+        let same = owner(Some("0.18.5"), JobState::Running);
+        assert_eq!(service_restart_decision(same), NoRestart);
+        assert_eq!(service_restart_decision(ServiceRestartInput { registered_elsewhere: true, ..same }), Restart);
+        // A job of another pacer folder is never touched, and a non-owner never takes over.
+        assert_eq!(
+            service_restart_decision(ServiceRestartInput { registered_elsewhere: true, job_state: JobState::Foreign, ..same }),
+            NoRestart
+        );
+        assert_eq!(
+            service_restart_decision(ServiceRestartInput { registered_elsewhere: true, owner: false, ..same }),
+            NoRestart
+        );
+    }
+
+    #[test]
+    fn the_owner_installs_a_service_that_is_not_answering() {
+        use HealthProbe::{NoAnswer, Refused, Unreachable};
+        use JobState::{NotLoaded, Running, Stopped, Unknown};
+        // Nothing listens and the job is not running: at once.
+        for (job, action) in [
+            (NotLoaded, RecoveryAction::Install),
+            (Stopped, RecoveryAction::Start),
+            (Unknown, RecoveryAction::Start),
+        ] {
+            let mut lifecycle = Lifecycle { owner: true, ..Lifecycle::default() };
+            assert_eq!(lifecycle.step(0, Refused, job, false), action, "{job:?}");
+            assert_eq!(service_steps(action, true), ["install"], "{job:?}");
+        }
+        // Otherwise after 30 seconds of silence.
+        for (health, job) in [
+            (Refused, Running),
+            (NoAnswer, Running),
+            (Unreachable, Running),
+            (NoAnswer, NotLoaded),
+            (NoAnswer, Stopped),
+            (NoAnswer, Unknown),
+            (Unreachable, NotLoaded),
+            (Unreachable, Stopped),
+            (Unreachable, Unknown),
+        ] {
+            let mut lifecycle = Lifecycle { owner: true, ..Lifecycle::default() };
+            for now in [0, 15, 29] {
+                assert_eq!(lifecycle.step(now, health, job, false), RecoveryAction::Wait, "{health:?} {job:?}");
+            }
+            assert_eq!(lifecycle.step(30, health, job, false), RecoveryAction::Restart, "{health:?} {job:?}");
+        }
+        for health in [Refused, NoAnswer, Unreachable] {
+            let mut lifecycle = Lifecycle { owner: true, ..Lifecycle::default() };
+            for now in [0, 30, 60, 90] {
+                assert!(
+                    matches!(
+                        lifecycle.step(now, health, JobState::Foreign, false),
+                        RecoveryAction::Foreign | RecoveryAction::Wait
+                    ),
+                    "{health:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_owner_retries_every_20_seconds_then_every_5_minutes() {
+        use HealthProbe::Refused;
+        let mut lifecycle = Lifecycle { owner: true, ..Lifecycle::default() };
+        // Each attempt takes 5 s on this fake clock and fails.
+        let mut now = 0;
+        for wait in [20, 20, 300, 300] {
+            assert_eq!(lifecycle.step(now, Refused, JobState::NotLoaded, false), RecoveryAction::Install, "at {now}");
+            now += 5;
+            lifecycle.failed(now);
+            assert!(lifecycle.failing());
+            assert_eq!(lifecycle.step(now + wait - 1, Refused, JobState::NotLoaded, false), RecoveryAction::Wait, "before {wait}");
+            now += wait;
+        }
+        // The user's retry is immediate, and starts the count again.
+        assert_eq!(lifecycle.step(now, Refused, JobState::NotLoaded, false), RecoveryAction::Install);
+        lifecycle.failed(now);
+        lifecycle.retry();
+        assert!(!lifecycle.failing());
+        assert_eq!(lifecycle.step(now + 1, Refused, JobState::NotLoaded, false), RecoveryAction::Install);
+        // A healthy service ends the backoff.
+        for _ in 0..3 {
+            lifecycle.failed(now);
+        }
+        assert_eq!(lifecycle.step(now + 2, HealthProbe::Ready, JobState::Running, false), RecoveryAction::Connect);
+        assert!(!lifecycle.failing());
+    }
+
+    #[test]
+    fn the_backoff_also_holds_a_silent_running_service_but_not_a_retry() {
+        use HealthProbe::NoAnswer;
+        let mut lifecycle = Lifecycle { owner: true, ..Lifecycle::default() };
+        for _ in 0..3 {
+            lifecycle.failed(0);
+        }
+        for now in [0, 40, 80, 299] {
+            assert_eq!(lifecycle.step(now, NoAnswer, JobState::Running, false), RecoveryAction::Wait, "at {now}");
+        }
+        assert_eq!(lifecycle.step(300, NoAnswer, JobState::Running, false), RecoveryAction::Restart);
+        lifecycle.retry();
+        assert_eq!(lifecycle.step(301, NoAnswer, JobState::Running, false), RecoveryAction::Restart);
+        assert_eq!(lifecycle.step(302, NoAnswer, JobState::Running, false), RecoveryAction::Wait);
+    }
+
+    #[test]
+    fn without_an_owner_record_failures_do_not_back_off() {
+        let mut lifecycle = Lifecycle::default();
+        for now in [0, 20, 40, 60] {
+            assert_eq!(lifecycle.step(now, HealthProbe::Refused, JobState::NotLoaded, false), RecoveryAction::Install);
+            lifecycle.failed(now);
+        }
+        assert!(!lifecycle.failing());
+    }
+
+    #[test]
+    fn an_old_update_folder_is_a_leftover_once_idle() {
+        use std::time::Duration;
+        let s = Duration::from_secs;
+        // Old update folders: kept while they may be running, never past the hard limit idle.
+        assert!(leftover_in_flight(false, s(599)));
+        assert!(!leftover_in_flight(false, s(600)), "idle ten minutes: a leftover, running job or not");
+        assert!(!leftover_in_flight(true, s(1)));
+    }
+
+    #[test]
+    fn every_service_failure_page_offers_the_apps_own_update_and_the_download() {
+        let install = Url::parse("tauri://localhost/action/install-latest").unwrap();
+        assert_eq!(shell_action_url(&install), Some(ShellAction::InstallLatest));
+        assert_eq!(shell_action_url(&Url::parse("tauri://localhost/action/install-latest?v=1").unwrap()), None);
+        let mut page = MainPage::default();
+        page.finished(Url::parse("tauri://localhost/").unwrap());
+        for state in SERVICE_FAILURE_PAGES {
+            page.shell_state(state);
+            assert!(page.allows_shell_action(ShellAction::InstallLatest), "{state}");
+            assert!(page.allows_shell_action(ShellAction::Download), "{state}");
+        }
+        for state in ["stuck", "protocol", "foreign", "outdatedService", "sessionExpired", "unavailable", "startFailed", "install"] {
+            assert!(SERVICE_FAILURE_PAGES.contains(&state), "{state}");
+        }
+        // Pages that are not failures keep their own actions only.
+        for state in ["starting", "welcome", "consent", "existing", "relink", "permission", "takeover", "installing", "rollingBack"] {
+            page.shell_state(state);
+            assert!(!page.allows_shell_action(ShellAction::InstallLatest), "{state}");
+            assert!(!page.allows_shell_action(ShellAction::Download), "{state}");
+        }
+    }
+
+
+    #[test]
+    fn try_again_is_offered_only_by_the_stuck_page() {
+        let url = Url::parse("tauri://localhost/action/retry-service").unwrap();
+        assert_eq!(shell_action_url(&url), Some(ShellAction::RetryService));
+        assert_eq!(shell_action_url(&Url::parse("tauri://localhost/action/retry-service?x=1").unwrap()), None);
+        let mut page = MainPage::default();
+        for (state, allowed) in [("stuck", true), ("starting", false), ("relink", false)] {
+            page.shell_state(state);
+            assert_eq!(page.allows_shell_action(ShellAction::RetryService), allowed, "{state}");
+        }
+    }
+
+    #[test]
+    fn without_an_owner_record_silence_from_an_unloaded_job_still_waits() {
+        let mut lifecycle = Lifecycle::default();
+        for now in [0, 30, 60] {
+            for health in [HealthProbe::NoAnswer, HealthProbe::Unreachable] {
+                assert_eq!(lifecycle.step(now, health, JobState::NotLoaded, false), RecoveryAction::Wait);
+            }
+        }
+        // ready() keeps who owns the installation.
+        lifecycle.owner = true;
+        lifecycle.ready();
+        assert!(lifecycle.owner);
     }
 }
 
@@ -859,10 +1006,54 @@ pub enum ShellAction {
     Download,
     ContinueOldService,
     TakeoverDismiss,
-    /// From the restored outcome: acknowledge it and review the offer again.
-    TakeoverRetry,
     TakeoverConfirm { relink: bool },
+    /// "Try again" on the page that shows why the service did not start.
+    RetryService,
+    /// "Install the latest version": the app's own update, from a page shown while the
+    /// service is down or unusable (ADR 0034).
+    InstallLatest,
 }
+
+/// Where "Download the latest version" goes from a bundled page.
+pub const LATEST_RELEASE_URL: &str = "https://github.com/lamtuanvu/pacer/releases/latest";
+
+/// Bundled pages shown when the service is down, unusable or not this app's. Each offers
+/// the app's own update and the download, which need no service (ADR 0034 decision 4).
+pub const SERVICE_FAILURE_PAGES: [&str; 12] = [
+    "stuck",
+    "unavailable",
+    "startFailed",
+    "sessionExpired",
+    "protocol",
+    "oldService",
+    "oldApp",
+    "outdatedService",
+    "unverifiedService",
+    "foreign",
+    "incomplete",
+    // The command-line tool is missing.
+    "install",
+];
+
+
+/// No maintenance holds an update or the app's own lifecycle longer than this, even while
+/// the old transaction that set it still looks alive.
+pub const MAINTENANCE_HARD_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+
+
+/// Whether an old updater's transaction folder may still be in use, so leftover cleanup
+/// leaves it: its journal is not terminal and its files changed less than
+/// `MAINTENANCE_HARD_LIMIT` ago. Past that it is a leftover, even if its recovery job still
+/// runs (a hung job must not keep it forever), so cleanup never waits forever.
+pub fn leftover_in_flight(finished: bool, age: std::time::Duration) -> bool {
+    !finished && age < MAINTENANCE_HARD_LIMIT
+}
+
+
+
+
+
 
 /// A takeover token is 32 random bytes in lowercase hex.
 fn valid_takeover_token(value: &str) -> bool {
@@ -879,9 +1070,6 @@ pub fn takeover_token(url: &Url) -> Option<String> {
 pub enum TakeoverPage {
     /// The offer: confirm or dismiss.
     Offer,
-    /// The restored outcome: continue with the current service, or review
-    /// the offer again.
-    Restored,
 }
 
 pub fn takeover_page(current: Option<&Url>) -> Option<TakeoverPage> {
@@ -890,7 +1078,6 @@ pub fn takeover_page(current: Option<&Url>) -> Option<TakeoverPage> {
     }
     match current?.query() {
         Some("state=takeover") => Some(TakeoverPage::Offer),
-        Some("state=takeoverRestored") => Some(TakeoverPage::Restored),
         _ => None,
     }
 }
@@ -924,15 +1111,16 @@ impl MainPage {
             | (Some("consent"),ShellAction::Consent{..})
             | (Some("existing"),ShellAction::UseApp | ShellAction::KeepMine)
             | (Some("relink"),ShellAction::Relink)
-            | (Some("incomplete"),ShellAction::Download)
-            | (Some("outdatedService" | "unverifiedService"),ShellAction::ContinueOldService))
+            | (Some("outdatedService" | "unverifiedService"),ShellAction::ContinueOldService)
+            | (Some("stuck"),ShellAction::RetryService))
+            || (matches!(action, ShellAction::Download | ShellAction::InstallLatest)
+                && self.shell_state.as_deref().is_some_and(|page| SERVICE_FAILURE_PAGES.contains(&page)))
     }
     pub fn in_shell_state(&self, state: &str) -> bool { self.shell_state.as_deref()==Some(state) }
     pub fn takeover_page(&self) -> Option<TakeoverPage> {
         if !bundled_shell(self.current.as_ref()) { return None; }
         match self.shell_state.as_deref() {
             Some("takeover")=>Some(TakeoverPage::Offer),
-            Some("takeoverRestored")=>Some(TakeoverPage::Restored),
             Some(_)=>None,
             None=>takeover_page(self.current.as_ref()),
         }
@@ -982,9 +1170,6 @@ impl MainPage {
         self.takeover = Some(TakeoverToken { token: fresh.clone(), page, candidate: candidate.map(str::to_owned) });
         Some(fresh)
     }
-    pub fn revoke_takeover_token(&mut self) {
-        self.takeover = None;
-    }
     /// Consumes the token. Accepts `action` only when the sentinel carries the
     /// token issued to the current takeover page, that page permits it, and
     /// the shell still holds the candidate the token was issued for.
@@ -993,7 +1178,6 @@ impl MainPage {
         let permitted = match action {
             ShellAction::TakeoverConfirm { .. } => issued.page == TakeoverPage::Offer,
             ShellAction::TakeoverDismiss => true,
-            ShellAction::TakeoverRetry => issued.page == TakeoverPage::Restored,
             _ => false,
         };
         permitted
@@ -1024,7 +1208,7 @@ pub fn shell_action_url(url: &Url) -> Option<ShellAction> {
             _ => None,
         };
     }
-    if matches!(url.path(), "/action/takeover-confirm" | "/action/takeover-dismiss" | "/action/takeover-retry") {
+    if matches!(url.path(), "/action/takeover-confirm" | "/action/takeover-dismiss") {
         let query = url.query()?;
         let (rest, token) = query.rsplit_once("token=")?;
         if !valid_takeover_token(token) {
@@ -1034,7 +1218,6 @@ pub fn shell_action_url(url: &Url) -> Option<ShellAction> {
             ("/action/takeover-confirm", "relink=0&") => Some(ShellAction::TakeoverConfirm { relink: false }),
             ("/action/takeover-confirm", "relink=1&") => Some(ShellAction::TakeoverConfirm { relink: true }),
             ("/action/takeover-dismiss", "") => Some(ShellAction::TakeoverDismiss),
-            ("/action/takeover-retry", "") => Some(ShellAction::TakeoverRetry),
             _ => None,
         };
     }
@@ -1048,6 +1231,9 @@ pub fn shell_action_url(url: &Url) -> Option<ShellAction> {
         "/action/relink" => Some(ShellAction::Relink),
         "/action/download" => Some(ShellAction::Download),
         "/action/continue-old-service" => Some(ShellAction::ContinueOldService),
+        "/action/retry-service" => Some(ShellAction::RetryService),
+        "/action/install-latest" => Some(ShellAction::InstallLatest),
+
         _ => None,
     }
 }
@@ -1110,13 +1296,13 @@ pub const HEALTH_STRIKES: u8 = 3;
 pub struct HealthStrikes(u8);
 impl HealthStrikes {
     /// Records one probe; true when the session should end for diagnosis.
-    pub fn observe(&mut self, probe: HealthProbe, transaction: bool) -> bool {
+    pub fn observe(&mut self, probe: HealthProbe) -> bool {
         if matches!(probe, HealthProbe::Ready | HealthProbe::Starting) {
             self.0 = 0;
             return false;
         }
         self.0 = self.0.saturating_add(1);
-        self.0 >= HEALTH_STRIKES && !transaction
+        self.0 >= HEALTH_STRIKES
     }
 }
 /// Consecutive failures of a periodic session operation (the heartbeat, reopening the event
@@ -1294,9 +1480,6 @@ impl Startup {
     pub fn ready(&mut self) {
         self.since = None;
     }
-    pub fn is_ready(&self) -> bool {
-        self.since.is_none()
-    }
     pub fn stuck(&self, now: std::time::Instant) -> bool {
         self.since.is_some_and(|since| {
             now.saturating_duration_since(since) >= std::time::Duration::from_secs(45)
@@ -1345,8 +1528,13 @@ pub enum RecoveryAction {
     Foreign,
 }
 /// Ordered manager actions; a failed install must not run the following start.
-pub fn service_steps(action: RecoveryAction) -> &'static [&'static str] {
+/// The recorded owner has one action: the bundled CLI's `service install` registers,
+/// loads and restarts, so a second step would restart the service it just started.
+pub fn service_steps(action: RecoveryAction, owner: bool) -> &'static [&'static str] {
     match action {
+        RecoveryAction::Install | RecoveryAction::Start | RecoveryAction::Restart if owner => {
+            &["install"]
+        }
         RecoveryAction::Install => &["install", "start"],
         RecoveryAction::Start => &["start"],
         RecoveryAction::Restart => &["restart"],
@@ -1356,11 +1544,38 @@ pub fn service_steps(action: RecoveryAction) -> &'static [&'static str] {
 /// One owner schedules lifecycle actions. Timestamps are monotonic elapsed seconds.
 #[derive(Default)]
 pub struct Lifecycle {
+    /// The app is the recorded owner (ADR 0021): a service that stays silent is
+    /// reinstalled whatever its job state (ADR 0034).
+    pub owner: bool,
     hung_since: Option<u64>,
     failed_probes: u32,
     next_action: u64,
     restart_delay: u64,
+    /// Service actions that failed in a row; the owner backs off on them.
+    failures: u32,
+    /// The user asked to try again: act on the next silent probe.
+    retry_now: bool,
+    /// When sign-in to a service that answers health first failed, and failures since.
+    unusable_since: Option<u64>,
+    connect_failures: u32,
+    /// No sign-in attempt before this time: a failing exchange waits like other retries.
+    next_connect: u64,
+    /// Reinstalls of a service that answered health but refused sign-in, since the last
+    /// session. A reinstall restarts running agents, so they back off; only a session
+    /// resets them.
+    unusable_reinstalls: u32,
+    /// No reinstall for a refused sign-in before this time.
+    next_unusable: u64,
 }
+/// The wait after each reinstall for a refused sign-in: 5, 15, then 30 minutes.
+pub const UNUSABLE_BACKOFF_SECS: [u64; 3] = [300, 900, 1800];
+/// A service that answers health but refuses every sign-in for this long counts as not
+/// answering: the owner reinstalls it (ADR 0034 design, part 2).
+pub const UNUSABLE_SECS: u64 = 30;
+/// The owner's `service install` runs at most this often, and after three failures in a
+/// row only every five minutes (ADR 0034 design, part 2).
+const OWNER_RETRY_SECS: u64 = 20;
+const OWNER_BACKOFF_SECS: u64 = 300;
 impl Lifecycle {
     pub fn step(
         &mut self,
@@ -1370,34 +1585,79 @@ impl Lifecycle {
         waiting: bool,
     ) -> RecoveryAction {
         use RecoveryAction::*;
+        let retry_now = std::mem::take(&mut self.retry_now);
+        if health == HealthProbe::Ready {
+            self.failures = 0;
+        }
         if waiting {
             self.hung_since = None;
             self.failed_probes = 0;
+            // A permission or consent window is open: never a service action, and sign-in
+            // failures while it is open do not count.
+            self.unusable_since = None;
+            self.connect_failures = 0;
+            self.next_connect = 0;
             return if matches!(health, HealthProbe::Ready | HealthProbe::Starting) {
                 Connect
             } else {
                 Wait
             };
         }
-        if job == JobState::Foreign && matches!(health, HealthProbe::Refused | HealthProbe::NoAnswer) {
+        let silent = matches!(health, HealthProbe::NoAnswer | HealthProbe::Refused)
+            || (self.owner && health == HealthProbe::Unreachable);
+        if job == JobState::Foreign && silent {
             self.hung_since = None;
             self.failed_probes = 0;
             return Foreign;
         }
-        if !matches!(health, HealthProbe::NoAnswer | HealthProbe::Refused) {
+        if !silent {
             self.hung_since = None;
             self.failed_probes = 0;
         }
+        if !matches!(health, HealthProbe::Ready | HealthProbe::Starting) {
+            // Sign-in failures count only while the service answers health.
+            self.unusable_since = None;
+            self.connect_failures = 0;
+            self.next_connect = 0;
+        }
         match health {
-            HealthProbe::Ready | HealthProbe::Starting => Connect,
+            HealthProbe::Ready | HealthProbe::Starting => {
+                let unusable = self
+                    .unusable_since
+                    .is_some_and(|since| now.saturating_sub(since) >= UNUSABLE_SECS);
+                if self.owner
+                    && unusable
+                    && (retry_now || (now >= self.next_action && now >= self.next_unusable))
+                {
+                    self.unusable_since = None;
+                    self.connect_failures = 0;
+                    self.next_connect = 0;
+                    self.next_action = now.saturating_add(OWNER_RETRY_SECS);
+                    let step = (self.unusable_reinstalls as usize).min(UNUSABLE_BACKOFF_SECS.len() - 1);
+                    self.unusable_reinstalls = self.unusable_reinstalls.saturating_add(1);
+                    self.next_unusable = now.saturating_add(UNUSABLE_BACKOFF_SECS[step]);
+                    Restart
+                } else if !retry_now && now < self.next_connect {
+                    Wait
+                } else {
+                    Connect
+                }
+            }
             HealthProbe::Invalid => Protocol,
-            HealthProbe::Refused | HealthProbe::NoAnswer if job == JobState::Running => {
+            // The owner treats silence from an unloaded or unreadable job the same way;
+            // a refused port there is handled at once by the arm below.
+            _ if (job == JobState::Running && silent)
+                || (self.owner && silent && health != HealthProbe::Refused) =>
+            {
                 // Require sustained failure, whether the listener is absent,
                 // unresponsive, or reports a stale backend heartbeat.
                 let since = *self.hung_since.get_or_insert(now);
                 self.failed_probes = self.failed_probes.saturating_add(1);
                 let delay = self.restart_delay.max(30);
-                if self.failed_probes >= 3 && now.saturating_sub(since) >= delay && now >= self.next_action {
+                let sustained = self.failed_probes >= 3
+                    && now.saturating_sub(since) >= delay
+                    && now >= self.next_action;
+                if retry_now || sustained {
                     self.hung_since = None;
                     self.failed_probes = 0;
                     self.restart_delay = (delay * 2).min(80);
@@ -1418,8 +1678,56 @@ impl Lifecycle {
             _ => Wait,
         }
     }
+    /// A service action that finished at `now` and failed.
+    pub fn failed(&mut self, now: u64) {
+        if !self.owner {
+            return;
+        }
+        self.failures = self.failures.saturating_add(1);
+        let wait = if self.failures >= 3 { OWNER_BACKOFF_SECS } else { OWNER_RETRY_SECS };
+        self.next_action = self.next_action.max(now.saturating_add(wait));
+    }
+    /// Whether the last service action failed, so its error is still the one to show.
+    pub fn failing(&self) -> bool {
+        self.failures > 0
+    }
+    /// A sign-in to a service that answered health failed at `now` without a session.
+    /// The next attempt waits 2, 4, 8, 16, then 20 seconds.
+    pub fn connect_failed(&mut self, now: u64) {
+        self.unusable_since.get_or_insert(now);
+        self.connect_failures = self.connect_failures.saturating_add(1);
+        let wait = (1u64 << self.connect_failures.min(5)).min(OWNER_RETRY_SECS);
+        self.next_connect = now.saturating_add(wait);
+    }
+    /// Waiting before the next sign-in attempt; the failed sign-in stays the error shown.
+    pub fn connect_backoff(&self) -> bool {
+        self.unusable_since.is_some()
+    }
+    /// Seconds until the next reinstall for a refused sign-in may run, while one waits.
+    pub fn reinstall_wait(&self, now: u64) -> Option<u64> {
+        (self.unusable_reinstalls > 0 && now < self.next_unusable).then(|| self.next_unusable - now)
+    }
+    /// A session was established: the service is usable, so reinstalls start over.
+    pub fn signed_in(&mut self) {
+        self.unusable_reinstalls = 0;
+        self.next_unusable = 0;
+    }
+    /// The user asked to try again: forget the backoff and act at once.
+    pub fn retry(&mut self) {
+        self.ready();
+        self.next_unusable = 0;
+        self.retry_now = true;
+    }
+    /// Starts the clocks over. The reinstall backoff for a refused sign-in is kept: only a
+    /// session (`signed_in`) or the user (`retry`) ends it.
     pub fn ready(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            owner: self.owner,
+            retry_now: self.retry_now,
+            unusable_reinstalls: self.unusable_reinstalls,
+            next_unusable: self.next_unusable,
+            ..Self::default()
+        };
     }
 }
 /// A gateway outage is a disconnect once this desktop has used the service.
@@ -1630,37 +1938,6 @@ pub fn shell_page(
     }
 }
 
-/// A terminal native update journal that explains why the service is not answering.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JournalCopy {
-    Restored,
-    RecoveryFailed,
-}
-
-/// Bundled update explanation for a window that would otherwise say "Starting pacer…".
-/// More specific guidance (permission, install, foreign, protocol pages) always wins.
-/// The result only selects copy: it never grants authority or triggers an effect.
-/// - `recoveryFailed`: the newest journal for this installation is recovery-failed.
-/// - `rollingBack`: the helper launched this desktop as the old release to restore it.
-/// - `restored`: the newest journal recently restored the previous version.
-/// - `installing`: the service acknowledged maintenance (installation) for this desktop.
-pub fn update_page(
-    page: &'static str,
-    maintenance: bool,
-    restoring: bool,
-    journal: Option<JournalCopy>,
-) -> &'static str {
-    if page != "starting" {
-        return page;
-    }
-    match journal {
-        Some(JournalCopy::RecoveryFailed) => "recoveryFailed",
-        _ if restoring => "rollingBack",
-        Some(JournalCopy::Restored) => "restored",
-        None if maintenance => "installing",
-        None => page,
-    }
-}
 
 pub fn display_home(path: &str, home: &str) -> String {
     if home.is_empty() {
@@ -1735,7 +2012,7 @@ pub fn service_navigation(url: &Url, origin: Option<&str>) -> bool {
         && matches!(url.path(), "/app" | "/app/" | "/app/auth")
 }
 
-/// Where the bundled recovery-failed page sends the user to report the problem.
+/// Where the bundled takeover-failed page sends the user to report the problem.
 pub const RECOVERY_REPORT_URL: &str = "https://github.com/lamtuanvu/pacer/issues";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2129,205 +2406,30 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ota_use_app_over_a_takeover_candidate_plans_takeover_with_relink() {
-        assert_eq!(
-            consent_service_plan(true, true, true),
-            ConsentServicePlan::Takeover
-        );
-    }
 
-    #[test]
-    fn ota_consent_without_replace_keeps_managed_so_existing_page_can_offer_keep_mine() {
-        assert_eq!(
-            consent_service_plan(true, true, false),
-            ConsentServicePlan::Managed {
-                replace_link: false,
-                reinstall: false
-            }
-        );
-    }
 
-    #[test]
-    fn fresh_or_non_ota_consent_keeps_managed_install() {
-        assert_eq!(
-            consent_service_plan(true, false, false),
-            ConsentServicePlan::Managed {
-                replace_link: false,
-                reinstall: false
-            }
-        );
-        assert_eq!(
-            consent_service_plan(true, false, true),
-            ConsentServicePlan::Managed {
-                replace_link: true,
-                reinstall: true
-            }
-        );
-        assert_eq!(
-            consent_service_plan(false, true, true),
-            ConsentServicePlan::Managed {
-                replace_link: true,
-                reinstall: true
-            }
-        );
-    }
 
-    #[test]
-    fn identity_on_install_clears_reinstall_so_a_running_job_can_connect() {
-        assert!(!reinstall_after_install_error(true, "install", true));
-        assert!(reinstall_after_install_error(true, "install", false));
-        assert!(reinstall_after_install_error(true, "start", true));
-        assert!(!reinstall_after_install_error(false, "install", true));
-    }
 
-    #[test]
-    fn consent_takeover_waits_until_work_counts_are_known_and_idle() {
-        assert!(consent_takeover_idle(Some(0), Some(0)));
-        assert!(!consent_takeover_idle(Some(1), Some(0)));
-        assert!(!consent_takeover_idle(Some(0), Some(2)));
-        assert!(!consent_takeover_idle(None, Some(0)));
-        assert!(!consent_takeover_idle(Some(0), None));
-        assert!(consent_takeover_counts_unknown(None, Some(0)));
-        assert!(consent_takeover_counts_unknown(Some(0), None));
-        assert!(!consent_takeover_counts_unknown(Some(0), Some(0)));
-    }
 
-    #[test]
-    fn automatic_service_move_is_claimed_once_per_launch() {
-        let attempted = AtomicBool::new(false);
-        assert!(claim_once_per_launch(&attempted));
-        assert!(!claim_once_per_launch(&attempted));
-        assert!(!claim_once_per_launch(&attempted));
-    }
 
-    fn move_input(idle: bool) -> ServiceMoveInput {
-        ServiceMoveInput {
-            pending_own_link_repair: false,
-            pending_consent_takeover: false,
-            repair_attempted: false,
-            consent_attempted: false,
-            dismissed: false,
-            reviewing: false,
-            idle,
-            counts_unknown: false,
-            repair_eligible: false,
-            consent_authorized: false,
-            candidate_present: false,
-        }
-    }
 
-    #[test]
-    fn use_app_intent_schedules_consent_takeover_outside_the_session_when_idle() {
-        let mut input = move_input(true);
-        input.consent_authorized = true;
-        input.candidate_present = true;
-        assert_eq!(
-            service_move_decision(input),
-            ServiceMoveDecision::ReadyConsentTakeover
-        );
-        assert_eq!(
-            service_move_ready_code(ServiceMoveDecision::ReadyConsentTakeover),
-            Some("consent-takeover-ready")
-        );
-        input.idle = false;
-        assert_eq!(service_move_decision(input), ServiceMoveDecision::Defer);
-    }
 
-    #[test]
-    fn desktop_owner_keep_false_without_use_app_this_launch_does_not_auto_takeover() {
-        // owner=desktop + keep:false alone must not authorize automatic takeover
-        // after a restart; only a UseApp click in this launch sets consent_authorized.
-        let mut input = move_input(true);
-        input.candidate_present = true;
-        input.consent_authorized = false;
-        input.pending_consent_takeover = false;
-        assert_eq!(service_move_decision(input), ServiceMoveDecision::None);
-    }
 
-    #[test]
-    fn unknown_work_counts_during_use_app_takeover_show_the_offer() {
-        let mut input = move_input(false);
-        input.consent_authorized = true;
-        input.candidate_present = true;
-        input.counts_unknown = true;
-        assert_eq!(
-            service_move_decision(input),
-            ServiceMoveDecision::OfferReview
-        );
-    }
 
-    #[test]
-    fn dismissal_and_keep_mine_cancel_pending_automatic_moves() {
-        let mut input = move_input(true);
-        input.consent_authorized = true;
-        input.candidate_present = true;
-        input.pending_consent_takeover = true;
-        input.dismissed = true;
-        assert_eq!(service_move_decision(input), ServiceMoveDecision::None);
-        input.dismissed = false;
-        input.reviewing = true;
-        assert_eq!(
-            service_move_decision(input),
-            ServiceMoveDecision::OfferReview
-        );
-    }
 
-    #[test]
-    fn own_link_repair_is_scheduled_when_eligible_and_idle() {
-        let mut input = move_input(true);
-        input.repair_eligible = true;
-        assert_eq!(
-            service_move_decision(input),
-            ServiceMoveDecision::ReadyOwnLinkRepair
-        );
-        input.repair_attempted = true;
-        assert_eq!(service_move_decision(input), ServiceMoveDecision::None);
-    }
 
-    #[test]
-    fn refused_own_link_repair_is_not_ready_again_this_launch() {
-        // Any non-Busy refusal ends automatic repair for the launch (claim the gate).
-        let attempted = AtomicBool::new(false);
-        let mut input = move_input(true);
-        input.repair_eligible = true;
-        assert_eq!(
-            service_move_decision(input),
-            ServiceMoveDecision::ReadyOwnLinkRepair
-        );
-        assert!(claim_once_per_launch(&attempted));
-        input.repair_attempted = true;
-        assert_eq!(service_move_decision(input), ServiceMoveDecision::None);
-    }
 
-    #[test]
-    fn own_link_repair_busy_refusal_does_not_claim_the_launch_attempt() {
-        assert!(!own_link_repair_claims_launch_attempt(true));
-        assert!(own_link_repair_claims_launch_attempt(false));
-        assert!(!own_link_busy_deferrals_exhausted(0));
-        assert!(!own_link_busy_deferrals_exhausted(OWN_LINK_BUSY_DEFER_CAP - 1));
-        assert!(own_link_busy_deferrals_exhausted(OWN_LINK_BUSY_DEFER_CAP));
-        assert!(own_link_busy_deferrals_exhausted(OWN_LINK_BUSY_DEFER_CAP + 5));
-    }
 
     #[test]
     fn service_move_ready_codes_are_recognized() {
-        assert!(is_service_move_ready("own-link-repair-ready"));
-        assert!(is_service_move_ready("consent-takeover-ready"));
         assert!(is_service_move_ready("owned-service-restart-ready"));
+        // The removed own-link repair and consent takeover have no codes any more (ADR 0036).
+        assert!(!is_service_move_ready("own-link-repair-ready"));
+        assert!(!is_service_move_ready("consent-takeover-ready"));
         assert!(!is_service_move_ready("takeover"));
         assert!(!is_service_move_ready("diagnose"));
     }
 
-    #[test]
-    fn managed_service_failure_log_keeps_the_underlying_cause() {
-        let log = managed_service_failure_log(
-            "install",
-            "Native update identity could not be verified",
-        );
-        assert!(log.contains("install"));
-        assert!(log.contains("identity could not be verified"));
-    }
 
     #[test]
     fn relink_dismissal_is_only_from_the_local_shell() {
@@ -2492,28 +2594,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn update_pages_replace_only_the_generic_starting_page() {
-        use JournalCopy::*;
-        assert_eq!(update_page("starting", false, false, None), "starting");
-        assert_eq!(update_page("starting", true, false, None), "installing");
-        assert_eq!(update_page("starting", true, true, None), "rollingBack");
-        assert_eq!(update_page("starting", false, false, Some(Restored)), "restored");
-        // A recent restoration outranks a stale maintenance flag; a rollback launch outranks both.
-        assert_eq!(update_page("starting", true, false, Some(Restored)), "restored");
-        assert_eq!(update_page("starting", true, true, Some(Restored)), "rollingBack");
-        assert_eq!(
-            update_page("starting", true, true, Some(RecoveryFailed)),
-            "recoveryFailed"
-        );
-        for page in ["permission", "foreign", "install", "oldService", "oldApp", "protocol"] {
-            assert_eq!(update_page(page, true, true, Some(RecoveryFailed)), page);
-        }
-    }
 
     #[test]
     fn recovery_report_link_opens_only_from_the_bundled_shell() {
-        let shell = Url::parse("tauri://localhost/index.html?state=recoveryFailed").unwrap();
+        let shell = Url::parse("tauri://localhost/index.html?state=takeoverFailed").unwrap();
         let service = Url::parse("http://127.0.0.1:7432/app/").unwrap();
         let report = Url::parse(RECOVERY_REPORT_URL).unwrap();
         let origin = Some("http://127.0.0.1:7432");
@@ -2620,24 +2704,6 @@ mod tests {
     }
 
     #[test]
-    fn restored_page_token_permits_continuing_or_trying_again_but_never_confirms() {
-        let retry = |token: &str| url(&format!("tauri://localhost/action/takeover-retry?token={token}"));
-        let mut page = MainPage::default();
-        page.finished(url("tauri://localhost/index.html?state=takeoverRestored"));
-        page.issue_takeover_token(SEEN, TOKEN.into());
-        assert!(!page.authorize_takeover(&confirm(TOKEN), CONFIRM, SEEN));
-        page.issue_takeover_token(SEEN, TOKEN.into());
-        assert!(page.authorize_takeover(&dismiss(TOKEN), ShellAction::TakeoverDismiss, SEEN));
-        page.issue_takeover_token(SEEN, TOKEN.into());
-        assert!(page.authorize_takeover(&retry(TOKEN), ShellAction::TakeoverRetry, SEEN));
-        assert!(!page.authorize_takeover(&retry(TOKEN), ShellAction::TakeoverRetry, SEEN));
-        // The offer's token cannot try again: only the restored outcome offers it.
-        page.finished(url("tauri://localhost/index.html?state=takeover"));
-        page.issue_takeover_token(SEEN, TOKEN.into());
-        assert!(!page.authorize_takeover(&retry(TOKEN), ShellAction::TakeoverRetry, SEEN));
-    }
-
-    #[test]
     fn service_navigation_after_the_takeover_page_cannot_confirm() {
         // The bundled offer finished loading and received its token.
         let mut page = MainPage::default();
@@ -2685,7 +2751,6 @@ mod tests {
             ("download", Download),
             ("continue-old-service", ContinueOldService),
             (&*format!("takeover-dismiss?token={TOKEN}"), TakeoverDismiss),
-            (&*format!("takeover-retry?token={TOKEN}"), TakeoverRetry),
             (&*format!("takeover-confirm?relink=0&token={TOKEN}"), TakeoverConfirm { relink: false }),
             (&*format!("takeover-confirm?relink=1&token={TOKEN}"), TakeoverConfirm { relink: true }),
         ] {
@@ -2804,42 +2869,33 @@ mod tests {
     #[test]
     fn one_slow_health_reply_keeps_the_session() {
         let mut strikes = HealthStrikes::default();
-        assert!(!strikes.observe(HealthProbe::NoAnswer, false));
-        assert!(!strikes.observe(HealthProbe::Ready, false));
-        assert!(!strikes.observe(HealthProbe::NoAnswer, false));
-        assert!(!strikes.observe(HealthProbe::Starting, false));
+        assert!(!strikes.observe(HealthProbe::NoAnswer));
+        assert!(!strikes.observe(HealthProbe::Ready));
+        assert!(!strikes.observe(HealthProbe::NoAnswer));
+        assert!(!strikes.observe(HealthProbe::Starting));
     }
     #[test]
     fn consecutive_failed_health_probes_end_the_session() {
         for probe in [HealthProbe::NoAnswer, HealthProbe::Refused, HealthProbe::Unreachable, HealthProbe::Invalid] {
             let mut strikes = HealthStrikes::default();
             for _ in 1..HEALTH_STRIKES {
-                assert!(!strikes.observe(probe, false), "{probe:?}");
+                assert!(!strikes.observe(probe), "{probe:?}");
             }
-            assert!(strikes.observe(probe, false), "{probe:?}");
-            assert!(strikes.observe(probe, false), "{probe:?}");
+            assert!(strikes.observe(probe), "{probe:?}");
+            assert!(strikes.observe(probe), "{probe:?}");
         }
-    }
-    #[test]
-    fn in_flight_transaction_holds_the_session_through_failed_probes() {
-        let mut strikes = HealthStrikes::default();
-        for _ in 0..10 {
-            assert!(!strikes.observe(HealthProbe::NoAnswer, true));
-        }
-        // Once the transaction ends, a still-failing service ends the session at once.
-        assert!(strikes.observe(HealthProbe::NoAnswer, false));
     }
     #[test]
     fn health_recovery_resets_the_strike_count() {
         let mut strikes = HealthStrikes::default();
         for _ in 1..HEALTH_STRIKES {
-            assert!(!strikes.observe(HealthProbe::NoAnswer, false));
+            assert!(!strikes.observe(HealthProbe::NoAnswer));
         }
-        assert!(!strikes.observe(HealthProbe::Ready, false));
+        assert!(!strikes.observe(HealthProbe::Ready));
         for _ in 1..HEALTH_STRIKES {
-            assert!(!strikes.observe(HealthProbe::NoAnswer, false));
+            assert!(!strikes.observe(HealthProbe::NoAnswer));
         }
-        assert!(strikes.observe(HealthProbe::NoAnswer, false));
+        assert!(strikes.observe(HealthProbe::NoAnswer));
     }
     #[test]
     fn one_missed_heartbeat_keeps_the_session() {
@@ -2990,22 +3046,9 @@ mod tests {
     fn connect_error_dispatch_is_identical_for_connected_and_resume() {
         // Move-ready and version/takeover ends from a resumed session must classify
         // like the same codes from connected() — never as Recover.
-        for code in [
-            "own-link-repair-ready",
-            "owned-service-restart-ready",
-            "consent-takeover-ready",
-        ] {
-            assert_eq!(
-                classify_connect_error(code, true),
-                ConnectErrorKind::ServiceMove,
-                "{code}"
-            );
-            assert_eq!(
-                classify_connect_error(code, false),
-                ConnectErrorKind::ServiceMove,
-                "{code}"
-            );
-        }
+        let code = "owned-service-restart-ready";
+        assert_eq!(classify_connect_error(code, true), ConnectErrorKind::ServiceMove);
+        assert_eq!(classify_connect_error(code, false), ConnectErrorKind::ServiceMove);
         for code in ["outdatedService", "unverifiedService", "takeover"] {
             assert_eq!(
                 classify_connect_error(code, true),
@@ -3139,7 +3182,7 @@ mod tests {
         let mut state = Lifecycle::default();
         let action = state.step(0, Refused, JobState::NotLoaded, false);
         assert_eq!(action, Install);
-        assert_eq!(service_steps(action), &["install", "start"]);
+        assert_eq!(service_steps(action, false), &["install", "start"]);
         // A pending manager action is not duplicated on the next probe.
         assert_eq!(state.step(1, Refused, JobState::Stopped, false), Wait);
         assert_eq!(state.step(20, Refused, JobState::Stopped, false), Start);
@@ -3147,7 +3190,7 @@ mod tests {
         state.ready();
         let refused = state.step(22, Refused, JobState::Running, false);
         assert_eq!(refused, Wait);
-        assert_eq!(service_steps(refused), &[] as &[&str]);
+        assert_eq!(service_steps(refused, false), &[] as &[&str]);
         assert_eq!(state.step(23, Ready, JobState::Running, false), Connect);
     }
     #[test]
@@ -3858,9 +3901,9 @@ mod startup_tests {
     use std::time::{Duration, Instant};
     #[test]
     fn shell_delivery_waits_for_the_deferred_shell_script() {
-        let script = shell_delivery("renderShell", r#"{"page":"takeoverRestored"}"#);
+        let script = shell_delivery("renderShell", r#"{"page":"takeover"}"#);
         assert!(script.starts_with(SHELL_DELIVER.trim_end()));
-        assert!(script.ends_with(r#"("renderShell", {"page":"takeoverRestored"});"#));
+        assert!(script.ends_with(r#"("renderShell", {"page":"takeover"});"#));
     }
     #[test]
     fn stuck_threshold_survives_retries_and_resets_only_when_ready() {
@@ -3940,57 +3983,20 @@ pub fn fixture_tray_navigation(url: &Url, origin: &str) -> bool {
         && matches!(url.path(), "/app/auth" | "/app/" | "/app/tray.html")
 }
 
-/// Public connection diagnostics never confer native update authority or expose paths.
-pub fn desktop_update_connection(
-    configured: bool,
-    alive: bool,
-    error: Option<pacer_desktop::ota::OtaError>,
-    takeover: bool,
-    supports_takeover: bool,
-) -> serde_json::Value {
-    let (state, reason) = if !configured {
-        ("unsupported", None)
-    } else if alive {
-        ("available", None)
-    } else if let Some(error) = error {
-        ("unavailable", Some(if error == pacer_desktop::ota::OtaError::Identity {
-            if takeover && supports_takeover { "service-takeover" } else { "service-identity" }
-        } else if error == pacer_desktop::ota::OtaError::HandshakeClosed {
-            "handshake"
-        } else {
-            "connection"
-        }))
+/// The Settings page's connection facts. The old updater's native connection is gone
+/// (ADR 0036); "unavailable" with reason "service-takeover" is what makes Settings offer
+/// "Use the app's service", as older app pages expect.
+pub fn desktop_update_connection(takeover: bool) -> serde_json::Value {
+    if takeover {
+        serde_json::json!({ "state": "unavailable", "reason": "service-takeover" })
     } else {
-        ("connecting", None)
-    };
-    let mut result = serde_json::json!({ "state": state, "reason": reason });
-    if reason == Some("connection") {
-        if let Some(kind) = error.and_then(connection_error_kind) {
-            result["error"] = serde_json::json!(kind);
-        }
-    }
-    result
-}
-
-/// Stable kebab-case kind for the generic "connection" reason; never carries paths or messages.
-pub fn connection_error_kind(error: pacer_desktop::ota::OtaError) -> Option<&'static str> {
-    use pacer_desktop::ota::OtaError;
-    match error {
-        OtaError::Unavailable => Some("unavailable"),
-        OtaError::Invalid => Some("invalid"),
-        OtaError::Io => Some("io"),
-        OtaError::Busy => Some("busy"),
-        OtaError::Timeout => Some("timeout"),
-        OtaError::Interrupted => Some("interrupted"),
-        OtaError::RecoveryFailed => Some("recovery-failed"),
-        OtaError::Identity | OtaError::HandshakeClosed => None,
+        serde_json::json!({ "state": "unsupported", "reason": null })
     }
 }
 
 #[cfg(test)]
 mod desktop_connection_tests {
     use super::*;
-    use pacer_desktop::ota::OtaError;
     #[test]
     fn each_offer_pass_replaces_the_work_counts_and_version() {
         let mut inspection = serde_json::json!({"label":"com.pacer.serve","currentVersion":"0.2.3","work":{"tasks":4,"terminals":1}});
@@ -4001,46 +4007,14 @@ mod desktop_connection_tests {
     fn relink_failure_notification_is_plain_and_names_a_next_step() {
         let (title, body) = TAKEOVER_RELINK_FAILED;
         assert_eq!(title, "Terminal command not changed");
-        assert!(body.starts_with("The app's service is running, but the terminal command still runs another build."));
+        assert!(body.starts_with("The app runs the pacer service now, but the terminal command still runs another build."));
         assert!(body.contains("reopen pacer"));
         assert!(!body.contains('{') && !body.contains(':'));
     }
     #[test]
-    fn connection_failure_is_not_an_up_to_date_or_manual_only_state() {
-        assert_eq!(desktop_update_connection(true, false, Some(OtaError::Identity), false, true), serde_json::json!({"state":"unavailable","reason":"service-identity"}));
-        assert_eq!(desktop_update_connection(true, false, Some(OtaError::Io), true, true), serde_json::json!({"state":"unavailable","reason":"connection","error":"io"}));
-        assert_eq!(desktop_update_connection(true, false, Some(OtaError::HandshakeClosed), false, true), serde_json::json!({"state":"unavailable","reason":"handshake"}));
-        assert_eq!(desktop_update_connection(true, false, Some(OtaError::Identity), true, true)["reason"], "service-takeover");
-        assert_eq!(desktop_update_connection(true, false, Some(OtaError::Identity), true, false)["reason"], "service-identity");
-    }
-    #[test]
-    fn connection_reason_names_every_error_kind_and_only_then() {
-        for (error, kind) in [
-            (OtaError::Unavailable, "unavailable"),
-            (OtaError::Invalid, "invalid"),
-            (OtaError::Io, "io"),
-            (OtaError::Busy, "busy"),
-            (OtaError::Timeout, "timeout"),
-            (OtaError::Interrupted, "interrupted"),
-            (OtaError::RecoveryFailed, "recovery-failed"),
-        ] {
-            assert_eq!(
-                desktop_update_connection(true, false, Some(error), false, true),
-                serde_json::json!({"state":"unavailable","reason":"connection","error":kind})
-            );
-        }
-        for (error, takeover) in [(OtaError::Identity, true), (OtaError::Identity, false), (OtaError::HandshakeClosed, false)] {
-            assert!(desktop_update_connection(true, false, Some(error), takeover, true).get("error").is_none());
-        }
-        assert!(desktop_update_connection(true, true, Some(OtaError::Io), false, true).get("error").is_none());
-        assert!(desktop_update_connection(true, false, None, false, true).get("error").is_none());
-        assert!(desktop_update_connection(false, false, Some(OtaError::Io), false, true).get("error").is_none());
-    }
-    #[test]
-    fn live_authority_and_build_support_are_distinct_from_pending_connection() {
-        assert_eq!(desktop_update_connection(false, false, None, true, true)["state"], "unsupported");
-        assert_eq!(desktop_update_connection(true, false, None, true, true)["state"], "connecting");
-        assert_eq!(desktop_update_connection(true, true, Some(OtaError::Identity), true, true), serde_json::json!({"state":"available","reason":null}));
+    fn settings_is_offered_the_takeover_and_nothing_else() {
+        assert_eq!(desktop_update_connection(true), serde_json::json!({"state":"unavailable","reason":"service-takeover"}));
+        assert_eq!(desktop_update_connection(false), serde_json::json!({"state":"unsupported","reason":null}));
     }
     #[test]
     fn takeover_precedes_version_gate_unless_dismissed() {
@@ -4058,166 +4032,207 @@ mod desktop_connection_tests {
         assert!(!launch_offer(true, true));
     }
     #[test]
-    fn a_takeover_reason_is_read_as_its_step_and_the_check_that_failed() {
-        assert_eq!(
-            takeover_failure_step("stop-original:identity:job-still-loaded"),
-            ("stop-original", "job-still-loaded")
-        );
-        assert_eq!(
-            takeover_failure_step("stop-original:identity"),
-            ("stop-original", "identity")
-        );
-        assert_eq!(takeover_failure_step("redetect:identity"), ("redetect", "identity"));
-        // A code that names no step reports only safe public names.
-        assert_eq!(takeover_failure_step(""), ("unknown", "unknown"));
-        assert_eq!(takeover_failure_step("/tmp/pacer"), ("unknown", "unknown"));
-        // A predicate that is not a plain word falls back to the public error name.
-        assert_eq!(
-            takeover_failure_step("stop-original:identity:PID 4317"),
-            ("stop-original", "identity")
-        );
-    }
-    #[test]
-    fn an_unfinished_takeover_blocks_service_actions_and_outcomes_are_held() {
-        use pacer_desktop::ota::takeover::journal::TakeoverState::*;
-        // Pending wins over any older outcome: the helper or recovery job owns the service.
-        for latest in [None, Some((Committed, false)), Some((Restored, true)), Some((RecoveryFailed, false))] {
-            assert_eq!(takeover_gate(Some(UnfinishedTakeoverNext::Wait), latest), Some("takeoverProgress"));
-        }
-        assert_eq!(takeover_gate(None, Some((RecoveryFailed, true))), Some("takeoverFailed"));
-        assert_eq!(takeover_gate(None, Some((Restored, false))), Some("takeoverRestored"));
-        // A restored outcome is shown once; a commit needs no page.
-        assert_eq!(takeover_gate(None, Some((Restored, true))), None);
-        assert_eq!(takeover_gate(None, Some((Committed, false))), None);
-        assert_eq!(takeover_gate(None, None), None);
-    }
-    #[test]
-    fn a_stuck_takeover_journal_is_recovered_once_then_reported() {
-        use pacer_desktop::ota::takeover::journal::{TakeoverOrigin, UnfinishedTakeover};
-        use std::collections::HashSet;
-        let tx = |id: &str, readable: bool| UnfinishedTakeover {
-            transaction_id: id.into(),
-            readable,
-            origin: readable.then(|| TakeoverOrigin { bundled_cli: format!("/app-{id}/pacer").into(), boot_id: "boot".into() }),
-        };
-        let ours = |_: &TakeoverOrigin| true;
-        let none = HashSet::new();
-        assert_eq!(unfinished_takeover_next(&[], |_| false, &none, ours), None);
-        // A loaded recovery job owns the transaction.
-        assert_eq!(unfinished_takeover_next(&[tx("tx-1", true)], |_| true, &none, ours), Some(UnfinishedTakeoverNext::Wait));
-        // The helper was killed before it armed recovery: run recovery once.
-        assert_eq!(unfinished_takeover_next(&[tx("tx-1", true)], |_| false, &none, ours), Some(UnfinishedTakeoverNext::Recover("tx-1".into())));
-        let attempted: HashSet<String> = ["tx-1".to_string()].into();
-        assert_eq!(unfinished_takeover_next(&[tx("tx-1", true)], |_| false, &attempted, ours), Some(UnfinishedTakeoverNext::Failed(StuckTakeover::Unrecovered)));
-        assert_eq!(unfinished_takeover_next(&[tx("tx-1", true), tx("tx-2", true)], |id| id == "tx-1", &none, ours), Some(UnfinishedTakeoverNext::Recover("tx-2".into())));
-        // A transaction another app copy or an earlier boot started is never recovered by this desktop.
-        let foreign = |origin: &TakeoverOrigin| origin.bundled_cli != std::path::Path::new("/app-tx-2/pacer");
-        assert_eq!(unfinished_takeover_next(&[tx("tx-1", true), tx("tx-2", true)], |id| id == "tx-1", &none, foreign), Some(UnfinishedTakeoverNext::Failed(StuckTakeover::NotThisApp)));
-        // Its own recovery job may still finish it.
-        assert_eq!(unfinished_takeover_next(&[tx("tx-2", true)], |_| true, &none, foreign), Some(UnfinishedTakeoverNext::Wait));
-        // A damaged journal cannot be recovered or waited on.
-        assert_eq!(unfinished_takeover_next(&[tx("tx-1", true), tx("tx-2", false)], |_| true, &none, ours), Some(UnfinishedTakeoverNext::Failed(StuckTakeover::Unreadable)));
-        // Recovery in flight shows progress; a stuck journal shows the recovery-failed page.
-        use pacer_desktop::ota::takeover::journal::TakeoverState::*;
-        assert_eq!(takeover_gate(Some(UnfinishedTakeoverNext::Recover("tx-1".into())), None), Some("takeoverProgress"));
-        for stuck in [StuckTakeover::Unrecovered, StuckTakeover::Unreadable, StuckTakeover::NotThisApp] {
-            assert_eq!(takeover_gate(Some(UnfinishedTakeoverNext::Failed(stuck)), Some((Restored, false))), Some("takeoverFailed"));
-        }
-        assert_eq!(takeover_failure_reason(&UnfinishedTakeoverNext::Failed(StuckTakeover::Unreadable)), Some("journal:unreadable"));
-        assert_eq!(takeover_failure_reason(&UnfinishedTakeoverNext::Failed(StuckTakeover::NotThisApp)), Some("journal:foreign"));
-        assert_eq!(takeover_failure_reason(&UnfinishedTakeoverNext::Failed(StuckTakeover::Unrecovered)), None);
-    }
-    #[test]
-    fn only_this_app_bundle_in_this_boot_recovers_a_stuck_takeover() {
-        use pacer_desktop::ota::takeover::journal::TakeoverOrigin;
-        let temp = tempfile::tempdir().unwrap();
-        let cli = temp.path().join("pacer.app/Contents/Resources/pacer");
-        std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
-        std::fs::write(&cli, b"cli").unwrap();
-        let other = temp.path().join("other.app/Contents/Resources/pacer");
-        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
-        std::fs::write(&other, b"cli").unwrap();
-        let recorded = TakeoverOrigin { bundled_cli: cli.clone(), boot_id: "boot-a".into() };
-        assert!(started_by_this_app(&recorded, Some(&cli), Some("boot-a")));
-        // The same file through a non-canonical path is the same app.
-        let dotted = temp.path().join("pacer.app/Contents/../Contents/Resources/pacer");
-        assert!(started_by_this_app(&TakeoverOrigin { bundled_cli: dotted, ..recorded.clone() }, Some(&cli), Some("boot-a")));
-        // Another app copy, an earlier boot, or an unknown app or boot is not this app.
-        assert!(!started_by_this_app(&recorded, Some(&other), Some("boot-a")));
-        assert!(!started_by_this_app(&recorded, Some(&cli), Some("boot-b")));
-        assert!(!started_by_this_app(&recorded, None, Some("boot-a")));
-        assert!(!started_by_this_app(&recorded, Some(&cli), None));
-        assert!(!started_by_this_app(&TakeoverOrigin { bundled_cli: temp.path().join("gone/pacer"), ..recorded.clone() }, Some(&cli), Some("boot-a")));
-    }
-    #[test]
-    fn an_unanswerable_recovery_job_query_never_lets_pruning_remove_its_helper() {
-        let failed: Option<Result<bool, ()>> = Some(Err(()));
-        // Recovery treats an unknown job as absent; the transaction lock serializes a running one.
-        assert!(!recovery_job_loaded_for_recovery(failed));
-        assert!(!recovery_job_loaded_for_recovery::<()>(None));
-        // Pruning treats it as loaded, so a job's program is never deleted.
-        assert!(recovery_job_loaded_for_pruning(failed));
-        assert!(recovery_job_loaded_for_pruning::<()>(None));
-        for answer in [true, false] {
-            assert_eq!(recovery_job_loaded_for_recovery(Some(Ok::<_, ()>(answer))), answer);
-            assert_eq!(recovery_job_loaded_for_pruning(Some(Ok::<_, ()>(answer))), answer);
-        }
-    }
-    #[test]
-    fn a_failed_helper_shows_its_transaction_page_at_once() {
-        use pacer_desktop::ota::takeover::journal::TakeoverState::*;
-        // A helper that exits after the switch leaves a pending transaction: the
-        // in-progress page replaces the offer now, not after the offer's slow hold.
-        let next = takeover_failure_next(takeover_gate(Some(UnfinishedTakeoverNext::Wait), None));
-        assert_eq!(next, TakeoverFailureNext::Show("takeoverProgress"));
-        assert!(!waiting_for_choice(Some("takeoverProgress")));
-        assert_eq!(takeover_failure_next(takeover_gate(None, Some((Restored, false)))), TakeoverFailureNext::Show("takeoverRestored"));
-        assert_eq!(takeover_failure_next(takeover_gate(None, Some((RecoveryFailed, false)))), TakeoverFailureNext::Show("takeoverFailed"));
-        // No transaction started, so nothing changed: offer the choice again.
-        assert_eq!(takeover_failure_next(takeover_gate(None, None)), TakeoverFailureNext::Reoffer);
-    }
-    #[test]
     fn the_takeover_offer_waits_like_the_version_pages() {
-        for page in ["takeover", "takeoverRestored", "takeoverFailed", "outdatedService", "unverifiedService"] {
+        for page in ["takeover", "outdatedService", "unverifiedService"] {
             assert!(waiting_for_choice(Some(page)), "{page}");
             assert_eq!(connection_retry_delay(std::time::Duration::from_secs(1), waiting_for_choice(Some(page))), std::time::Duration::from_secs(30));
         }
-        for page in [None, Some("starting"), Some("takeoverProgress"), Some("stuck")] {
+        for page in [None, Some("starting"), Some("stuck")] {
             assert!(!waiting_for_choice(page), "{page:?}");
         }
     }
     #[test]
-    fn restored_outcome_acknowledgement_is_per_transaction() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(!takeover_acknowledged(dir.path(), "tx-one"));
-        acknowledge_takeover(dir.path(), "tx-one").unwrap();
-        assert!(takeover_acknowledged(dir.path(), "tx-one"));
-        assert!(!takeover_acknowledged(dir.path(), "tx-two"));
+    fn a_failed_owned_install_waits_then_tries_again_and_try_again_skips_the_wait() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let mut install = OwnedInstall::default();
+        assert!(!install.holds(now));
+        assert!(!install.failing());
+        assert!(install.failed(now, "pacer service install failed (exit status: 1)"), "the first failure notifies");
+        assert!(install.holds(now));
+        assert_eq!(install.retry_in(now), Some(20));
+        assert!(!install.holds(now + Duration::from_secs(20)), "due again after 20 s");
+        for _ in 0..3 {
+            assert!(!install.failed(now, "x"));
+        }
+        assert_eq!(install.retry_in(now), Some(300), "five minutes after three failures");
+        install.retry_now();
+        assert!(!install.holds(now));
+        assert!(install.failing());
+        install.succeeded();
+        assert!(!install.failing());
+        assert_eq!(classify_connect_error("owned-service-restart-ready", true), ConnectErrorKind::ServiceMove);
     }
+
     #[test]
-    fn dismissal_is_strict_and_bound_to_both_hashes() {
+    fn a_missing_bundled_cli_counts_only_after_a_minute_and_never_during_an_update() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let mut check = MissingCli::default();
+        assert!(!check.observe(true, false, now), "first seen: not yet");
+        assert!(!check.observe(true, false, now + Duration::from_secs(59)));
+        assert!(check.observe(true, false, now + Duration::from_secs(60)), "still missing a minute later");
+        // A new version copied over the running app: an update or a pending relaunch resets it.
+        let mut copying = MissingCli::default();
+        assert!(!copying.observe(true, false, now));
+        assert!(!copying.observe(true, true, now + Duration::from_secs(30)));
+        assert!(!copying.observe(true, false, now + Duration::from_secs(61)), "the minute starts again after the update");
+        assert!(copying.observe(true, false, now + Duration::from_secs(121)));
+        // Found again: nothing to report, and the next miss starts over.
+        assert!(!copying.observe(false, false, now + Duration::from_secs(122)));
+        assert!(!copying.observe(true, false, now + Duration::from_secs(123)));
+    }
+
+    #[test]
+    fn the_notice_uses_plain_words_and_keeps_the_raw_error_as_a_detail() {
+        let now = std::time::Instant::now();
+        let mut install = OwnedInstall::default();
+        assert!(owned_install_notice(&install).is_none(), "nothing to show after a success");
+        install.failed(now, "pacer service install failed (exit status: 1)");
+        let notice = owned_install_notice(&install).unwrap();
+        assert_eq!(notice["title"], OWNED_INSTALL_HEADLINE);
+        assert_eq!(notice["reason"], "The service couldn't be registered with this app's copy. pacer tries again automatically.");
+        assert_eq!(notice["detail"], "pacer service install failed (exit status: 1)");
+        assert_eq!(notice["reinstall"], false);
+        assert!(notice.get("retryIn").is_none(), "no countdown to re-announce");
+        install.failed(now, "CLI timed out");
+        assert!(owned_install_reason(&install).contains("took too long"));
+        // A missing bundled CLI cannot clear by retrying: no automatic retries, say to reinstall.
+        let mut missing = OwnedInstall::default();
+        assert!(missing.failed_for_good("the app's bundled pacer command is missing"));
+        assert!(missing.holds(now + std::time::Duration::from_secs(3600)));
+        assert_eq!(missing.retry_in(now), None);
+        assert!(owned_install_reason(&missing).contains("Reinstall pacer"));
+        assert_eq!(owned_install_notice(&missing).unwrap()["reinstall"], true);
+        // N39: an incomplete app says so, whether or not it was moving the service.
+        assert_eq!(owned_install_notice(&missing).unwrap()["title"], INCOMPLETE_APP_HEADLINE);
+        missing.retry_now();
+        assert!(!missing.holds(now));
+    }
+
+    #[test]
+    fn try_again_restarts_the_wait_and_reinstall_advice_always_notifies() {
+        let now = std::time::Instant::now();
+        let mut install = OwnedInstall::default();
+        assert!(install.failed(now, "a"));
+        for _ in 0..4 {
+            assert!(!install.failed(now, "a"), "one notification per run");
+        }
+        assert_eq!(install.retry_in(now), Some(300));
+        install.retry_now();
+        assert!(!install.failed(now, "a"), "Try again does not re-notify");
+        assert_eq!(install.retry_in(now), Some(20), "the wait starts over after Try again");
+        // F1 wording: a permission error reads as such.
+        install.failed(now, "pacer service install failed (exit status: 1): Error: EACCES: permission denied");
+        assert!(owned_install_reason(&install).contains("permission"));
+        // N29: the reinstall advice is new, so it notifies even after earlier failures.
+        assert!(install.failed_for_good("the app's bundled pacer command is missing"));
+        assert!(!install.failed_for_good("the app's bundled pacer command is missing"));
+    }
+
+    #[test]
+    fn the_cli_error_tail_is_the_last_line_without_credentials_or_links() {
+        assert_eq!(cli_error_tail(b"", None), None);
+        assert_eq!(
+            cli_error_tail(b"warming up\nError: EACCES: permission denied, open '/Users/me/Library/LaunchAgents/x.plist'\n\n", Some("/Users/me")).as_deref(),
+            Some("Error: EACCES: permission denied, open '~/Library/LaunchAgents/x.plist'")
+        );
+        for line in [
+            "see https://example.test/help",
+            "Authorization: Bearer abc",
+            "grant pwg_abc rejected",
+            "grant prg_abc rejected",
+            "key sk-abc is invalid",
+            "PACER_KEY_X key=abc",
+            "the secret is wrong",
+            "bad password",
+            "PACER token abc123",
+            "open claude.ai/login?code=x@y",
+        ] {
+            assert_eq!(cli_error_tail(line.as_bytes(), None), None, "{line}");
+        }
+        let long = "x".repeat(1000);
+        assert_eq!(cli_error_tail(long.as_bytes(), None).unwrap().chars().count(), 201);
+        // A cut starts at a word: never "rvice: EACCES".
+        let words = format!("{} pacer service: EACCES: permission denied", "pacer service install failed ".repeat(10));
+        let tail = cli_error_tail(words.as_bytes(), None).unwrap();
+        assert!(tail.starts_with("…pacer ") || tail.starts_with("…service ") || tail.starts_with("…install ") || tail.starts_with("…failed "), "{tail}");
+        assert!(tail.ends_with("EACCES: permission denied"));
+        assert!(tail.chars().count() <= 201);
+    }
+
+    #[test]
+    fn a_failing_owned_install_keeps_an_older_service_usable() {
+        // S5: the usual case is an app newer than its service. While the install that would
+        // update it is failing, the app keeps using it instead of the outdated-service page.
+        let gate = |failing: bool, live: &str| service_gate("1.1.0", Some(live), implicit_old_service_ack(failing, "1.1.0", Some(live)).as_deref());
+        assert_eq!(gate(false, "1.0.0"), ServiceGate::ExplainOlder);
+        assert_eq!(gate(true, "1.0.0"), ServiceGate::Open);
+        assert_eq!(implicit_old_service_ack(true, "1.1.0", Some("1.0.0")).as_deref(), Some("1.0.0"));
+        // S8: only an older release; one that can't be compared keeps its review page.
+        assert_eq!(implicit_old_service_ack(true, "1.1.0", Some("1.1.0-dev")), None);
+        assert_eq!(gate(true, "1.1.0-dev"), ServiceGate::ExplainUnknown);
+        assert_eq!(implicit_old_service_ack(true, "1.1.0", Some("1.2.0")), None);
+        // S10: the failure clears without an install (ownership moved away, for example). The
+        // service is still the same older version, and its outdated-service page comes back.
+        let mut install = OwnedInstall::default();
+        install.failed(std::time::Instant::now(), "x");
+        assert_eq!(gate(install.failing(), "1.0.0"), ServiceGate::Open);
+        install.succeeded();
+        assert_eq!(gate(install.failing(), "1.0.0"), ServiceGate::ExplainOlder);
+        // A service too old to use at all shows the failure instead of the protocol pages.
+        assert!(unusable_old_service_page("oldService", true));
+        assert!(unusable_old_service_page("protocol", true));
+        assert!(!unusable_old_service_page("oldService", false));
+        assert!(!unusable_old_service_page("starting", true));
+    }
+
+    #[test]
+    fn the_wait_holds_every_owned_install_with_or_without_an_owner_record() {
+        // B3: a job that runs the app's CLI with no owner.json is an owned job too.
+        let input = |owner: bool, owned: bool| ServiceRestartInput {
+            app: "1.0.0",
+            live_service: Some("0.9.0"),
+            job_state: JobState::Running,
+            owner,
+            owned,
+            registered_elsewhere: false,
+            attached: false,
+            already_attempted: false,
+        };
+        for (owner, owned) in [(true, false), (false, true)] {
+            let decision = service_restart_decision(input(owner, owned));
+            assert_eq!(decision, ServiceRestartDecision::Restart, "owner {owner}");
+            // While the last failure waits, no pause and no install: keep the current service.
+            assert_eq!(owned_install_gate(decision, true), OwnedInstallGate::Wait, "owner {owner}");
+            assert_eq!(owned_install_gate(decision, false), OwnedInstallGate::Install, "owner {owner}");
+        }
+        assert_eq!(owned_install_gate(service_restart_decision(input(false, false)), true), OwnedInstallGate::Nothing);
+    }
+
+    #[test]
+    fn dismissal_is_strict_and_bound_to_the_program_hash() {
         let dir = tempfile::tempdir().unwrap();
-        let mut identity = pacer_desktop::ota::bootstrap_identity::LegacyExecutable { device: "1".into(), inode: "2".into(), size: 3, modified_ns: "4".into(), changed_ns: "5".into(), sha256: "a".repeat(64), cdhash: "b".repeat(40) };
-        assert!(!takeover_dismissed(dir.path(), &identity));
-        dismiss_takeover(dir.path(), &identity).unwrap();
-        assert!(takeover_dismissed(dir.path(), &identity));
-        identity.cdhash = "c".repeat(40);
-        assert!(!takeover_dismissed(dir.path(), &identity));
-        identity.cdhash = "b".repeat(40);
-        identity.sha256 = "c".repeat(64);
-        assert!(!takeover_dismissed(dir.path(), &identity));
-        std::fs::write(dir.path().join("takeover-dismissed.json"), format!(r#"{{"schema":1,"sha256":"{}","cdhash":"{}","extra":1}}"#, identity.sha256, identity.cdhash)).unwrap();
-        assert!(!takeover_dismissed(dir.path(), &identity));
+        let sha = "a".repeat(64);
+        assert!(!takeover_dismissed(dir.path(), &sha));
+        dismiss_takeover(dir.path(), &sha).unwrap();
+        assert!(takeover_dismissed(dir.path(), &sha));
+        assert!(!takeover_dismissed(dir.path(), &"c".repeat(64)));
+        // A record from an older version also names the code-directory hash; it still counts.
+        std::fs::write(dir.path().join("takeover-dismissed.json"), format!(r#"{{"schema":1,"sha256":"{sha}","cdhash":"{}"}}"#, "b".repeat(40))).unwrap();
+        assert!(takeover_dismissed(dir.path(), &sha));
+        std::fs::write(dir.path().join("takeover-dismissed.json"), format!(r#"{{"schema":1,"sha256":"{sha}","extra":1}}"#)).unwrap();
+        assert!(!takeover_dismissed(dir.path(), &sha));
         // A symlink at the record's name is never followed, even to a valid record.
         let elsewhere = tempfile::tempdir().unwrap();
-        dismiss_takeover(elsewhere.path(), &identity).unwrap();
+        dismiss_takeover(elsewhere.path(), &sha).unwrap();
         std::fs::remove_file(dir.path().join("takeover-dismissed.json")).unwrap();
         std::os::unix::fs::symlink(elsewhere.path().join("takeover-dismissed.json"), dir.path().join("takeover-dismissed.json")).unwrap();
-        assert!(!takeover_dismissed(dir.path(), &identity));
+        assert!(!takeover_dismissed(dir.path(), &sha));
         // Nor is a directory or another non-regular file.
         std::fs::remove_file(dir.path().join("takeover-dismissed.json")).unwrap();
         std::fs::create_dir(dir.path().join("takeover-dismissed.json")).unwrap();
-        assert!(!takeover_dismissed(dir.path(), &identity));
+        assert!(!takeover_dismissed(dir.path(), &sha));
     }
 }
 
@@ -4244,7 +4259,8 @@ mod bundled_navigation_tests {
     fn shell_actions_require_the_offering_overlay() {
         let mut page=MainPage::default();page.finished(Url::parse("tauri://localhost/").unwrap());
         for (state,action) in [("welcome",ShellAction::Begin),("consent",ShellAction::Consent{path:true}),("existing",ShellAction::UseApp),("existing",ShellAction::KeepMine),("relink",ShellAction::Relink),("incomplete",ShellAction::Download),("outdatedService",ShellAction::ContinueOldService)] {
-            for other in ["connected","welcome","consent","existing","install","permission","starting"] {
+            // "install" (the missing command-line tool) offers the download too: it is a failure page.
+            for other in ["connected","welcome","consent","existing","takeoverProgress","permission","starting"] {
                 page.shell_state(other);
                 assert_eq!(page.allows_shell_action(action),other==state,"{other}: {action:?}");
             }
@@ -4252,4 +4268,262 @@ mod bundled_navigation_tests {
         }
     }
 
+}
+
+/// The script that reopens the bundle once `$1` (the old process) has exited. Every variable
+/// value reaches `open` as a positional parameter through `"$@"`, never as shell text.
+pub const RELAUNCH_SCRIPT: &str =
+    "sleep 1; while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; shift; exec /usr/bin/open -n -g \"$@\"";
+
+/// The variables a relaunch passes to `open --env`: LaunchServices starts the new process from
+/// launchd's environment, so without them an app run on a custom pacer home or port would come
+/// back on the default ones. A fixture also keeps its sandbox `HOME`, `PATH` and `TMPDIR`, and
+/// the `PACER_BIN` the live harness sets in place of the release's Rust front door.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn relaunch_env_names(fixture: bool) -> &'static [&'static str] {
+    if fixture {
+        &["HOME", "PACER_HOME", "PACER_PORT", "PATH", "TMPDIR", "PACER_BIN"]
+    } else {
+        &["PACER_HOME", "PACER_PORT"]
+    }
+}
+
+/// The arguments after `/bin/sh` for a relaunch. Variables that are not set add nothing.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn relaunch_argv(
+    pid: u32,
+    bundle: &Path,
+    route: &str,
+    hidden: bool,
+    names: &[&str],
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<std::ffi::OsString> {
+    use std::ffi::OsString;
+    let mut argv: Vec<OsString> = vec!["-c".into(), RELAUNCH_SCRIPT.into(), "pacer-relaunch".into(), pid.to_string().into()];
+    for name in names {
+        if let Some(value) = get(name) {
+            let mut pair = OsString::from(format!("{name}="));
+            pair.push(value);
+            argv.push("--env".into());
+            argv.push(pair);
+        }
+    }
+    argv.push(bundle.as_os_str().to_owned());
+    argv.push("--args".into());
+    argv.push(format!("--pacer-relaunch-route={route}").into());
+    if hidden {
+        argv.push("--pacer-relaunch-hidden".into());
+    }
+    argv
+}
+
+#[cfg(test)]
+mod relaunch_tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn argv(vars: &[(&str, &str)], fixture: bool) -> Vec<String> {
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        relaunch_argv(42, Path::new("/Applications/pacer.app"), "#/tasks", true, relaunch_env_names(fixture), |name| {
+            vars.iter().find(|(k, _)| k == name).map(|(_, v)| OsString::from(v))
+        })
+        .into_iter()
+        .map(|a| a.into_string().unwrap())
+        .collect()
+    }
+
+    #[test]
+    fn without_a_custom_home_or_port_the_command_is_unchanged() {
+        assert_eq!(
+            argv(&[("HOME", "/Users/u"), ("PATH", "/usr/bin"), ("TMPDIR", "/tmp/x")], false),
+            ["-c", RELAUNCH_SCRIPT, "pacer-relaunch", "42", "/Applications/pacer.app", "--args", "--pacer-relaunch-route=#/tasks", "--pacer-relaunch-hidden"]
+        );
+    }
+
+    #[test]
+    fn a_custom_home_or_port_is_passed_on() {
+        assert_eq!(
+            argv(&[("PACER_HOME", "/srv/pacer")], false)[4..7],
+            ["--env", "PACER_HOME=/srv/pacer", "/Applications/pacer.app"]
+        );
+        assert_eq!(
+            argv(&[("PACER_HOME", "/srv/pacer"), ("PACER_PORT", "7433")], false)[4..9],
+            ["--env", "PACER_HOME=/srv/pacer", "--env", "PACER_PORT=7433", "/Applications/pacer.app"]
+        );
+    }
+
+    #[test]
+    fn values_with_spaces_equals_or_shell_syntax_stay_one_argument() {
+        let home = "/Users/u/my pacer=home; $(touch /tmp/x) \"q\"";
+        let built = argv(&[("PACER_HOME", home)], false);
+        assert_eq!(built[5], format!("PACER_HOME={home}"));
+        // The script is fixed text; values only ever arrive as positional parameters.
+        assert_eq!(built[1], RELAUNCH_SCRIPT);
+        assert!(!RELAUNCH_SCRIPT.contains("PACER"));
+    }
+
+    #[test]
+    fn a_fixture_also_keeps_its_sandbox_home_path_and_temp_folder() {
+        let built = argv(&[("HOME", "/s/home"), ("PACER_HOME", "/s/home"), ("PACER_PORT", "5000"), ("PATH", "/usr/bin"), ("TMPDIR", "/s/tmp"), ("PACER_BIN", "/s/p")], true);
+        assert_eq!(
+            built[4..16],
+            ["--env", "HOME=/s/home", "--env", "PACER_HOME=/s/home", "--env", "PACER_PORT=5000", "--env", "PATH=/usr/bin", "--env", "TMPDIR=/s/tmp", "--env", "PACER_BIN=/s/p"]
+        );
+        // A release build never passes PACER_BIN, HOME, PATH or TMPDIR on.
+        assert!(!argv(&[("PACER_BIN", "/s/p"), ("HOME", "/s/home")], false).iter().any(|a| a.contains("PACER_BIN") || a.contains("HOME=")));
+    }
+}
+
+#[cfg(test)]
+mod unusable_service_tests {
+    use super::*;
+    const READY: HealthProbe = HealthProbe::Ready;
+    const RUNNING: JobState = JobState::Running;
+
+    /// Sign-in fails at every Connect from `start`; returns the action at each second up to `end`.
+    fn run(owner: bool, start: u64, end: u64) -> Vec<(u64, RecoveryAction)> {
+        let mut lifecycle = Lifecycle { owner, ..Default::default() };
+        let mut seen = Vec::new();
+        for now in start..=end {
+            let action = lifecycle.step(now, READY, RUNNING, false);
+            if action == RecoveryAction::Connect {
+                lifecycle.connect_failed(now);
+            }
+            seen.push((now, action));
+        }
+        seen
+    }
+
+    #[test]
+    fn a_service_that_answers_but_refuses_sign_in_is_reinstalled_after_30_seconds() {
+        let seen = run(true, 100, 129);
+        assert!(seen.iter().all(|(_, a)| *a != RecoveryAction::Restart), "29 s: still waiting");
+        let seen = run(true, 100, 130);
+        assert_eq!(seen.last().unwrap(), &(130, RecoveryAction::Restart));
+    }
+
+    #[test]
+    fn failed_sign_ins_back_off_instead_of_spinning() {
+        let connects: Vec<u64> = run(true, 0, 29)
+            .into_iter()
+            .filter(|(_, a)| *a == RecoveryAction::Connect)
+            .map(|(t, _)| t)
+            .collect();
+        assert_eq!(connects, [0, 2, 6, 14]);
+        let connects = run(false, 0, 120).into_iter().filter(|(_, a)| *a == RecoveryAction::Connect).count();
+        assert!(connects <= 9, "{connects} sign-ins in two minutes");
+    }
+
+    #[test]
+    fn an_app_that_does_not_own_the_installation_never_reinstalls() {
+        assert!(run(false, 0, 600).iter().all(|(_, a)| *a != RecoveryAction::Restart));
+    }
+
+    #[test]
+    fn a_successful_session_resets_the_clock() {
+        let mut lifecycle = Lifecycle { owner: true, ..Default::default() };
+        assert_eq!(lifecycle.step(0, READY, RUNNING, false), RecoveryAction::Connect);
+        lifecycle.connect_failed(0);
+        // Connected later; the session ended and the shell calls ready().
+        lifecycle.ready();
+        assert!(!lifecycle.connect_backoff());
+        assert_eq!(lifecycle.step(29, READY, RUNNING, false), RecoveryAction::Connect);
+        lifecycle.connect_failed(29);
+        assert_ne!(lifecycle.step(40, READY, RUNNING, false), RecoveryAction::Restart, "only 11 s since the reset");
+    }
+
+    #[test]
+    fn a_hold_or_a_silent_service_clears_the_sign_in_failures() {
+        let mut lifecycle = Lifecycle { owner: true, ..Default::default() };
+        lifecycle.step(0, READY, RUNNING, false);
+        lifecycle.connect_failed(0);
+        // Waiting on a permission or consent window: no service action, and the clock restarts.
+        assert_eq!(lifecycle.step(40, READY, RUNNING, true), RecoveryAction::Connect);
+        assert!(!lifecycle.connect_backoff());
+        assert_eq!(lifecycle.step(41, READY, RUNNING, false), RecoveryAction::Connect);
+        // A service that stops answering is handled by the silent-service rules instead.
+        lifecycle.connect_failed(41);
+        lifecycle.step(42, HealthProbe::Refused, RUNNING, false);
+        assert!(!lifecycle.connect_backoff());
+    }
+
+    /// Runs a service that answers but refuses every sign-in from `start` to `end` and
+    /// returns the times of the reinstalls. `session_at` signs in once at that time.
+    fn reinstalls(lifecycle: &mut Lifecycle, start: u64, end: u64, session_at: Option<u64>) -> Vec<u64> {
+        let mut at = Vec::new();
+        for now in start..=end {
+            if session_at == Some(now) {
+                lifecycle.signed_in();
+                lifecycle.ready();
+            }
+            match lifecycle.step(now, READY, RUNNING, false) {
+                RecoveryAction::Connect => lifecycle.connect_failed(now),
+                RecoveryAction::Restart => {
+                    at.push(now);
+                    // The install succeeded; the shell starts the clocks over.
+                    lifecycle.ready();
+                }
+                _ => {}
+            }
+        }
+        at
+    }
+
+    #[test]
+    fn a_service_that_keeps_refusing_sign_in_is_reinstalled_with_backoff() {
+        let mut lifecycle = Lifecycle { owner: true, ..Default::default() };
+        let at = reinstalls(&mut lifecycle, 0, 6000, None);
+        assert_eq!(at[0], 30);
+        let gaps: Vec<u64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(gaps.len() >= 3, "{at:?}");
+        assert!(gaps[0] >= 300 && gaps[0] < 340, "{gaps:?}");
+        assert!(gaps[1] >= 900 && gaps[1] < 940, "{gaps:?}");
+        assert!(gaps[2..].iter().all(|gap| *gap >= 1800 && *gap < 1840), "capped at 30 min: {gaps:?}");
+        assert!(lifecycle.reinstall_wait(at[at.len() - 1] + 1).is_some());
+    }
+
+    #[test]
+    fn a_session_resets_the_reinstall_backoff_and_try_again_skips_it() {
+        let mut lifecycle = Lifecycle { owner: true, ..Default::default() };
+        assert_eq!(reinstalls(&mut lifecycle, 0, 100, None), [30]);
+        // Signed in at 100: the next refusal reinstalls after the usual 30 s, not 5 minutes.
+        assert_eq!(reinstalls(&mut lifecycle, 100, 200, Some(100)), [130]);
+        assert!(lifecycle.reinstall_wait(131).is_some());
+        // Try again: act at once, without the backoff.
+        lifecycle.retry();
+        assert_eq!(lifecycle.reinstall_wait(140), None);
+        assert_eq!(lifecycle.step(140, READY, RUNNING, false), RecoveryAction::Connect);
+        lifecycle.connect_failed(140);
+        let at = reinstalls(&mut lifecycle, 141, 300, None);
+        assert_eq!(at.first().copied(), Some(170), "{at:?}");
+    }
+
+    #[test]
+    fn after_a_failed_reinstall_the_owner_backoff_applies() {
+
+        // Reproduce in one instance: 30 s of refused sign-in, a failed install, then 20 s.
+        let mut l = Lifecycle { owner: true, ..Default::default() };
+        let mut now = 0;
+        loop {
+            match l.step(now, READY, RUNNING, false) {
+                RecoveryAction::Connect => l.connect_failed(now),
+                RecoveryAction::Restart => break,
+                _ => {}
+            }
+            now += 1;
+        }
+        assert_eq!(now, 30);
+        l.failed(now);
+        // Sign-in keeps failing; the next reinstall waits for the 30 s window and the 20 s retry.
+        let mut next = now + 1;
+        loop {
+            match l.step(next, READY, RUNNING, false) {
+                RecoveryAction::Connect => l.connect_failed(next),
+                RecoveryAction::Restart => break,
+                _ => {}
+            }
+            next += 1;
+        }
+        assert!(next >= now + UNUSABLE_SECS, "reinstalled again after {} s", next - now);
+    }
 }

@@ -7,11 +7,9 @@ import type { AccountEvidence, Evidence, EvidenceScope } from "../src/evidence/t
 import type { Ctx, UsageKind, UsageReading, UsageSource, UsageWindow } from "../src/types";
 import { markFreshness } from "../src/usage/freshness";
 import { emptyEvidence, evidenceFact, readingEvidence, reconcileEvidence } from "../src/engine/evidence";
-import { writeUsageEntry } from "../src/usage/store";
 import { recordAuthReading, authObservation } from "../src/usage/auth";
 import { activeLimitObservations } from "../src/usage/reactive";
 import { accountSignIn } from "../src/usage/signin";
-import { cachedRemoteUsage } from "../src/remote/usage";
 import { endpointRow } from "../src/endpoints/row";
 import { accountEvidenceScope } from "../src/evidence/scope";
 import { buildActivity, loadActivity } from "../src/pace/activity";
@@ -153,46 +151,6 @@ test("evidence goldens match the TypeScript evidence functions", async () => {
     fact("provider-cli", NOW, "quota_observed", w5), fact("session-log", NOW, "quota_observed", { ...w5, usedPct: 35 }) ] }),
     accept(emptyEvidence()), NOW);
   await record("evidence");
-});
-
-test("usage-store goldens match the TypeScript write rule", async () => {
-  cases = [];
-  const reading = (pct: number, over: Partial<UsageReading> = {}): UsageReading =>
-    ({ windows: [{ name: "weekly", usedPct: pct, resetsAt: null, lengthS: 604800, paced: true }], capturedAt: NOW, ...over }) as UsageReading;
-  const filesBytes = (ctx: Ctx): string | null =>
-    existsSync(join(ctx.pacerHome, "state", "usage", `${ID}.json`))
-      ? readFileSync(join(ctx.pacerHome, "state", "usage", `${ID}.json`), "utf8") : null;
-  const store = (name: string, readOnly: boolean, writes: { now: number; key: string; reading: UsageReading }[]): void => {
-    cases.push({
-      name: `usage-store:${name}`, input: { readOnly, writes },
-      expected: (() => {
-        const ctx = fakeCtx({ now: writes[0].now, readOnly });
-        for (const w of writes) writeUsageEntry({ ...ctx, now: w.now }, ID, w.key, w.reading);
-        const bytes = filesBytes(ctx);
-        return { bytes };
-      })(),
-    });
-  };
-  // 1: first write.
-  store("first-write", false, [{ now: NOW, key: "one", reading: reading(10) }]);
-  // 2: an identical reading within the refresh-ahead window -> no rewrite (same bytes).
-  store("no-rewrite-fresh", false, [
-    { now: NOW, key: "one", reading: reading(10) },
-    { now: NOW + 300, key: "one", reading: reading(10, { capturedAt: NOW + 300 }) },
-  ]);
-  // 3: the same shape shortly before it lapses -> rewrite.
-  store("rewrite-before-lapse", false, [
-    { now: NOW, key: "one", reading: reading(10, { windows: [{ name: "5h", usedPct: 10, resetsAt: null, lengthS: 18000, paced: false }] }) },
-    { now: NOW + 6600, key: "one", reading: reading(10, { windows: [{ name: "5h", usedPct: 10, resetsAt: null, lengthS: 18000, paced: false }], capturedAt: NOW + 6600 }) },
-  ]);
-  // 4: a superseded key older than 7 days is pruned.
-  store("superseded-key-pruned", false, [
-    { now: NOW, key: "old-key", reading: reading(5) },
-    { now: NOW + 8 * 86400, key: "one", reading: reading(30, { capturedAt: NOW + 8 * 86400 }) },
-  ]);
-  // 5: readOnly -> no file.
-  store("readonly-no-file", true, [{ now: NOW, key: "one", reading: reading(10) }]);
-  await record("usage-store");
 });
 
 // ---- B12-2 account-input goldens -------------------------------------------
@@ -349,35 +307,6 @@ test("signin goldens match the TypeScript local sign-in rule", async () => {
     account: { name: "api", kind: "endpoint", source: "native" }, scope: { account: "api", identity: ID },
   }, (i: any) => accountSignIn(accountCtx(i), i.account, i.scope));
   await record("signin");
-});
-
-test("remote-usage goldens match the TypeScript cache read rule", () => {
-  cases = [];
-  const account = { name: "codex", kind: "codex", source: "native" } as any;
-  const identity = accountEvidenceScope(account).identity;
-  const reading = { windows: [{ name: "5h", usedPct: 20, resetsAt: NOW + 3600, lengthS: 18000, paced: false }], capturedAt: NOW - 10, stale: false, source: "session-log", remoteHost: "box" };
-  const hosts = { box: { alias: "box", ssh: "box-ssh", accounts: { codex: { home: "~/.codex" } } } };
-  // 1: version 3 with a matching identity and source returns the reading.
-  recordCase("remote-usage-match", {
-    now: NOW, account, hosts,
-    files: { "cache/remote-usage/codex.json": { content: JSON.stringify({ version: 3, identity, sourceIdentity: JSON.stringify(["box", "box-ssh", "~/.codex"]), reading }) } },
-  }, (i: any) => cachedRemoteUsage(accountCtx(i), i.account, i.hosts));
-  // 2: an older version becomes a staleness marker with no alternatives.
-  recordCase("remote-usage-version2", {
-    now: NOW, account, hosts,
-    files: { "cache/remote-usage/codex.json": { content: JSON.stringify({ version: 2, identity, sourceIdentity: JSON.stringify(["box", "box-ssh", "~/.codex"]), reading }) } },
-  }, (i: any) => cachedRemoteUsage(accountCtx(i), i.account, i.hosts));
-  // 3: a remoteHost absent from hosts also yields the stale copy.
-  recordCase("remote-usage-missing-host", {
-    now: NOW, account, hosts: {},
-    files: { "cache/remote-usage/codex.json": { content: JSON.stringify({ version: 3, identity, sourceIdentity: JSON.stringify(["box", "box-ssh", "~/.codex"]), reading }) } },
-  }, (i: any) => cachedRemoteUsage(accountCtx(i), i.account, i.hosts));
-  // 4: a damaged file maps to null.
-  recordCase("remote-usage-damaged", {
-    now: NOW, account, hosts,
-    files: { "cache/remote-usage/codex.json": { content: "{not json" } },
-  }, (i: any) => cachedRemoteUsage(accountCtx(i), i.account, i.hosts));
-  record("remote-usage");
 });
 
 test("endpoint goldens match the TypeScript endpoint row rule", () => {

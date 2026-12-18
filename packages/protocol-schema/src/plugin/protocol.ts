@@ -38,6 +38,7 @@ import { usageReadParams, usageReading } from "./usage-protocol";
 export { usageReadParams, usageReading, usageAccount, usageWindow, callMetadata, type UsageReadParams } from "./usage-protocol";
 import { ENDPOINT_METHODS } from "./endpoint-protocol";
 import { TREE_METHODS, TREE_METHOD_CAPABILITY } from "./tree-protocol";
+import { CANVAS_METHODS, CANVAS_METHOD_CAPABILITY } from "./canvas-protocol";
 import { FS_WRITE_METHODS, FS_WRITE_METHOD_CAPABILITY } from "./write-protocol";
 export { endpointAccount, endpointState, discoveredModel, discoveryResult } from "./endpoint-protocol";
 export { FILE_WRITE_CHUNK_FEATURE, FILE_WRITE_MAX_BYTES, FILE_WRITE_CHUNK_BYTES } from "./write-protocol";
@@ -62,7 +63,7 @@ export const PLUGIN_PROTOCOL_MAJOR = 1;
 export const EXTENSION_POINTS = ["diagnostic", "agentSession", "observation", "decision", "ui", "assistant", "pairing", "usage", "classifier", "notifier", "endpoint", "planner", "policy", "hostRunner", "remoteCaller", "executor", "workflow", "mcpTools", "commands", "canvasCheck", "agentSkill"] as const;
 export type ExtensionPoint = (typeof EXTENSION_POINTS)[number];
 
-export const CAPABILITIES = ["tasks.read", "events.subscribe", "process.spawn", "fs.read", "net.http", "secrets.resolve", "config.get", "entitlement.report", "log", "identity.sign", "net.p2p", "fs.write", "worktree", "usage.state", "hosts", "orca", "assistant.tool", "fs.tree"] as const;
+export const CAPABILITIES = ["tasks.read", "events.subscribe", "process.spawn", "fs.read", "net.http", "secrets.resolve", "config.get", "entitlement.report", "log", "identity.sign", "net.p2p", "fs.write", "worktree", "usage.state", "hosts", "orca", "assistant.tool", "fs.tree", "canvas.projects"] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 /** Extension points and capabilities added in 1.6.0; a manifest that uses one gates on that host. */
 export const M0_EXTENSION_POINTS = ["usage", "classifier", "notifier", "endpoint", "planner", "policy"] as const satisfies readonly ExtensionPoint[];
@@ -145,6 +146,10 @@ export const manifestSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with contributes.assistant.reply sets host to >=1.11.0" });
   if (m.capabilities.some(c => c.name === "fs.tree") && !hostFloorAtLeast(m.host, "1.13.0"))
     ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with the fs.tree capability sets host to >=1.13.0" });
+  if (m.capabilities.some(c => c.name === "canvas.projects") && !hostFloorAtLeast(m.host, "1.13.0"))
+    ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with the canvas.projects capability sets host to >=1.13.0" });
+  if (m.capabilities.some(c => c.name === "canvas.projects") && !m.capabilities.some(c => c.name === "fs.tree"))
+    ctx.addIssue({ code: "custom", path: ["capabilities"], message: "a manifest with the canvas.projects capability also declares fs.tree, through which the project folders are read and written" });
   if (m.contributes.workflow !== undefined && !hostFloorAtLeast(m.host, "1.12.0"))
     ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with contributes.workflow sets host to >=1.12.0" });
   if (!hostFloorAtLeast(m.host, "1.13.0"))
@@ -370,6 +375,7 @@ export const CAPABILITY_METHODS: Record<string, MethodDef> = {
   ...ORCA_CAPABILITY_METHODS,
   ...FS_WRITE_METHODS,
   ...TREE_METHODS,
+  ...CANVAS_METHODS,
   ...HTTP_CAPABILITY_METHODS,
   "capability.assistant.tool": method({ description: "Run one assistant tool for the assistant.reply call in progress: the host's read pipeline (permitted op, parameter parsing, scope, projection, redaction and size cap), with propose_action becoming a card. Answered only under the authority of that call, for its turnId, and only within its tool-round budget.", params: assistantToolParams, result: assistantToolResult, deadlineMs: 30000 }),
   "capability.log": method({ description: "Append a line to the plugin's log file under PACER_HOME/logs/plugins.", params: z.object({ level: z.enum(["debug", "info", "warn", "error"]), message: z.string().max(4096) }), result: z.object({ ok: z.literal(true) }), deadlineMs: 1000 }),
@@ -388,7 +394,7 @@ function isCanonicalBase64(s: string): boolean {
   return s.length % 4 === 0 && Buffer.from(s, "base64").toString("base64") === s;
 }
 
-export const METHOD_CAPABILITY: Readonly<Record<string, Capability>> = { ...HOSTS_METHOD_CAPABILITY, ...POLICY_METHOD_CAPABILITY, ...PLANNER_METHOD_CAPABILITY, ...SCOPED_METHOD_CAPABILITY, ...WORKTREE_METHOD_CAPABILITY, ...ORCA_METHOD_CAPABILITY, ...FS_WRITE_METHOD_CAPABILITY, ...TREE_METHOD_CAPABILITY, ...HTTP_METHOD_CAPABILITY };
+export const METHOD_CAPABILITY: Readonly<Record<string, Capability>> = { ...HOSTS_METHOD_CAPABILITY, ...POLICY_METHOD_CAPABILITY, ...PLANNER_METHOD_CAPABILITY, ...SCOPED_METHOD_CAPABILITY, ...WORKTREE_METHOD_CAPABILITY, ...ORCA_METHOD_CAPABILITY, ...FS_WRITE_METHOD_CAPABILITY, ...TREE_METHOD_CAPABILITY, ...CANVAS_METHOD_CAPABILITY, ...HTTP_METHOD_CAPABILITY };
 
 export function capabilityOf(method: string): Capability | null {
   if (Object.hasOwn(METHOD_CAPABILITY, method)) return METHOD_CAPABILITY[method]!;

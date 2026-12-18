@@ -79,6 +79,7 @@ fn usage_plugin() -> Entry {
             "providers": ["claude-code", "codex", "arkcli", "metered"]
         }}})),
         bundled: true,
+        off_by_default: false,
         grant: json!({}),
         state: "ready".to_string(),
         error: None,

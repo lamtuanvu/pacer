@@ -7,7 +7,7 @@ import { listTasksWhere, readTask } from "../tasks/store";
 import { listTerminals, terminalDirectory } from "../terminal/workspace";
 import { readRun, stopRun } from "../supervisor/run";
 import { hostVersionView, readSessionVersion } from "../session/protocol";
-import { processIdentity, sameProcess, signalSameProcess } from "../update/desktop/process-identity";
+import { processIdentity, sameProcess, signalSameProcess } from "../tasks/process-identity";
 import { pidAlive } from "../link/store";
 import { taskStop, settleLiveReleases } from "../tasks/api";
 import { isRecordedStopPending } from "../tasks/recorded-stop-pending";

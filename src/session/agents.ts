@@ -8,7 +8,7 @@ import { withLock } from '../core/lock';
 import { isExecutorSession } from '../install/role';
 import { readTask, listTasksWhere, taskDatabase } from '../tasks/store';
 import { readRun, startRun, stopRun, type RunSpec } from '../supervisor/run';
-import { withWork } from '../update/desktop/admission';
+import { withWork } from '../tasks/admission';
 import { conversationActivity } from './conversation';
 import { loadStrategy } from '../config/strategy';
 import { SLOT_STATES, slotUse, slotBlock } from '../engine/slots';

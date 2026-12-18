@@ -4,13 +4,14 @@ import { dirname, join } from "node:path";
 import { callOp } from "../src/api/ops";
 import type { ProjectState } from "../src/canvas/scan";
 import { findCommand } from "../src/commands";
-import { replaceFindings, withIds } from "../src/canvas/findings";
+import { replaceFindings, storedFindings, readGate, withIds } from "../src/canvas/findings";
+import { gateRefusal } from "../src/canvas/check";
 import { canvasCmd } from "../src/commands/canvas";
 import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
 import { createTask, updateTask } from "../src/tasks/store";
 
-const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | findings <id> [--board <b>] [--view <view>] [--severity block|warn|info] | check <id> [--board <b>] [--view <view>] | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> [--send-mode batch|immediate] [--forget-check-kinds] | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
+const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved [--override-findings]] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | findings <id> [--board <b>] [--view <view>] [--severity block|warn|info] | check <id> [--board <b>] [--view <view>] | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> [--send-mode batch|immediate] [--forget-check-kinds] | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | build <id> <board>... [--workflow <id>] | kinds | enable <kind> [--yes] | disable <kind> | start <kind> --brief <text> [--repo <path>] [--title <t>] [--input key=value]... | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
 const HUMAN = { participant: "human" };
 const entry = (id: string, extra: Record<string, unknown> = {}) => ({ id, file: `${id}.html`, title: id.toUpperCase(), x: 0, y: 0, w: 400, h: 300, status: "draft", ...extra });
 
@@ -186,6 +187,22 @@ test("a person at a plain terminal approves; an executor shell is refused", asyn
   const planner: Ctx = { ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } };
   expect((await canvasCmd(["board", "set", id, "b", "--status", "approved"], planner, { isTTY: true })).code).toBe(2);
   expect(JSON.parse(readFileSync(join(root, "canvas.json"), "utf8")).boards[1].status).toBe("draft");
+});
+
+test("build, approve and override take the person from the same check, so an inherited agent marker refuses all three (live P5)", async () => {
+  const { ctx, id } = await fixture();
+  const clean = { ...ctx, env: { ...ctx.env } };
+  for (const k of ["AI_AGENT", "CURSOR_AGENT", "OPENCODE", "CLAUDECODE", "PACER_PLANNER_SESSION", "PACER_ROLE", "PACER_TASK_ID"]) delete clean.env[k];
+  const cmds = [["build", id, "a"], ["board", "set", id, "a", "--status", "approved"], ["board", "set", id, "a", "--status", "ready", "--override-findings"]];
+  // A terminal that carries a harness's marker is an agent's (as when `live pacer` is run from an agent session): none of the three is the person's.
+  for (const marker of [{ AI_AGENT: "claude-code" }, { CLAUDECODE: "1" }]) {
+    const agent: Ctx = { ...clean, env: { ...clean.env, ...marker } };
+    for (const args of cmds) expect((await canvasCmd(args, agent, { isTTY: true })).code).toBe(2);
+  }
+  // A clean terminal is the person for build too: with no service it says the service is needed, not that it is the person's step.
+  const built = await canvasCmd(cmds[0]!, clean, { isTTY: true });
+  expect(built.err).toContain("needs the running pacer service");
+  expect(built.err).not.toContain("for the person");
 });
 
 test("the command registry's summary names every subcommand, board get included", () => {
@@ -423,14 +440,35 @@ test("screenshot: the service takes it, --out gets a copy, and bad flags are ref
   } finally { server.stop(true); }
 });
 
+test("acceptance2 bug 3: a rule and element that fires in both themes is one row that lists both, and every count counts rows", async () => {
+  const { ctx, id } = await fixture();
+  const state = (await callOp(ctx, "canvas.project.get", { id }, HUMAN)) as ProjectState;
+  const hash = state.boards.find(b => b.id === "a")!.hash!;
+  const both = (rule: string, selector: string) => (["light", "dark"] as const).map(theme => ({ plugin: "fx", rule, severity: "block" as const, message: `${rule} fails`, selector, viewport: "desktop" as const, theme }));
+  replaceFindings(ctx, id, "base", "a", withIds(id, "base", "a", hash, [...both("a11y.contrast", "#a"), ...both("a11y.name", "#b"),
+    { plugin: "fx", rule: "a11y.contrast", severity: "block", message: "a11y.contrast fails", selector: "#a", viewport: "desktop", theme: "dark" }]));
+  const out = (await canvasCmd(["findings", id, "--board", "a"], ctx)).out.split("\n");
+  // A notice, two rows (not four findings), and the count says rows.
+  expect(out.length).toBe(4);
+  expect(out[1]).toContain("desktop light, dark");
+  expect(out[2]).toContain("desktop light, dark");
+  expect(out[3]).toBe("2 findings (2 blocking, 0 warn, 0 info; a finding in both themes counts once)");
+  // The board's status note and the gate count the same rows.
+  const blocks = storedFindings(ctx, id, { board: "a" }).filter(f => f.severity === "block");
+  expect(blocks.length).toBe(5 - 1); // four stored: the stray dark duplicate of #a is the same finding
+  expect(gateRefusal("a", "ready", blocks)).toContain("has 2 blocking findings open");
+  expect(readGate(ctx, id, () => "k").open("base", "a", "a.html", hash)).toBe(2);
+});
+
 test("findings: lists them one line each with control sequences removed; check needs the service; the override flag needs a status", async () => {
   const { ctx, id } = await fixture();
   expect(await canvasCmd(["findings", id], ctx)).toMatchObject({ code: 0, out: "no findings" });
   const hash = ((await callOp(ctx, "canvas.project.get", { id }, HUMAN)) as ProjectState).boards.find(b => b.id === "a")!.hash!;
   replaceFindings(ctx, id, "base", "a", withIds(id, "base", "a", hash, [{ plugin: "fx", rule: "r1", severity: "block", message: "bad \u001b[2Jcolour\nsecond line", selector: "#x" }]));
   const out = (await canvasCmd(["findings", id, "--board", "a"], ctx)).out;
-  // One line per finding, after the line that says a plugin wrote them.
-  expect(out.split("\n").length).toBe(2);
+  // One line per finding, after the line that says a plugin wrote them, and a count of rows at the end.
+  expect(out.split("\n").length).toBe(3);
+  expect(out.split("\n")[2]).toBe("1 finding (1 blocking, 0 warn, 0 info; a finding in both themes counts once)");
   expect(out.split("\n")[0]).toContain("plugin fx, not from pacer or the user");
   expect(out).toContain("block");
   expect(out).toContain("fx:r1");

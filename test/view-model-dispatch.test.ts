@@ -199,7 +199,7 @@ test("planner budget keeps the live advice, meter and measured captions", () => 
 test("planner budget identifies historical readings and their actual capture age", () => {
   const snapshot = fixture as unknown as ClientSnapshot;
   const planner = { ...snapshot.planner!, usedPct: 28, window: "5h", stale: true, advice: "No usage reading for the planner yet." };
-  for (const [observedAt, freshness] of [[null, "Reading of unknown age · refresh"], [now - 10800, "Reading 3h old · refresh"]] as const) {
+  for (const [observedAt, freshness] of [[null, "Last reported at an unknown time"], [now - 10800, "Last reported 3h ago"]] as const) {
     const historical = { ...snapshot, planner: { ...planner, usageState: usageStateFor({ usedPct: 28, window: "5h", stale: true, capturedAt: observedAt }, now) } };
     const budget = plannerBudget(historical, now, 99)!;
     expect(budget.lead).toBe("Usage reading is out of date.");

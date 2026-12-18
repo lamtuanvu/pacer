@@ -202,7 +202,7 @@ export function plannerBudget(snapshot: ClientSnapshot, now: number, shortWindow
     lead: "Usage reading is out of date.",
     meter: { used: meter, pace: null, stale: true, live: false, label },
     // The meter states the figure; the caption adds the window and the reading's age (UI-15).
-    caption: [p.usageState ? view.summaryUsed : `${meter}% of ${window} used`, view.freshness || "Reading of unknown age · refresh"].filter(Boolean).join(" · "),
+    caption: [p.usageState ? view.summaryUsed : `${meter}% of ${window} used`, view.freshness || "Last reported at an unknown time"].filter(Boolean).join(" · "),
   };
   // No figure is a state: the advice leads and the verdict pill carries the words.
   return { lead: p.advice, caption: "" };

@@ -6,7 +6,7 @@ import { PluginRegistry } from "../src/plugins/registry";
 import { issueConfiguredHostIdentity } from "../src/plugins/host-identity-issuer";
 import { manifestSchema } from "../src/plugins/protocol";
 import { fakeCtx, folderPlugins, realRun } from "./helpers";
-import { releaseReservation, reserveIdle } from "../src/update/desktop/admission";
+import { releaseReservation, reserveIdle } from "../src/tasks/admission";
 
 test("host-owned identity grant pins one SSH effect and hides its completion receipt", async () => {
   const home = mkdtempSync(join(tmpdir(), "pacer-host-identity-bridge-"));

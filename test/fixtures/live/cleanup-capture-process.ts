@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeJsonAtomic } from "../../../src/fsutil";
-import { ownProcessIdentity } from "../../../src/update/desktop/process-identity";
+import { ownProcessIdentity } from "../../../src/tasks/process-identity";
 
 const [mode, childRoot, childRole] = process.argv.slice(2);
 const root =

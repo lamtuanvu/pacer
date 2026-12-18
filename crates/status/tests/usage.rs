@@ -94,6 +94,7 @@ fn usage_plugin() -> Entry {
             "providers": ["claude-code", "codex", "arkcli", "metered"]
         }}})),
         bundled: true,
+        off_by_default: false,
         grant: json!({}),
         state: "ready".to_string(),
         error: None,
@@ -198,6 +199,7 @@ fn usage_call_spec_matches_typescript_goldens() {
                 id: e["id"].as_str().unwrap().to_string(),
                 manifest: Some(e["manifest"].clone()),
                 bundled: e["bundled"].as_bool().unwrap_or(false),
+                off_by_default: false,
                 grant: json!({}),
                 state: e["state"].as_str().unwrap_or("ready").to_string(),
                 error: None,

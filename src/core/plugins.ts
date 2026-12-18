@@ -6,15 +6,24 @@ import { plannerToolPlugins } from "../plugins/tool-consent";
 import { readPluginSettings, saveSettings, setSurfaceHidden, validateSettings } from "../plugins/settings";
 
 export const list = (ctx: Ctx) => ({ plugins: pluginRegistry(ctx).list(ctx) });
-export const enable = (ctx: Ctx, id: string, grant: boolean) => pluginRegistry(ctx).enable(ctx, id, grant);
+/** Said to whoever tries to turn on, by plugin, a plugin that is off until its canvas kind is turned on. */
+export const OFF_BY_DEFAULT_HINT = "Run pacer canvas kinds, then pacer canvas enable <kind> in your own terminal.";
+export const enable = (ctx: Ctx, id: string, grant: boolean) => {
+  // The kind's one step (canvas.kind.enable) is the person's consent for such a plugin; no other caller, planner or person, turns it on this way.
+  if (pluginRegistry(ctx).offByDefault(id)) throw new CoreError("not_allowed", `plugin ${id} is turned on with the canvas kind it serves, not with plugin enable`, OFF_BY_DEFAULT_HINT);
+  return pluginRegistry(ctx).enable(ctx, id, grant);
+};
 export const disable = (ctx: Ctx, id: string) => pluginRegistry(ctx).disable(ctx, id);
 export const remove = (ctx: Ctx, id: string) => pluginRegistry(ctx).remove(ctx, id);
 export const doctor = async (ctx: Ctx, id?: string) => ({ reports: await pluginRegistry(ctx).doctor(ctx, id) });
 
+/** A bundled plugin that is off by default and was never turned on: it is not in any list until it is. */
+export const neverEnabled = (plugin: { bundled: boolean; enabled: boolean; grant: unknown }) => plugin.bundled && !plugin.enabled && plugin.grant === null;
+
 /** Plugins that have tools or commands, and whether planner sessions may use them. */
 export const plannerTools = (ctx: Ctx) => {
   const allowed = plannerToolPlugins(ctx);
-  return pluginRegistry(ctx).list(ctx).filter(plugin => plugin.contributes.includes("mcpTools") || plugin.contributes.includes("commands")).map(({ id }) => ({ id, allowed: allowed.has(id) }));
+  return pluginRegistry(ctx).list(ctx).filter(plugin => (plugin.contributes.includes("mcpTools") || plugin.contributes.includes("commands")) && !neverEnabled(plugin)).map(({ id }) => ({ id, allowed: allowed.has(id) }));
 };
 
 type RenderContext = { route: string; taskId?: string; theme: string };
