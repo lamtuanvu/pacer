@@ -24,8 +24,8 @@ pub fn parse_ts(raw: Option<&Value>) -> Option<f64> {
             {
                 return Some(secs(v));
             }
-            // Like `Date.parse`: RFC 3339, a date-time without a zone (read as UTC here), or a
-            // bare date (UTC).
+            // Like `Date.parse`: RFC 3339, a date-time without a zone (local time, as in
+            // JavaScript), or a bare date (UTC).
             if let Ok(d) = DateTime::parse_from_rfc3339(text) {
                 return Some(d.timestamp_millis() as f64 / 1000.0);
             }
@@ -35,7 +35,13 @@ pub fn parse_ts(raw: Option<&Value>) -> Option<f64> {
                 "%Y-%m-%dT%H:%M",
             ] {
                 if let Ok(d) = chrono::NaiveDateTime::parse_from_str(text, format) {
-                    return Some(d.and_utc().timestamp_millis() as f64 / 1000.0);
+                    // A time that does not exist (a clock change) is read as the instant after it.
+                    let local = d.and_local_timezone(chrono::Local).earliest().or_else(|| {
+                        (d + chrono::Duration::hours(1))
+                            .and_local_timezone(chrono::Local)
+                            .earliest()
+                    });
+                    return local.map(|t| t.timestamp_millis() as f64 / 1000.0);
                 }
             }
             chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")

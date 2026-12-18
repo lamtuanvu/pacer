@@ -286,3 +286,9 @@ function expectRecorded(): void {
   const committed = JSON.parse(readFileSync(FIXTURE, "utf8")) as Case[];
   expect(committed.slice(0, recorded.length)).toEqual(JSON.parse(JSON.stringify(recorded)));
 }
+
+// Every recorded case is compared above by prefix; here the fixture must hold no more than that.
+afterAll(() => {
+  const committed = JSON.parse(readFileSync(FIXTURE, "utf8")) as Case[];
+  expect(committed.length).toBe(recorded.length);
+});

@@ -12,7 +12,7 @@ hmac = "0.12"
 pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
 pacer-js-json = { path = "../js-json" }
-chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
 regex = "1"
 serde_json.workspace = true
 sha2 = "0.10"
