@@ -28,7 +28,7 @@ fn defaults_apply_when_the_section_is_absent_or_empty() {
     let s = Strategy::parse(BASE, Path::new("s.yaml"), "default").unwrap();
     let e = &s.execution;
     assert!(e.auto_clean);
-    assert_eq!(e.local_max_tasks, None);
+    assert_eq!(e.local_max_tasks, Some(3));
     assert_eq!(e.local_memory_pressure_limit, MemoryPressureLimit::Critical);
     assert_eq!(e.local_load_limit, None);
     assert_eq!(e.launch_mode, LaunchMode::Interactive);

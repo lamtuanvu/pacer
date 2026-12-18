@@ -31,8 +31,23 @@ impl MessageTurnHooks for MessageTurns {
                     end.task.id, error.message
                 );
             }
+            release_disk(&ctx, &end.task.id);
         })
     }
+}
+
+/// A task reached a final state: its build output and, when clean, its worktree go now, before any
+/// review (`autoSettleTask`, #1538). On its own thread, so the next queued task never waits for a
+/// large `target/` to be deleted. Best effort: the hourly sweep repeats it. It lives on this hook
+/// because the runner sits beside `pacer-cleanup` in the layering and calls only its hooks.
+fn release_disk(ctx: &Ctx, id: &str) {
+    let (ctx, id) = (ctx.at_now(), id.to_owned());
+    let _ = std::thread::Builder::new()
+        .name(format!("settle-{id}"))
+        .spawn(move || {
+            pacer_cleanup::settle::save_review_diff(&ctx, &id);
+            pacer_cleanup::settle::auto_settle_task(&ctx, &id, None, true);
+        });
 }
 
 /// Who reads this task's run-end report. Managed work children report through

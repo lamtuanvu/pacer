@@ -554,18 +554,19 @@ fn prune_and_restore_reach_a_running_service_too() {
 fn with_no_service_the_verbs_that_need_it_say_so() {
     let (mut sb, service) = running(&two_turns());
     let id = done_task(&sb, "write a note");
+    let other = done_task(&sb, "write another note");
     drop(service);
     sb.unset_env("PACER_PORT");
     sb.set_env("PACER_API", "inprocess");
-    for (what, args) in [
-        ("review", vec!["review", id.as_str(), "--accept"]),
-        ("answer", vec!["answer", id.as_str(), "yes"]),
-    ] {
-        let out = sb.cli(&args);
-        assert_eq!(out.code, 1, "{what}: {}", out.stderr);
-        assert!(out.stdout.is_empty(), "{}", out.stdout);
-        assert!(out.stderr.contains("service_not_running"), "{}", out.stderr);
-    }
+    // A review is carried out in process, as the TypeScript CLI did.
+    let reviewed = sb.cli(&["review", &other, "--accept"]);
+    assert_eq!(reviewed.code, 0, "{}", reviewed.stderr);
+    assert_eq!(reviewed.stdout, format!("{other} reviewed\n"));
+    assert!(!stored(&sb, &other)["review"].is_null());
+    let out = sb.cli(&["answer", &id, "yes"]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+    assert!(out.stderr.contains("service_not_running"), "{}", out.stderr);
     assert!(stored(&sb, &id)["review"].is_null());
     // The operations the store answers by itself work without one.
     let req = sb.cli(&["task", "request-review", &id, "--note", "n"]);

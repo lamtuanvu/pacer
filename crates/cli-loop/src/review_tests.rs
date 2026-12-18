@@ -173,15 +173,3 @@ fn only_a_person_at_a_terminal_answers_as_the_human() {
         assert!(!local_human(&env(&[marked]), cwd, true), "{marked:?}");
     }
 }
-
-/// Only `review --send-back` writes the "Review feedback" message, so only it is sent as the
-/// human, and only when a person at a terminal runs it.
-#[test]
-fn a_send_back_is_sent_as_the_human_other_verdicts_are_not() {
-    use super::sends_as_human;
-    assert!(sends_as_human("send_back", true));
-    assert!(!sends_as_human("send_back", false));
-    for verdict in ["accept", "reject", "retry"] {
-        assert!(!sends_as_human(verdict, true), "{verdict}");
-    }
-}

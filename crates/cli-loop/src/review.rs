@@ -4,9 +4,11 @@
 //! prints what the TypeScript CLI printed: the confirmation line, or the operation result as
 //! `JSON.stringify` spelled it.
 //!
-//! `review`, `answer` and `send` are carried out by the service (it holds the executor and the
-//! session); with none running, the operation answers a bridge or front-door refusal in process
-//! and the command says `service_not_running`.
+//! `answer` and `send` are carried out by the service (it holds the executor and the session); with
+//! none running, the operation answers a bridge or front-door refusal in process and the command
+//! says `service_not_running`. `review` is carried out in process when no service runs (the
+//! CLI's in-process client is its front door, as in the TypeScript CLI); only a verdict that needs
+//! a policy plugin or another runner's host says `service_not_running`.
 use crate::common::{service_hint, stringify, text};
 use crate::lifecycle::{gate, needs_front_door, not_running};
 use crate::{
@@ -162,8 +164,9 @@ pub fn review(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         }
     }
     gate(inv, "task.review", &params)?;
-    // The send-back feedback message is the person's: at a terminal it keeps `from: human`.
-    let human = sends_as_human(verdict, local_human_here(inv));
+    // The person at a terminal decides as the human (`participant: localHuman`): a `review: person`
+    // step takes no other verdict, and the send-back feedback message keeps `from: human`.
+    let human = local_human_here(inv);
     let client = inv
         .client_for("task.review")
         .map_err(map("reviewing a task"))?;
@@ -189,11 +192,6 @@ pub fn review(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
 fn local_human_here(inv: &Invocation<'_>) -> bool {
     let cwd = std::env::current_dir().unwrap_or_default();
     caller_policy::local_human(inv.env, &cwd, std::io::stdin().is_terminal())
-}
-
-/// Only a send-back writes a message; it is sent as the human when a person runs it.
-pub(crate) fn sends_as_human(verdict: &str, local_human: bool) -> bool {
-    verdict == "send_back" && local_human
 }
 
 pub fn request_review(inv: &mut Invocation<'_>) -> Result<i32, CliError> {

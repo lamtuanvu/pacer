@@ -585,6 +585,13 @@ async fn native_takeover(
         .insert("PACER_HOME".into(), ctx.pacer_home.display().to_string());
     prepared.env.insert("PACER_TASK_ID".into(), id.into());
     prepared.env.insert("PACER_ROLE".into(), "executor".into());
+    // `execution.build_cache` reaches a takeover's agent as it does any executor (#1538).
+    let cache = pacer_exec::build_cache::build_cache_env(
+        &prepared.env,
+        pacer_exec::build_cache::build_cache_configured(&ctx.pacer_home),
+        task["brief"]["repo"].as_str(),
+    );
+    prepared.env.extend(cache);
     prepared
         .env
         .insert("PACER_RUN_DIR".into(), dir.display().to_string());

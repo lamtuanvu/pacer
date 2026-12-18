@@ -206,7 +206,7 @@ pub enum Worktree {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Execution {
     pub auto_clean: bool,
-    /// `None` is no fixed cap.
+    /// Unset is 3 (`DEFAULT_LOCAL_MAX_TASKS`); `None` is no fixed cap (`"unlimited"`).
     pub local_max_tasks: Option<u64>,
     pub local_memory_pressure_limit: MemoryPressureLimit,
     /// Load per CPU core; `None` is off.
@@ -239,10 +239,10 @@ impl Execution {
                 .get("auto_clean")
                 .and_then(Json::as_bool)
                 .unwrap_or(true),
-            local_max_tasks: raw
-                .get("local_max_tasks")
-                .and_then(Json::as_f64)
-                .map(|n| n as u64),
+            local_max_tasks: raw.get("local_max_tasks").map_or(Some(3), |v| match v {
+                Json::String(_) => None,
+                _ => v.as_f64().map(|n| n as u64).or(Some(3)),
+            }),
             local_memory_pressure_limit: match text("local_memory_pressure_limit") {
                 Some("warning") => MemoryPressureLimit::Warning,
                 Some("off") => MemoryPressureLimit::Off,

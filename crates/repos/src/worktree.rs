@@ -114,9 +114,21 @@ pub fn create_task_worktree(
     })
 }
 
-/// `Some(true)` when `git status --porcelain` lists anything; `None` when git fails.
+/// `Some(true)` when `git status --porcelain` lists anything; `None` when git fails. A user's
+/// `status.showUntrackedFiles=no` must not hide untracked files from a check that precedes deletion.
 pub fn worktree_dirty(path: &str) -> Option<bool> {
-    let r = run(&["git", "-C", path, "status", "--porcelain"], None, READ);
+    let r = run(
+        &[
+            "git",
+            "-C",
+            path,
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        ],
+        None,
+        READ,
+    );
     (r.code == 0).then(|| !pacer_js_json::js_semantics::trim(&r.stdout).is_empty())
 }
 
