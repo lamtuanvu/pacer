@@ -2337,6 +2337,7 @@ dependencies = [
  "hex",
  "jiff",
  "nix 0.31.4",
+ "pacer-config",
  "pacer-foundation",
  "pacer-hooks",
  "pacer-js-json",

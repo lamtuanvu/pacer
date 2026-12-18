@@ -177,14 +177,14 @@ fn the_cli_review_of_a_person_step_is_the_persons_alone_with_the_core_off() {
     let (mut sb, service, _) = fixture(Opts::core_off());
     sb.set_env("PACER_PORT", &service.port.to_string());
     let piped = sb.cli(&["review", PERSON, "--accept"]);
-    assert_ne!(piped.code, 0, "{}", piped.stdout);
+    assert_eq!(piped.code, 2, "{}", piped.stdout);
     assert!(piped.stderr.contains(REFUSAL), "{}", piped.stderr);
     let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
     assert!(store.read(PERSON).unwrap().unwrap()["review"].is_null());
     // A planner's session is not the person either, terminal or not.
     sb.set_env("CLAUDECODE", "1");
     let planner = sb.cli_pty(&["review", PERSON, "--accept"], &[]);
-    assert_ne!(planner.code, 0, "{}", planner.stdout);
+    assert_eq!(planner.code, 2, "{}", planner.stdout);
     assert!(
         planner.stderr.contains(REFUSAL) || planner.stdout.contains(REFUSAL),
         "{} {}",
@@ -247,4 +247,41 @@ fn a_work_grant_runs_only_the_canvas_commands_a_design_step_uses() {
             out.stderr
         );
     }
+}
+
+/// With no service the CLI reviews in process, as the TypeScript CLI did: a pipe, a planner
+/// session and an orchestrator run grant are refused with the step's text and exit 2; the person
+/// at a terminal and any other task go through.
+#[test]
+fn the_cli_review_without_a_service_refuses_with_exit_two_and_reviews_in_process() {
+    let (mut sb, service, _) = fixture(Opts::core_off());
+    drop(service);
+    let piped = sb.cli(&["review", PERSON, "--accept"]);
+    assert_eq!(piped.code, 2, "{} {}", piped.stdout, piped.stderr);
+    assert!(piped.stderr.contains(REFUSAL), "{}", piped.stderr);
+    sb.set_env("CLAUDECODE", "1");
+    let planner = sb.cli_pty(&["review", PERSON, "--accept"], &[]);
+    assert_eq!(planner.code, 2, "{} {}", planner.stdout, planner.stderr);
+    assert!(planner.stderr.contains(REFUSAL) || planner.stdout.contains(REFUSAL));
+    sb.unset_env("CLAUDECODE");
+    sb.set_env("PACER_ROLE", "orchestrator");
+    sb.set_env("PACER_RUN_GRANT", "prg_x");
+    let orchestrator = sb.cli(&["review", PERSON, "--accept"]);
+    assert_eq!(orchestrator.code, 2, "{}", orchestrator.stderr);
+    sb.unset_env("PACER_ROLE");
+    sb.unset_env("PACER_RUN_GRANT");
+    let other = sb.cli(&["review", OTHER, "--accept"]);
+    assert_eq!(other.code, 0, "{} {}", other.stdout, other.stderr);
+    assert!(
+        other.stdout.contains(&format!("{OTHER} reviewed")),
+        "{}",
+        other.stdout
+    );
+    let person = sb.cli_pty(&["review", PERSON, "--reject"], &[]);
+    assert_eq!(person.code, 0, "{} {}", person.stdout, person.stderr);
+    assert!(
+        person.stdout.contains(&format!("{PERSON} reviewed")),
+        "{}",
+        person.stdout
+    );
 }

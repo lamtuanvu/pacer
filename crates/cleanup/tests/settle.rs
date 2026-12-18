@@ -244,3 +244,21 @@ fn a_claimed_or_driving_takeover_keeps_the_checkout_its_pty_starts_in() {
         assert!(wt.exists(), "{state}");
     }
 }
+
+#[test]
+fn run_log_limits_default_and_fall_back_whole_when_a_value_is_invalid() {
+    use pacer_cleanup::settle::run_log_limits;
+    let fx = Fx::new();
+    assert_eq!(run_log_limits(&fx.ctx.pacer_home), (7, 200));
+    fx.strategy("  run_log_days: 30\n  run_log_max: 0\n");
+    assert_eq!(run_log_limits(&fx.ctx.pacer_home), (30, 0));
+    // TypeScript refuses the whole section for a fraction, a negative or a too-large value.
+    for bad in [
+        "  run_log_days: 1.5\n  run_log_max: 5\n",
+        "  run_log_days: -1\n  run_log_max: 5\n",
+        "  run_log_days: 3651\n  run_log_max: 5\n",
+    ] {
+        fx.strategy(bad);
+        assert_eq!(run_log_limits(&fx.ctx.pacer_home), (7, 200), "{bad}");
+    }
+}

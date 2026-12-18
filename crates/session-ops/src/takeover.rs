@@ -588,7 +588,7 @@ async fn native_takeover(
     // `execution.build_cache` reaches a takeover's agent as it does any executor (#1538).
     let cache = pacer_exec::build_cache::build_cache_env(
         &prepared.env,
-        pacer_config::execution::build_cache_configured(&ctx.pacer_home),
+        pacer_exec::build_cache::build_cache_configured(&ctx.pacer_home),
         task["brief"]["repo"].as_str(),
     );
     prepared.env.extend(cache);

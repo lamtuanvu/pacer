@@ -550,6 +550,37 @@ pub fn settle_sweep(ctx: &Ctx, stop: &dyn Fn() -> bool) {
     }
 }
 
+/// Days a settled task keeps its run logs when `execution.run_log_days` is unset.
+pub const DEFAULT_RUN_LOG_DAYS: u64 = 7;
+/// Settled tasks whose run logs are kept when `execution.run_log_max` is unset.
+pub const DEFAULT_RUN_LOG_MAX: u64 = 200;
+
+/// `runLogLimits`: `(run_log_days, run_log_max)` from the active strategy. A missing or unreadable
+/// strategy, or an `execution` section TypeScript's `validateExecution` refuses (a value that is
+/// not an integer in `0..=3650` days or `0..=100000` tasks), gives both defaults.
+pub fn run_log_limits(home: &std::path::Path) -> (u64, u64) {
+    let defaults = (DEFAULT_RUN_LOG_DAYS, DEFAULT_RUN_LOG_MAX);
+    let Ok(strategy) = pacer_config::strategy::load_strategy(home) else {
+        return defaults;
+    };
+    let limit = |key: &str, max: f64, default: u64| -> Option<u64> {
+        match strategy.pointer(&format!("/execution/{key}")) {
+            None | Some(Value::Null) => Some(default),
+            Some(v) => v
+                .as_f64()
+                .filter(|n| n.fract() == 0.0 && (0.0..=max).contains(n))
+                .map(|n| n as u64),
+        }
+    };
+    match (
+        limit("run_log_days", 3650.0, DEFAULT_RUN_LOG_DAYS),
+        limit("run_log_max", 100_000.0, DEFAULT_RUN_LOG_MAX),
+    ) {
+        (Some(days), Some(max)) => (days, max),
+        _ => defaults,
+    }
+}
+
 /// Prunes run logs under `<pacerHome>/runs` of settled tasks: those settled more than `days` ago,
 /// and all but the `max` most recently settled. Each attempt's saved review diff (`diff.json`)
 /// stays. Queued, running and waiting tasks, tasks under review and folders that are not a task's

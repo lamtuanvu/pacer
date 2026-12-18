@@ -202,25 +202,12 @@ pub enum Worktree {
     Current,
 }
 
-/// Local tasks that run at once when `execution.local_max_tasks` is unset.
-pub const DEFAULT_LOCAL_MAX_TASKS: u64 = 3;
-/// Days a settled task keeps its run logs when `execution.run_log_days` is unset.
-pub const DEFAULT_RUN_LOG_DAYS: u64 = 7;
-/// Settled tasks whose run logs are kept when `execution.run_log_max` is unset.
-pub const DEFAULT_RUN_LOG_MAX: u64 = 200;
-
 /// The validated `execution:` section with its defaults (R5). Durations are seconds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Execution {
     pub auto_clean: bool,
-    /// Unset is [`DEFAULT_LOCAL_MAX_TASKS`]; `None` is no fixed cap (`"unlimited"`).
+    /// Unset is 3 (`DEFAULT_LOCAL_MAX_TASKS`); `None` is no fixed cap (`"unlimited"`).
     pub local_max_tasks: Option<u64>,
-    /// `execution.build_cache`: share compiled Rust dependencies across tasks through sccache. On unless false.
-    pub build_cache: bool,
-    /// Settled tasks' run logs are pruned after this many days; 0 keeps them by age.
-    pub run_log_days: u64,
-    /// At most this many settled tasks keep their run logs; 0 means no count limit.
-    pub run_log_max: u64,
     pub local_memory_pressure_limit: MemoryPressureLimit,
     /// Load per CPU core; `None` is off.
     pub local_load_limit: Option<f64>,
@@ -252,17 +239,10 @@ impl Execution {
                 .get("auto_clean")
                 .and_then(Json::as_bool)
                 .unwrap_or(true),
-            local_max_tasks: match raw.get("local_max_tasks") {
-                Some(Json::String(s)) if s == "unlimited" => None,
-                Some(Json::Null) | None => Some(DEFAULT_LOCAL_MAX_TASKS),
-                Some(v) => v.as_f64().map(|n| n as u64),
-            },
-            build_cache: raw
-                .get("build_cache")
-                .and_then(Json::as_bool)
-                .unwrap_or(true),
-            run_log_days: whole("run_log_days").unwrap_or(DEFAULT_RUN_LOG_DAYS),
-            run_log_max: whole("run_log_max").unwrap_or(DEFAULT_RUN_LOG_MAX),
+            local_max_tasks: raw.get("local_max_tasks").map_or(Some(3), |v| match v {
+                Json::String(_) => None,
+                _ => v.as_f64().map(|n| n as u64).or(Some(3)),
+            }),
             local_memory_pressure_limit: match text("local_memory_pressure_limit") {
                 Some("warning") => MemoryPressureLimit::Warning,
                 Some("off") => MemoryPressureLimit::Off,
@@ -300,28 +280,4 @@ impl Execution {
             session_retention_days: whole("session_retention_days"),
         }
     }
-}
-
-/// `buildCacheConfigured`: `execution.build_cache` from the active strategy. A missing or unreadable
-/// strategy keeps the default (on).
-pub fn build_cache_configured(home: &std::path::Path) -> bool {
-    crate::strategy::load_strategy(home)
-        .map(|strategy| strategy.pointer("/execution/build_cache") != Some(&Json::Bool(false)))
-        .unwrap_or(true)
-}
-
-/// `runLogLimits`: `(run_log_days, run_log_max)` from the active strategy, or the defaults when it
-/// is missing or unreadable.
-pub fn run_log_limits(home: &std::path::Path) -> (u64, u64) {
-    let strategy = crate::strategy::load_strategy(home).unwrap_or(Json::Null);
-    let limit = |key: &str, default: u64| {
-        strategy
-            .pointer(&format!("/execution/{key}"))
-            .and_then(Json::as_f64)
-            .map_or(default, |n| n as u64)
-    };
-    (
-        limit("run_log_days", DEFAULT_RUN_LOG_DAYS),
-        limit("run_log_max", DEFAULT_RUN_LOG_MAX),
-    )
 }

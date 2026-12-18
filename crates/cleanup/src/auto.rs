@@ -189,7 +189,7 @@ pub fn auto_clean_sweep(ctx: &Ctx, stop: &dyn Fn() -> bool) -> Result<Option<Cle
     // Settled tasks that are not yet reviewed: build output, clean worktrees and old run logs
     // (`src/tasks/settle.ts`, #1538).
     crate::settle::settle_sweep(ctx, stop);
-    let (days, max) = pacer_config::execution::run_log_limits(&ctx.pacer_home);
+    let (days, max) = crate::settle::run_log_limits(&ctx.pacer_home);
     crate::settle::prune_run_logs(ctx, days, max);
     Ok(Some(swept))
 }

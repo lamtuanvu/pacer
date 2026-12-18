@@ -256,7 +256,12 @@ impl Client {
     pub fn call_as_human(&self, op: &str, params: Value) -> Result<Value, CliError> {
         match &self.via {
             Via::Http(http) => http.call_as_human(op, &params, self.timeout(op)),
-            Via::Local { .. } => self.call(op, params),
+            Via::Local { env } => {
+                if needs_service(op) {
+                    return Err(service_only());
+                }
+                local::call_as(env, op, params, true)
+            }
         }
     }
 

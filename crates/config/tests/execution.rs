@@ -29,8 +29,6 @@ fn defaults_apply_when_the_section_is_absent_or_empty() {
     let e = &s.execution;
     assert!(e.auto_clean);
     assert_eq!(e.local_max_tasks, Some(3));
-    assert!(e.build_cache);
-    assert_eq!((e.run_log_days, e.run_log_max), (7, 200));
     assert_eq!(e.local_memory_pressure_limit, MemoryPressureLimit::Critical);
     assert_eq!(e.local_load_limit, None);
     assert_eq!(e.launch_mode, LaunchMode::Interactive);

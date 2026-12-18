@@ -14,6 +14,12 @@ pub fn hello() -> Hello {
 }
 
 pub fn call(env: &CliEnv, op: &str, params: Value) -> Result<Value, CliError> {
+    call_as(env, op, params, false)
+}
+
+/// [`call`] for the person at a terminal (`localHuman`): the in-process caller is the human, as
+/// an app session is over HTTP. The marker is never taken from the environment.
+pub fn call_as(env: &CliEnv, op: &str, params: Value, human: bool) -> Result<Value, CliError> {
     if op == "question.convert_prompt" {
         return Err(CliError::new(
             Code::Unavailable,
@@ -25,10 +31,18 @@ pub fn call(env: &CliEnv, op: &str, params: Value) -> Result<Value, CliError> {
         return Err(CliError::from(registry.unknown_op(op, &[]))
             .hint("This operation is answered by a running service; start pacer serve"));
     };
+    let mut vars = env.vars.clone();
+    vars.remove(pacer_server::native::msg_ops::CALLER_AUTH_ENV);
+    if human {
+        vars.insert(
+            pacer_server::native::msg_ops::CALLER_AUTH_ENV.into(),
+            "session".into(),
+        );
+    }
     let ctx = Ctx::with(
         env.home.clone(),
         env.pacer_home.clone(),
-        env.vars.clone(),
+        vars,
         pacer_foundation::ctx::unix_now(),
     );
     if let Some(error) = pacer_server::native::service_route::refuse_unasked(&ctx, op, &params) {
@@ -38,6 +52,16 @@ pub fn call(env: &CliEnv, op: &str, params: Value) -> Result<Value, CliError> {
         .enable_all()
         .build()
         .map_err(|_| CliError::new(Code::Internal, "Service request failed"))?;
+    // A review is registered as a stub (a front door carries it out); with no service the CLI is
+    // the front door, as `core.tasks.review` was in the TypeScript CLI (a policy plugin or an
+    // excluded runner still needs the service).
+    if op == "task.review" && pacer_server::native::native_lifecycle(&ctx, op, &params) {
+        return runtime
+            .block_on(pacer_server::native::native_lifecycle_call(
+                &ctx, op, params,
+            ))
+            .map_err(CliError::from);
+    }
     runtime
         .block_on((native.call)(&ctx, params))
         .map_err(CliError::from)

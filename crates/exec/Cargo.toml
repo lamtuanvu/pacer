@@ -13,6 +13,7 @@ default = []
 test-seams = []
 
 [dependencies]
+pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
 pacer-hooks = { path = "../hooks" }
 pacer-js-json = { path = "../js-json" }

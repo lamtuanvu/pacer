@@ -4,9 +4,11 @@
 //! prints what the TypeScript CLI printed: the confirmation line, or the operation result as
 //! `JSON.stringify` spelled it.
 //!
-//! `review`, `answer` and `send` are carried out by the service (it holds the executor and the
-//! session); with none running, the operation answers a bridge or front-door refusal in process
-//! and the command says `service_not_running`.
+//! `answer` and `send` are carried out by the service (it holds the executor and the session); with
+//! none running, the operation answers a bridge or front-door refusal in process and the command
+//! says `service_not_running`. `review` is carried out in process when no service runs (the
+//! CLI's in-process client is its front door, as in the TypeScript CLI); only a verdict that needs
+//! a policy plugin or another runner's host says `service_not_running`.
 use crate::common::{service_hint, stringify, text};
 use crate::lifecycle::{gate, needs_front_door, not_running};
 use crate::{

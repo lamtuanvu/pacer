@@ -456,7 +456,7 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
     // `execution.build_cache`: share compiled Rust dependencies across tasks through sccache (#1538).
     env.extend(pacer_exec::build_cache::build_cache_env(
         &env,
-        pacer_config::execution::build_cache_configured(&ctx.pacer_home),
+        pacer_exec::build_cache::build_cache_configured(&ctx.pacer_home),
         task["brief"]["repo"].as_str(),
     ));
     let drivers = pacer_agents::registry();

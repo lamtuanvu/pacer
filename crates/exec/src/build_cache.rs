@@ -11,15 +11,26 @@
 use crate::login_env::Env;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
 /// Variables a user may already set to choose a compiler wrapper; pacer never overrides them.
 const WRAPPER_KEYS: [&str; 2] = ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"];
 
+/// A regular file the current user may execute (`accessSync(path, X_OK)`).
 fn executable(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    fs::metadata(path).is_ok_and(|m| m.is_file())
+        && nix::unistd::access(path, nix::unistd::AccessFlags::X_OK).is_ok()
+}
+
+/// `buildCacheConfigured`: `execution.build_cache` from the active strategy. A missing or invalid
+/// strategy keeps the default (on).
+pub fn build_cache_configured(home: &Path) -> bool {
+    pacer_config::strategy::load_strategy(home)
+        .map(|strategy| {
+            strategy.pointer("/execution/build_cache") != Some(&serde_json::Value::Bool(false))
+        })
+        .unwrap_or(true)
 }
 
 /// The first executable `bin` in `path` (a `PATH` value; relative entries are skipped), or `None`.
@@ -82,17 +93,11 @@ pub fn build_cache_env(env: &Env, enabled: bool, repo: Option<&str>) -> Env {
     added
 }
 
-/// One attempt-log line describing the build cache an executor was given, or "" when none was added.
-pub fn build_cache_note(added: &Env) -> String {
-    added.get("RUSTC_WRAPPER").map_or_else(String::new, |wrapper| {
-        format!("build cache: Rust dependencies are shared across tasks through sccache ({wrapper})\n")
-    })
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn sccache_dir() -> (tempfile::TempDir, String) {
         let dir = tempfile::tempdir().unwrap();
@@ -120,8 +125,6 @@ mod tests {
             added.get("RUSTC_WRAPPER").map(String::as_str),
             Some(format!("{}/sccache", dir.path().display()).as_str())
         );
-        assert!(build_cache_note(&added).starts_with("build cache: Rust dependencies"));
-        assert_eq!(build_cache_note(&Env::new()), "");
     }
 
     #[test]
