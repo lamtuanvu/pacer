@@ -246,6 +246,13 @@ impl Host {
         ("idle", None)
     }
 
+    /// The state of plugin `id` (`peek`): `None` when no such folder exists.
+    pub fn state(&self, ctx: &Ctx, id: &str) -> Option<&'static str> {
+        let found = discover::find(&self.cfg.pacer_home, id)?;
+        let (_, config) = self.grants(ctx).ok()?;
+        Some(self.state_of(&found, &config).0)
+    }
+
     /// One entry per plugin folder, as the plugin operations read them. A lane that no
     /// longer has a runnable, enabled, granted plugin behind it is asked to stop.
     pub fn snapshot(&self, ctx: &Ctx) -> Result<Vec<Entry>, CoreError> {

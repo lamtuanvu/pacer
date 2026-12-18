@@ -514,3 +514,44 @@ fn candidates_exhaust_at_the_verdict_threshold() {
     assert_eq!(spare.candidates.len(), 1);
     assert_eq!(spare.candidates[0]["capacityKnown"], json!(true));
 }
+
+/// `$pad:N` in an oracle answer stands for N `x` (see `scripts/dispatch-engine-oracle.ts`).
+fn expand(value: &Value) -> Value {
+    match value {
+        Value::String(s) if s.starts_with("$pad:") => {
+            json!("x".repeat(s[5..].parse().unwrap()))
+        }
+        Value::Array(a) => Value::Array(a.iter().map(expand).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), expand(v))).collect()),
+        other => other.clone(),
+    }
+}
+
+/// `runDecision` of `src/dispatch/engines.ts` run in Bun (`bun scripts/dispatch-engine-oracle.ts`) over a plugin engine's answers
+/// (`oracle/engine_outcomes.json`: the request, each answer and the envelope TypeScript built):
+/// the envelope is the same for a valid proposal, every refusal of `proposalSchema`, a late answer
+/// and an engine that throws.
+#[test]
+fn a_plugin_engines_answer_is_judged_as_run_decision_judges_it() {
+    let oracle: Value = serde_json::from_str(include_str!("oracle/engine_outcomes.json")).unwrap();
+    let cases = oracle["cases"].as_object().unwrap();
+    for (name, case) in cases {
+        let pending = crate::begin(oracle["request"].clone()).unwrap();
+        assert!(pending.budget_ms(10.0) > 0.0);
+        let outcome = match case.get("failed") {
+            Some(_) => crate::Outcome::Failed,
+            None => crate::Outcome::Output(expand(&case["output"])),
+        };
+        let at = if case.get("late").is_some() {
+            11.0
+        } else {
+            10.0
+        };
+        let mut got = pending.finish(("plugin:xx", "1"), outcome, || at);
+        got.as_object_mut().unwrap().remove("request");
+        assert_eq!(got, case["expected"], "{name}");
+    }
+    assert_eq!(cases.len(), 38);
+    let pending = crate::begin(oracle["request"].clone()).unwrap();
+    assert_eq!(pending.budget_ms(11.0), 0.0);
+}

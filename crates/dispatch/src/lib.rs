@@ -13,6 +13,7 @@
 //! passed [`parse_observation`], and requests built from those.
 mod candidates;
 mod decision;
+pub mod engine_host;
 mod explain;
 mod hash;
 mod inventory;
@@ -26,7 +27,7 @@ mod status_adapter;
 mod tier_select;
 
 pub use candidates::{Built, build_candidates, meets_requirements, tier_rank};
-pub use decision::run_ladder;
+pub use decision::{Outcome, Pending, begin, run_ladder};
 pub use explain::{Explain, LadderPreview, Ranked, build_explanation, explain_ranked};
 pub use hash::decision_hash;
 pub use inventory::{is_exact, model_inventory};

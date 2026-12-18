@@ -1,0 +1,1569 @@
+{
+ "request": {
+  "schemaVersion": 1,
+  "requestId": "r",
+  "now": 10,
+  "deadline": 11,
+  "task": {
+   "kind": null,
+   "requirements": {},
+   "preferences": {
+    "models": [],
+    "strengths": []
+   },
+   "provenance": "request"
+  },
+  "candidates": [
+   {
+    "runner": "codex",
+    "account": "codex",
+    "executor": "codex",
+    "id": "a",
+    "binding": {
+     "kind": "exact",
+     "id": "m"
+    },
+    "actualModel": null,
+    "tier": "medium",
+    "strengths": [],
+    "provenance": "declared",
+    "poolIds": [],
+    "headroom": null,
+    "burn": null,
+    "cost": null,
+    "capacityKnown": false
+   },
+   {
+    "runner": "codex",
+    "account": "codex",
+    "executor": "codex",
+    "id": "b",
+    "binding": {
+     "kind": "exact",
+     "id": "m"
+    },
+    "actualModel": null,
+    "tier": "medium",
+    "strengths": [],
+    "provenance": "declared",
+    "poolIds": [],
+    "headroom": null,
+    "burn": null,
+    "cost": null,
+    "capacityKnown": false
+   }
+  ],
+  "observations": [],
+  "observationRevision": "o",
+  "strategyHash": "s",
+  "config": {
+   "tierTargets": {
+    "simple": "small",
+    "standard": "medium",
+    "complex": "frontier"
+   },
+   "engine": "plugin:xx",
+   "engineFallback": "queue",
+   "timeoutMs": 1000,
+   "learning": {
+    "enabled": false,
+    "minSamples": 20,
+    "maxAgeDays": 90
+   },
+   "discovery": {
+    "enabled": false,
+    "runners": [],
+    "models": []
+   },
+   "reservePct": 0,
+   "comfortablePct": 20,
+   "steps": [
+    {
+     "id": "capable-with-headroom",
+     "match": {},
+     "require": {},
+     "prefer": {
+      "models": [],
+      "strengths": []
+     },
+     "candidates": {},
+     "capacity": "comfortable",
+     "rank": [
+      "task-fit",
+      "spare-capacity"
+     ]
+    }
+   ],
+   "onNoMatch": "queue"
+  }
+ },
+ "cases": {
+  "ranked": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ],
+    "tier": {
+     "targetTier": "medium",
+     "selectedTier": "unknown",
+     "reason": "target-match"
+    }
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "ranked",
+     "choices": [
+      {
+       "id": "b",
+       "factors": [
+        1,
+        2
+       ],
+       "reason": "é"
+      }
+     ],
+     "step": "s",
+     "skipped": [
+      "x"
+     ],
+     "tier": {
+      "targetTier": "medium",
+      "selectedTier": "unknown",
+      "reason": "target-match"
+     }
+    },
+    "outputHash": "5ccc1c2bf02c7c460c527ef391486d5428afe14802e1264a347df8fc1027f1c3",
+    "validation": "valid",
+    "recommendedAction": "select",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "nomatch": {
+   "output": {
+    "state": "no-match",
+    "reason": "r",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "no-match",
+     "reason": "r",
+     "skipped": []
+    },
+    "outputHash": "10cfb1598fc3e2e1ac768260250cbc2647b26e24a59071c86541cb20d278904c",
+    "validation": "valid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "abstain": {
+   "output": {
+    "state": "abstain",
+    "reason": "",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "abstain",
+     "reason": "",
+     "skipped": []
+    },
+    "outputHash": "91b0d884a1d03100d97121f967213811be477f61ee115295a2ba5ec415b827fb",
+    "validation": "valid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "unknown": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "zz",
+      "factors": [],
+      "reason": ""
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "dup": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "a",
+      "factors": [],
+      "reason": ""
+     },
+     {
+      "id": "a",
+      "factors": [],
+      "reason": ""
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "extra": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ],
+    "x": 1
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "noskipped": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "a",
+      "factors": [],
+      "reason": ""
+     }
+    ],
+    "step": "s"
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "badtier": {
+   "output": {
+    "state": "no-match",
+    "reason": "r",
+    "skipped": [],
+    "tier": {
+     "targetTier": "unknown",
+     "selectedTier": "small",
+     "reason": "target-match"
+    }
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "emptychoices": {
+   "output": {
+    "state": "ranked",
+    "choices": [],
+    "step": "s",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "str": {
+   "output": "x",
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "nul": {
+   "output": null,
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "choiceExtra": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "a",
+      "factors": [],
+      "reason": "",
+      "extra": 1
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "tierExtra": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ],
+    "tier": {
+     "targetTier": "medium",
+     "selectedTier": "unknown",
+     "reason": "target-match",
+     "extra": 1
+    }
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "tierNull": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ],
+    "tier": null
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "tierBadReason": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ],
+    "tier": {
+     "targetTier": "medium",
+     "selectedTier": "unknown",
+     "reason": "other"
+    }
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "reason501Emoji": {
+   "output": {
+    "state": "no-match",
+    "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "no-match",
+     "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+     "skipped": []
+    },
+    "outputHash": "bfb3a48e02c9a8ace9aaf5933af43618f4c9aa9abc54df8a93853f5076de08d0",
+    "validation": "valid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "reason1000Emoji": {
+   "output": {
+    "state": "no-match",
+    "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "no-match",
+     "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+     "skipped": []
+    },
+    "outputHash": "4e2e266b1259ace8e75402e29452190317ff31edfea0ad9a86673c8112ae8b72",
+    "validation": "valid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "reason1001Emoji": {
+   "output": {
+    "state": "no-match",
+    "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "reason1000Ascii": {
+   "output": {
+    "state": "no-match",
+    "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "no-match",
+     "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "skipped": []
+    },
+    "outputHash": "4fce32a7035b96634b0befbcb0b97454af8ae130605be45bb481a9538ada3171",
+    "validation": "valid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "reason1001Ascii": {
+   "output": {
+    "state": "no-match",
+    "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "choiceReason1000Emoji": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "a",
+      "factors": [],
+      "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "ranked",
+     "choices": [
+      {
+       "id": "a",
+       "factors": [],
+       "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+     ],
+     "step": "s",
+     "skipped": [
+      "x"
+     ]
+    },
+    "outputHash": "c3d737ef7fc93ea17fec9f9dbe6433390eea391f073566ff6b3638c797f4147c",
+    "validation": "valid",
+    "recommendedAction": "select",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "choiceReason1001Emoji": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "a",
+      "factors": [],
+      "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "step256Emoji": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "ranked",
+     "choices": [
+      {
+       "id": "b",
+       "factors": [
+        1,
+        2
+       ],
+       "reason": "é"
+      }
+     ],
+     "step": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+     "skipped": [
+      "x"
+     ]
+    },
+    "outputHash": "26593155174ab614cb81a36b4cc27caf39beffc04deb31d988112ec1d1cdc8a9",
+    "validation": "valid",
+    "recommendedAction": "select",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "step257Emoji": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "step129Emoji": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "ranked",
+     "choices": [
+      {
+       "id": "b",
+       "factors": [
+        1,
+        2
+       ],
+       "reason": "é"
+      }
+     ],
+     "step": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+     "skipped": [
+      "x"
+     ]
+    },
+    "outputHash": "329bcf4add03ed75a66e899c21bdd6dad60d61c959c39eb4f7766d287fbe7968",
+    "validation": "valid",
+    "recommendedAction": "select",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "emptyStep": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "skipped64": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "s0",
+     "s1",
+     "s2",
+     "s3",
+     "s4",
+     "s5",
+     "s6",
+     "s7",
+     "s8",
+     "s9",
+     "s10",
+     "s11",
+     "s12",
+     "s13",
+     "s14",
+     "s15",
+     "s16",
+     "s17",
+     "s18",
+     "s19",
+     "s20",
+     "s21",
+     "s22",
+     "s23",
+     "s24",
+     "s25",
+     "s26",
+     "s27",
+     "s28",
+     "s29",
+     "s30",
+     "s31",
+     "s32",
+     "s33",
+     "s34",
+     "s35",
+     "s36",
+     "s37",
+     "s38",
+     "s39",
+     "s40",
+     "s41",
+     "s42",
+     "s43",
+     "s44",
+     "s45",
+     "s46",
+     "s47",
+     "s48",
+     "s49",
+     "s50",
+     "s51",
+     "s52",
+     "s53",
+     "s54",
+     "s55",
+     "s56",
+     "s57",
+     "s58",
+     "s59",
+     "s60",
+     "s61",
+     "s62",
+     "s63"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "ranked",
+     "choices": [
+      {
+       "id": "b",
+       "factors": [
+        1,
+        2
+       ],
+       "reason": "é"
+      }
+     ],
+     "step": "s",
+     "skipped": [
+      "s0",
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+      "s7",
+      "s8",
+      "s9",
+      "s10",
+      "s11",
+      "s12",
+      "s13",
+      "s14",
+      "s15",
+      "s16",
+      "s17",
+      "s18",
+      "s19",
+      "s20",
+      "s21",
+      "s22",
+      "s23",
+      "s24",
+      "s25",
+      "s26",
+      "s27",
+      "s28",
+      "s29",
+      "s30",
+      "s31",
+      "s32",
+      "s33",
+      "s34",
+      "s35",
+      "s36",
+      "s37",
+      "s38",
+      "s39",
+      "s40",
+      "s41",
+      "s42",
+      "s43",
+      "s44",
+      "s45",
+      "s46",
+      "s47",
+      "s48",
+      "s49",
+      "s50",
+      "s51",
+      "s52",
+      "s53",
+      "s54",
+      "s55",
+      "s56",
+      "s57",
+      "s58",
+      "s59",
+      "s60",
+      "s61",
+      "s62",
+      "s63"
+     ]
+    },
+    "outputHash": "4e4f0d9ee6de3d4caf9a4ac593282740ec841528f28441a35b0aaf95db346a83",
+    "validation": "valid",
+    "recommendedAction": "select",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "skipped65": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "s0",
+     "s1",
+     "s2",
+     "s3",
+     "s4",
+     "s5",
+     "s6",
+     "s7",
+     "s8",
+     "s9",
+     "s10",
+     "s11",
+     "s12",
+     "s13",
+     "s14",
+     "s15",
+     "s16",
+     "s17",
+     "s18",
+     "s19",
+     "s20",
+     "s21",
+     "s22",
+     "s23",
+     "s24",
+     "s25",
+     "s26",
+     "s27",
+     "s28",
+     "s29",
+     "s30",
+     "s31",
+     "s32",
+     "s33",
+     "s34",
+     "s35",
+     "s36",
+     "s37",
+     "s38",
+     "s39",
+     "s40",
+     "s41",
+     "s42",
+     "s43",
+     "s44",
+     "s45",
+     "s46",
+     "s47",
+     "s48",
+     "s49",
+     "s50",
+     "s51",
+     "s52",
+     "s53",
+     "s54",
+     "s55",
+     "s56",
+     "s57",
+     "s58",
+     "s59",
+     "s60",
+     "s61",
+     "s62",
+     "s63",
+     "s64"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "skippedEmptyName": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     ""
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "skippedName256Emoji": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "ranked",
+     "choices": [
+      {
+       "id": "b",
+       "factors": [
+        1,
+        2
+       ],
+       "reason": "é"
+      }
+     ],
+     "step": "s",
+     "skipped": [
+      "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+     ]
+    },
+    "outputHash": "999b68c3a845e7b8151e02b31c784cbd4e471f506d4ac41c448c4cb36df2821f",
+    "validation": "valid",
+    "recommendedAction": "select",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "skippedName257Emoji": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "factors16": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "a",
+      "factors": [
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "reason": ""
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "ranked",
+     "choices": [
+      {
+       "id": "a",
+       "factors": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ],
+       "reason": ""
+      }
+     ],
+     "step": "s",
+     "skipped": [
+      "x"
+     ]
+    },
+    "outputHash": "0508204419357fb1a606a1a7de78271ae35941270f9daf015e612206ad2fd493",
+    "validation": "valid",
+    "recommendedAction": "select",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "factors17": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "a",
+      "factors": [
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1,
+       1
+      ],
+      "reason": ""
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "factorString": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "a",
+      "factors": [
+       "1"
+      ],
+      "reason": ""
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "emptyChoiceId": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "",
+      "factors": [],
+      "reason": ""
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ]
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "oversize": {
+   "output": {
+    "state": "no-match",
+    "reason": "r",
+    "skipped": [],
+    "extra": "$pad:300000"
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "late": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "é"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ],
+    "tier": {
+     "targetTier": "medium",
+     "selectedTier": "unknown",
+     "reason": "target-match"
+    }
+   },
+   "late": true,
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "timeout",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "throws": {
+   "failed": true,
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  }
+ }
+}

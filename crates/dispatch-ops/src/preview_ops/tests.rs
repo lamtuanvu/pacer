@@ -451,22 +451,30 @@ async fn a_conversation_explanation_recomputes_the_planner_sign_in() {
 }
 
 #[tokio::test]
-async fn a_plugin_engine_preview_names_the_missing_engine() {
+async fn a_plugin_engine_that_cannot_be_asked_fails_the_decision() {
     let dir = tempfile::tempdir().unwrap();
+    let params = json!({"repo": repo(dir.path()), "goal": "g", "kind": "tests"});
+    // The default `engineFallback: queue`: the preview carries the failure.
     let plugin = format!("{STRATEGY}dispatch: {{engine: 'plugin:demo'}}\n");
     let ctx = ctx(dir.path(), &plugin);
     let mut fake = Fake::default();
-    let params = json!({"repo": repo(dir.path()), "goal": "g", "kind": "tests"});
-    let error = dispatch_preview(&ctx, "dispatch.preview", params, &mut fake)
+    let queued = dispatch_preview(&ctx, "dispatch.preview", params.clone(), &mut fake)
         .await
-        .unwrap_err();
-    assert_eq!(error.code, Code::Unavailable);
-    assert!(
-        error
-            .message
-            .starts_with("Plugin decision engines are not available with the core off"),
-        "{}",
-        error.message
+        .unwrap();
+    assert_eq!(queued["engine"]["id"], "plugin:demo");
+    assert_eq!(queued["validation"], "invalid");
+    assert_eq!(queued["recommendedAction"], "queue");
+    // `engineFallback: ladder`: the ladder answers and says what it fell back from.
+    let plugin = format!("{STRATEGY}dispatch: {{engine: 'plugin:demo', engineFallback: ladder}}\n");
+    let ctx = self::ctx(dir.path(), &plugin);
+    let mut fake = Fake::default();
+    let fell = dispatch_preview(&ctx, "dispatch.preview", params, &mut fake)
+        .await
+        .unwrap();
+    assert_eq!(fell["engine"]["id"], "ladder");
+    assert_eq!(
+        fell["fallback"],
+        json!({"from": "plugin:demo", "reason": "invalid"})
     );
 }
 

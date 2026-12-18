@@ -1133,8 +1133,9 @@ fn the_sweep_b_previews_answer_natively() {
     );
     assert_eq!(error["message"], "Unknown kind \"nope\"", "{error}");
 
-    // A decision engine that is a plugin cannot run here: the explanation says so and ranks by
-    // the ladder; a preview names the missing engine.
+    // A decision engine that is a plugin which is not running: the explanation says so and ranks
+    // by the ladder; a preview whose plugin cannot answer falls back to the ladder
+    // (`tests/plugin_engine.rs` runs a real engine).
     let plugin =
         STRATEGY.to_owned() + "dispatch:\n  engine: plugin:decider\n  engineFallback: ladder\n";
     fs::write(sb.pacer_home().join("strategy.yaml"), &plugin).unwrap();
@@ -1148,18 +1149,17 @@ fn the_sweep_b_previews_answer_natively() {
         codes(&explanation).contains(&"engine_not_running".to_owned()),
         "{explanation}"
     );
-    let error = error_of(
+    let fell = result_of(
         &sb,
         &service,
         "dispatch.preview",
         json!({"repo": repo, "goal": "g", "kind": "debug"}),
     );
-    assert!(
-        error["message"]
-            .as_str()
-            .unwrap()
-            .contains("Plugin decision engines are not available with the core off"),
-        "{error}"
+    assert_eq!(fell["engine"]["id"], "ladder", "{fell}");
+    assert_eq!(
+        fell["fallback"],
+        json!({"from": "plugin:decider", "reason": "invalid"}),
+        "{fell}"
     );
 
     // A strategy that does not load answers with the loader's text.
