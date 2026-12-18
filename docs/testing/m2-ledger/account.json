@@ -41,7 +41,7 @@
       "name": "account.signin",
       "status": "selective",
       "slice": "M2 accounts",
-      "reason": "`pacer-account-ops::account_list_ops` refuses natively as `accounts.signin` does before it opens the login: `unknown account` (`invalid_input`), an account kind without a supported login and an Orca account whose folder is missing (`not_allowed`). Opening the login in a terminal, tmux, Orca or built-in target (or returning the headless command) and the ten-minute usage refresh after it forward, as do the interactive account-add and init flows, params outside the `{name, target?, request_id?}` branch (Zod issue text), prototype-key names and unloadable strategies. An enforcement identity is refused natively. Parity: `test/native-account-list-parity.test.ts`."
+      "reason": "`pacer-account-ops::account_list_ops` refuses natively as `accounts.signin` does before it opens the login: `unknown account` (`invalid_input`), an account kind without a supported login and an Orca account whose folder is missing (`not_allowed`). With the core off the login and the interactive account-add, runner-add and init flows open natively through the S5.5 terminal opener (built-in terminal for the app, else the terminal app or tmux, else the command text), with one usage refresh after the delay and one at built-in terminal exit (M3 A8, `docs/testing/m3-a8-divergences.md`). With the core on, opening the login forwards, as do params outside the `{name, target?, request_id?}` branch (Zod issue text), prototype-key names and unloadable strategies. An enforcement identity is refused natively. Parity: `test/native-account-list-parity.test.ts`."
     },
     {
       "name": "account.test",
