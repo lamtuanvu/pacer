@@ -252,10 +252,12 @@ fn clean_preview(ctx: &Ctx, alias: &str, host: &Value) -> Option<Value> {
         if run["host"] != alias || run["mode"] != "new" {
             continue;
         }
+        // A task a workflow review holds is kept (`reviewHolds`); unreadable workflow state holds.
         let eligible = TERMINAL.contains(&task["state"].as_str().unwrap_or(""))
             && ["review", "dismissed", "resolved"]
                 .iter()
-                .any(|key| truthy(&task[*key]));
+                .any(|key| truthy(&task[*key]))
+            && !pacer_repos::review_holds(&ctx.pacer_home, &task).unwrap_or(true);
         let received = eligible && transferred(&task);
         // A removable preview also needs the task's local checkout mapped on the host.
         let origin = if received && truthy(&run["remoteWorktree"]) && truthy(&run["remoteDir"]) {

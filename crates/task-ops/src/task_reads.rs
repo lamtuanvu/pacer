@@ -507,9 +507,14 @@ pub fn task_prune(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         let days = retention_days(ctx)?;
         let (home, now, dry_run) = (ctx.pacer_home.clone(), ctx.now, dry_run.unwrap_or(false));
         // Staging runs here, not in the store writer: only each commit is a writer job.
-        let result = blocking(move || pacer_store::prune_at(&home, days, dry_run, now))
-            .await?
-            .map_err(store_error)?;
+        // A task a workflow review holds is left alone (`reviewHolds`); unreadable workflow state holds.
+        let result = blocking(move || {
+            pacer_store::prune_unless(&home, days, dry_run, now, &|task| {
+                pacer_repos::review_holds(&home, task).unwrap_or(true)
+            })
+        })
+        .await?
+        .map_err(store_error)?;
         Ok(prune_result_json(result))
     })
 }

@@ -43,15 +43,10 @@ pub fn cleanable(t: &Value) -> bool {
         && (truthy(t.get("review")) || truthy(t.get("dismissed")) || truthy(t.get("resolved")))
 }
 
-/// Whether a workflow review waits on this task. The workflow tables belong to a later slice;
-/// until it lands, any task a step or conflict names is held unless it has a verdict or a
-/// retry (conservative: a held task keeps its worktree).
+/// Whether a workflow review waits on this task (`reviewHolds`). Workflow state that cannot be
+/// read holds the task: a held task keeps its worktree.
 pub fn review_holds(ctx: &Ctx, t: &Value) -> bool {
-    if truthy(t.get("review")) || truthy(t.get("retriedBy")) {
-        return false;
-    }
-    let ids = [id(t).to_owned()];
-    pacer_store::read_only::workflow_involved(&ctx.pacer_home, Some(&ids)).unwrap_or(true)
+    pacer_repos::review_holds(&ctx.pacer_home, t).unwrap_or(true)
 }
 
 /// Every successor is read under the owner's clean lock. Retry takes this lock before linking one.
