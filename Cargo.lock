@@ -2884,6 +2884,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-js-json",
  "pacer-store",
+ "rusqlite",
  "serde_json",
  "sha1",
  "sha2",
