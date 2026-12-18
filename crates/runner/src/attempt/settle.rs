@@ -147,6 +147,9 @@ pub(crate) fn settle(
             "usageAtStart": t["pendingAttempt"]["usageAtStart"],
             "tokens": usage::tokens_json(&tokens, now),
         });
+        if !t["pendingAttempt"]["tier"].is_null() {
+            record["tier"] = t["pendingAttempt"]["tier"].clone();
+        }
         if let Some(reason) = &broken {
             record["brokenReason"] = json!(reason);
         }

@@ -57,7 +57,13 @@ struct Host {
     status_ready: AtomicBool,
     /// Runs on every provider read: a pause that begins while a task is being admitted.
     on_providers: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// The decision engine, asked with the call's number from 0.
+    engine: Mutex<Option<Engine>>,
+    /// What each resolve was told: `(tried, excluded)`.
+    resolves: Mutex<Vec<(Vec<String>, Vec<String>)>>,
 }
+
+type Engine = Box<dyn Fn(&Resolve<'_>, usize) -> Result<Value, CoreError> + Send>;
 
 impl Host {
     fn new() -> Arc<Self> {
@@ -75,6 +81,8 @@ impl Host {
             reads: AtomicUsize::new(0),
             status_ready: AtomicBool::new(true),
             on_providers: Mutex::new(None),
+            engine: Mutex::new(None),
+            resolves: Mutex::default(),
         })
     }
 }
@@ -114,6 +122,20 @@ impl DrainHost for Host {
     }
     fn policy(&self) -> PolicyGate {
         self.policy.lock().unwrap().clone()
+    }
+    fn dispatch(&self, _: &Ctx, request: &Resolve<'_>) -> Result<Value, CoreError> {
+        let mut resolves = self.resolves.lock().unwrap();
+        resolves.push((request.tried.to_vec(), request.excluded.to_vec()));
+        let call = resolves.len() - 1;
+        match self.engine.lock().unwrap().as_ref() {
+            Some(engine) => engine(request, call),
+            // The ladder's order.
+            None => Ok(preview(
+                &[("c1", "codex"), ("c2", "opencode")],
+                &["c1", "c2"],
+                "select",
+            )),
+        }
     }
 }
 
@@ -1075,4 +1097,269 @@ fn an_archived_run_is_closed_even_when_the_requeue_commit_fails() {
     let granted = pacer_admission::reserve(&home, "tx-b1", &[]).unwrap();
     assert!(granted.reserved, "{granted:?}");
     pacer_admission::release(&home, "tx-b1").unwrap();
+}
+
+/// A `DispatchPreview` as the decision engine's answer: each candidate is `(id, runner)`; the
+/// proposal ranks `chosen`, in that order.
+fn preview(candidates: &[(&str, &str)], chosen: &[&str], action: &str) -> Value {
+    let list: Vec<Value> = candidates
+        .iter()
+        .map(|(id, runner)| {
+            json!({"id": id, "runner": runner, "binding": {"kind": "executor-default"},
+                "poolIds": [], "headroom": null})
+        })
+        .collect();
+    let choices: Vec<Value> = chosen
+        .iter()
+        .map(|id| json!({"id": id, "factors": [], "reason": "fake"}))
+        .collect();
+    let proposal = if chosen.is_empty() {
+        json!({"state": "no-match", "reason": "none", "skipped": []})
+    } else {
+        json!({"state": "ranked", "choices": choices, "step": "fake", "skipped": []})
+    };
+    json!({"schemaVersion": 1, "engine": {"id": "plugin:fake", "version": "1"},
+        "request": {"candidates": list, "config": {"reservePct": 0}},
+        "inputHash": "in", "proposal": proposal, "outputHash": "out", "validation": "valid",
+        "recommendedAction": action, "excluded": [],
+        "uncertainty": ["codex: capacity unknown",
+            "Preview uses cached observations and makes no reservation; dispatch may differ."]})
+}
+
+fn rows(f: &Fixture, sql: &str, id: &str) -> Vec<Value> {
+    let mut state = f.state();
+    let db = state.tasks.connection().unwrap();
+    let mut statement = db.prepare(sql).unwrap();
+    statement
+        .query_map([id], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|data| serde_json::from_str(&data.unwrap()).unwrap())
+        .collect()
+}
+
+const DECISIONS: &str = "SELECT data FROM work_decisions WHERE task_id=? ORDER BY attempt";
+const RESERVED: &str =
+    "SELECT data FROM work_events WHERE task_id=? AND kind='dispatch.reserved' ORDER BY seq";
+
+#[test]
+fn a_managed_task_runs_the_engines_choice_and_writes_its_rows() {
+    let f = Fixture::new();
+    // The ladder would take codex; the engine names opencode.
+    *f.host.engine.lock().unwrap() = Some(Box::new(|_, _| {
+        Ok(preview(
+            &[("c1", "codex"), ("c2", "opencode")],
+            &["c2"],
+            "select",
+        ))
+    }));
+    f.create_with(A, 1.0, strict(), |_| {});
+    let report = f.tick(10.0);
+    assert_eq!(report.launched, [A]);
+    assert_eq!(f.task(A)["executor"], "opencode");
+    let decisions = rows(&f, DECISIONS, A);
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions[0]["selectedCandidateId"], "c2");
+    assert_eq!(decisions[0]["engine"]["id"], "plugin:fake");
+    assert_eq!(
+        decisions[0]["uncertainty"],
+        json!(["codex: capacity unknown"])
+    );
+    let held = rows(
+        &f,
+        "SELECT json_object('runner',runner,'pools',json(pools),'estimate',estimate,'at',at) FROM work_reservations WHERE task_id=?",
+        A,
+    );
+    assert_eq!(
+        held,
+        [json!({"runner": "opencode", "pools": [], "estimate": 0.0, "at": 10.0})]
+    );
+    // Once at admission, once after the launch-time resolve.
+    let events = rows(&f, RESERVED, A);
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+        events[0],
+        json!({"attempt": 1, "runner": "opencode", "model": {"kind": "executor-default"},
+            "inputHash": "in", "engine": {"id": "plugin:fake", "version": "1"}})
+    );
+    assert_eq!(f.host.resolves.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn route_policy_removing_a_runner_resolves_again_without_it() {
+    let f = Fixture::new();
+    struct NoOpencode;
+    impl pacer_lifecycle::policy::PolicyHook for NoOpencode {
+        fn id(&self) -> &str {
+            "no-opencode"
+        }
+        fn mode(&self) -> PolicyMode {
+            PolicyMode::Open
+        }
+        fn decide(
+            &self,
+            _: PolicyPoint,
+            input: &Value,
+            _: Instant,
+        ) -> Result<pacer_lifecycle::policy::PolicyReceipt, pacer_lifecycle::policy::AdapterError>
+        {
+            let mut input = input.clone();
+            let kept: Vec<Value> = input["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| *c != "opencode")
+                .cloned()
+                .collect();
+            input["candidates"] = json!(kept);
+            Ok(pacer_lifecycle::policy::PolicyReceipt { input })
+        }
+    }
+    *f.host.policy.lock().unwrap() = PolicyGate::new(
+        PolicySnapshot {
+            mode: Some(PolicyMode::Open),
+            installed: vec!["no-opencode".into()],
+            unavailable: vec![],
+        },
+        vec![Arc::new(NoOpencode)],
+    );
+    *f.host.engine.lock().unwrap() = Some(Box::new(|request, _| {
+        let removed = request.excluded.iter().any(|e| e == "opencode");
+        Ok(if removed {
+            preview(&[("c1", "codex")], &["c1"], "select")
+        } else {
+            preview(
+                &[("c2", "opencode"), ("c1", "codex")],
+                &["c2", "c1"],
+                "select",
+            )
+        })
+    }));
+    f.create_with(A, 1.0, strict(), |_| {});
+    assert_eq!(f.tick(10.0).launched, [A]);
+    assert_eq!(f.task(A)["executor"], "codex");
+    let resolves = f.host.resolves.lock().unwrap().clone();
+    assert_eq!(resolves[0], (vec![], vec![]));
+    assert_eq!(resolves[1], (vec![], vec!["opencode".to_owned()]));
+}
+
+#[test]
+fn an_engine_with_no_candidate_queues_the_task_or_fails_it_as_it_says() {
+    for (action, state) in [("queue", "queued"), ("fail", "failed")] {
+        let f = Fixture::new();
+        *f.host.engine.lock().unwrap() = Some(Box::new(move |_, _| {
+            let mut none = preview(&[], &[], action);
+            none["excluded"] = json!([{"id": "codex", "reason": "Blocked by you"}]);
+            Ok(none)
+        }));
+        f.create_with(A, 1.0, strict(), |_| {});
+        assert!(f.tick(10.0).launched.is_empty());
+        let task = f.task(A);
+        assert_eq!(task["state"], state);
+        if action == "queue" {
+            assert_eq!(task["queue"]["reason"], "waiting_retry");
+            assert_eq!(task["queue"]["detail"], "codex: Blocked by you");
+            assert_eq!(task["queue"]["nextAt"], 40.0);
+        } else {
+            assert_eq!(
+                task["result"]["report"],
+                "No dispatch candidate satisfies policy"
+            );
+        }
+        assert!(rows(&f, DECISIONS, A).is_empty());
+    }
+}
+
+#[test]
+fn a_launch_time_resolve_that_drops_the_choice_puts_the_task_back_and_picks_again() {
+    let f = Fixture::new();
+    *f.host.engine.lock().unwrap() = Some(Box::new(|_, call| {
+        let both = [("c1", "codex"), ("c2", "opencode")];
+        // Asked once, the engine names opencode; asked again at launch, only codex.
+        Ok(if call == 0 {
+            preview(&both, &["c2"], "select")
+        } else {
+            preview(&both, &["c1"], "select")
+        })
+    }));
+    f.create_with(A, 1.0, strict(), |_| {});
+    assert_eq!(f.tick(10.0).launched, [A]);
+    assert_eq!(f.task(A)["executor"], "codex");
+    assert_eq!(f.recorder.launched.lock().unwrap().len(), 1);
+    let events = rows(&f, RESERVED, A);
+    let runners: Vec<&str> = events
+        .iter()
+        .map(|e| e["runner"].as_str().unwrap())
+        .collect();
+    assert_eq!(runners, ["opencode", "codex", "codex"]);
+    assert_eq!(rows(&f, DECISIONS, A)[0]["selectedCandidateId"], "c1");
+}
+
+#[test]
+fn a_retry_tells_the_engine_which_candidates_already_ran() {
+    let f = Fixture::new();
+    *f.host.engine.lock().unwrap() = Some(Box::new(|request, _| {
+        Ok(if request.tried.iter().any(|t| t == "c1") {
+            preview(&[("c2", "opencode")], &["c2"], "select")
+        } else {
+            preview(&[("c1", "codex"), ("c2", "opencode")], &["c1"], "select")
+        })
+    }));
+    f.create_with(A, 1.0, strict(), |t| {
+        t["fallbackPending"] = json!(true);
+        t["attempts"] = json!([{"executor": "codex", "model": null, "startedAt": 2.0,
+            "endedAt": 3.0, "exitCode": 1, "timedOut": false, "limitHit": true, "log": ""}]);
+    });
+    {
+        let mut state = f.state();
+        state
+            .tasks
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO work_decisions(task_id,attempt,data) VALUES(?,1,?)",
+                rusqlite::params![A, json!({"selectedCandidateId": "c1"}).to_string()],
+            )
+            .unwrap();
+    }
+    assert_eq!(f.tick(10.0).launched, [A]);
+    assert_eq!(f.task(A)["executor"], "opencode");
+    let resolves = f.host.resolves.lock().unwrap().clone();
+    assert!(
+        resolves.iter().all(|(tried, _)| tried == &["c1"]),
+        "{resolves:?}"
+    );
+    let decisions = rows(&f, DECISIONS, A);
+    assert_eq!(decisions.len(), 2);
+    assert_eq!(decisions[1]["selectedCandidateId"], "c2");
+}
+
+#[test]
+fn reservations_share_a_pool_and_a_node_limit_holds_a_candidate() {
+    let f = Fixture::new();
+    let options = Some(json!({"delegationEnforcement": "strict", "estimatePct": 30}));
+    f.create_with(A, 1.0, options.clone(), |_| {});
+    f.create_with(B, 2.0, options, |_| {});
+    let candidate = json!({"id": "c", "runner": "codex", "binding": {"kind": "exact", "id": "m"},
+        "poolIds": ["p"], "headroom": 50.0});
+    let mut decision = preview(&[("c", "codex")], &["c"], "select");
+    decision["request"]["candidates"][0]["binding"] = json!({"kind": "exact", "id": "m"});
+    decision["proposal"]["tier"] = json!({"targetTier": "medium", "selectedTier": "frontier",
+        "reason": "upward-fallback"});
+    let ctx = f.ctx(10.0);
+    let mut state = f.state();
+    assert!(managed::reserve_dispatch(&mut state, &ctx, A, &candidate, &decision).unwrap());
+    // 30 + 30 is more than the 50 of headroom the pool has.
+    assert!(!managed::reserve_dispatch(&mut state, &ctx, B, &candidate, &decision).unwrap());
+    managed::release(&mut state, A).unwrap();
+    assert!(managed::reserve_dispatch(&mut state, &ctx, B, &candidate, &decision).unwrap());
+    // A candidate with no known headroom cannot take an estimate.
+    let blind = json!({"id": "c", "runner": "codex", "poolIds": [], "headroom": null});
+    assert!(!managed::reserve_dispatch(&mut state, &ctx, A, &blind, &decision).unwrap());
+    // The selected model and tier are read back for the launch.
+    let selected = managed::selected(f.dir.path(), &f.task(B)).unwrap();
+    assert_eq!(selected.model.as_deref(), Some("m"));
+    let tier = selected.tier.unwrap();
+    assert_eq!(tier["selectedTier"], "frontier");
+    assert_eq!(tier["effectiveDifficulty"], "standard");
+    assert_eq!(tier["difficultySource"], "legacy");
 }

@@ -172,35 +172,37 @@ pub(super) struct SlotInputs<'a> {
 /// R32: the first permitted candidate that is neither excluded nor slot-blocked.
 pub(super) fn pick(input: &SlotInputs<'_>) -> Pick {
     let strategy = input.strategy;
-    let mut candidates: Vec<String> = if strategy["pacing"]["balance"] == "least-loaded" {
-        let mut ranked = Vec::new();
-        let mut rest = Vec::new();
-        for id in input.permitted {
-            match input
-                .routed
-                .ranking
-                .ranked
-                .iter()
-                .find(|e| e["id"].as_str() == Some(id))
-            {
-                Some(entry) => ranked.push(entry.clone()),
-                None => rest.push(id.clone()),
+    // The engine owns a managed task's order; only the rest is rebalanced by load.
+    let mut candidates: Vec<String> =
+        if strategy["pacing"]["balance"] == "least-loaded" && !input.has_work {
+            let mut ranked = Vec::new();
+            let mut rest = Vec::new();
+            for id in input.permitted {
+                match input
+                    .routed
+                    .ranking
+                    .ranked
+                    .iter()
+                    .find(|e| e["id"].as_str() == Some(id))
+                {
+                    Some(entry) => ranked.push(entry.clone()),
+                    None => rest.push(id.clone()),
+                }
             }
-        }
-        balance_by_load(
-            &ranked,
-            strategy,
-            &input.use_.to_json(),
-            &Value::Object(input.routed.statuses.clone()),
-            |id| slot_limit(strategy, id).executor,
-        )
-        .iter()
-        .filter_map(|e| e["id"].as_str().map(str::to_owned))
-        .chain(rest)
-        .collect()
-    } else {
-        input.permitted.to_vec()
-    };
+            balance_by_load(
+                &ranked,
+                strategy,
+                &input.use_.to_json(),
+                &Value::Object(input.routed.statuses.clone()),
+                |id| slot_limit(strategy, id).executor,
+            )
+            .iter()
+            .filter_map(|e| e["id"].as_str().map(str::to_owned))
+            .chain(rest)
+            .collect()
+        } else {
+            input.permitted.to_vec()
+        };
     let head = input.routed.ranking.ranked.first();
     let tier_head = head
         .filter(|h| {

@@ -7,6 +7,7 @@ use super::{
     epoch::{Check, Epoch},
     hold::{self, Written},
     host::{DrainError, DrainHost},
+    managed::{Dispatched, release, reserve_dispatch, strict_interactive_refusal},
 };
 use pacer_engine::pause::read_pause;
 use pacer_foundation::{
@@ -45,6 +46,8 @@ pub(super) struct Reservation<'a> {
     pub repo: &'a Value,
     pub routed: &'a Routed,
     pub permitted: &'a [String],
+    /// A managed task's engine decision: its order replaces the ranking's.
+    pub dispatched: Option<&'a Dispatched>,
 }
 
 /// The locks, then [`commit`]. A lock that cannot be taken leaves the task for the next tick.
@@ -75,6 +78,7 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
         repo,
         routed,
         permitted,
+        dispatched,
     } = *input;
     let task = match epoch.check(state, host)? {
         Check::Current(task) => *task,
@@ -116,7 +120,8 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
     let signals = host.machine_signals();
     let has_work = state.work(id)?.is_some();
     // A fallback requeue (S1.9b) runs each executor once: those already tried are out.
-    let tried: Vec<String> = if task["fallbackPending"] == true {
+    // A managed task runs each dispatch candidate once instead (`triedCandidates`).
+    let tried: Vec<String> = if task["fallbackPending"] == true && dispatched.is_none() {
         task["attempts"]
             .as_array()
             .map(|a| {
@@ -134,10 +139,31 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
         }
         host.executor_exclusion(ctx, strategy, runner)
     };
+    // An explicit interactive runner can never be certified for strict work: refuse at once.
+    if let Some(d) = dispatched
+        && let Some(refused) =
+            strict_interactive_refusal(&d.preview, task["requestedExecutor"].as_str())
+    {
+        let result = hold::failed_result(
+            None,
+            &format!("{refused}: {}", super::managed::STRICT_INTERACTIVE_REASON),
+            None,
+        );
+        let written = hold::refuse(state, id, Some(epoch.rev), ctx.now, result, |t| {
+            if let Some(tool) = &routed.tool {
+                apply_route_decision(t, tool, None);
+            }
+        })?;
+        return Ok(if written == Written::Yes {
+            Reserved::Settled
+        } else {
+            Reserved::Retry
+        });
+    }
     let choice = pick(&SlotInputs {
         strategy,
         routed,
-        permitted,
+        permitted: dispatched.map_or(permitted, |d| d.permitted.as_slice()),
         use_: &use_,
         signals: &signals,
         requested: task["requestedExecutor"]
@@ -149,6 +175,11 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
     let executor = match choice {
         Pick::Executor(executor) => executor,
         Pick::Wait(block) => {
+            if let Some(d) = dispatched
+                && !matches!(block, Some(pacer_routing::capacity::Block::Machine(_)))
+            {
+                return no_candidate(state, input, d, task["requestedExecutor"].as_str());
+            }
             if !tried.is_empty() && permitted.iter().all(|p| exclusion(p).is_some()) {
                 let last = task["attempts"]
                     .as_array()
@@ -207,6 +238,19 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
     {
         return Ok(Reserved::Gone);
     }
+    let reserved_dispatch = match dispatched {
+        Some(d) => {
+            let candidate = d
+                .candidates
+                .iter()
+                .find(|c| c["runner"] == executor.as_str());
+            match candidate {
+                Some(candidate) if reserve_dispatch(state, ctx, id, candidate, &d.preview)? => true,
+                _ => return no_candidate(state, input, d, task["requestedExecutor"].as_str()),
+            }
+        }
+        None => false,
+    };
     let queue = task["queue"].clone();
     let attempt = task["attempts"].as_array().map_or(0, Vec::len) + 1;
     let dir = ctx
@@ -239,7 +283,62 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
             | StoreError::Unchanged
             | StoreError::UnknownTask(_)
             | StoreError::StateChanged { .. },
-        ) => Ok(Reserved::Retry),
+        ) => {
+            if reserved_dispatch {
+                release(state, id)?;
+            }
+            Ok(Reserved::Retry)
+        }
         Err(error) => Err(error.into()),
     }
+}
+
+/// A managed task nothing can run now (`runner.ts` `:605`): the engine named no candidate, every
+/// one is blocked, or the chosen one could not be reserved. It fails when the decision says to
+/// (`onNoMatch: fail`), otherwise it waits and is asked again in 30 s with the reason the
+/// engine gave for the runner that was asked for, or for the first one it excluded.
+fn no_candidate(
+    state: &mut AdmissionState,
+    input: &Reservation<'_>,
+    d: &Dispatched,
+    requested: Option<&str>,
+) -> Result<Reserved, DrainError> {
+    let (ctx, id) = (input.ctx, input.epoch.id.as_str());
+    let excluded = d.preview["excluded"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let reason = |e: &Value| e["reason"].as_str().unwrap_or_default().to_owned();
+    let control = |e: &&Value| reason(e).contains("Native subagent control");
+    let exclusion = excluded
+        .iter()
+        .find(|e| requested.is_some_and(|r| e["id"] == r))
+        .or_else(|| {
+            excluded
+                .iter()
+                .find(|e| control(e) && reason(e) != super::managed::STRICT_INTERACTIVE_REASON)
+        })
+        .or_else(|| excluded.iter().find(control))
+        .or_else(|| excluded.first());
+    let written = if d.preview["recommendedAction"] == "fail" {
+        let result = hold::failed_result(None, "No dispatch candidate satisfies policy", None);
+        hold::refuse(state, id, Some(input.epoch.rev), ctx.now, result, |_| {})?
+    } else {
+        let detail = exclusion.map_or_else(
+            || "Waiting for dispatch capacity or dependencies".to_owned(),
+            |e| format!("{}: {}", e["id"].as_str().unwrap_or_default(), reason(e)),
+        );
+        hold::hold(state, id, ctx.now, &detail)?
+    };
+    if let Some(tool) = &input.routed.tool {
+        let _ = state.tasks.update_current(id, ctx.now, |t| {
+            apply_route_decision(t, tool, None);
+            Ok(())
+        });
+    }
+    Ok(if written == Written::Yes {
+        Reserved::Settled
+    } else {
+        Reserved::Retry
+    })
 }

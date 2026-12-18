@@ -9,6 +9,20 @@ use pacer_routing::{
 };
 use serde_json::Value;
 
+/// One managed task's own resolve (`resolveTaskDispatch`): what the host asks the decision engine.
+pub struct Resolve<'a> {
+    pub task: &'a Value,
+    /// The task's work node (`options`, `rootId`).
+    pub work: &'a Value,
+    pub strategy: &'a Value,
+    /// Dispatch candidate ids this task already ran.
+    pub tried: &'a [String],
+    /// Runners the tool needs and route policy removed.
+    pub excluded: &'a [String],
+    /// Judge the runners by native-control enforcement (strict work).
+    pub strict: bool,
+}
+
 /// Everything the drain reads that does not live in the task store.
 pub trait DrainHost: Send + Sync {
     /// The strategy as it is on disk now.
@@ -31,6 +45,15 @@ pub trait DrainHost: Send + Sync {
     /// Host and driver support; the local host unless a build has remote runners.
     fn hosts(&self) -> &dyn HostRunner {
         &LocalHost
+    }
+    /// `resolveTaskDispatch`: the preview of a managed task, with the decision engine the strategy
+    /// names (a plugin or the ladder) and the status as it is now. The reply is a
+    /// `DispatchPreview`. The default host has no engine.
+    fn dispatch(&self, _: &Ctx, _: &Resolve<'_>) -> Result<Value, CoreError> {
+        Err(CoreError::new(
+            pacer_foundation::api::Code::Unavailable,
+            "this host has no dispatch decision engine",
+        ))
     }
     /// The task kind routing ranks for (`taskKind` hook): the tagged kind unless the host
     /// classifies.
@@ -72,6 +95,12 @@ pub enum DrainError {
 impl From<AdmissionError> for DrainError {
     fn from(error: AdmissionError) -> Self {
         Self::Store(error.0)
+    }
+}
+
+impl From<rusqlite::Error> for DrainError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Store(error.to_string())
     }
 }
 
