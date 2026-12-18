@@ -2871,6 +2871,7 @@ dependencies = [
  "pacer-admission",
  "pacer-agents",
  "pacer-config",
+ "pacer-endpoints",
  "pacer-engine",
  "pacer-exec",
  "pacer-foundation",
