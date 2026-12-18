@@ -247,24 +247,47 @@ fn a_retry_delivers_the_key_again_on_a_fresh_fd_3() {
 
 #[test]
 fn a_missing_key_never_starts_an_agent() {
-    // Routing already holds a runner whose key is gone (the endpoint is "key missing"), so the
-    // task stays queued; the refusal text itself is the unit test in `prepare`.
+    // Routing already holds a runner whose key is gone, so the task stays queued with no
+    // attempt; the prepare-time refusal text is the unit test in `prepare`.
     let (sb, proof) = setup(false);
     fs::remove_file(sb.pacer_home().join("secrets/ep.key")).unwrap();
     let service = sb.serve();
     let id = delegate(&sb, &service, "task.delegate");
-    std::thread::sleep(Duration::from_secs(5));
-    let t = call(&sb, &service, "task.get", json!({"id": id}));
+    let get = || call(&sb, &service, "task.get", json!({"id": id}));
+    // The routing view is the stable condition: the runner is listed with its state.
     assert!(
-        matches!(t["state"].as_str(), Some("queued" | "failed")),
-        "{t}"
+        sb.wait_until(Duration::from_secs(30), || get()["retryOptions"][0]["id"]
+            == "opencode#ep"),
+        "{}",
+        get()
     );
+    let t = get();
+    assert_eq!(t["state"], "queued", "{t}");
+    assert_eq!(t["attempts"].as_array().map(Vec::len), Some(0), "{t}");
     assert!(
         launches(&proof).is_empty(),
         "an agent started without its key"
     );
 }
 
+const OPENCODE_SOURCE: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  oc: {kind: endpoint, source: opencode, provider: ext, usage: unmetered}\nrunners:\n  claude-code: {}\n  \"opencode#oc\": {model: ext/m1}\nrouting:\n  - default: [\"opencode#oc\"]\n";
+
+#[test]
+fn a_source_opencode_account_launches_with_the_plain_opencode_env() {
+    let (sb, proof) = setup(false);
+    fs::write(sb.pacer_home().join("strategy.yaml"), OPENCODE_SOURCE).unwrap();
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "task.delegate");
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    // An agent ran with no managed config and no key (the stub reports both as absent).
+    let lines = launches(&proof);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("launch cfg=no key=no "), "{lines:?}");
+}
+
+/// A regression check on fd-3/env delivery for the `run` path. `account.test` itself is
+/// pre-existing native code (endpoint_net owns its scenarios); A1 did not change it.
 #[test]
 fn account_test_runs_the_test_task_with_the_config_and_the_key() {
     let (sb, proof) = setup(false);

@@ -46,3 +46,13 @@ fn an_absent_key_fails_the_launch_and_the_text_holds_no_key() {
         .unwrap();
     assert_eq!(error, "Key missing for endpoint ep");
 }
+
+#[test]
+fn an_opencode_source_endpoint_account_takes_the_plain_env() {
+    let (_dir, ctx, mut strategy) = home(false);
+    strategy["accounts"]["oc"] =
+        json!({"kind": "endpoint", "source": "opencode", "usage": "unmetered"});
+    let account = account_env(&ctx, &strategy, &json!({"account": "oc"})).unwrap();
+    assert!(account.env.is_empty());
+    assert!(account.secrets.is_empty());
+}

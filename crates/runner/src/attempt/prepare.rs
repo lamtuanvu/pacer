@@ -155,7 +155,9 @@ fn account_env(ctx: &Ctx, strategy: &Value, runner: &Value) -> Result<Account, S
     let account = &strategy["accounts"][name.as_str()];
     let mut env = Env::new();
     let mut secrets = std::collections::BTreeMap::new();
-    if account["connection"].is_object() || account["kind"] == "endpoint" {
+    // Only a managed connection has launch settings and a key; `kind: endpoint` with
+    // `source: opencode` takes the plain opencode env, as TS `runnerEnv` does.
+    if account["connection"].is_object() {
         // `runnerEnv`: re-render `opencode.json`, point OPENCODE_CONFIG at it and read the key
         // now, at launch, so every attempt (a retry included) gets a fresh fd-3 frame. An absent
         // key fails the launch rather than starting an agent without it.
@@ -166,8 +168,8 @@ fn account_env(ctx: &Ctx, strategy: &Value, runner: &Value) -> Result<Account, S
             }
             other => other.to_string(),
         })?;
-        env.extend(launch.env.clone());
         secrets = launch.secrets_for_frame();
+        env.extend(launch.env);
         return Ok(Account { name, env, secrets });
     }
     let kind = account["kind"].as_str().unwrap_or("");
