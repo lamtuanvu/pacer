@@ -508,7 +508,8 @@ export async function up(id = `live-${Date.now()}`, template?: string, base = li
     saveSession(session);
     session.proxyGroup = captureOwnedProcessGroup(session.proxyPid, proxyIdentity);
     saveSession(session);
-    const deadline = Date.now() + 8000;
+    // A cold `bun src/cli.ts serve` needs about 5s on a loaded 6-core host (8s was too tight, with an empty serve.log); healthy() returns as soon as it is up.
+    const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       if (await healthy(session)) {
     if (waitingFixture) {

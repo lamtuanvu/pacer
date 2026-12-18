@@ -28,7 +28,15 @@ struct Scripted(Mutex<Inner>);
 
 impl Scripted {
     fn new(pid: u32) -> Self {
-        Self::of("launchd", pid)
+        // The platform's own manager kind, so the registration file matches `registration_file`.
+        Self::of(
+            if cfg!(target_os = "macos") {
+                "launchd"
+            } else {
+                "systemd"
+            },
+            pid,
+        )
     }
     fn of(kind: &'static str, pid: u32) -> Self {
         Self(Mutex::new(Inner {
@@ -1050,7 +1058,9 @@ fn unit_migration_reload_failure_does_not_restart() {
 
 #[test]
 fn ts_registration_migration_is_owned_idempotent_and_rolls_back() {
-    let r = rig();
+    let mut r = rig();
+    // The migration rewrites a launchd plist, so this test drives the launchd manager on every OS.
+    r.manager = Scripted::of("launchd", 4242);
     let old = render::render_plist(&def_for(&r, r.w.roots.pacer_home.to_str().unwrap(), None))
         .unwrap()
         .replace("<string>Standard</string>", "<string>Background</string>");
@@ -1075,7 +1085,9 @@ fn ts_registration_migration_is_owned_idempotent_and_rolls_back() {
 
 #[test]
 fn ts_registration_migration_preserves_foreign_home_and_core_argv_is_repaired() {
-    let r = rig();
+    let mut r = rig();
+    // The migration rewrites a launchd plist, so this test drives the launchd manager on every OS.
+    r.manager = Scripted::of("launchd", 4242);
     let probe = healthy(4242);
     let svc = service(&r, &probe);
     fs::create_dir_all(svc.file().parent().unwrap()).unwrap();

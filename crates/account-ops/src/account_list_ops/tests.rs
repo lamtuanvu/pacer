@@ -99,11 +99,13 @@ fn shq_quotes_like_typescript() {
 }
 
 #[test]
-fn signin_params_accept_only_the_name_branch() {
+fn signin_params_take_the_name_branch_first() {
     assert_eq!(signin_params(&json!({"name": "a"})).as_deref(), Some("a"));
     assert!(signin_params(&json!({"name": "a", "target": "tmux"})).is_some());
     assert!(signin_params(&json!({"name": "a", "target": "bad"})).is_none());
-    assert!(signin_params(&json!({"name": "a", "interactive": "init"})).is_none());
+    // Zod strips the unknown key and the first union branch that parses wins.
+    assert!(signin_params(&json!({"name": "a", "interactive": "init"})).is_some());
+    assert!(signin_params(&json!({"name": "a", "target": "builtin"})).is_none());
     assert!(signin_params(&json!({"name": ""})).is_none());
     let id = "123e4567-e89b-42d3-a456-426614174000";
     assert!(signin_params(&json!({"name": "a", "request_id": id})).is_some());
@@ -173,7 +175,7 @@ fn signin_answers_the_command_for_the_default_and_a_set_folder() {
     let home = path_text(&ctx.home);
     let reply = |name: &str| account_signin_plan(&ctx, &json!({"name": name})).unwrap();
     let claude = reply("c");
-    assert_eq!(claude.account, "c");
+    assert_eq!(claude.account.as_deref(), Some("c"));
     assert_eq!(
         claude.reply,
         json!({"opened": false, "target": "none", "command": format!("CLAUDE_CONFIG_DIR={home}/.claude claude")})
@@ -229,13 +231,41 @@ fn signin_inputs_outside_the_schema_are_not_run() {
         .err()
         .unwrap();
     assert_eq!(bad.code, Code::InvalidInput);
+    // "builtin" is not in the published target enum; only the app's own requests use it.
     let builtin = account_signin_plan(&ctx, &json!({"name": "c", "target": "builtin"}))
         .err()
         .unwrap();
-    assert_eq!(builtin.code, Code::Unavailable);
-    let interactive = account_signin_plan(&ctx, &json!({"interactive": "init", "name": "c"}))
+    assert_eq!(builtin.code, Code::InvalidInput);
+    let orca = account_signin_plan(&ctx, &json!({"interactive": "account-add-orca"}))
         .err()
         .unwrap();
-    assert_eq!(interactive.code, Code::Unavailable);
+    assert_eq!(orca.code, Code::NotAllowed);
+    assert_eq!(orca.message, crate::ORCA_REFUSAL);
+    let bad = account_signin_plan(&ctx, &json!({"interactive": "nope"}))
+        .err()
+        .unwrap();
+    assert_eq!(bad.code, Code::InvalidInput);
+    // A stray `interactive` beside a valid name is a plain sign-in of that account.
+    let stray = account_signin_plan(&ctx, &json!({"interactive": "init", "name": "c"})).unwrap();
+    assert_eq!(stray.account.as_deref(), Some("c"));
+    let init =
+        account_signin_plan(&ctx, &json!({"interactive": "init", "worktree": "/w"})).unwrap();
+    let open = init.open.unwrap();
+    assert!(init.account.is_none() && open.pacer_prefix);
+    assert_eq!(open.argv, ["init"]);
+    assert_eq!(open.worktree.as_deref(), Some("/w"));
+    let add = account_signin_plan(&ctx, &json!({"interactive": "account-add"})).unwrap();
+    assert_eq!(add.open.unwrap().argv, ["account", "add"]);
+    assert!(account_signin_plan(&ctx, &json!({"interactive": "init", "worktree": ""})).is_err());
+    let login = account_signin_plan(&ctx, &json!({"name": "c"}))
+        .unwrap()
+        .open
+        .unwrap();
+    assert_eq!(login.argv, ["claude"]);
+    assert_eq!(login.title, "Sign in to c");
+    assert_eq!(login.env.keys().collect::<Vec<_>>(), ["CLAUDE_CONFIG_DIR"]);
+    // Orca is not in this build: the target never opens, the reply is the command text.
+    let orca_target = account_signin_plan(&ctx, &json!({"name": "c", "target": "orca"})).unwrap();
+    assert!(orca_target.open.is_none());
     assert!(account_signin_plan(&ctx, &json!({"name": "c", "target": "tmux"})).is_ok());
 }

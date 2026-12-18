@@ -375,6 +375,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             || crate::native::plugins::is_tool_op(op.name)
             || op.name.starts_with("canvas.")
             || matches!(op.name, "task.review" | "dispatch.review")
+            || op.name == "account.signin"
         {
             let human_session = auth == auth::AuthKind::Bearer
                 && header_value(req.headers(), "x-pacer-session").is_some_and(|session| {

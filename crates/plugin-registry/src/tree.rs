@@ -149,6 +149,8 @@ fn kind_of(stat: &FileStat) -> SFlag {
     SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT
 }
 
+// `st_dev` is `i32` on macOS and already `u64` on Linux, so the cast is only redundant there.
+#[allow(clippy::unnecessary_cast)]
 fn same(a: &FileStat, dev: u64, ino: u64) -> bool {
     a.st_dev as u64 == dev && a.st_ino == ino
 }

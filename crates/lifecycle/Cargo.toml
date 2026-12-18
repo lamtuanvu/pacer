@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+pacer-config = { path = "../config" }
 pacer-decisions = { path = "../decisions" }
 pacer-task-files = { path = "../task-files" }
 pacer-store = { path = "../store" }

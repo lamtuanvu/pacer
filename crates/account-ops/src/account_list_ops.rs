@@ -6,11 +6,11 @@
 //! redaction. The Core bridge supplies only the reads that need the TypeScript
 //! plugin host, the Orca CLI or login probes: the Orca label, the sign-in state,
 //! the usage reading and the endpoint row, with the strategy text they were read
-//! against. `account.signin` refuses natively. With the core off it also answers the headless
-//! command text; with the core running, opening the login terminal forwards.
+//! against. `account.signin` refuses natively. With the core off it also plans the terminal open
+//! (the login or an interactive flow); with the core running, opening the login forwards.
 use crate::{
     authorize, forwarded,
-    js::{keys, prototype_key},
+    js::{keys, prototype_key, utf16_len},
     model::{account_folder, path_text, ts_account},
     params, strategy_loads,
 };
@@ -21,7 +21,7 @@ use pacer_foundation::{
     api::{Code, CoreError, OpFuture},
 };
 use serde_json::{Map, Value, json};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 const TARGETS: &[&str] = &["auto", "orca", "terminal", "tmux"];
 
@@ -266,17 +266,52 @@ fn uuid(v: &Value) -> bool {
         && b"89abAB".contains(&b[19])
 }
 
-/// The `{name, target?, request_id?}` branch; interactive flows forward.
+/// The first `account.signin` branch, `{name, target?, request_id?}`. Zod strips unknown keys
+/// and takes the first union branch that parses, so a stray `interactive` beside a valid name is
+/// a plain sign-in. Returns the name.
 fn signin_params(params: &Value) -> Option<String> {
+    signin_branch(params).map(|b| b.name)
+}
+
+struct SigninBranch {
+    name: String,
+    target: Option<String>,
+}
+
+fn signin_branch(params: &Value) -> Option<SigninBranch> {
     let p = params::object(params)?;
-    if p.contains_key("interactive") {
-        return None;
-    }
     let name = params::id(p.get("name")?)?;
-    let target = p
-        .get("target")
-        .is_none_or(|t| t.as_str().is_some_and(|t| TARGETS.contains(&t)));
-    (target && p.get("request_id").is_none_or(uuid)).then(|| name.to_owned())
+    let target = match p.get("target") {
+        None => None,
+        Some(t) => Some(t.as_str().filter(|t| TARGETS.contains(t))?.to_owned()),
+    };
+    p.get("request_id").is_none_or(uuid).then(|| SigninBranch {
+        name: name.to_owned(),
+        target,
+    })
+}
+
+/// The second branch, `{interactive, worktree?, request_id?}`: the words after `pacer`.
+fn interactive_branch(params: &Value) -> Option<(&'static [&'static str], Option<String>)> {
+    let p = params::object(params)?;
+    let words: &'static [&'static str] = match p.get("interactive")?.as_str()? {
+        "account-add" => &["account", "add"],
+        "account-add-orca" => &["account", "add", "--orca"],
+        "runner-add" => &["runner", "add"],
+        "init" => &["init"],
+        _ => return None,
+    };
+    let worktree = match p.get("worktree") {
+        None => None,
+        Some(w) => Some(
+            w.as_str()
+                .filter(|w| (1..=4096).contains(&utf16_len(w)))?
+                .to_owned(),
+        ),
+    };
+    p.get("request_id")
+        .is_none_or(uuid)
+        .then_some((words, worktree))
 }
 
 /// `accounts.signin` before it opens the login terminal.
@@ -302,27 +337,44 @@ pub(crate) fn signin_refusal(ctx: &Ctx, params: &Value) -> Option<CoreError> {
         .then(|| CoreError::new(Code::NotAllowed, "Orca account folder not found"))
 }
 
-/// What a native `account.signin` answers, and the account whose usage the caller refreshes.
-pub struct SigninPlan {
-    pub account: String,
-    pub reply: Value,
+/// Where the login terminal opens: the TypeScript `target` choices the opener serves. `orca` is
+/// not part of this build, so it never opens (the reply is the command text).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SigninTarget {
+    Auto,
+    Terminal,
+    Tmux,
 }
 
-/// `signin` with no terminal-open op (S5): the refusals, then the command text a headless host
-/// returns (`{opened: false, target: "none", command}`). The login folder is quoted for the shell;
-/// nothing is run.
+/// What to run in a terminal, as `openInTerminal` receives it: the login's argv and environment
+/// or, with `pacer_prefix`, the words after the pacer command of an interactive flow.
+pub struct SigninOpen {
+    pub argv: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub title: String,
+    pub target: SigninTarget,
+    pub worktree: Option<String>,
+    pub request_id: Option<String>,
+    pub pacer_prefix: bool,
+}
+
+/// What a native `account.signin` does. `open` is the terminal to open (the reply is then the
+/// opener's); without it `reply` is the answer (`{opened: false, target: "none", command}`).
+/// `account` is the account whose usage the caller refreshes (none for an interactive flow).
+pub struct SigninPlan {
+    pub account: Option<String>,
+    pub reply: Value,
+    pub open: Option<SigninOpen>,
+}
+
+/// `signin` and its interactive form: the refusals, then what to open. The login folder reaches
+/// the terminal as an environment variable. Nothing is run here.
 pub fn account_signin_plan(ctx: &Ctx, params: &Value) -> Result<SigninPlan, CoreError> {
     authorize(ctx)?;
-    if params::object(params).is_some_and(|p| p.contains_key("interactive")) {
-        return Err(CoreError::new(
-            Code::Unavailable,
-            "the interactive terminal arrives with terminal open (S5)",
-        ));
-    }
-    let name = match signin_params(params) {
-        Some(name) => name,
-        None => return Err(builtin_or_invalid(params)),
+    let Some(branch) = signin_branch(params) else {
+        return interactive_plan(params);
     };
+    let name = branch.name;
     if prototype_key(&name) {
         return Err(CoreError::new(
             Code::InvalidInput,
@@ -344,37 +396,67 @@ pub fn account_signin_plan(ctx: &Ctx, params: &Value) -> Result<SigninPlan, Core
     let codex = account["kind"] == "codex";
     let folder = account_folder(ctx, account)
         .unwrap_or_else(|| ctx.home.join(if codex { ".codex" } else { ".claude" }));
+    let variable = if codex {
+        "CODEX_HOME"
+    } else {
+        "CLAUDE_CONFIG_DIR"
+    };
+    let argv: Vec<String> = if codex {
+        vec!["codex".into(), "login".into()]
+    } else {
+        vec!["claude".into()]
+    };
     let command = format!(
-        "{}={} {}",
-        if codex {
-            "CODEX_HOME"
-        } else {
-            "CLAUDE_CONFIG_DIR"
-        },
+        "{variable}={} {}",
         shq(&path_text(&folder)),
         if codex { "codex login" } else { "claude" },
     );
+    let target = match branch.target.as_deref() {
+        None | Some("auto") => Some(SigninTarget::Auto),
+        Some("terminal") => Some(SigninTarget::Terminal),
+        Some("tmux") => Some(SigninTarget::Tmux),
+        _ => None,
+    };
     Ok(SigninPlan {
-        account: name,
+        account: Some(name.clone()),
         reply: json!({"opened": false, "target": "none", "command": command}),
+        open: target.map(|target| SigninOpen {
+            argv,
+            env: BTreeMap::from([(variable.to_owned(), path_text(&folder))]),
+            title: format!("Sign in to {name}"),
+            target,
+            worktree: None,
+            request_id: params["request_id"].as_str().map(str::to_owned),
+            pacer_prefix: false,
+        }),
     })
 }
 
-/// `target: "builtin"` is a valid TypeScript input that needs the S5 terminal; anything else
-/// outside the schema is invalid.
-fn builtin_or_invalid(params: &Value) -> CoreError {
-    let builtin = params::object(params).is_some_and(|p| {
-        p.get("target").and_then(Value::as_str) == Some("builtin")
-            && p.get("name").and_then(params::id).is_some()
-    });
-    if builtin {
-        CoreError::new(
-            Code::Unavailable,
-            "the built-in terminal arrives with terminal open (S5)",
-        )
-    } else {
-        CoreError::new(Code::InvalidInput, "invalid account.signin parameters")
+/// The `{interactive}` branch: `pacer account add`, `runner add` or `init` in a terminal. An
+/// Orca link is refused like `runner.add`'s: the build has no Orca backend.
+fn interactive_plan(params: &Value) -> Result<SigninPlan, CoreError> {
+    let Some((words, worktree)) = interactive_branch(params) else {
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            "invalid account.signin parameters",
+        ));
+    };
+    if words.contains(&"--orca") {
+        return Err(CoreError::new(Code::NotAllowed, crate::ORCA_REFUSAL));
     }
+    Ok(SigninPlan {
+        account: None,
+        reply: Value::Null,
+        open: Some(SigninOpen {
+            argv: words.iter().map(|w| (*w).to_owned()).collect(),
+            env: BTreeMap::new(),
+            title: "pacer settings".into(),
+            target: SigninTarget::Auto,
+            worktree,
+            request_id: params["request_id"].as_str().map(str::to_owned),
+            pacer_prefix: true,
+        }),
+    })
 }
 
 /// Reached only for the native refusals; opening the login forwards.
