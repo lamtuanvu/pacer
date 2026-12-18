@@ -24,6 +24,15 @@ const SOURCE: &str = "id: person-gate\nversion: 1\nentry: q\nsteps:\n  q:\n    t
 /// With the core off the run is a real one parked at its human step (so the service keeps its
 /// grants alive); with the core on the Rust workflow tables are seeded in place.
 fn fixture(opts: Opts) -> (Sandbox, Service, String) {
+    fixture_with(opts, None)
+}
+
+const OPEN_STRATEGY: &str = "planner: codex\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n";
+
+fn fixture_with(mut opts: Opts, strategy: Option<&str>) -> (Sandbox, Service, String) {
+    if let Some(strategy) = strategy {
+        opts.strategy_yaml = Some(strategy.to_owned());
+    }
     let live = matches!(opts.mode, pacer_acceptance::Mode::CoreOff);
     let sb = Sandbox::new(opts);
     let service = sb.serve();
@@ -55,7 +64,7 @@ fn fixture(opts: Opts) -> (Sandbox, Service, String) {
     };
     let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
     for (id, step) in [(PERSON, "v"), (OTHER, "plain")] {
-        store.insert(&json!({"id":id,"rev":1,"state":"done","kind":"debug","brief":{"repo":sb.repo(),"goal":"review"},"createdAt":1,"attempts":[],"result":{"status":"done","report":"ok","files":""}}), 1.0).unwrap();
+        store.insert(&json!({"id":id,"rev":1,"state":"done","kind":"debug","title":"review","brief":{"repo":sb.repo(),"goal":"review"},"createdAt":1,"attempts":[],"result":{"status":"done","report":"ok","files":""}}), 1.0).unwrap();
         db.execute("INSERT INTO workflow_steps(run_id,step_id,attempt,branch,task_id,status,started_at,advanced_at) VALUES (?,?,1,'',?,'done',1,1)", rusqlite::params![run, step, id]).unwrap();
     }
     (sb, service, run)
@@ -284,4 +293,69 @@ fn the_cli_review_without_a_service_refuses_with_exit_two_and_reviews_in_process
         "{}",
         person.stdout
     );
+}
+
+fn closed() -> String {
+    format!("{OPEN_STRATEGY}plugins:\n  policy:\n    mode: closed\n")
+}
+
+fn stored_task(sb: &Sandbox, id: &str) -> Value {
+    pacer_store::TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .read(id)
+        .unwrap()
+        .unwrap()
+}
+
+/// Policy is never skipped (API-5): a closed policy no plugin can answer refuses every verdict
+/// from the in-process CLI, core off and core on, and nothing is recorded.
+fn closed_policy_without_a_service(opts: Opts) {
+    let (mut sb, service, _) = fixture_with(opts, Some(&closed()));
+    drop(service);
+    for verdict in ["--accept", "--reject"] {
+        let out = sb.cli(&["review", OTHER, verdict]);
+        assert_ne!(out.code, 0, "{verdict}: {} {}", out.stdout, out.stderr);
+        assert!(out.stdout.is_empty(), "{}", out.stdout);
+        assert!(
+            out.stderr.contains("no service answers"),
+            "{verdict}: {}",
+            out.stderr
+        );
+        assert!(stored_task(&sb, OTHER)["review"].is_null(), "{verdict}");
+    }
+    // A person at a terminal gets no way around it either.
+    let person = sb.cli_pty(&["review", OTHER, "--accept"], &[]);
+    assert_ne!(person.code, 0, "{} {}", person.stdout, person.stderr);
+    assert!(stored_task(&sb, OTHER)["review"].is_null());
+    sb.set_env("PACER_CORE", "off");
+    let off = sb.cli(&["review", OTHER, "--accept"]);
+    assert_ne!(off.code, 0, "{}", off.stderr);
+    assert!(stored_task(&sb, OTHER)["review"].is_null());
+}
+
+#[test]
+fn a_closed_policy_refuses_the_cli_review_without_a_service_with_the_core_off() {
+    closed_policy_without_a_service(Opts::core_off());
+}
+
+#[test]
+fn a_closed_policy_refuses_the_cli_review_without_a_service_with_the_core_on() {
+    closed_policy_without_a_service(Opts::core_on());
+}
+
+#[test]
+fn an_open_policy_reviews_in_process_and_a_send_back_is_only_queued() {
+    for opts in [Opts::core_off(), Opts::core_on()] {
+        let (sb, service, _) = fixture_with(opts, Some(OPEN_STRATEGY));
+        drop(service);
+        let accepted = sb.cli(&["review", PERSON, "--accept"]);
+        assert_eq!(accepted.code, 2, "{}", accepted.stderr);
+        let sent = sb.cli(&["review", OTHER, "--retry-on", "claude-code"]);
+        assert_eq!(sent.code, 0, "{} {}", sent.stdout, sent.stderr);
+        let task = stored_task(&sb, OTHER);
+        assert_eq!(task["review"]["accepted"], false, "{task}");
+        let retry = stored_task(&sb, task["retriedBy"].as_str().unwrap());
+        assert_eq!(retry["state"], "queued", "{retry}");
+        assert_eq!(retry["retryOf"], OTHER, "{retry}");
+    }
 }
