@@ -4,8 +4,8 @@
 //! cache-only usage-broker status parts, the local guardrails with the classifier check
 //! (`dispatch.executor-guards`), and native-control enforcement
 //! (`dispatch.enforcement-exclusions`), whose version probes and certificate fingerprints
-//! only TypeScript computes. Only a plugin decision engine forwards, with the core on
-//! ([`stays_forwarded`]).
+//! only TypeScript computes. A plugin decision engine is asked through
+//! [`crate::engine_plugin`] with the core off; with the core on it forwards ([`stays_forwarded`]).
 #![allow(clippy::result_large_err)]
 use pacer_config::{
     strategy::{default_dispatch_config, display_name, load_strategy},
@@ -14,7 +14,7 @@ use pacer_config::{
 use pacer_dispatch::{
     Explain, LadderPreview, Ranked, ReadOnlyStore, apply_learned_fit, build_candidates,
     build_explanation, decision_hash, exclusion_reason, explain_ranked, model_inventory, reason,
-    run_ladder, status_observations, stored_observations, target_tier,
+    status_observations, stored_observations, target_tier,
 };
 use pacer_engine::{
     balance::balance_by_load, conversation_fallback, pause::read_pause, rank_executors,
@@ -33,9 +33,10 @@ use pacer_routing::classify::{Classifier, Decision, Rules};
 use pacer_routing::support::{LocalHost, mark_unsupported};
 use pacer_store::TaskFilter;
 use serde_json::{Map, Value, json};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::dispatch_ops::authorize;
+use crate::engine_plugin::decide;
 use crate::planning_ops::{now, open};
 use crate::policy::{internal, policy_error, policy_repo, policy_repo_read_only};
 use crate::preview_input::validate;
@@ -196,10 +197,9 @@ fn strategy_of(ctx: &Ctx, input: &Object) -> Option<Result<Value, CoreError>> {
 
 /// The one input of these operations that still goes to the TypeScript core, and only with the
 /// core on: a plugin decision engine (`dispatch.engine: plugin:*`) for `dispatch.preview` and a
-/// `via: dispatch` `dispatch.explain`. Only the core's plugin host runs one; the native service
-/// has none, so with the core off the operations answer `unavailable` (previews) or rank by the
-/// ladder (explains), listed in `docs/testing/s1-divergences.md` as S1-X1. Every other input is
-/// answered here with the core on or off.
+/// `via: dispatch` `dispatch.explain`. With the core on only the core's plugin host runs one
+/// (`docs/testing/s1-divergences.md`, S1-X1); with the core off the native plugin registry does
+/// ([`crate::engine_plugin`]). Every other input is answered here with the core on or off.
 pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     if pacer_foundation::core_off::is_off() || !needs_dispatch_parts(op) {
         return false;
@@ -615,7 +615,7 @@ async fn preview(
         "deadline": now + timeout / 1000.0, "task": task, "candidates": learning,
         "observations": observations, "observationRevision": observation_revision,
         "strategyHash": strategy_hash, "config": config});
-    if let Some(ro) = ro {
+    if let Some(ro) = ro.as_deref_mut() {
         if config["learning"]["enabled"] == true && !ro.store.has("work_reviews") {
             ro.uncertainty
                 .push(info("learning_unavailable", json!({}), None));
@@ -629,8 +629,11 @@ async fn preview(
             ro.exclusions.push((runner.unwrap_or_default(), why));
         }
     }
-    let started = Instant::now();
-    let mut result = run_ladder(request, || now + started.elapsed().as_secs_f64())?;
+    let decided = decide(ctx, &config, request, ro.is_some()).await?;
+    let mut result = decided.preview;
+    if let Some(ro) = ro {
+        ro.engine_not_running = decided.not_running;
+    }
     let mut uncertainty: Vec<Value> = built
         .candidates
         .iter()
@@ -683,8 +686,8 @@ fn strategy_or_error(ctx: &Ctx, input: &Object) -> Result<Value, CoreError> {
 
 /// `dispatch.preview` and `dispatch.explain`: native for every input, so a core-off service never
 /// forwards them. A request the schema refuses answers its issues; an explain without a `kind`
-/// detects it with the rules classifier; a strategy whose engine is a plugin refuses a preview
-/// and ranks an explanation by the ladder, as for a plugin that is not running.
+/// detects it with the rules classifier; a strategy whose engine is a plugin asks it (a preview
+/// starts it, an explanation only asks one that is running and otherwise ranks by the ladder).
 pub async fn dispatch_preview(
     ctx: &Ctx,
     op: &str,
@@ -733,14 +736,8 @@ pub async fn dispatch_preview(
         draft: input.get("strategyDraft"),
         now: ctx.now,
     };
-    let engine = strategy["dispatch"]["engine"]
-        .as_str()
-        .filter(|engine| engine.starts_with("plugin:"));
     if !explain {
         let difficulty = "standard";
-        if let Some(engine) = engine {
-            return Err(plugin_engine_unavailable(engine));
-        }
         let (result, _) = preview(ctx, &r, bridge, None, difficulty, false).await?;
         return Ok(result);
     }
@@ -806,7 +803,7 @@ pub async fn dispatch_preview(
         exclusions: Vec::new(),
         uncertainty: Vec::new(),
         admission_hooks: false,
-        engine_not_running: engine.map(str::to_owned),
+        engine_not_running: None,
     };
     if text(&input, "via") == Some("delegate") {
         let ranked = explain_delegate(
@@ -876,18 +873,6 @@ fn classifier_valid(strategy: &Value) -> bool {
         .cloned()
         .unwrap_or_default();
     classifier_problems(section.as_ref(), &providers).is_empty()
-}
-
-/// A decision engine that is a plugin cannot run in a service with no core (the plugin engine
-/// is not ported): a preview says so instead of reporting a failed plugin. `dispatch.explain`
-/// reports `engine_not_running`, which is what TypeScript reports for an engine that is not
-/// running. Recorded in `docs/testing/s1-divergences.md`.
-fn plugin_engine_unavailable(engine: &str) -> CoreError {
-    CoreError::new(
-        Code::Unavailable,
-        format!("Plugin decision engines are not available with the core off ({engine})"),
-    )
-    .hint("Set dispatch.engine to ladder, or run with the core on.")
 }
 
 /// `explainRankedDispatch` for a delegated (not conversation) request.

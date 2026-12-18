@@ -514,3 +514,32 @@ fn candidates_exhaust_at_the_verdict_threshold() {
     assert_eq!(spare.candidates.len(), 1);
     assert_eq!(spare.candidates[0]["capacityKnown"], json!(true));
 }
+
+/// `runDecision` of `src/dispatch/engines.ts` run in Bun over a plugin engine's answers
+/// (`oracle/engine_outcomes.json`: the request, each answer and the envelope TypeScript built):
+/// the envelope is the same for a valid proposal, every refusal of `proposalSchema`, a late answer
+/// and an engine that throws.
+#[test]
+fn a_plugin_engines_answer_is_judged_as_run_decision_judges_it() {
+    let oracle: Value = serde_json::from_str(include_str!("oracle/engine_outcomes.json")).unwrap();
+    let cases = oracle["cases"].as_object().unwrap();
+    for (name, case) in cases {
+        let pending = crate::begin(oracle["request"].clone()).unwrap();
+        assert!(pending.budget_ms(10.0) > 0.0);
+        let outcome = match case.get("failed") {
+            Some(_) => crate::Outcome::Failed,
+            None => crate::Outcome::Output(case["output"].clone()),
+        };
+        let at = if case.get("late").is_some() {
+            11.0
+        } else {
+            10.0
+        };
+        let mut got = pending.finish(("plugin:xx", "1"), outcome, || at);
+        got.as_object_mut().unwrap().remove("request");
+        assert_eq!(got, case["expected"], "{name}");
+    }
+    assert_eq!(cases.len(), 13);
+    let pending = crate::begin(oracle["request"].clone()).unwrap();
+    assert_eq!(pending.budget_ms(11.0), 0.0);
+}

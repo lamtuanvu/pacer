@@ -1,0 +1,466 @@
+{
+ "request": {
+  "schemaVersion": 1,
+  "requestId": "r",
+  "now": 10,
+  "deadline": 11,
+  "task": {
+   "kind": null,
+   "requirements": {},
+   "preferences": {
+    "models": [],
+    "strengths": []
+   },
+   "provenance": "request"
+  },
+  "candidates": [
+   {
+    "runner": "codex",
+    "account": "codex",
+    "executor": "codex",
+    "id": "a",
+    "binding": {
+     "kind": "exact",
+     "id": "m"
+    },
+    "actualModel": null,
+    "tier": "medium",
+    "strengths": [],
+    "provenance": "declared",
+    "poolIds": [],
+    "headroom": null,
+    "burn": null,
+    "cost": null,
+    "capacityKnown": false
+   },
+   {
+    "runner": "codex",
+    "account": "codex",
+    "executor": "codex",
+    "id": "b",
+    "binding": {
+     "kind": "exact",
+     "id": "m"
+    },
+    "actualModel": null,
+    "tier": "medium",
+    "strengths": [],
+    "provenance": "declared",
+    "poolIds": [],
+    "headroom": null,
+    "burn": null,
+    "cost": null,
+    "capacityKnown": false
+   }
+  ],
+  "observations": [],
+  "observationRevision": "o",
+  "strategyHash": "s",
+  "config": {
+   "tierTargets": {
+    "simple": "small",
+    "standard": "medium",
+    "complex": "frontier"
+   },
+   "engine": "plugin:xx",
+   "engineFallback": "queue",
+   "timeoutMs": 1000,
+   "learning": {
+    "enabled": false,
+    "minSamples": 20,
+    "maxAgeDays": 90
+   },
+   "discovery": {
+    "enabled": false,
+    "runners": [],
+    "models": []
+   },
+   "reservePct": 0,
+   "comfortablePct": 20,
+   "steps": [
+    {
+     "id": "capable-with-headroom",
+     "match": {},
+     "require": {},
+     "prefer": {
+      "models": [],
+      "strengths": []
+     },
+     "candidates": {},
+     "capacity": "comfortable",
+     "rank": [
+      "task-fit",
+      "spare-capacity"
+     ]
+    }
+   ],
+   "onNoMatch": "queue"
+  }
+ },
+ "cases": {
+  "ranked": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "\u00e9"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ],
+    "tier": {
+     "targetTier": "medium",
+     "selectedTier": "unknown",
+     "reason": "target-match"
+    }
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "ranked",
+     "choices": [
+      {
+       "id": "b",
+       "factors": [
+        1,
+        2
+       ],
+       "reason": "\u00e9"
+      }
+     ],
+     "step": "s",
+     "skipped": [
+      "x"
+     ],
+     "tier": {
+      "targetTier": "medium",
+      "selectedTier": "unknown",
+      "reason": "target-match"
+     }
+    },
+    "outputHash": "5ccc1c2bf02c7c460c527ef391486d5428afe14802e1264a347df8fc1027f1c3",
+    "validation": "valid",
+    "recommendedAction": "select",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "nomatch": {
+   "output": {
+    "state": "no-match",
+    "reason": "r",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "no-match",
+     "reason": "r",
+     "skipped": []
+    },
+    "outputHash": "10cfb1598fc3e2e1ac768260250cbc2647b26e24a59071c86541cb20d278904c",
+    "validation": "valid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "abstain": {
+   "output": {
+    "state": "abstain",
+    "reason": "",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": {
+     "state": "abstain",
+     "reason": "",
+     "skipped": []
+    },
+    "outputHash": "91b0d884a1d03100d97121f967213811be477f61ee115295a2ba5ec415b827fb",
+    "validation": "valid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "unknown": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "zz",
+      "factors": [],
+      "reason": ""
+     }
+    ],
+    "step": "s",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "dup": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "a",
+      "factors": [],
+      "reason": ""
+     },
+     {
+      "id": "a",
+      "factors": [],
+      "reason": ""
+     }
+    ],
+    "step": "s",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "extra": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "a",
+      "factors": [],
+      "reason": ""
+     }
+    ],
+    "step": "s",
+    "skipped": [],
+    "x": 1
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "noskipped": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "a",
+      "factors": [],
+      "reason": ""
+     }
+    ],
+    "step": "s"
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "badtier": {
+   "output": {
+    "state": "no-match",
+    "reason": "r",
+    "skipped": [],
+    "tier": {
+     "targetTier": "unknown",
+     "selectedTier": "small",
+     "reason": "target-match"
+    }
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "emptychoices": {
+   "output": {
+    "state": "ranked",
+    "choices": [],
+    "step": "s",
+    "skipped": []
+   },
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "str": {
+   "output": "x",
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "nul": {
+   "output": null,
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "late": {
+   "output": {
+    "state": "ranked",
+    "choices": [
+     {
+      "id": "b",
+      "factors": [
+       1,
+       2
+      ],
+      "reason": "\u00e9"
+     }
+    ],
+    "step": "s",
+    "skipped": [
+     "x"
+    ],
+    "tier": {
+     "targetTier": "medium",
+     "selectedTier": "unknown",
+     "reason": "target-match"
+    }
+   },
+   "late": true,
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "timeout",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  },
+  "throws": {
+   "failed": true,
+   "expected": {
+    "schemaVersion": 1,
+    "engine": {
+     "id": "plugin:xx",
+     "version": "1"
+    },
+    "inputHash": "be21ff0bae4103fde6280e9864b9163cc4b36d16d5ef240ed22575fc5b0f1366",
+    "proposal": null,
+    "outputHash": null,
+    "validation": "invalid",
+    "recommendedAction": "queue",
+    "excluded": [],
+    "uncertainty": []
+   }
+  }
+ }
+}
