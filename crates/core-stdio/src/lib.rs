@@ -13,6 +13,7 @@ pub(crate) mod stdio_plugins;
 pub(crate) mod stdio_proxy;
 
 pub use http_ipc::http_link;
+#[cfg(target_os = "macos")]
 pub use native_start::NativeStart;
 pub use stdio_proxy::{DoorCheck, run_stdio, run_stdio_blocking};
 
