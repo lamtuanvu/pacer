@@ -37,7 +37,7 @@ async fn list_enable_disable_remove_with_no_core() {
     let fx = Fx::new();
     fx.install("fx-ops");
     let mut m = manifest("fx-planner");
-    m["contributes"] = json!({"endpoint": {}});
+    m["contributes"] = json!({"assistant": {}});
     fx.install_with("fx-planner", m);
     let host = fx.host();
     let ops = MutationOperations::default();
@@ -51,7 +51,7 @@ async fn list_enable_disable_remove_with_no_core() {
     assert_eq!(row("fx-planner")["state"], "refused");
     assert_eq!(
         row("fx-planner")["error"],
-        "not supported in this build: endpoint"
+        "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed"
     );
     assert!(listed.get("service").is_none());
 

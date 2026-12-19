@@ -155,43 +155,113 @@ fn manifest_id_must_match_the_folder() {
 }
 
 #[test]
-fn unsupported_points_and_capabilities_are_refused_at_load() {
+fn only_the_points_typescript_refuses_are_refused_at_load() {
     let fx = Fx::new();
-    for point in [
-        "executor",
-        "hostRunner",
-        "remoteCaller",
-        "agentSession",
-        "endpoint",
-        "assistant",
-        "diagnostic",
-    ] {
+    let refused = [
+        (
+            "assistant",
+            "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed",
+        ),
+        (
+            "hostRunner",
+            "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points",
+        ),
+        (
+            "remoteCaller",
+            "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points",
+        ),
+    ];
+    for (point, text) in refused {
         let mut m = manifest("fx-point");
         m["contributes"] = json!({ point: {} });
+        if point == "hostRunner" {
+            m["contributes"] = json!({ point: {"kinds": ["ssh"]} });
+        }
         fx.install_with("fx-point", m);
-        assert_eq!(
-            refusal(&fx, "fx-point"),
-            format!("not supported in this build: {point}")
+        assert_eq!(refusal(&fx, "fx-point"), text, "{point}");
+    }
+    for (point, value) in [
+        ("executor", json!({"backends": ["direct"]})),
+        ("agentSession", json!({})),
+        ("endpoint", json!({})),
+        ("diagnostic", json!({})),
+        ("planner", json!({})),
+    ] {
+        let mut m = manifest("fx-point");
+        m["contributes"] = json!({ point: value });
+        fx.install_with("fx-point", m);
+        assert!(
+            discover::load(&fx.root().join("fx-point"), "fx-point").is_ok(),
+            "{point} loads"
         );
     }
-    for cap in [
+}
+
+#[test]
+fn capability_names_the_schema_does_not_know_are_refused_with_its_text() {
+    let fx = Fx::new();
+    let known = [
         "worktree",
         "hosts",
         "orca",
-        "run",
-        "remote",
-        "duplex",
-        "bundle",
         "assistant.tool",
-    ] {
+        "identity.sign",
+        "entitlement.report",
+    ];
+    for cap in known {
+        let mut m = manifest("fx-cap");
+        m["host"] = json!("^1.13");
+        m["capabilities"] = json!([{"name": cap, "scopes": ["fx-sign"]}]);
+        fx.install_with("fx-cap", m);
+        assert!(
+            discover::load(&fx.root().join("fx-cap"), "fx-cap").is_ok(),
+            "{cap} loads"
+        );
+    }
+    for cap in ["run", "remote", "duplex", "bundle"] {
         let mut m = manifest("fx-cap");
         m["capabilities"] = json!([{"name": cap}]);
         fx.install_with("fx-cap", m);
-        assert_eq!(
-            refusal(&fx, "fx-cap"),
-            format!("not supported in this build: capability {cap}")
+        let text = refusal(&fx, "fx-cap");
+        assert!(
+            text.starts_with(
+                "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|"
+            ),
+            "{text}"
         );
     }
+}
+
+#[test]
+fn the_checks_run_in_the_order_typescript_runs_them() {
+    let fx = Fx::new();
+    let entry = "entry must be a relative path inside the plugin folder";
+    let mut m = manifest("fx-other");
+    m["contributes"] = json!({"assistant": {}});
+    fx.install_with("fx-order", m);
+    assert_eq!(
+        refusal(&fx, "fx-order"),
+        "manifest id fx-other does not match folder fx-order"
+    );
+    for bad in ["/bin/sh", "../x.sh", ".."] {
+        let mut m = manifest("fx-order");
+        m["entry"] = json!(bad);
+        m["contributes"] = json!({"assistant": {}});
+        fx.install_with("fx-order", m);
+        assert_eq!(refusal(&fx, "fx-order"), entry, "{bad}");
+    }
+    let mut m = manifest("fx-order");
+    m["host"] = json!(">=99.0.0");
+    m["contributes"] = json!({"assistant": {}, "hostRunner": {"kinds": ["ssh"]}});
+    fx.install_with("fx-order", m);
+    assert!(refusal(&fx, "fx-order").starts_with("only bundled plugins may serve the assistant"));
+    let mut m = manifest("fx-order");
+    m["host"] = json!(">=99.0.0");
+    fx.install_with("fx-order", m);
+    assert_eq!(
+        refusal(&fx, "fx-order"),
+        "needs host >=99.0.0; this pacer serves 1.13.0"
+    );
 }
 
 #[test]
@@ -201,7 +271,7 @@ fn an_incompatible_host_range_or_malformed_manifest_is_refused() {
     m["host"] = json!(">=99.0.0");
     fx.install_with("fx-host", m);
     assert!(
-        refusal(&fx, "fx-host").contains("host range"),
+        refusal(&fx, "fx-host").starts_with("needs host >=99.0.0"),
         "{}",
         refusal(&fx, "fx-host")
     );
@@ -226,7 +296,7 @@ fn scan_lists_good_and_refused_folders_and_skips_stray_files() {
     let fx = Fx::new();
     fx.install("fx-good");
     let mut m = manifest("fx-planner");
-    m["contributes"] = json!({"endpoint": {}});
+    m["contributes"] = json!({"assistant": {}});
     fx.install_with("fx-planner", m);
     fs::write(fx.root().join("stray.txt"), "x").unwrap();
     fs::create_dir_all(fx.root().join(".hidden")).unwrap();

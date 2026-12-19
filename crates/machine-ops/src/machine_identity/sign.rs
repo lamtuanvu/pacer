@@ -131,6 +131,35 @@ fn check_request(
     Ok(())
 }
 
+/// Record a signing request an outside plugin made and the host refused before signing (an
+/// undeclared capability or purpose, a malformed request), as the TS broker does with
+/// `auditSignature`. `payload` is absent when the request carried none that decoded.
+pub fn audit_refusal(
+    ctx: &Ctx,
+    plugin_id: &str,
+    purpose: &str,
+    payload: Option<&[u8]>,
+    reason: &str,
+) {
+    let result = audit_signature(
+        ctx,
+        &Entry {
+            plugin_id,
+            purpose,
+            payload,
+            outcome: Outcome::Refused,
+            reason: Some(reason),
+            machine_id: None,
+        },
+    );
+    if let Err(e) = result {
+        eprintln!(
+            "pacer: could not audit a refused signing request: {}",
+            e.message
+        );
+    }
+}
+
 /// Sign with the machine key under the identity lock. Refusals (bad purpose, bad transport-key
 /// payload) are audited and returned as `invalid_input`.
 pub fn sign(

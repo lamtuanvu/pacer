@@ -10,14 +10,16 @@
 //! those of `pacer-plugin-capabilities`; this module only decides what may reach them.
 //!
 //! Every method not listed here is denied, so a capability that outside plugins do not
-//! have (`fs.tree`, `usage.state`, `secrets.resolve`, `identity.sign`, run, remote,
-//! worktree, orca, duplex, hosts, bundle, assistant tools, observations) fails closed.
+//! have (`secrets.resolve`, worktree, orca, hosts and assistant tools, which TypeScript
+//! also issues no resource for to a folder plugin) fails closed. `identity.sign` is answered
+//! by [`Session::identity_sign`], as the TypeScript host answers it.
 
 use crate::{
     error::CallError,
     host::HostConfig,
     observe::{self, Observe},
     seal::{CallDelegate, CallSeal, Caller, DELEGATED},
+    signing,
     staging::{ResultStaging, StagingBudget},
     tree::TreeBroker,
     usage_state::UsageState,
@@ -128,6 +130,8 @@ pub struct Session {
     staging: ResultStaging,
     recorded: usize,
     declared: Vec<String>,
+    /// The signing purposes the manifest declares for `identity.sign`, when it declares it.
+    sign_scopes: Option<Vec<String>>,
     granted: Vec<String>,
     trees: Option<TreeBroker>,
     state: Option<UsageState>,
@@ -226,6 +230,17 @@ impl Session {
             .iter()
             .map(|c| c.name.to_string())
             .collect();
+        let sign_scopes = manifest
+            .wire
+            .capabilities
+            .iter()
+            .find(|c| c.name.to_string() == "identity.sign")
+            .map(|c| {
+                c.scopes
+                    .iter()
+                    .filter_map(|s| serde_json::to_value(s).ok()?.as_str().map(str::to_owned))
+                    .collect()
+            });
         let trees = if seal.trees.is_empty() {
             None
         } else {
@@ -313,6 +328,7 @@ impl Session {
             recorded: 0,
             observation,
             declared,
+            sign_scopes,
             granted: granted_names,
             trees,
             state,
@@ -414,6 +430,9 @@ impl Session {
         {
             return self.scoped(method, &params).await;
         }
+        if method == "capability.identity.sign" {
+            return self.identity_sign(params).await;
+        }
         if let Some(delegate) = self.delegate.clone()
             && let Some((_, capability)) = DELEGATED.iter().find(|(m, _)| *m == method)
         {
@@ -454,6 +473,94 @@ impl Session {
                     self.record(method, &error.to_string()).await;
                 }
                 Err(rpc(code, error.to_string()))
+            }
+        }
+    }
+
+    /// `identity.sign`, as the TypeScript host answers it: declared, granted, a well-formed
+    /// request, a declared purpose, then the machine key. Each refusal is audited in the
+    /// identity log and, when it is a denial, recorded in the activity log.
+    async fn identity_sign(&mut self, params: Value) -> Result<Value, Value> {
+        const METHOD: &str = "capability.identity.sign";
+        let ctx = self.ctx.clone();
+        let plugin = self.plugin.clone();
+        let audit = {
+            let (ctx, plugin) = (ctx.clone(), plugin.clone());
+            move |purpose: String, payload: Option<Vec<u8>>, reason: &'static str| {
+                pacer_machine_ops::machine_identity::audit_refusal(
+                    &ctx,
+                    &plugin,
+                    &purpose,
+                    payload.as_deref(),
+                    reason,
+                );
+            }
+        };
+        let Some(scopes) = self.sign_scopes.clone() else {
+            audit(
+                signing::audited_purpose(&params),
+                None,
+                "capability not declared",
+            );
+            self.record(METHOD, "not declared").await;
+            return Err(rpc(
+                "capability_denied",
+                format!("plugin {plugin} did not declare identity.sign"),
+            ));
+        };
+        if let Err(error) = self.broker.authority().granted("identity.sign") {
+            audit(
+                signing::audited_purpose(&params),
+                None,
+                "capability not granted",
+            );
+            self.record(METHOD, "not granted").await;
+            return Err(rpc("capability_denied", error.to_string()));
+        }
+        let request = match signing::parse(&params) {
+            Ok(request) => request,
+            Err(issues) => {
+                audit(signing::audited_purpose(&params), None, "invalid request");
+                return Err(rpc("invalid_input", issues));
+            }
+        };
+        if !scopes.contains(&request.purpose) {
+            audit(
+                request.purpose.clone(),
+                Some(request.payload.clone()),
+                "purpose not declared",
+            );
+            self.record(METHOD, "purpose not declared").await;
+            return Err(rpc(
+                "capability_denied",
+                format!(
+                    "identity.sign purpose {} is not declared in the manifest",
+                    request.purpose
+                ),
+            ));
+        }
+        let deadline = self.broker.authority().deadline();
+        let work = tokio::task::spawn_blocking({
+            let (ctx, plugin) = (ctx.clone(), plugin.clone());
+            move || signing::sign(&ctx, &plugin, &request)
+        });
+        let outcome = match tokio::time::timeout_at(deadline.into(), work).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(_)) => return Err(rpc("plugin_unavailable", "signing did not finish")),
+            Err(_) => {
+                return Err(rpc(
+                    "plugin_timeout",
+                    format!("{METHOD} passed its capability deadline"),
+                ));
+            }
+        };
+        match outcome {
+            Ok(value) => Ok(value),
+            Err((code, message, denied)) => {
+                if denied {
+                    self.record(METHOD, "home looks copied").await;
+                }
+                Err(rpc(code, message))
             }
         }
     }

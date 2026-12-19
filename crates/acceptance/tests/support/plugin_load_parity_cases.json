@@ -1,0 +1,903 @@
+[
+  {
+    "name": "point diagnostic",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "diagnostic": {}
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "point agentSession",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "agentSession": {}
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "point observation",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "observation": {}
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "point decision",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "decision": {}
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "point assistant",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "assistant": {}
+      }
+    },
+    "state": "refused",
+    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed"
+  },
+  {
+    "name": "point pairing",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "pairing": {}
+      },
+      "capabilities": [
+        {
+          "name": "net.p2p"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for net.p2p"
+  },
+  {
+    "name": "point usage",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "usage": {}
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "point classifier",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "classifier": {}
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "point notifier",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "notifier": {}
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "point endpoint",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "endpoint": {}
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "point planner",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "planner": {}
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "point policy",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "policy": {}
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "point hostRunner",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "hostRunner": {
+          "kinds": [
+            "ssh"
+          ]
+        }
+      }
+    },
+    "state": "refused",
+    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points"
+  },
+  {
+    "name": "point remoteCaller",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "remoteCaller": {}
+      }
+    },
+    "state": "refused",
+    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points"
+  },
+  {
+    "name": "point executor",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "executor": {
+          "backends": [
+            "direct"
+          ]
+        }
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "capability tasks.read",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "tasks.read"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for tasks.read"
+  },
+  {
+    "name": "capability events.subscribe",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "events.subscribe"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for events.subscribe"
+  },
+  {
+    "name": "capability process.spawn",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "process.spawn"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for process.spawn"
+  },
+  {
+    "name": "capability fs.read",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "fs.read"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for fs.read"
+  },
+  {
+    "name": "capability net.http",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "net.http"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for net.http"
+  },
+  {
+    "name": "capability secrets.resolve",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "secrets.resolve"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for secrets.resolve"
+  },
+  {
+    "name": "capability config.get",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "config.get"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for config.get"
+  },
+  {
+    "name": "capability entitlement.report",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "entitlement.report"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for entitlement.report"
+  },
+  {
+    "name": "capability log",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "log"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for log"
+  },
+  {
+    "name": "capability identity.sign",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for identity.sign"
+  },
+  {
+    "name": "capability net.p2p",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "net.p2p"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for net.p2p"
+  },
+  {
+    "name": "capability fs.write",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "fs.write"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for fs.write"
+  },
+  {
+    "name": "capability worktree",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "worktree"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for worktree"
+  },
+  {
+    "name": "capability usage.state",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "usage.state"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for usage.state"
+  },
+  {
+    "name": "capability hosts",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "hosts"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for hosts"
+  },
+  {
+    "name": "capability orca",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "orca"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for orca"
+  },
+  {
+    "name": "capability assistant.tool",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "assistant.tool"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for assistant.tool"
+  },
+  {
+    "name": "capability fs.tree",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "fs.tree"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for fs.tree"
+  },
+  {
+    "name": "capability canvas.projects",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "canvas.projects"
+        },
+        {
+          "name": "fs.tree"
+        }
+      ]
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for canvas.projects, fs.tree"
+  },
+  {
+    "name": "capability run",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "run"
+        }
+      ]
+    },
+    "state": "refused",
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+  },
+  {
+    "name": "capability remote",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "remote"
+        }
+      ]
+    },
+    "state": "refused",
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+  },
+  {
+    "name": "capability duplex",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "duplex"
+        }
+      ]
+    },
+    "state": "refused",
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+  },
+  {
+    "name": "capability bundle",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "bundle"
+        }
+      ]
+    },
+    "state": "refused",
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+  },
+  {
+    "name": "capability bogus",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "bogus"
+        }
+      ]
+    },
+    "state": "refused",
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+  },
+  {
+    "name": "id mismatch before assistant",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-other",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "assistant": {}
+      }
+    },
+    "state": "refused",
+    "error": "manifest id fx-other does not match folder fx-case"
+  },
+  {
+    "name": "entry before assistant (absolute)",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "/bin/sh",
+      "contributes": {
+        "assistant": {}
+      }
+    },
+    "state": "refused",
+    "error": "entry must be a relative path inside the plugin folder"
+  },
+  {
+    "name": "entry before assistant (parent)",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "../x.sh",
+      "contributes": {
+        "assistant": {}
+      }
+    },
+    "state": "refused",
+    "error": "entry must be a relative path inside the plugin folder"
+  },
+  {
+    "name": "entry before hostRunner (absolute)",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "/bin/sh",
+      "contributes": {
+        "hostRunner": {
+          "kinds": [
+            "ssh"
+          ]
+        }
+      }
+    },
+    "state": "refused",
+    "error": "entry must be a relative path inside the plugin folder"
+  },
+  {
+    "name": "assistant before hostRunner",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "assistant": {},
+        "hostRunner": {
+          "kinds": [
+            "ssh"
+          ]
+        }
+      }
+    },
+    "state": "refused",
+    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed"
+  },
+  {
+    "name": "assistant before remoteCaller",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "remoteCaller": {},
+        "assistant": {}
+      }
+    },
+    "state": "refused",
+    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed"
+  },
+  {
+    "name": "hostRunner and remoteCaller",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "hostRunner": {
+          "kinds": [
+            "ssh"
+          ]
+        },
+        "remoteCaller": {}
+      }
+    },
+    "state": "refused",
+    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points"
+  },
+  {
+    "name": "assistant before host range",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": ">=99.0.0",
+      "entry": "run.sh",
+      "contributes": {
+        "assistant": {}
+      }
+    },
+    "state": "refused",
+    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed"
+  },
+  {
+    "name": "hostRunner before host range",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": ">=99.0.0",
+      "entry": "run.sh",
+      "contributes": {
+        "hostRunner": {
+          "kinds": [
+            "ssh"
+          ]
+        }
+      }
+    },
+    "state": "refused",
+    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points"
+  },
+  {
+    "name": "host range alone",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": ">=99.0.0",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "needs host >=99.0.0; this pacer serves 1.13.0"
+  },
+  {
+    "name": "executor and agentSession together load",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "executor": {
+          "backends": [
+            "orca"
+          ]
+        },
+        "agentSession": {}
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "plain",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  }
+]

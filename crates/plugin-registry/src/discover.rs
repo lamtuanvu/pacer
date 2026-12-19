@@ -3,12 +3,14 @@
 //! Every folder under `$PACER_HOME/plugins` is one row: a parsed manifest or the one
 //! reason it was refused. Nothing in a refused folder is run.
 //!
-//! Extension points and capabilities this build does not serve (decision B1, ADR 0037 X2)
-//! are refused here, at load, with `not supported in this build: <name>`. The protocol
-//! schema is not changed; a manifest valid under 1.13.0 is simply not accepted for them.
+//! The load decision follows the TypeScript registry (`registry.ts`, folder discovery), in its
+//! order: the manifest schema, the manifest id against the folder, the folder name, the entry,
+//! the extension points outside plugins may not serve (assistant, then hostRunner and
+//! remoteCaller), and last the host range. Every other point and capability the protocol names
+//! loads, as there. What a loaded plugin may then reach is the broker's decision (`session.rs`).
 
 use crate::guard;
-use pacer_plugin_host::{ParsedManifest, host_range_accepts, parse_manifest};
+use pacer_plugin_host::{ManifestError, ParsedManifest, host_range_accepts, parse_manifest};
 use pacer_plugin_protocol::VERSION;
 use serde_json::Value;
 use std::{
@@ -16,37 +18,34 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Extension points an outside plugin cannot provide: pacer's own adapters, drivers and
-/// the assistant replace them.
-pub const UNSUPPORTED_POINTS: &[&str] = &[
-    "executor",
-    "hostRunner",
-    "remoteCaller",
-    "agentSession",
-    "endpoint",
-    "assistant",
-    "diagnostic",
+/// The capability names the manifest schema accepts (`CAPABILITIES` in the protocol package, in
+/// its order). Any other name is refused with the schema's own text, so `run`, `remote`,
+/// `duplex` and `bundle` (gone from protocol 1.x) read as they do in TypeScript.
+const CAPABILITY_NAMES: &[&str] = &[
+    "tasks.read",
+    "events.subscribe",
+    "process.spawn",
+    "fs.read",
+    "net.http",
+    "secrets.resolve",
+    "config.get",
+    "entitlement.report",
+    "log",
+    "identity.sign",
+    "net.p2p",
+    "fs.write",
+    "worktree",
+    "usage.state",
+    "hosts",
+    "orca",
+    "assistant.tool",
+    "fs.tree",
+    "canvas.projects",
 ];
 
-/// Capabilities removed for outside plugins (brokered by compiled-in code or gone), and
-/// those no broker serves: `identity.sign` and `entitlement.report` (the machine's own).
-/// `net.p2p` is not here: as in the TypeScript host it is declarative, so a plugin that declares
-/// it loads and is granted it like any capability, but every `capability.net.p2p.*` request is
-/// still denied (no host method serves it). `fs.tree` and `usage.state` are served since S2.14.
-/// `tasks.read` and `events.subscribe` belong to policy plugins (S2.13) and are denied by
-/// the broker until then. Refusing at load beats a plugin that starts and fails later.
-pub const UNSUPPORTED_CAPABILITIES: &[&str] = &[
-    "run",
-    "remote",
-    "worktree",
-    "orca",
-    "duplex",
-    "hosts",
-    "bundle",
-    "assistant.tool",
-    "identity.sign",
-    "entitlement.report",
-];
+const ASSISTANT_REFUSAL: &str = "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed";
+const SSH_REFUSAL: &str = "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points";
+const ENTRY_REFUSAL: &str = "entry must be a relative path inside the plugin folder";
 
 /// One plugin folder.
 #[derive(Debug)]
@@ -63,61 +62,107 @@ pub struct Loaded {
     pub entry: PathBuf,
 }
 
-fn refuse_unsupported(raw: &Value) -> Result<(), String> {
-    if let Some(points) = raw.get("contributes").and_then(Value::as_object) {
-        for point in UNSUPPORTED_POINTS {
-            if points.contains_key(*point) {
-                return Err(format!("not supported in this build: {point}"));
+/// The schema's issues for capability names it does not know, worded as Zod words them
+/// (`<path>: <message>`, joined by "; ").
+fn unknown_capability_names(raw: &Value) -> Option<String> {
+    let allowed = CAPABILITY_NAMES
+        .iter()
+        .map(|name| format!("\"{name}\""))
+        .collect::<Vec<_>>()
+        .join("|");
+    let issues: Vec<String> = raw
+        .get("capabilities")?
+        .as_array()?
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let name = item.get("name")?.as_str()?;
+            (!CAPABILITY_NAMES.contains(&name)).then(|| {
+                format!("capabilities.{index}.name: Invalid option: expected one of {allowed}")
+            })
+        })
+        .collect();
+    (!issues.is_empty()).then(|| issues.join("; "))
+}
+
+/// Node's `path.normalize(entry).startsWith("..")`, lexically.
+fn escapes_folder(entry: &str) -> bool {
+    let mut kept: Vec<&str> = Vec::new();
+    for part in entry.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if kept.last().is_some_and(|last| *last != "..") {
+                    kept.pop();
+                } else {
+                    kept.push("..");
+                }
             }
+            other => kept.push(other),
         }
     }
-    for capability in raw
-        .get("capabilities")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let name = capability.get("name").and_then(Value::as_str).unwrap_or("");
-        if UNSUPPORTED_CAPABILITIES.contains(&name) {
-            return Err(format!("not supported in this build: capability {name}"));
+    kept.join("/").starts_with("..")
+}
+
+fn entry_refusal(raw: &Value) -> Option<&'static str> {
+    match raw.get("entry").and_then(Value::as_str) {
+        Some(entry) if !entry.is_empty() && !entry.starts_with('/') && !escapes_folder(entry) => {
+            None
         }
+        _ => Some(ENTRY_REFUSAL),
     }
-    Ok(())
 }
 
 /// Validate the manifest of the folder `dir` named `id`, and resolve its entry.
 pub fn load(dir: &Path, id: &str) -> Result<Loaded, String> {
-    if !guard::valid_id(id) {
-        return Err(format!("invalid folder name {id}"));
-    }
     guard::check_dir(dir)?;
     let bytes = guard::read_checked(&dir.join(guard::MANIFEST_FILE), guard::MAX_MANIFEST_BYTES)
         .map_err(|e| format!("invalid plugin manifest: {e}"))?;
     let raw: Value = serde_json::from_slice(&bytes)
         .map_err(|e| format!("invalid plugin manifest: not JSON ({e})"))?;
-    // A manifest naming another id could shadow a plugin folder it does not live in.
-    match raw.get("id").and_then(Value::as_str) {
-        Some(manifest_id) if manifest_id == id => {}
-        Some(manifest_id) => {
-            return Err(format!(
-                "manifest id {manifest_id} does not match folder {id}"
-            ));
-        }
-        None => return Err("invalid plugin manifest: id is required".into()),
+    let Some(manifest_id) = raw.get("id").and_then(Value::as_str) else {
+        return Err("invalid plugin manifest: id is required".into());
+    };
+    if let Some(issues) = unknown_capability_names(&raw) {
+        return Err(issues);
     }
-    refuse_unsupported(&raw)?;
-    let manifest = parse_manifest(raw).map_err(|e| e.to_string())?;
-    if !host_range_accepts(&manifest.host, VERSION) {
+    // The host range is judged last, so a manifest this host cannot serve still meets the
+    // checks before it; `parse_manifest` reports it only after everything else passed.
+    let manifest = match parse_manifest(raw.clone()) {
+        Ok(manifest) => Some(manifest),
+        Err(ManifestError::IncompatibleHost) => None,
+        Err(error) => return Err(error.to_string()),
+    };
+    // A manifest naming another id could shadow a plugin folder it does not live in.
+    if manifest_id != id {
         return Err(format!(
-            "needs host {}; this pacer serves {VERSION}",
-            *manifest.host
+            "manifest id {manifest_id} does not match folder {id}"
         ));
     }
+    if !guard::valid_id(id) {
+        return Err(format!("invalid folder name {id}"));
+    }
+    if let Some(refusal) = entry_refusal(&raw) {
+        return Err(refusal.into());
+    }
+    let points = raw.get("contributes").and_then(Value::as_object);
+    let serves = |point: &str| points.is_some_and(|points| points.contains_key(point));
+    if serves("assistant") {
+        return Err(ASSISTANT_REFUSAL.into());
+    }
+    if serves("hostRunner") || serves("remoteCaller") {
+        return Err(SSH_REFUSAL.into());
+    }
+    let host = raw.get("host").and_then(Value::as_str).unwrap_or_default();
+    let manifest = match manifest {
+        Some(manifest) if host_range_accepts(&manifest.host, VERSION) => manifest,
+        _ => return Err(format!("needs host {host}; this pacer serves {VERSION}")),
+    };
     let entry = manifest
         .entry
         .as_ref()
         .map(|e| e.as_str())
-        .ok_or_else(|| "entry must be a relative path inside the plugin folder".to_owned())?;
+        .ok_or_else(|| ENTRY_REFUSAL.to_owned())?;
     let entry = guard::resolve_entry(dir, entry)?;
     Ok(Loaded { manifest, entry })
 }

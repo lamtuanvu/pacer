@@ -32,8 +32,8 @@ mod sign;
 pub use audit::{AUDIT_MAX_BYTES, AUDIT_REFUSALS_PER_MINUTE, audit_path};
 pub use rotate::rotate;
 pub use sign::{
-    SIG_DOMAIN, Signed, current_transport_key, sign, signed_message, transport_key_payload,
-    verify_from,
+    SIG_DOMAIN, Signed, audit_refusal, current_transport_key, sign, signed_message,
+    transport_key_payload, verify_from,
 };
 
 type Meta = Map<String, Value>;
