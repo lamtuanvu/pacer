@@ -218,7 +218,8 @@ fn design_strategy(plugins: &str) -> String {
     format!("{STRATEGY}plugins:\n{plugins}")
 }
 
-const DESIGN_ON: &str = "  installed:\n    pacer-design: {version: 0.1.0, capabilities: [fs.tree, canvas.projects], agentSkills: [pacer-design]}\n";
+/// The grant `canvas enable design` records: it must cover the manifest, as the TypeScript registry requires.
+const DESIGN_ON: &str = "  installed:\n    pacer-design: {version: 0.1.0, capabilities: [fs.tree, canvas.projects], surfaces: [], policy: false, workflows: [design, design-single, design-three], mcpTools: [check, critique-rubric, handoff, system-init, system-read, verify], commands: [check, critique-rubric, handoff, system-init, system-read, verify], agentSkills: [pacer-design], canvasChecks: [design]}\n";
 
 #[test]
 fn the_bundled_design_skill_is_installed_when_on_and_kept_across_a_connect() {
