@@ -306,6 +306,34 @@ impl MutationOperations {
         op: &str,
         p: Value,
     ) -> Result<Value, CoreError> {
+        self.call_as(ctx, runtime, op, p, false).await
+    }
+    /// `registry.enable` as the person's canvas kind step runs it: the same grant and state
+    /// handling as `plugin.enable`, but a plugin that stays off until its kind is turned on
+    /// (`off_by_default`) is let through, since turning the kind on is the consent.
+    pub async fn enable_for_kind(
+        &self,
+        ctx: &Ctx,
+        runtime: &mut dyn MutationRuntime,
+        id: &str,
+    ) -> Result<Value, CoreError> {
+        self.call_as(
+            ctx,
+            runtime,
+            "plugin.enable",
+            json!({"id": id, "grant": true}),
+            true,
+        )
+        .await
+    }
+    async fn call_as(
+        &self,
+        ctx: &Ctx,
+        runtime: &mut dyn MutationRuntime,
+        op: &str,
+        p: Value,
+        for_kind: bool,
+    ) -> Result<Value, CoreError> {
         if !MUTATION_OPERATIONS.contains(&op) {
             return Err(CoreError::new(
                 Code::UnknownOp,
@@ -356,7 +384,7 @@ impl MutationOperations {
         match op {
             "plugin.enable" => {
                 // Before the state, as TypeScript's `core/plugins.ts` enable does, so both doors give one answer.
-                if e.off_by_default {
+                if e.off_by_default && !for_kind {
                     return Err(CoreError::new(
                         Code::NotAllowed,
                         format!("plugin {id} is turned on with the canvas kind it serves, not with plugin enable"),

@@ -133,7 +133,7 @@ fn string_min1_max(o: &mut Out, value: Option<&Y>, max: usize) {
         && text.encode_utf16().count() > max
     {
         o.push(
-            &format!("Too big: expected string to have <={max} characters"),
+            format!("Too big: expected string to have <={max} characters"),
             true,
         );
     }

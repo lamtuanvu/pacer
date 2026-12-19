@@ -20,6 +20,11 @@ mod start;
 pub use kinds::{KindPlugin, describe, kind_plugins};
 pub use start::{normal_repo, slug_of};
 
+/// A pattern written in this crate: constant text, so it always compiles (tests run every one).
+#[allow(clippy::expect_used)]
+pub(crate) fn regex(pattern: &str) -> regex::Regex {
+    regex::Regex::new(pattern).expect("a constant pattern")
+}
 pub(crate) fn err(code: Code, text: impl Into<String>) -> CoreError {
     CoreError::new(code, text)
 }

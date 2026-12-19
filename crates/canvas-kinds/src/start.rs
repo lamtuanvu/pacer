@@ -18,10 +18,8 @@ use std::{
 const SLUG_MAX: usize = 48;
 pub(crate) const BRIEF_MAX: usize = 8000;
 
-static FOLDER_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^Project folder: (\S+)/$").expect("folder line"));
-static QUOTE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?im)^([ \t]*)Project folder:").expect("folder quote"));
+static FOLDER_LINE: LazyLock<Regex> = LazyLock::new(|| crate::regex(r"^Project folder: (\S+)/$"));
+static QUOTE: LazyLock<Regex> = LazyLock::new(|| crate::regex(r"(?im)^([ \t]*)Project folder:"));
 
 /// Folders chosen by starts whose run row is not written yet (`repo\0folder`).
 static RESERVED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);

@@ -27,21 +27,15 @@ const HANDOFF_FILE_MAX: usize = 1024 * 1024;
 const HANDOFF_DIR: &str = "handoff/";
 const SHOWN_PATHS_MAX: usize = 10;
 
-static PROJECT_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^cnv_[a-z2-7]{10}$").expect("id"));
-static BOARD_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]{0,63}$").expect("board"));
-static TOOL_NAME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{0,63}$").expect("tool"));
-static PLUGIN_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]{1,63}$").expect("plugin"));
+static PROJECT_ID: LazyLock<Regex> = LazyLock::new(|| crate::regex(r"^cnv_[a-z2-7]{10}$"));
+static BOARD_ID: LazyLock<Regex> = LazyLock::new(|| crate::regex(r"^[a-z0-9][a-z0-9-]{0,63}$"));
+static TOOL_NAME: LazyLock<Regex> = LazyLock::new(|| crate::regex(r"^[a-z][a-z0-9-]{0,63}$"));
+static PLUGIN_ID: LazyLock<Regex> = LazyLock::new(|| crate::regex(r"^[a-z0-9][a-z0-9-]{1,63}$"));
 static SAFE_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[A-Za-z0-9_][A-Za-z0-9_. @+-]*(/[A-Za-z0-9_.@+-][A-Za-z0-9_. @+-]*)*$")
-        .expect("path")
+    crate::regex(r"^[A-Za-z0-9_][A-Za-z0-9_. @+-]*(/[A-Za-z0-9_.@+-][A-Za-z0-9_. @+-]*)*$")
 });
-static HASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{64}$").expect("hash"));
-static UNSAFE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"[`"'<>\\{}$\x00-\x1f\x7f]+"#).expect("plain"));
+static HASH: LazyLock<Regex> = LazyLock::new(|| crate::regex(r"^[0-9a-f]{64}$"));
+static UNSAFE: LazyLock<Regex> = LazyLock::new(|| crate::regex(r#"[`"'<>\\{}$\x00-\x1f\x7f]+"#));
 
 /// Agent-written words, on one line and without the characters that would open code.
 fn plain(text: &str, max: usize) -> String {

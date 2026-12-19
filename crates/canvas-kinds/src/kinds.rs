@@ -256,9 +256,9 @@ pub fn preview(ctx: &Ctx, kind: &str) -> Result<Value, CoreError> {
     Ok(out)
 }
 
-/// Turning the plugin on or off goes through the plugin operations, so the grant, the crash window
-/// and the workflow pages follow as they do for `plugin.enable`. The one place a bundled kind
-/// that stays off until its kind is turned on (N6a) is let through.
+/// Turning the plugin off goes through the plugin operations, so the crash window and the workflow
+/// pages follow as they do for `plugin.disable`. (Enabling uses `enable_for_kind`, which lets a
+/// bundled plugin that is off by default through.)
 async fn plugin_operation(
     ctx: &Ctx,
     host: &Arc<Host>,
@@ -313,9 +313,9 @@ pub async fn enable(ctx: &Ctx, kind: &str) -> Result<Value, CoreError> {
     )
     .await?;
     tool_consent::set_planner(ctx, &plugin.id, true)?;
-    publish(ctx);
     // The plugin's workflows are paged in the background, as `plugin.enable` does.
     drop(after(ctx, &host, "plugin.enable", &plugin.id));
+    publish(ctx);
     change(ctx, &host, &plugin.id, &result)
 }
 
@@ -325,7 +325,7 @@ pub async fn disable(ctx: &Ctx, kind: &str) -> Result<Value, CoreError> {
     let plugin = find(ctx, &host, kind)?;
     tool_consent::set_planner(ctx, &plugin.id, false)?;
     let result = plugin_operation(ctx, &host, "plugin.disable", json!({"id": plugin.id})).await?;
-    publish(ctx);
     let _ = after(ctx, &host, "plugin.disable", &plugin.id).await;
+    publish(ctx);
     change(ctx, &host, &plugin.id, &result)
 }
