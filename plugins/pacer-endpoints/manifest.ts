@@ -1,3 +1,5 @@
-import type { PluginManifest } from '@pacer/plugin';
+import { manifestSchema, type PluginManifest } from "@pacer/protocol-schema/plugin/protocol";
+import raw from "../../crates/plugin-ops/bundled/pacer-endpoints.json";
 
-export const manifest: PluginManifest = {id:'pacer-endpoints',version:'0.2.0',publisher:'pacer',host: '^1.6',contributes:{endpoint:{apis:['openai-compatible']}},capabilities:[{name:'net.http',scopes:['*']},{name:'fs.write',scopes:['${PACER_HOME}/opencode','${PACER_HOME}/opencode/**']},{name:'fs.read',scopes:['${PACER_HOME}/endpoints/test-*/hello.txt']},{name:'secrets.resolve'},{name:'process.spawn',scopes:['git','opencode']}],reentrant:true,tier:'free'} satisfies PluginManifest;
+/** Data lives in crates/plugin-ops/bundled (one source for the TS and Rust hosts). */
+export const manifest: PluginManifest = manifestSchema.parse(raw);

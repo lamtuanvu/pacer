@@ -25,31 +25,55 @@ import { files as designFiles } from "./pacer-design/files";
 /** Single source of truth with the native crate. Imported (not read from disk) so the compiled
  * binary embeds it; a runtime read finds no `crates/` inside the bundle and every compiled pacer exits. */
 import assistantPacerManifest from "../crates/assistant-pacer/manifest.json";
+import bundledIndex from "../crates/plugin-ops/bundled/index.json";
+import usageManifest from "../crates/plugin-ops/bundled/pacer-usage.json";
+import agentSessionManifest from "../crates/plugin-ops/bundled/pacer-agent-session.json";
+import assistantExecutorManifest from "../crates/plugin-ops/bundled/assistant-executor.json";
 
-/** Reference plugins compiled into the pacer binary; installed shadows never replace these IDs. */
-export const BUNDLED: BundledPlugin[] = [{manifest:manifestSchema.parse(plannerManifest),main:()=>import("./pacer-planners/index")}, { manifest: manifestSchema.parse(endpointManifest), main: () => import("./pacer-endpoints/index") }, { manifest: notifierManifest, main: () => import("./pacer-notify/index") }, { manifest: classifierManifest, main: () => import("./pacer-classify/index") }, {
-  manifest: { id: "pacer-usage", version: "0.2.0", publisher: "pacer", host: "^1.6", contributes: { usage: { providers: ["claude-code", "codex", "arkcli", "metered"] } },
-    capabilities: [{ name: "fs.read", scopes: ["${PACER_HOME}/cache/claude-rate-limits*.json", "${HOME}/.claude/state/budget/claude.json", "${ACCOUNT_HOME}/state/budget/claude.json", "${ACCOUNT_HOME}/sessions/**/rollout-*.jsonl"] },
-      { name: "process.spawn", scopes: ["arkcli", "opencode", "codex"] }, { name: "usage.state" }], reentrant: true, tier: "free" },
-  main: () => import("./pacer-usage/index"),
-}, {
-  manifest: {id: "pacer-agent-session", version: "1.0.0", publisher: "pacer", host: "^1", contributes: {agentSession: {}}, capabilities: [], reentrant: true, tier: "free"},
-  main: () => import("./agent-session/index"),
-}, {
-  // Pacer's own agent (ADR 0028): native sibling of pacer-core. Absent binary ⇒ refused / unavailable.
-  manifest: manifestSchema.parse(assistantPacerManifest),
-  executable: "pacer-assistant-pacer",
-}, {
+/** Reference plugins compiled into the pacer binary; installed shadows never replace these IDs.
+ * The manifests and the order are data in crates/plugin-ops/bundled (the Rust host embeds the same files). */
+const MAIN: Record<string, () => Promise<{ handlers: Record<string, unknown> }>> = {
+  "pacer-planners": () => import("./pacer-planners/index"),
+  "pacer-endpoints": () => import("./pacer-endpoints/index"),
+  "pacer-notify": () => import("./pacer-notify/index"),
+  "pacer-classify": () => import("./pacer-classify/index"),
+  "pacer-usage": () => import("./pacer-usage/index"),
+  "pacer-agent-session": () => import("./agent-session/index"),
+  "assistant-executor": () => import("./assistant-executor/index"),
+  "pacer-ssh": () => import("./pacer-ssh/index"),
+  "pacer-remote-caller": () => import("./pacer-remote-caller/index"),
+  "pacer-exec-direct": () => import("./pacer-exec-direct/index"),
+  "pacer-exec-orca": () => import("./pacer-exec-orca/index"),
+  "pacer-dev": () => import("./pacer-dev/index"),
+  "pacer-design": () => import("./pacer-design/index"),
+};
+const MANIFESTS: Record<string, PluginManifest> = {
+  "pacer-planners": manifestSchema.parse(plannerManifest),
+  "pacer-endpoints": endpointManifest,
+  "pacer-notify": notifierManifest,
+  "pacer-classify": classifierManifest,
+  "pacer-usage": manifestSchema.parse(usageManifest),
+  "pacer-agent-session": manifestSchema.parse(agentSessionManifest),
+  // Pacer's own agent (ADR 0028): native sibling of pacer-core. Absent binary => refused / unavailable.
+  "assistant-pacer": manifestSchema.parse(assistantPacerManifest),
   // The assistant's executor backend: runs the host-issued ask-mode opencode/claude/codex command only.
-  manifest: {id: "assistant-executor", version: "1.0.0", publisher: "pacer", host: ">=1.11.0", contributes: {assistant: {backend: "executor", reply: true}}, capabilities: [{name: "process.spawn", scopes: ["opencode", "claude", "codex"]}, {name: "secrets.resolve", scopes: ["secrets"]}], reentrant: true, tier: "free"},
-  main: () => import("./assistant-executor/index"),
-}, { manifest: manifestSchema.parse(sshManifest), main: () => import("./pacer-ssh/index") },
-  { manifest: manifestSchema.parse(remoteCallerManifest), main: () => import("./pacer-remote-caller/index") },
-  { manifest: manifestSchema.parse(directExecutorManifest), main: () => import("./pacer-exec-direct/index") },
-  { manifest: manifestSchema.parse(orcaExecutorManifest), main: () => import("./pacer-exec-orca/index") },
-  { manifest: manifestSchema.parse(pacerDevManifest), main: () => import("./pacer-dev/index") },
-  // Off until the person turns the canvas kind on (`pacer canvas enable design`): a fresh install behaves as before.
-  { manifest: manifestSchema.parse(designManifest), offByDefault: true, main: () => import("./pacer-design/index"), files: designFiles }];
+  "assistant-executor": manifestSchema.parse(assistantExecutorManifest),
+  "pacer-ssh": sshManifest,
+  "pacer-remote-caller": manifestSchema.parse(remoteCallerManifest),
+  "pacer-exec-direct": directExecutorManifest,
+  "pacer-exec-orca": orcaExecutorManifest,
+  "pacer-dev": pacerDevManifest,
+  "pacer-design": designManifest,
+};
+const FILES: Record<string, Readonly<Record<string, string>>> = { "pacer-design": designFiles };
+
+export const BUNDLED: BundledPlugin[] = (bundledIndex as { id: string; offByDefault?: true; executable?: string }[]).map((row) => ({
+  manifest: MANIFESTS[row.id]!,
+  ...(row.offByDefault ? { offByDefault: true as const } : {}),
+  ...(MAIN[row.id] ? { main: MAIN[row.id] } : {}),
+  ...(row.executable ? { executable: row.executable } : {}),
+  ...(FILES[row.id] ? { files: FILES[row.id] } : {}),
+}));
 
 /** Deep-freeze manifests so bun:test `toMatchObject` / asymmetric matchers cannot
  * mutate the shared copies (that left non-cloneable shells and broke plugin start). */

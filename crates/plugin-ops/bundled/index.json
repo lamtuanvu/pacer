@@ -1,0 +1,46 @@
+[
+  {
+    "id": "pacer-planners"
+  },
+  {
+    "id": "pacer-endpoints"
+  },
+  {
+    "id": "pacer-notify"
+  },
+  {
+    "id": "pacer-classify"
+  },
+  {
+    "id": "pacer-usage"
+  },
+  {
+    "id": "pacer-agent-session"
+  },
+  {
+    "id": "assistant-pacer",
+    "executable": "pacer-assistant-pacer"
+  },
+  {
+    "id": "assistant-executor"
+  },
+  {
+    "id": "pacer-ssh"
+  },
+  {
+    "id": "pacer-remote-caller"
+  },
+  {
+    "id": "pacer-exec-direct"
+  },
+  {
+    "id": "pacer-exec-orca"
+  },
+  {
+    "id": "pacer-dev"
+  },
+  {
+    "id": "pacer-design",
+    "offByDefault": true
+  }
+]

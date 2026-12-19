@@ -73,7 +73,7 @@ test("the template has the planned step ids and edges, and uses only the frame's
 
 test("the three variant counts are three definitions of one template, and each is a valid workflow with the same prompts", () => {
   expect(VARIANT_DEFINITIONS).toEqual({ 1: "design-single", 2: "design", 3: "design-three" });
-  expect(Object.keys(manifest.contributes.workflow)).toEqual(Object.values(VARIANT_DEFINITIONS).sort((a, b) => (a === "design" ? -1 : b === "design" ? 1 : a.localeCompare(b))));
+  expect(Object.keys(manifest.contributes.workflow!)).toEqual(Object.values(VARIANT_DEFINITIONS).sort((a, b) => (a === "design" ? -1 : b === "design" ? 1 : a.localeCompare(b))));
   const counts = PAGES.map(page => {
     const def = assertValid(page.source);
     expect(def.id).toBe(`pacer-design/${page.name}`);
