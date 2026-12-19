@@ -9,7 +9,7 @@ rust-version.workspace = true
 [features]
 default = ["core"]
 core = ["pacer-server/core", "pacer-cli-kit/core", "pacer-cli-verbs/core"]
-test-seams = ["pacer-status/test-seams", "pacer-server/test-seams", "pacer-exec/test-seams", "pacer-install/test-seams", "pacer-update/test-seams", "pacer-cli-kit/test-seams", "pacer-cli-verbs/test-seams"]
+test-seams = ["pacer-status/test-seams", "pacer-server/test-seams", "pacer-exec/test-seams", "pacer-install/test-seams", "pacer-update/test-seams", "pacer-cli-kit/test-seams", "pacer-cli-verbs/test-seams", "pacer-planner-host/test-seams"]
 test-ops = ["pacer-server/test-ops", "pacer-cli-kit/test-ops", "pacer-cli-verbs/test-ops"]
 
 [dependencies]
@@ -17,6 +17,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 pacer-workflow-run = { path = "../workflow-run" }
 pacer-foundation = { path = "../foundation" }
+pacer-planner-host = { path = "../planner-host" }
 pacer-doctor = { path = "../doctor" }
 pacer-install = { path = "../install" }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls", "gzip", "brotli"] }

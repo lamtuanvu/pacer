@@ -93,7 +93,7 @@ pub fn uninstall_planner(
     registry: &Registry,
     selection: &Selection,
 ) -> Result<Option<pacer_agent_connect::engine::UninstallReport>, CoreError> {
-    let planner = registry.find(&selection.agent).ok_or_else(|| {
+    let planner = registry.find_for_removal(&selection.agent).ok_or_else(|| {
         CoreError::new(
             Code::PluginUnavailable,
             format!("planner plugin unavailable: {}", selection.agent),

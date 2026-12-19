@@ -907,3 +907,121 @@ async fn unsupported_capabilities_are_refused_at_load() {
 
 #[allow(dead_code)]
 fn unused(_: &Path) {}
+
+/// A planner call's own answerer (A14).
+struct Echo(Mutex<Vec<String>>);
+
+impl pacer_plugin_registry::CallDelegate for Echo {
+    fn answer<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Value, pacer_plugin_registry::Refusal>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(method.to_owned());
+            if params["path"] == "/refuse" {
+                return Err(("capability_denied".into(), "outside the lease".into()));
+            }
+            Ok(json!({"delegated": method}))
+        })
+    }
+}
+
+fn delegating(echo: &Arc<Echo>) -> CallSeal {
+    CallSeal {
+        caller: Caller::Operator,
+        delegate: Some(echo.clone()),
+        ..CallSeal::default()
+    }
+}
+
+/// A14: with a delegate, a planner's reads, listings, commands and prior-record reads need only the
+/// declaration and the grant; the delegate answers and its refusals reach the plugin as errors.
+#[tokio::test]
+async fn a_delegate_answers_declared_and_granted_planner_requests() {
+    let fx = Fx::new();
+    let p = plugin(
+        &fx,
+        json!([{"name": "fs.read", "scopes": ["/x/**"]}, {"name": "process.spawn", "scopes": ["claude"]}]),
+    );
+    p.requests(&[
+        request(1, "capability.fs.read", json!({"path": "/x/a"})),
+        request(2, "capability.fs.list", json!({"dir": "/x", "glob": "*"})),
+        request(
+            3,
+            "capability.planner.run",
+            json!({"argv": ["claude"], "timeoutMs": 1}),
+        ),
+        request(
+            4,
+            "capability.planner.readPriorRange",
+            json!({"handle": "h"}),
+        ),
+        request(5, "capability.fs.read", json!({"path": "/refuse"})),
+        // Not a delegated method: the ordinary broker has no read issued for it.
+        request(
+            6,
+            "capability.fs.write",
+            json!({"path": "/x/a", "text": ""}),
+        ),
+    ]);
+    let echo = Arc::new(Echo(Mutex::new(vec![])));
+    let host = fx.host();
+    p.run(&host, delegating(&echo), T).await.unwrap();
+    let answers = p.answers();
+    assert_eq!(
+        answers[0]["result"]["delegated"], "capability.fs.read",
+        "{answers:?}"
+    );
+    assert_eq!(answers[1]["result"]["delegated"], "capability.fs.list");
+    assert_eq!(answers[2]["result"]["delegated"], "capability.planner.run");
+    assert_eq!(
+        answers[3]["result"]["delegated"],
+        "capability.planner.readPriorRange"
+    );
+    assert!(denied(&answers[4]), "{answers:?}");
+    assert!(denied(&answers[5]), "{answers:?}");
+    assert_eq!(echo.0.lock().unwrap().len(), 5);
+    assert!(
+        p.activity().contains("outside the lease"),
+        "{}",
+        p.activity()
+    );
+    host.shutdown().await;
+}
+
+/// A14: a delegate never widens what the plugin declared or the person granted, and a call with no
+/// delegate has none of these methods.
+#[tokio::test]
+async fn a_delegate_still_needs_the_declaration_and_a_call_without_one_has_no_planner_methods() {
+    let fx = Fx::new();
+    let p = plugin(&fx, json!([{"name": "fs.read", "scopes": ["/x/**"]}]));
+    p.requests(&[
+        request(1, "capability.fs.read", json!({"path": "/x/a"})),
+        // `process.spawn` was not declared.
+        request(
+            2,
+            "capability.planner.run",
+            json!({"argv": ["claude"], "timeoutMs": 1}),
+        ),
+    ]);
+    let echo = Arc::new(Echo(Mutex::new(vec![])));
+    let host = fx.host();
+    p.run(&host, delegating(&echo), T).await.unwrap();
+    let answers = p.answers();
+    assert_eq!(answers[0]["result"]["delegated"], "capability.fs.read");
+    assert!(denied(&answers[1]), "{answers:?}");
+    assert_eq!(echo.0.lock().unwrap().len(), 1);
+    p.run(&host, CallSeal::none(Caller::Operator), T)
+        .await
+        .unwrap();
+    let answers = p.answers();
+    assert!(denied(&answers[0]) && denied(&answers[1]), "{answers:?}");
+    host.shutdown().await;
+}

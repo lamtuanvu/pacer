@@ -14,7 +14,15 @@ fn is_status_hook(args: &[String]) -> bool {
         && matches!(planner.as_str(), "claude-code" | "codex" | "cursor" | "opencode"))
 }
 
+/// Runs one command. A plugin the verb started in this process is stopped before this returns,
+/// so no child outlives the CLI.
 pub fn main(argv: Vec<String>) -> i32 {
+    let code = run(argv);
+    pacer_planner_host::cli::shutdown();
+    code
+}
+
+fn run(argv: Vec<String>) -> i32 {
     let args = argv.get(1..).unwrap_or_default();
     if args.first().is_some_and(|arg| arg == "_workflow-git") {
         return pacer_workflow_run::git_helper(&args[1..]);
@@ -154,6 +162,7 @@ pub fn main(argv: Vec<String>) -> i32 {
         return code;
     }
     if args.first().is_some_and(|arg| arg == "doctor") {
+        pacer_planner_host::cli::register_doctor();
         return pacer_doctor::cli::run(&args[1..], &env);
     }
     if args.first().is_some_and(|arg| arg == "open") {
@@ -351,6 +360,7 @@ fn run_core_off(
         service_argv.extend_from_slice(args);
         pacer_server::run_serve_blocking(None, env, port, version, service_argv)
     } else if words.first() == Some(&"doctor") {
+        pacer_planner_host::cli::register_doctor();
         pacer_doctor::cli::run(&args[1..], &env)
     } else {
         let verb = words.first().copied().unwrap_or("(no command)");

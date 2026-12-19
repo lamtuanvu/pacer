@@ -73,8 +73,8 @@ fn install_planner(ctx: &Ctx, old: &Value, new: &Value) -> Result<(), CoreError>
             "planner is not a runner",
         ));
     };
-    plugin_skills::check(ctx, &new.agent)?;
-    let registry = plugin_skills::registry();
+    plugin_skills::check(ctx)?;
+    let registry = plugin_skills::registry(ctx)?;
     let engine = pacer_agent_connect::ops::engine(ctx, &registry)?;
     let records: BTreeMap<_, _> = engine
         .manifest()?

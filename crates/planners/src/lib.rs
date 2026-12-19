@@ -116,6 +116,14 @@ pub fn registry() -> Registry {
     registry_with(None)
 }
 
+/// Whether the canonical `pacer-planners` bundle is on (`plugins.disabled` does not hold it).
+pub fn bundle_enabled(ctx: &pacer_foundation::Ctx) -> Result<bool, CoreError> {
+    let config = pacer_plugin_ops::public_config(ctx)?;
+    Ok(!config["disabled"]
+        .as_array()
+        .is_some_and(|ids| ids.iter().any(|id| id == "pacer-planners")))
+}
+
 /// The registry with the enabled plugins' skills from `skills` (none: no plugin skill is written
 /// or retired).
 pub fn registry_with(skills: Option<Arc<dyn skill_sources::SkillSources>>) -> Registry {

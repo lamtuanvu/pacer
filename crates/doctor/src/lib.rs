@@ -13,11 +13,13 @@ pub mod env;
 pub mod manifest;
 pub mod model;
 pub mod ops;
+pub mod planner_check;
 pub mod registry;
 pub mod store;
 
 pub use env::{DoctorEnv, Probes, ServiceFacts, ServiceProbe};
 pub use model::{Check, Evidence, Kind, Level, Remedy};
+pub use planner_check::{PlannerChecker, set_planner_checker};
 pub use registry::{DoctorCheck, Registry};
 
 #[cfg(test)]

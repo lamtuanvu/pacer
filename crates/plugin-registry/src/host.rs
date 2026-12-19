@@ -44,13 +44,14 @@ pub const HELLO_DEADLINE: Duration = Duration::from_secs(10);
 /// The `plugin.hello` features this host serves: chunked results (staged in memory, see
 /// [`crate::staging`]), the two brokered transfers, and the two policy features (task reads
 /// and events for policy plugins; the redaction metadata a plugin without `tasks.read`
-/// gets in place of the goal). A planner never installs (ADR 0037).
-pub const HELLO_FEATURES: [&str; 5] = [
+/// gets in place of the goal), and the planner install transaction (A14).
+pub const HELLO_FEATURES: [&str; 6] = [
     "chunkedResults",
     "httpBodyChunks",
     "fileWriteChunks",
     "policyObservations",
     "policyRedactionMetadata",
+    "plannerInstallTransactions",
 ];
 /// A call with no deadline of its own.
 pub const DEFAULT_CALL: Duration = Duration::from_secs(30);
@@ -70,6 +71,10 @@ pub struct HostConfig {
     pub require_gate: bool,
     /// False when no service owns processes: operations read disk and edit config only.
     pub serving: bool,
+    /// Record each child under `run/plugins` and sweep the ones a killed service left behind.
+    /// Only the service owns that folder: a CLI process that runs a provider for the life of one
+    /// verb leaves it alone, so it never signals or forgets the service's children.
+    pub sweep: bool,
 }
 
 impl HostConfig {
@@ -82,6 +87,7 @@ impl HostConfig {
             pacer_version: env!("CARGO_PKG_VERSION").to_owned(),
             require_gate: false,
             serving,
+            sweep: true,
         }
     }
 }
@@ -109,6 +115,38 @@ pub struct Host {
     pub(crate) pumping: std::sync::atomic::AtomicBool,
     pub(crate) me: std::sync::Weak<Host>,
     budget: Arc<StagingBudget>,
+}
+
+/// The host of the most recent serving registry in this process (`pacer serve` with no core).
+static SERVING: Mutex<std::sync::Weak<Host>> = Mutex::new(std::sync::Weak::new());
+
+/// The serving host of this process, when one runs: the only place plugin children live, so the
+/// only one that can run a planner provider. `None` in a door that never owns children.
+pub fn serving_host() -> Option<Arc<Host>> {
+    SERVING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .upgrade()
+}
+
+/// The runtime the serving host was built on, for callers on a thread of their own (a doctor
+/// check) that must wait for one of its tasks.
+static RUNTIME: Mutex<Option<tokio::runtime::Handle>> = Mutex::new(None);
+
+/// The runtime of the serving host, when one runs.
+pub fn serving_runtime() -> Option<tokio::runtime::Handle> {
+    RUNTIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+fn note_runtime() {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        *RUNTIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle);
+    }
 }
 
 fn core_error(code: Code, message: impl Into<String>) -> CoreError {
@@ -142,11 +180,11 @@ impl Host {
         let mut owner = ProcessOwner::native_for_serve();
         owner.set_log_dir(guard::log_dir(&cfg.pacer_home));
         let crashes = owner.crash_book();
-        if cfg.serving {
+        if cfg.serving && cfg.sweep {
             // A child a killed service left behind is killed before anything starts.
             crate::sweep::sweep(&cfg.pacer_home);
         }
-        Arc::new_cyclic(|me| Self {
+        let host = Arc::new_cyclic(|me| Self {
             cfg,
             owner: Arc::new(tokio::sync::Mutex::new(owner)),
             crashes,
@@ -158,7 +196,14 @@ impl Host {
             pumping: std::sync::atomic::AtomicBool::new(false),
             me: me.clone(),
             budget: StagingBudget::new(HOST_BUDGET),
-        })
+        });
+        if host.cfg.serving {
+            note_runtime();
+            *SERVING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::downgrade(&host);
+        }
+        host
     }
 
     /// Plug in the sealer of the calls the registry makes itself and S2.13/S2.14's observer.
@@ -322,7 +367,7 @@ impl Host {
             }
         }
         for id in gone_ids {
-            crate::sweep::forget(&self.cfg.pacer_home, &id);
+            self.forget(&id);
         }
         Ok(entries)
     }
@@ -435,12 +480,14 @@ impl Host {
                         if started {
                             // Recorded before the gate opens: a service killed between the
                             // two leaves a record, never an unrecorded child.
-                            crate::sweep::record(
-                                &self.cfg.pacer_home,
-                                id,
-                                lane.process().pid(),
-                                &loaded.entry,
-                            );
+                            if self.cfg.sweep {
+                                crate::sweep::record(
+                                    &self.cfg.pacer_home,
+                                    id,
+                                    lane.process().pid(),
+                                    &loaded.entry,
+                                );
+                            }
                             if self.cfg.gate_exe.is_some() {
                                 lane.process().release_gate().await.map_err(|e| {
                                     CallError::Unavailable(format!("plugin {id}: {e}"))
@@ -593,7 +640,7 @@ impl Host {
         Ok(json!({
             "protocol": VERSION,
             // Only what this host serves: nothing yet. Chunked results and the policy
-            // features arrive with S2.12 and S2.13; a planner never installs (ADR 0037).
+            // features arrive with S2.12 and S2.13; a planner provider's install transaction is `plannerInstallTransactions` (A14).
             "features": HELLO_FEATURES,
             "pacer": self.cfg.pacer_version,
             "manifest": serde_json::to_value(&loaded.manifest.wire).unwrap_or(Value::Null),
@@ -785,7 +832,7 @@ impl Host {
         } else if let Some(lane) = lane {
             lane.process().term();
         }
-        crate::sweep::forget(&self.cfg.pacer_home, id);
+        self.forget(id);
         self.observer.event(id, &Lifecycle::Stopped);
         Ok(())
     }
@@ -804,7 +851,15 @@ impl Host {
         self.live().lanes.clear();
         self.feeds.lock().clear();
         terminate_lanes(lanes).await;
-        crate::sweep::forget_all(&self.cfg.pacer_home);
+        if self.cfg.sweep {
+            crate::sweep::forget_all(&self.cfg.pacer_home);
+        }
+    }
+
+    fn forget(&self, id: &str) {
+        if self.cfg.sweep {
+            crate::sweep::forget(&self.cfg.pacer_home, id);
+        }
     }
 
     pub fn log_line(&self, id: &str, message: &str) {

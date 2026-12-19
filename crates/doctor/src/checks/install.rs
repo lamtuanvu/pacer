@@ -4,7 +4,7 @@ use super::hooks::connectable_agent;
 use crate::{
     env::DoctorEnv,
     manifest,
-    model::{Check, Level, remedies},
+    model::{Check, Evidence, Level, remedies},
     registry::DoctorCheck,
 };
 use pacer_agent_connect::{
@@ -88,6 +88,32 @@ impl DoctorCheck for InstallChecks {
     }
 }
 
+/// `Planner check <target>`: the plugin's own report, for a record of one of the four agents.
+fn planner_check(
+    ctx: &pacer_foundation::Ctx,
+    target: &str,
+    record: &PlannerRecord,
+    review: &dyn Fn(Check) -> Check,
+) -> Option<Check> {
+    let agent = target.split('#').next().unwrap_or(target);
+    if !["claude-code", "codex", "cursor", "opencode"].contains(&agent) {
+        return None;
+    }
+    let checker = crate::planner_check::planner_checker()?;
+    let name = format!("Planner check {target}");
+    Some(match checker.intact(ctx, target, record) {
+        Ok(true) => Check::ok(name, "planner reports files intact").evidence(Evidence::Configured),
+        Ok(false) => review(
+            Check::warn(name, "planner reports missing or changed files")
+                .evidence(Evidence::Configured),
+        ),
+        Err(error) if error.code == pacer_foundation::api::Code::Internal => {
+            Check::internal(name, error.message)
+        }
+        Err(error) => Check::warn(name, error.message).evidence(Evidence::Unverified),
+    })
+}
+
 fn record_checks(
     ctx: &pacer_foundation::Ctx,
     strategy: Option<&Value>,
@@ -117,6 +143,9 @@ fn record_checks(
         None => check,
     };
     let mut checks = Vec::new();
+    if let Some(check) = planner_check(ctx, target, record, &review) {
+        checks.push(check);
+    }
     for skill in record
         .files
         .iter()

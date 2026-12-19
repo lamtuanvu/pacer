@@ -9,7 +9,7 @@ rust-version.workspace = true
 [features]
 default = ["core"]
 core = ["pacer-server/core", "pacer-cli-kit/core", "pacer-cli-loop/core"]
-test-seams = ["pacer-server/test-seams", "pacer-install/test-seams", "pacer-update/test-seams", "pacer-cli-kit/test-seams", "pacer-cli-loop/test-seams"]
+test-seams = ["pacer-server/test-seams", "pacer-install/test-seams", "pacer-update/test-seams", "pacer-cli-kit/test-seams", "pacer-cli-loop/test-seams", "pacer-planner-host/test-seams"]
 test-ops = ["pacer-server/test-ops", "pacer-cli-kit/test-ops", "pacer-cli-loop/test-ops"]
 
 [dependencies]
@@ -38,6 +38,7 @@ pacer-session-host = { path = "../session-host" }
 pacer-sessions = { path = "../sessions" }
 pacer-config = { path = "../config" }
 pacer-agent-connect = { path = "../agent-connect" }
+pacer-planner-host = { path = "../planner-host" }
 pacer-planners = { path = "../planners" }
 pacer-messaging-ops = { path = "../messaging-ops" }
 pacer-update = { path = "../update" }

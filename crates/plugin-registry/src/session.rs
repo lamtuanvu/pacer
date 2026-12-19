@@ -17,7 +17,7 @@ use crate::{
     error::CallError,
     host::HostConfig,
     observe::{self, Observe},
-    seal::{CallSeal, Caller},
+    seal::{CallDelegate, CallSeal, Caller, DELEGATED},
     staging::{ResultStaging, StagingBudget},
     tree::TreeBroker,
     usage_state::UsageState,
@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Instant,
 };
 
@@ -131,6 +132,7 @@ pub struct Session {
     trees: Option<TreeBroker>,
     state: Option<UsageState>,
     observation: Option<Admission>,
+    delegate: Option<Arc<dyn CallDelegate>>,
 }
 
 /// What lets this call observe: the source and the checks made once, at opening.
@@ -254,15 +256,17 @@ impl Session {
             selected.insert(name.clone(), exe);
             command.argv[0] = name;
         }
-        // TS parity: only `usage.read` may come back chunked. Outside plugins never return
-        // planner results, so nothing else is offered.
-        let chunked = method == "usage.read" && features.iter().any(|f| f == "chunkedResults");
+        // TS parity: only `usage.read` and a planner's prepared plan may come back chunked.
+        let chunked = (method == "usage.read"
+            || (seal.delegate.is_some()
+                && matches!(method, "planner.install" | "planner.uninstall")))
+            && features.iter().any(|f| f == "chunkedResults");
         let authority = CallAuthority::new(resources.clone(), granted, deadline);
         let mut broker = CapabilityBroker::new(manifest, authority, features);
         broker.set_scope_roots(ScopeRoots {
             home: Some(cfg.home.display().to_string()),
             pacer_home: Some(cfg.pacer_home.display().to_string()),
-            account_home: None,
+            account_home: seal.account_home.as_ref().map(|p| p.display().to_string()),
         });
         let deny = |e: BrokerError| e.to_string();
         if !resources.reads.is_empty() {
@@ -312,6 +316,7 @@ impl Session {
             granted: granted_names,
             trees,
             state,
+            delegate: seal.delegate.clone(),
         })
     }
 
@@ -409,6 +414,11 @@ impl Session {
         {
             return self.scoped(method, &params).await;
         }
+        if let Some(delegate) = self.delegate.clone()
+            && let Some((_, capability)) = DELEGATED.iter().find(|(m, _)| *m == method)
+        {
+            return self.delegated(&delegate, method, capability, params).await;
+        }
         if !BROKERED.contains(&method) {
             self.record(method, "not available to outside plugins")
                 .await;
@@ -444,6 +454,35 @@ impl Session {
                     self.record(method, &error.to_string()).await;
                 }
                 Err(rpc(code, error.to_string()))
+            }
+        }
+    }
+
+    /// A planner call's reads, listings and commands: the capability must be declared and
+    /// granted, then the call's delegate (the trusted code that made the call) answers.
+    async fn delegated(
+        &mut self,
+        delegate: &Arc<dyn CallDelegate>,
+        method: &str,
+        capability: &str,
+        params: Value,
+    ) -> Result<Value, Value> {
+        let allowed = self.declared.iter().any(|d| d == capability)
+            && self.granted.iter().any(|g| g == capability);
+        if !allowed {
+            self.record(method, "not declared or granted").await;
+            return Err(rpc(
+                "capability_denied",
+                format!("capability is not granted: {}", printable(method)),
+            ));
+        }
+        match delegate.answer(method, params).await {
+            Ok(value) => Ok(value),
+            Err((code, message)) => {
+                if code == "capability_denied" {
+                    self.record(method, &message).await;
+                }
+                Err(rpc(&code, message))
             }
         }
     }

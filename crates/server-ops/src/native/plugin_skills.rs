@@ -8,10 +8,8 @@
 //! as `plugins/bundled.ts` embeds it) and counts only while the person has it on: it is off by
 //! default, so it is enabled when `plugins.installed` holds it and `plugins.disabled` does not
 //! (`registry.ts` `offByDefault`).
-use pacer_foundation::{
-    Ctx,
-    api::{Code, CoreError},
-};
+#![allow(clippy::result_large_err)]
+use pacer_foundation::{Ctx, api::CoreError};
 use pacer_planners::skill_sources::{SkillEntry, SkillSource, SkillSources};
 use pacer_plugin_registry::{Host, HostConfig};
 use std::{collections::BTreeMap, sync::Arc};
@@ -92,28 +90,47 @@ impl SkillSources for PluginSkillSources {
     }
 }
 
-/// Refuses before an install: an unreadable plugins folder, or a disabled `pacer-planners` bundle: TypeScript then asks another planner plugin, and this build
-/// has none (a `planner` contribution is refused at discovery), so it is `planner plugin
-/// unavailable`, as TypeScript answers with no other provider.
+/// Whether the canonical `pacer-planners` bundle is on (`plugins.disabled` does not hold it).
+pub fn bundle_enabled(ctx: &Ctx) -> Result<bool, CoreError> {
+    pacer_planners::bundle_enabled(ctx)
+}
+
+/// Whether the plugins folder can be read: an unreadable one is an error, not "no skills", so a
+/// connect that cannot see the enabled plugins writes or retires nothing in silence.
 #[allow(clippy::result_large_err)]
-pub fn check(ctx: &Ctx, agent: &str) -> Result<(), CoreError> {
-    let config = pacer_plugin_ops::public_config(ctx)?;
-    if config["disabled"]
-        .as_array()
-        .is_some_and(|ids| ids.iter().any(|id| id == "pacer-planners"))
-    {
-        return Err(CoreError::new(
-            Code::PluginUnavailable,
-            format!("planner plugin unavailable: {agent}"),
-        ));
-    }
-    // An unreadable plugins folder is an error, not "no skills": a connect that cannot see the
-    // enabled plugins must not write or retire their skills in silence.
+pub fn check(ctx: &Ctx) -> Result<(), CoreError> {
     Host::disk_only(HostConfig::from_ctx(ctx, None, false)).snapshot(ctx)?;
     Ok(())
 }
 
-/// The compiled-in planners with the enabled plugins' skills.
-pub fn registry() -> pacer_agent_connect::ops::Registry {
-    pacer_planners::registry_with(Some(Arc::new(PluginSkillSources)))
+/// The planners of one request: the canonical bundle first, then installed planner plugins the
+/// serving host can run, with the enabled plugins' skills. With the bundle off and no host, an
+/// agent has no planner (TypeScript answers `planner plugin unavailable` with no provider).
+#[allow(clippy::result_large_err)]
+pub fn registry(ctx: &Ctx) -> Result<pacer_agent_connect::ops::Registry, CoreError> {
+    let lane = lane(ctx);
+    Ok(pacer_planner_host::registry_for(
+        ctx,
+        Some(Arc::new(PluginSkillSources)),
+        bundle_enabled(ctx)?,
+        lane,
+    ))
+}
+
+/// The way to the serving host's planner plugins, when this process runs one.
+pub fn lane(ctx: &Ctx) -> Option<Arc<dyn pacer_planner_host::lease::ProviderLane>> {
+    pacer_plugin_registry::serving_host().map(|host| {
+        Arc::new(super::planner_lane::HostLane {
+            host,
+            ctx: ctx.clone(),
+            handle: None,
+        }) as Arc<dyn pacer_planner_host::lease::ProviderLane>
+    })
+}
+
+/// Whether this process can answer for a planner plugin: the bundle is on, or a serving host
+/// runs the plugins.
+pub fn answers_natively(ctx: &Ctx) -> bool {
+    bundle_enabled(ctx)
+        .is_ok_and(|bundle| bundle || pacer_plugin_registry::serving_host().is_some())
 }

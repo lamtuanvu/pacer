@@ -13,11 +13,43 @@
 
 use crate::{tree::TreeGrant, usage_state::StateStore};
 use pacer_plugin_host::{CallResources, valid_path, valid_reference};
+use serde_json::Value;
 use std::{
     collections::HashMap,
     fmt,
+    future::Future,
     path::{Path, PathBuf},
+    pin::Pin,
+    sync::Arc,
 };
+
+/// A refusal a delegate gives: the error code and the message the plugin is told.
+pub type Refusal = (String, String);
+
+/// Answers the capability requests of a planner call that no exact issue can express: reads under
+/// the planner's roots, directory listings, the host's brokered integration commands and the
+/// prior record. The trusted code that makes the call implements it (see `pacer-agent-connect`);
+/// the registry has already checked that the plugin declared and was granted the capability the
+/// method needs. See [`DELEGATED`].
+pub trait CallDelegate: Send + Sync {
+    fn answer<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, Refusal>> + Send + 'a>>;
+}
+
+/// The methods a [`CallDelegate`] answers, and the capability each needs.
+pub const DELEGATED: &[(&str, &str)] = &[
+    ("capability.fs.read", "fs.read"),
+    ("capability.fs.list", "fs.read"),
+    ("capability.fs.stat", "fs.read"),
+    ("capability.fs.readRange", "fs.read"),
+    ("capability.planner.readPriorRange", "fs.read"),
+    ("capability.planner.run", "process.spawn"),
+    ("capability.process.spawn", "process.spawn"),
+    ("capability.process.outputChunk", "process.spawn"),
+];
 
 /// Most items of each kind one call may be issued.
 pub const MAX_READS: usize = 256;
@@ -70,6 +102,10 @@ pub struct CallSeal {
     pub trees: Vec<TreeGrant>,
     /// Usage state stores (`usage.state`): fixed by the host's own usage reader.
     pub stores: Vec<StateStore>,
+    /// A planner call's own answerer for the [`DELEGATED`] methods.
+    pub delegate: Option<Arc<dyn CallDelegate>>,
+    /// The account folder `${ACCOUNT_HOME}` stands for in the plugin's declared scopes.
+    pub account_home: Option<PathBuf>,
 }
 
 impl fmt::Debug for CallSeal {
@@ -88,6 +124,8 @@ impl fmt::Debug for CallSeal {
                 "stores",
                 &self.stores.iter().map(|s| &s.id).collect::<Vec<_>>(),
             )
+            .field("delegate", &self.delegate.is_some())
+            .field("account_home", &self.account_home)
             .finish()
     }
 }
@@ -361,6 +399,8 @@ impl Sealer for FileSealer {
                     })
                 })
                 .collect(),
+            delegate: None,
+            account_home: None,
         }
     }
 }

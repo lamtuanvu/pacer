@@ -68,25 +68,26 @@ impl AgentEffects for HttpEffects {
     }
 }
 
-/// The effects for a compiled-in planner, independently of the TypeScript core's presence.
-/// The engine still applies the installed-identity guard before any filesystem operation.
+/// The effects for a planner this process can serve, independently of the TypeScript core's
+/// presence: the canonical bundle, or (with it off) an installed planner plugin the serving host
+/// runs. Where neither is available the request keeps the private Core effects bridge (the TS core
+/// owns its own plugin host). The engine still applies the installed-identity guard before any
+/// filesystem operation.
 pub fn native_effects(
     ctx: &Ctx,
     params: &Value,
 ) -> Option<pacer_agent_connect::ops::NativeEffects> {
     let agent = params.get("agent").and_then(Value::as_str)?;
-    // TypeScript selects the canonical bundle before installed providers. If the operator
-    // disabled it, leave selection and invocation of an external provider with the plugin
-    // owner. A malformed strategy likewise must not silently choose a built-in fallback.
-    let config = pacer_plugin_ops::public_config(ctx).ok()?;
-    if config["disabled"]
-        .as_array()
-        .is_some_and(|ids| ids.iter().any(|id| id == "pacer-planners"))
-    {
+    // A malformed strategy or plugin config must not silently choose a built-in fallback.
+    if !super::plugin_skills::answers_natively(ctx) {
         return None;
     }
-    pacer_planners::has_planner(agent).then(|| pacer_agent_connect::ops::NativeEffects {
-        ctx: ctx.clone(),
-        registry: std::sync::Arc::new(super::plugin_skills::registry()),
-    })
+    let registry = super::plugin_skills::registry(ctx).ok()?;
+    registry
+        .find_for_removal(agent)
+        .is_some()
+        .then(|| pacer_agent_connect::ops::NativeEffects {
+            ctx: ctx.clone(),
+            registry: std::sync::Arc::new(registry),
+        })
 }

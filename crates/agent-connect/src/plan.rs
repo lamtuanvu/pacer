@@ -55,6 +55,8 @@ pub struct PlanEnv {
     pub config_env: Option<BTreeMap<String, String>>,
     pub mode: Mode,
     pub skill_folder: Option<String>,
+    /// A freshness read: a provider planner is asked `planner.plan`, with no effect authority.
+    pub prepare_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -131,6 +133,7 @@ pub struct Plan<'a> {
     pub notes: Vec<String>,
     pending: Pending,
     command_undos: Vec<Vec<String>>,
+    prior: Option<PlannerRecord>,
 }
 
 /// A planner failure: the TypeScript host reports these as `plugin_unavailable`.
@@ -149,6 +152,7 @@ impl<'a> Plan<'a> {
         env: PlanEnv,
         prior: Option<PlannerRecord>,
     ) -> Self {
+        let original = prior.clone();
         let mut record =
             prior.unwrap_or_else(|| PlannerRecord::new(&env.planner_key, env.now, &env.pacer_argv));
         record.pacer_argv = env.pacer_argv.clone();
@@ -173,7 +177,58 @@ impl<'a> Plan<'a> {
             notes: vec![],
             pending: Pending::default(),
             command_undos: vec![],
+            prior: original,
         }
+    }
+
+    /// The record this install replaces, as the manifest holds it.
+    pub fn prior(&self) -> Option<&PlannerRecord> {
+        self.prior.as_ref()
+    }
+
+    /// The engine's file layer, for a provider planner answering the plugin's reads.
+    pub fn fs(&self) -> &Fs {
+        self.fs
+    }
+
+    /// Run one command a provider planner asked for, with exactly `env`, and note its undo for
+    /// compensation before the command starts (the TypeScript lease pins both first). The record
+    /// is the provider's to return, so only the compensation list changes here.
+    pub fn run_admitted(
+        &mut self,
+        argv: &[String],
+        undo: Option<&[String]>,
+        env: &BTreeMap<String, String>,
+    ) -> Result<CmdResult, String> {
+        if let Some(undo) = undo
+            && !self.command_undos.iter().any(|c| c == undo)
+        {
+            self.command_undos.push(undo.to_vec());
+        }
+        self.runner.run(argv, env)
+    }
+
+    /// The environment of a command the lease admits (before the planner filter).
+    pub fn command_environment(&self) -> BTreeMap<String, String> {
+        self.command_env()
+    }
+
+    /// Take a provider planner's prepared plan as this plan's result: the record, the file
+    /// images, what it touched and its notes. The caller has already validated all of it.
+    pub fn adopt(
+        &mut self,
+        record: PlannerRecord,
+        files: Vec<PendingFile>,
+        touched: Vec<String>,
+        notes: Vec<String>,
+    ) {
+        self.record = record;
+        self.pending = Pending::default();
+        for file in files {
+            self.pending.set(file);
+        }
+        self.touched = touched;
+        self.notes = notes;
     }
 
     /// The regular files directly under `dir` whose name matches `glob` (`*` wildcards), as

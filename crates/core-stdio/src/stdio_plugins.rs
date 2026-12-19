@@ -223,6 +223,7 @@ impl Ownership {
                         pacer_version: env!("CARGO_PKG_VERSION").to_owned(),
                         require_gate: true,
                         serving: false,
+                        sweep: true,
                     },
                 ))
             } else {

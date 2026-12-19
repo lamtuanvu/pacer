@@ -1909,6 +1909,7 @@ dependencies = [
  "pacer-js-json",
  "pacer-lifecycle",
  "pacer-messaging-ops",
+ "pacer-planner-host",
  "pacer-routing",
  "pacer-server",
  "pacer-session-host",
@@ -1983,6 +1984,7 @@ dependencies = [
  "pacer-install",
  "pacer-message-turns",
  "pacer-messaging-ops",
+ "pacer-planner-host",
  "pacer-planners",
  "pacer-remote",
  "pacer-server",
@@ -2576,6 +2578,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-planner-host"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "pacer-agent-connect",
+ "pacer-doctor",
+ "pacer-foundation",
+ "pacer-planners",
+ "pacer-plugin-host",
+ "pacer-plugin-registry",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "pacer-planners"
 version = "0.0.0"
 dependencies = [
@@ -2586,6 +2604,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-install",
  "pacer-js-json",
+ "pacer-plugin-ops",
  "serde_json",
  "sha2",
  "tempfile",
@@ -3102,6 +3121,7 @@ dependencies = [
  "pacer-message-turns",
  "pacer-messaging-ops",
  "pacer-models",
+ "pacer-planner-host",
  "pacer-planners",
  "pacer-plugin-host",
  "pacer-plugin-ops",

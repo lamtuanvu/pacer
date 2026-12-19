@@ -1,0 +1,22 @@
+[package]
+name = "pacer-planner-host"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+test-seams = ["pacer-planners/test-seams", "pacer-plugin-registry/test-seams"]
+
+[dependencies]
+pacer-agent-connect = { path = "../agent-connect" }
+pacer-doctor = { path = "../doctor" }
+pacer-foundation = { path = "../foundation" }
+pacer-planners = { path = "../planners" }
+pacer-plugin-host = { path = "../plugin-host" }
+pacer-plugin-registry = { path = "../plugin-registry" }
+serde.workspace = true
+serde_json.workspace = true
+base64 = "0.22"
+tokio.workspace = true

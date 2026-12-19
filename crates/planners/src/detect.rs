@@ -24,7 +24,7 @@ const CACHE_S: f64 = 3600.0;
 const PLANNER_PROBE: Duration = Duration::from_secs(5);
 const BUILD_PROBE: Duration = Duration::from_secs(3);
 /// `AGENT_BINS`, in declaration order.
-const AGENTS: [(&str, &[&str]); 4] = [
+pub const AGENTS: [(&str, &[&str]); 4] = [
     ("claude-code", &["claude"]),
     ("codex", &["codex"]),
     ("cursor", &["cursor-agent", "cursor"]),
@@ -246,7 +246,7 @@ fn row(d: &Detected) -> Value {
     })
 }
 
-type Binary = Option<(&'static str, String)>;
+pub type Binary = Option<(&'static str, String)>;
 
 /// The first name of each agent found on `PATH` (none at all for a named host).
 fn binaries(ctx: &Ctx, host: Option<&str>) -> Vec<Binary> {
@@ -338,20 +338,44 @@ fn write_cache(ctx: &Ctx, file: &Path, rows: &[Value]) {
     let _ = pacer_install::atomic::write_atomic(&guard, file, body.as_bytes(), 0o600);
 }
 
+/// The version probe of a provider's `planner.detect`: the output of `path args` when it exited 0
+/// within the planner deadline and the output cap.
+pub fn probe(path: &str, args: &[&str], ctx: &Ctx) -> Option<String> {
+    run_probe(path, args, ctx, PLANNER_PROBE, 1 << 20)
+}
+
 /// The public picker rows: the planner rows, Cursor's CLI identity from its banner, and the
 /// executor-only Grok Build when one is installed.
 pub fn detect_agents(ctx: &Ctx, host: Option<&str>) -> Vec<Value> {
+    detect_agents_from(ctx, host, &|found| Ok(planner_rows(ctx, found))).unwrap_or_default()
+}
+
+/// The planner rows of the agents found on `PATH`, from where the caller gets them.
+pub type Rows = dyn Fn(&Ctx, &[Binary]) -> Result<Vec<Value>, CoreError> + Send + Sync;
+
+/// The planner rows of the binaries found, as one caller makes them.
+pub type BinaryRows<'a> = dyn Fn(&[Binary]) -> Result<Vec<Value>, CoreError> + 'a;
+
+/// [`detect_agents`] with the planner rows from `rows` (an installed planner plugin's).
+pub fn detect_agents_from(
+    ctx: &Ctx,
+    host: Option<&str>,
+    rows: &BinaryRows<'_>,
+) -> Result<Vec<Value>, CoreError> {
     let found = binaries(ctx, host);
     let file = cache_path(ctx, &found, host);
-    let mut rows = read_cache(&file, ctx.now).unwrap_or_else(|| {
-        let rows = planner_rows(ctx, &found);
-        if host.is_none() {
-            write_cache(ctx, &file, &rows);
+    let mut rows = match read_cache(&file, ctx.now) {
+        Some(rows) => rows,
+        None => {
+            let rows = rows(&found)?;
+            if host.is_none() {
+                write_cache(ctx, &file, &rows);
+            }
+            rows
         }
-        rows
-    });
+    };
     if host.is_some() {
-        return rows;
+        return Ok(rows);
     }
     let cursor = resolve_build(ctx, Product::Cursor);
     let grok = resolve_build(ctx, Product::Grok);
@@ -378,11 +402,20 @@ pub fn detect_agents(ctx: &Ctx, host: Option<&str>) -> Vec<Value> {
             "install_hint": "Install the Grok Build CLI",
         }));
     }
-    rows
+    Ok(rows)
 }
 
-/// The native `agent.detect`.
+/// The native `agent.detect` with the canonical bundle.
 pub fn agent_detect(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    agent_detect_with(
+        ctx,
+        params,
+        std::sync::Arc::new(|ctx, found| Ok(planner_rows(ctx, found))),
+    )
+}
+
+/// The native `agent.detect` with the planner rows from `rows`.
+pub fn agent_detect_with(ctx: &Ctx, params: Value, rows: std::sync::Arc<Rows>) -> OpFuture<'_> {
     Box::pin(async move {
         if ctx
             .env
@@ -396,9 +429,11 @@ pub fn agent_detect(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         }
         let host = host_param(&params)?;
         let ctx = ctx.clone();
-        tokio::task::spawn_blocking(move || Value::Array(detect_agents(&ctx, host.as_deref())))
-            .await
-            .map_err(|e| CoreError::new(Code::Internal, format!("agent detection failed: {e}")))
+        tokio::task::spawn_blocking(move || {
+            detect_agents_from(&ctx, host.as_deref(), &|found| rows(&ctx, found)).map(Value::Array)
+        })
+        .await
+        .map_err(|e| CoreError::new(Code::Internal, format!("agent detection failed: {e}")))?
     })
 }
 

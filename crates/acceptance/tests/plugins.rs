@@ -304,7 +304,7 @@ fn p8_unsupported_points_and_escaping_entries_are_refused_in_the_list() {
     let planner = install(&sb, "fx-planner", "");
     let mut m: Value =
         serde_json::from_slice(&fs::read(planner.join("pacer-plugin.json")).unwrap()).unwrap();
-    m["contributes"] = json!({"planner": {}});
+    m["contributes"] = json!({"endpoint": {}});
     fs::write(planner.join("pacer-plugin.json"), m.to_string()).unwrap();
     let escape = install(&sb, "fx-escape", "");
     let mut m: Value =
@@ -314,7 +314,10 @@ fn p8_unsupported_points_and_escaping_entries_are_refused_in_the_list() {
     let service = serve(&mut sb);
     let planner_row = row(&sb, &service, "fx-planner");
     assert_eq!(planner_row["state"], "refused");
-    assert_eq!(planner_row["error"], "not supported in this build: planner");
+    assert_eq!(
+        planner_row["error"],
+        "not supported in this build: endpoint"
+    );
     let escape_row = row(&sb, &service, "fx-escape");
     assert_eq!(escape_row["state"], "refused");
     assert!(
