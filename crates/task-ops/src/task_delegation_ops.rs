@@ -389,8 +389,10 @@ fn proceed(ctx: &Ctx, op: &str, p: &Map<String, Value>) -> Result<Admission, Cor
         "task.delegate" => native::delegate(
             ctx,
             &p.iter()
+                // `force` is the CLI's flag (TypeScript passed it in process); admission reads it.
                 .filter(|(key, _)| {
-                    *key == "dispatch" || DELEGATE.iter().any(|(name, ..)| name == key)
+                    matches!(key.as_str(), "dispatch" | "force")
+                        || DELEGATE.iter().any(|(name, ..)| name == key)
                 })
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect(),

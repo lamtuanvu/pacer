@@ -300,3 +300,32 @@ fn a7_the_tree_max_turns_caps_the_turns() {
         "no third turn"
     );
 }
+
+#[test]
+fn a8_force_still_admits_an_identical_brief() {
+    let sb = setup();
+    let service = sb.serve_ready();
+    let repo = sb.repo().display().to_string();
+    let call = |force: Option<bool>| {
+        let mut params = json!({"goal": "the same brief", "repo": repo, "difficulty": "simple"});
+        if let Some(force) = force {
+            params["force"] = json!(force);
+        }
+        sb.http(&service, "task.delegate", params).json()
+    };
+    let first = task_id(&call(Some(false)));
+    let refused = call(None);
+    let message = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("same brief is already active"),
+        "{refused}"
+    );
+    let second = task_id(&call(Some(true)));
+    assert_ne!(first, second);
+    let record = pacer_store::TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .read(&second)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record["force"], true, "{record}");
+}
