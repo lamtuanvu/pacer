@@ -120,13 +120,13 @@ Each piece lands as one branch with its own review. Common rules: acceptance run
 - Deletes: `src/clients/*`, `src/api/{client.ts, client-control-bridge.ts, ops-client-control.ts}`, `client_control_sync.rs`.
 
 ### S5.4 Discovery
-- Goal: `discovery.*` native over `discovery/state.json` (lock, `networksRev` check). Radio configuration and observations become in-process. `pair` calls a `PairingHandler` trait with a 10 s budget; with no handler it answers `unavailable` with a hint and leaves the prompt open. Discovered text is sanitised (SEC-16); the radio stays on the default-route interface and on-link sources only (SEC-11).
+- Goal: `discovery.*` native over `discovery/state.json` (lock, `networksRev` check). Radio configuration and observations become in-process. `pair` calls a `PairingHandler` trait with a 10 s budget; with no handler it answers `unavailable` with a hint and leaves the prompt open. Superseded by M3 A5: `pacer serve` always installs a handler, so with no pairing plugin Pair answers `handedOver: false` and the prompt stays open. Discovered text is sanitised (SEC-16); the radio stays on the default-route interface and on-link sources only (SEC-11).
 - Needs: S5.1, S1.3. Tier L / L. Size 2.5.
 - Acceptance:
   1. Discovery off: no UDP socket is bound on port 5353. A home with no state file has discovery on (ADR 0013); test sandboxes set `PACER_DISCOVERY=off`, which runs no radio.
   2. On and network approved: a datagram injected through the test responder seam (below) appears in `discovery.list` with a sanitised name. No real multicast is used.
   3. A TXT value of 10 KB or with control characters is dropped or cut and never stored raw.
-  4. `discovery.respond pair` with no pairing handler is `unavailable`; the prompt stays open.
+  4. `discovery.respond pair` with no pairing handler is `unavailable`; the prompt stays open. (Superseded by M3 A5: the service always has a handler, so with no pairing plugin the answer is `handedOver: false`.)
   5. Hand-corrupted state: the error names the file and the file is not overwritten. Deviation recorded at S5.4: `discovery.list` keeps TypeScript's behaviour and returns a `warning` naming the file (discovery reads as off) instead of an error, so the app can still show the recovery switch; every changing operation returns the conflict that names the file, and only `discovery.set` replaces it.
   6. Two simultaneous answers: the `networksRev` check makes the second `conflict`.
 - Deletes: `src/discovery/*`, `src/api/ops-discovery.ts`, the `/_internal/discovery` channel.

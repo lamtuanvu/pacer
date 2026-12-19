@@ -29,11 +29,10 @@ pub const UNSUPPORTED_POINTS: &[&str] = &[
 ];
 
 /// Capabilities removed for outside plugins (brokered by compiled-in code or gone), and
-/// those no broker serves: `identity.sign` and `entitlement.report` (the machine's own),
-/// `net.p2p` (except for a plugin that contributes `pairing`, whose manifest must declare it:
-/// there it is declarative, as in the TypeScript host, and has no host methods, so a
-/// `capability.net.p2p.*` request is still denied). `fs.tree` and `usage.state` are served since
-/// S2.14.
+/// those no broker serves: `identity.sign` and `entitlement.report` (the machine's own).
+/// `net.p2p` is not here: as in the TypeScript host it is declarative, so a plugin that declares
+/// it loads and is granted it like any capability, but every `capability.net.p2p.*` request is
+/// still denied (no host method serves it). `fs.tree` and `usage.state` are served since S2.14.
 /// `tasks.read` and `events.subscribe` belong to policy plugins (S2.13) and are denied by
 /// the broker until then. Refusing at load beats a plugin that starts and fails later.
 pub const UNSUPPORTED_CAPABILITIES: &[&str] = &[
@@ -47,7 +46,6 @@ pub const UNSUPPORTED_CAPABILITIES: &[&str] = &[
     "assistant.tool",
     "identity.sign",
     "entitlement.report",
-    "net.p2p",
 ];
 
 /// One plugin folder.
@@ -73,10 +71,6 @@ fn refuse_unsupported(raw: &Value) -> Result<(), String> {
             }
         }
     }
-    let pairing = raw
-        .get("contributes")
-        .and_then(Value::as_object)
-        .is_some_and(|points| points.contains_key("pairing"));
     for capability in raw
         .get("capabilities")
         .and_then(Value::as_array)
@@ -84,7 +78,7 @@ fn refuse_unsupported(raw: &Value) -> Result<(), String> {
         .flatten()
     {
         let name = capability.get("name").and_then(Value::as_str).unwrap_or("");
-        if UNSUPPORTED_CAPABILITIES.contains(&name) && !(pairing && name == "net.p2p") {
+        if UNSUPPORTED_CAPABILITIES.contains(&name) {
             return Err(format!("not supported in this build: capability {name}"));
         }
     }

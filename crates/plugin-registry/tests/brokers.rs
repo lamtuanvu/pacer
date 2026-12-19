@@ -884,7 +884,7 @@ async fn a_bad_seal_refuses_the_call_before_the_plugin_starts() {
 /// A manifest that declares a capability outside plugins do not have is refused at load.
 #[tokio::test]
 async fn unsupported_capabilities_are_refused_at_load() {
-    for name in ["identity.sign", "entitlement.report", "net.p2p", "hosts"] {
+    for name in ["identity.sign", "entitlement.report", "hosts"] {
         let fx = Fx::new();
         let mut m = support::manifest("fx-c");
         m["capabilities"] = json!([{"name": name, "scopes": ["x"]}]);
@@ -905,18 +905,49 @@ async fn unsupported_capabilities_are_refused_at_load() {
     }
 }
 
-/// `net.p2p` is declarative for a plugin that contributes `pairing` (its manifest must declare it):
-/// that plugin loads. Without `pairing` the capability is still refused.
+/// `net.p2p` is declarative, as in the TypeScript host: a plugin that declares it loads, with or
+/// without `pairing`, and its grant opens no method.
 #[tokio::test]
-async fn net_p2p_loads_for_a_pairing_plugin_only() {
+async fn net_p2p_loads_whatever_the_plugin_contributes() {
+    for contributes in [json!({"pairing": {}}), json!({"mcpTools": []})] {
+        let fx = Fx::new();
+        let mut m = support::manifest("fx-p2p");
+        m["capabilities"] = json!([{"name": "net.p2p"}]);
+        m["contributes"] = contributes;
+        fx.install_with("fx-p2p", m);
+        let host = fx.host();
+        let entry = host.snapshot(&fx.ctx).unwrap().remove(0);
+        assert_ne!(entry.state, "refused", "{:?}", entry.error);
+        host.shutdown().await;
+    }
+}
+
+/// A plugin that declares and is granted `net.p2p` gets no `capability.net.p2p.*` method.
+#[tokio::test]
+async fn a_granted_net_p2p_plugin_gets_no_net_p2p_methods() {
     let fx = Fx::new();
-    let mut m = support::manifest("fx-pair");
-    m["capabilities"] = json!([{"name": "net.p2p"}]);
-    m["contributes"] = json!({"pairing": {}});
-    fx.install_with("fx-pair", m);
+    let p = plugin(&fx, json!([{"name": "net.p2p"}]));
+    let methods = [
+        "capability.net.p2p.open",
+        "capability.net.p2p.listen",
+        "capability.peerToken.create",
+        "capability.net.listening",
+    ];
+    let reqs: Vec<Value> = methods
+        .iter()
+        .enumerate()
+        .map(|(i, m)| request(u32::try_from(i).unwrap() + 1, m, json!({})))
+        .collect();
+    p.requests(&reqs);
     let host = fx.host();
-    let entry = host.snapshot(&fx.ctx).unwrap().remove(0);
-    assert_ne!(entry.state, "refused", "{:?}", entry.error);
+    p.run(&host, CallSeal::none(Caller::Operator), T)
+        .await
+        .unwrap();
+    let a = p.answers();
+    assert_eq!(a.len(), methods.len());
+    for (m, answer) in methods.iter().zip(&a) {
+        assert!(denied(answer), "{m}: {answer}");
+    }
     host.shutdown().await;
 }
 
