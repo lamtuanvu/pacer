@@ -170,6 +170,10 @@ fn run(
     attempted: &mut bool,
 ) -> Result<TypeResult, String> {
     let socket = UnixStream::connect(path).map_err(|e| e.to_string())?;
+    // A host that stops reading must not hold the poll for ever.
+    socket
+        .set_write_timeout(Some(timing.timeout))
+        .map_err(|e| e.to_string())?;
     let mut c = Client {
         socket,
         decoder: WireDecoder::default(),

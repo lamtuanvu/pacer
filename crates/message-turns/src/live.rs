@@ -13,8 +13,8 @@ use crate::{
 };
 use pacer_foundation::{
     Ctx,
-    api::CoreError,
-    lock::{LockOptions, with_lock},
+    api::{Code, CoreError},
+    lock::{LockError, LockOptions, with_lock},
 };
 use pacer_lifecycle::message_turn::render_live_prompt;
 use pacer_messaging_ops::msg_ops::{is_closed, truthy};
@@ -99,26 +99,29 @@ pub fn live_tick(ctx: &Ctx) {
             continue;
         }
         let (ctx, id) = (ctx.at_now(), id.to_owned());
-        let spawned = std::thread::Builder::new()
+        // Dropped with the thread's closure, so a panic or a failed spawn frees the task too.
+        let flight = InFlight(id.clone());
+        let _ = std::thread::Builder::new()
             .name(format!("live-{id}"))
-            .spawn({
-                let id = id.clone();
-                move || {
-                    if let Err(error) = live_tick_task(&ctx, &id, &LiveDeps::default()) {
-                        eprintln!(
-                            "pacer: live messages for {id} stay pending: {}",
-                            error.message
-                        );
-                    }
-                    if let Ok(mut set) = IN_FLIGHT.lock() {
-                        set.remove(&id);
-                    }
+            .spawn(move || {
+                let _flight = flight;
+                if let Err(error) = live_tick_task(&ctx, &id, &LiveDeps::default()) {
+                    eprintln!(
+                        "pacer: live messages for {id} stay pending: {}",
+                        error.message
+                    );
                 }
             });
-        if spawned.is_err()
-            && let Ok(mut set) = IN_FLIGHT.lock()
-        {
-            set.remove(&id);
+    }
+}
+
+/// A task's entry in [`IN_FLIGHT`], removed on drop.
+struct InFlight(String);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if let Ok(mut set) = IN_FLIGHT.lock() {
+            set.remove(&self.0);
         }
     }
 }
@@ -129,10 +132,14 @@ pub fn live_tick_task(ctx: &Ctx, id: &str, deps: &LiveDeps) -> Result<(), CoreEr
         timeout: Duration::ZERO,
         stale: Duration::from_secs(10 * 60),
     };
-    with_lock(ctx, &format!("msg-live-{id}"), options, || {
+    match with_lock(ctx, &format!("msg-live-{id}"), options, || {
         locked(ctx, id, deps)
-    })
-    .unwrap_or(Ok(()))
+    }) {
+        Ok(done) => done,
+        // Another poll holds the task: it is on it.
+        Err(LockError::Timeout(_)) => Ok(()),
+        Err(other) => Err(CoreError::new(Code::Internal, other.to_string())),
+    }
 }
 
 fn status_mtime(dir: &Path) -> f64 {
@@ -408,8 +415,11 @@ fn deliver(
 
 /// The long body in `messages-<turn>.md` under the run directory, written whole or not at all.
 fn spill(dir: &Path, turn: &str, body: &str) -> std::io::Result<PathBuf> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::create_dir_all(dir)?;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
     let name: String = turn
         .chars()
         .map(|c| {
@@ -458,6 +468,16 @@ fn release(
     Ok(())
 }
 
+/// `reportReader` (`src/messaging/turns.ts`): the task's `origin`, and none for a managed work
+/// child or a task without one. Unlike a run-end report, there is no fallback to the person or
+/// the planner.
+fn live_reader(store: &mut TaskStore, t: &Value) -> Result<Option<String>, CoreError> {
+    if run_end::work_parent(store, text(t, "id").unwrap_or_default())?.is_some() {
+        return Ok(None);
+    }
+    Ok(text(t, "origin").map(str::to_owned))
+}
+
 /// `finishLiveTurn`: the live turn ended: report the agent's last reply to the parent and to the
 /// other senders, as a run-end report does, then end the turn. A report the agent already sent
 /// to the parent replaces the parent's copy.
@@ -474,7 +494,7 @@ pub(crate) fn finish_live_turn(
         return Ok(());
     };
     let turn = text(live, "id").unwrap_or_default().to_owned();
-    let parent = run_end::report_reader(store, id)?;
+    let parent = live_reader(store, t)?;
     let reply = transcript_report(&dir);
     let body = if reply.is_empty() {
         NO_REPLY

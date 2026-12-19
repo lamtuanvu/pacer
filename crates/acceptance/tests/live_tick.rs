@@ -410,3 +410,216 @@ fn l4_an_ended_session_keeps_the_message_pending_and_says_so() {
         "pending"
     );
 }
+
+fn frame(kind: u8, body: &Value) -> Vec<u8> {
+    let data = body.to_string().into_bytes();
+    let mut out = vec![kind];
+    out.extend((data.len() as u32).to_be_bytes());
+    out.extend(data);
+    out
+}
+
+fn read_frame(s: &mut std::os::unix::net::UnixStream) -> Option<(u8, Vec<u8>)> {
+    use std::io::Read;
+    let mut head = [0u8; 5];
+    s.read_exact(&mut head).ok()?;
+    let mut data = vec![0u8; u32::from_be_bytes(head[1..5].try_into().ok()?) as usize];
+    s.read_exact(&mut data).ok()?;
+    Some((head[0], data))
+}
+
+/// A stand-in session host the run directory points at; it records what is typed and how many
+/// clients connected.
+#[derive(Clone, Copy)]
+enum Stub {
+    /// Protocol 1.1: control is taken and released.
+    Legacy,
+    /// Protocol 1.2 that grants the window, then drops the connection on the first input.
+    DropsOnInput,
+}
+
+fn stub_host(
+    sb: &Sandbox,
+    dir: &Path,
+    kind: Stub,
+) -> (
+    std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex, atomic::AtomicUsize, atomic::Ordering};
+    let path = sb.home().parent().unwrap().join("t/stub.sock");
+    let _ = fs::remove_file(&path);
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    fs::write(dir.join("session.sock.path"), path.display().to_string()).unwrap();
+    let typed = Arc::new(Mutex::new(Vec::new()));
+    let clients = Arc::new(AtomicUsize::new(0));
+    let (bytes, count) = (typed.clone(), clients.clone());
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            count.fetch_add(1, Ordering::SeqCst);
+            while let Some((kind_byte, data)) = read_frame(&mut s) {
+                let body: Value = serde_json::from_slice(&data).unwrap_or(Value::Null);
+                let reply = |s: &mut std::os::unix::net::UnixStream, k: u8, b: Value| {
+                    let _ = s.write_all(&frame(k, &b));
+                };
+                match (kind, kind_byte) {
+                    (Stub::Legacy, 1) => {
+                        reply(&mut s, 5, json!({"controller": null, "versions": [1, 1]}))
+                    }
+                    (Stub::DropsOnInput, 1) => {
+                        reply(&mut s, 5, json!({"controller": null, "versions": [2, 2]}))
+                    }
+                    (_, 8) => reply(&mut s, 5, json!({"controller": "cli:pacer", "you": true})),
+                    (_, 9) => reply(&mut s, 5, json!({"controller": null, "you": false})),
+                    (Stub::DropsOnInput, 13) if body["done"] != true && body["cancel"] != true => {
+                        reply(&mut s, 14, json!({}))
+                    }
+                    (Stub::DropsOnInput, 10) => break,
+                    (_, 10) => bytes.lock().unwrap().extend_from_slice(&data),
+                    _ => {}
+                }
+            }
+        }
+    });
+    (typed, clients)
+}
+
+#[test]
+fn l5_a_viewer_with_unsent_input_blocks_typing_until_it_submits() {
+    use std::io::Write;
+    let sb = sandbox();
+    let service = sb.serve_ready();
+    let (id, dir) = conversation(&sb, &service);
+    let _host = Host(dir.clone());
+    let sock = fs::read_to_string(dir.join("session.sock.path"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| dir.join("session.sock"));
+    let mut viewer = std::os::unix::net::UnixStream::connect(sock).unwrap();
+    for bytes in [
+        frame(
+            1,
+            &json!({"v": 1, "client": "cli", "label": "viewer", "versions": [1, 2]}),
+        ),
+        frame(8, &json!({})),
+    ] {
+        viewer.write_all(&bytes).unwrap();
+    }
+    // The person has typed a line and not sent it (the terminal holds it until a newline).
+    let mut draft = vec![10u8];
+    draft.extend(5u32.to_be_bytes());
+    draft.extend(b"draft");
+    viewer.write_all(&draft).unwrap();
+    assert!(
+        sb.wait_until(WAIT, || dir.join("session.input").exists()),
+        "the host never saw the input"
+    );
+    status(&dir, "turn-ended", 0);
+    let sent = send(&sb, &service, &id, "wait for the viewer");
+    assert!(
+        sb.wait_until(WAIT, || stored(&sb, &id)["liveError"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("Not delivered"))),
+        "{}",
+        stored(&sb, &id)
+    );
+    assert!(
+        !typed(&dir).contains("You are continuing"),
+        "{:?}",
+        typed(&dir)
+    );
+    assert_eq!(
+        message(&sb, sent["message"]["id"].as_str().unwrap())["status"],
+        "pending"
+    );
+    assert!(stored(&sb, &id)["liveTurn"].is_null());
+    // The person sends the line: the next poll types the message.
+    let mut enter = vec![10u8];
+    enter.extend(1u32.to_be_bytes());
+    enter.push(b'\r');
+    viewer.write_all(&enter).unwrap();
+    assert!(
+        sb.wait_until(WAIT, || typed(&dir).contains("wait for the viewer")),
+        "typed: {:?}",
+        typed(&dir)
+    );
+}
+
+#[test]
+fn l6_a_long_body_goes_to_a_run_dir_file_and_only_a_short_prompt_is_typed() {
+    use std::os::unix::fs::MetadataExt;
+    let sb = sandbox();
+    let service = sb.serve_ready();
+    let (id, dir) = conversation(&sb, &service);
+    let _host = Host(dir.clone());
+    status(&dir, "turn-ended", 0);
+    let long = "y".repeat(40 * 1024);
+    send(&sb, &service, &id, &long);
+    assert!(
+        sb.wait_until(WAIT, || typed(&dir).contains("Read the new messages in")),
+        "typed: {:?}",
+        typed(&dir)
+    );
+    assert!(typed(&dir).len() < 2048, "{}", typed(&dir).len());
+    let spilled: Vec<PathBuf> = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("messages-") && n.ends_with(".md"))
+        })
+        .collect();
+    assert_eq!(spilled.len(), 1, "{spilled:?}");
+    assert!(fs::read_to_string(&spilled[0]).unwrap().contains(&long));
+    assert_eq!(fs::metadata(&spilled[0]).unwrap().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn l7_a_1_1_host_is_driven_with_take_and_release() {
+    let sb = sandbox();
+    let service = sb.serve_ready();
+    let (id, dir) = conversation(&sb, &service);
+    let _host = Host(dir.clone());
+    let (typed_bytes, _) = stub_host(&sb, &dir, Stub::Legacy);
+    status(&dir, "turn-ended", 0);
+    let sent = send(&sb, &service, &id, "legacy note");
+    assert!(
+        sb.wait_until(WAIT, || String::from_utf8_lossy(
+            &typed_bytes.lock().unwrap()
+        )
+        .contains("legacy note")),
+        "stored: {}",
+        stored(&sb, &id)
+    );
+    assert!(sb.wait_until(WAIT, || stored(&sb, &id)["liveTurn"]["id"]
+        == format!("{id}#live.1")));
+    assert_eq!(
+        message(&sb, sent["message"]["id"].as_str().unwrap())["status"],
+        "delivered"
+    );
+}
+
+#[test]
+fn l8_input_that_may_have_reached_the_agent_is_never_resent() {
+    let sb = sandbox();
+    let service = sb.serve_ready();
+    let (id, dir) = conversation(&sb, &service);
+    let _host = Host(dir.clone());
+    let (_, clients) = stub_host(&sb, &dir, Stub::DropsOnInput);
+    status(&dir, "turn-ended", 0);
+    let sent = send(&sb, &service, &id, "maybe typed");
+    assert!(
+        sb.wait_until(WAIT, || stored(&sb, &id)["liveError"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("was not resent"))),
+        "{}",
+        stored(&sb, &id)
+    );
+    let status_of = message(&sb, sent["message"]["id"].as_str().unwrap())["status"].clone();
+    assert_ne!(status_of, "pending", "{status_of}");
+    // Further polls do not connect again.
+    std::thread::sleep(Duration::from_secs(6));
+    assert_eq!(clients.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

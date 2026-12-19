@@ -60,7 +60,7 @@ pub(crate) fn report_reader(store: &mut TaskStore, id: &str) -> Result<Option<St
     messages::parent_of(store, &format!("task:{id}")).map_err(store_error)
 }
 
-fn work_parent(store: &mut TaskStore, id: &str) -> Result<Option<String>, CoreError> {
+pub(crate) fn work_parent(store: &mut TaskStore, id: &str) -> Result<Option<String>, CoreError> {
     let db = store.connection().map_err(store_error)?;
     Ok(db
         .query_row(
