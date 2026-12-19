@@ -126,6 +126,19 @@ fn string_min1(o: &mut Out, value: Option<&Y>, optional: bool) {
     }
 }
 
+/// `z.string().min(1).max(max)`; zod checks the length in UTF-16 units.
+fn string_min1_max(o: &mut Out, value: Option<&Y>, max: usize) {
+    string_min1(o, value, false);
+    if let Some(Y::String(text)) = value
+        && text.encode_utf16().count() > max
+    {
+        o.push(
+            &format!("Too big: expected string to have <={max} characters"),
+            true,
+        );
+    }
+}
+
 /// `z.number().int().min(min)`.
 fn int_min(o: &mut Out, value: Option<&Y>, min: f64, optional: bool) {
     let n = match value {
@@ -394,7 +407,7 @@ fn human_step(o: &mut Out, value: &Y) {
                     o,
                     get(m, "question"),
                     false,
-                    &["text", "kind", "options"],
+                    &["text", "kind", "options", "link"],
                     |o, q| {
                         o.key("text", |o| string_min1(o, get(q, "text"), false));
                         o.key("kind", |o| {
@@ -409,6 +422,15 @@ fn human_step(o: &mut Out, value: &Y) {
                             array(o, get(q, "options"), true, false, |o, v| {
                                 string_min1(o, v, false)
                             });
+                        });
+                        o.key("link", |o| {
+                            if let Some(link) = get(q, "link") {
+                                strict(o, Some(link), false, &["canvas"], |o, l| {
+                                    o.key("canvas", |o| {
+                                        string_min1_max(o, get(l, "canvas"), 256);
+                                    });
+                                });
+                            }
                         });
                     },
                 );
@@ -466,6 +488,7 @@ fn fanout_step(o: &mut Out, value: &Y) {
                     &[
                         &|o| literal(o, join, "all", false),
                         &|o| literal(o, join, "any", false),
+                        &|o| literal(o, join, "settled", false),
                         &|o| {
                             strict(o, join, false, &["quorum"], |o, q| {
                                 o.key("quorum", |o| int_min(o, get(q, "quorum"), 1.0, false));

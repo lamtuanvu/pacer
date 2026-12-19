@@ -177,7 +177,32 @@ pub fn settle_reviewed<S: Store>(
                     ctx.now,
                 )?;
                 effects.publish(&run.id);
-                if error.is_some() {
+                // Under `join: settled` the person's reject settles a fan-out branch: nothing is owed,
+                // and the join decides with the branches that are left.
+                let settles = error.as_deref() == Some("review rejected")
+                    && !row.key.branch.is_empty()
+                    && matches!(def.steps.get(&row.key.step_id), Some(StepDef::Fanout(f))
+                        if matches!(&f.join, pacer_workflow::schema::Join::Word(w) if w == "settled"));
+                if settles {
+                    S::mark_advanced(tx, &row.key, ctx.now)?;
+                    S::complete_wakeup(
+                        tx,
+                        &root,
+                        "step_failed",
+                        &S::step_wake_ref(&row.key),
+                        ctx.now,
+                    )?;
+                    S::complete_wakeup(
+                        tx,
+                        &root,
+                        "step_invalid",
+                        &S::step_wake_ref(&row.key),
+                        ctx.now,
+                    )?;
+                    let failed = S::get_step(tx, &row.key)?
+                        .ok_or_else(|| internal("reviewed row vanished"))?;
+                    S::join_fanout_tx(tx, &def, &failed, ctx.now, &mut effects)?;
+                } else if error.is_some() {
                     S::enqueue_wakeup(
                         tx,
                         &root,
@@ -189,7 +214,16 @@ pub fn settle_reviewed<S: Store>(
                 } else {
                     let done = S::get_step(tx, &row.key)?
                         .ok_or_else(|| internal("reviewed row vanished"))?;
-                    S::advance_tx(tx, &def, &done, done.result.as_ref(), ctx.now, &mut effects)?;
+                    if !S::join_fanout_tx(tx, &def, &done, ctx.now, &mut effects)? {
+                        S::advance_tx(
+                            tx,
+                            &def,
+                            &done,
+                            done.result.as_ref(),
+                            ctx.now,
+                            &mut effects,
+                        )?;
+                    }
                 }
                 Ok(())
             })?;

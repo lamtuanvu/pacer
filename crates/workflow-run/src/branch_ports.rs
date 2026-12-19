@@ -180,6 +180,20 @@ impl Store for Owner {
     ) -> Result<Self::Advanced, CoreError> {
         crate::engine::advance_tx(tx, def, &settled.into(), result, now, fx)
     }
+    fn join_fanout_tx(
+        tx: &Transaction<'_>,
+        def: &WorkflowDef,
+        row: &StepRow,
+        now: f64,
+        fx: &mut Self::Effects,
+    ) -> Result<bool, CoreError> {
+        let Some(pacer_workflow::schema::StepDef::Fanout(fanout)) = def.steps.get(&row.key.step_id)
+        else {
+            return Ok(false);
+        };
+        crate::fanout::join_tx(tx, def, &row.into(), fanout, now, fx)?;
+        Ok(true)
+    }
     fn load_def(db: &Connection, run: &RunRow) -> Result<Option<WorkflowDef>, CoreError> {
         crate::engine::load_def(db, &run.into())
     }

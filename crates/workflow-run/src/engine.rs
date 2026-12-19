@@ -420,6 +420,25 @@ pub fn start_step_tx(
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_else(|| "text".into());
+            let scope = pacer_workflow::template::RenderScope {
+                brief: run.brief.clone(),
+                steps: step_results(tx, &run.id)?,
+                branch: None,
+                run_id: run.id.clone(),
+                step_id: step_id.to_owned(),
+            };
+            let link = match pacer_workflow::question_link::resolve(human, &scope) {
+                Ok(link) => link,
+                Err(error) => {
+                    // A link that is not a canvas id fails the step start, naming the step.
+                    let reason = if trigger.is_some() {
+                        format!("start failed: {step_id}: {}", error.message)
+                    } else {
+                        format!("entry start failed: {}", error.message)
+                    };
+                    return fail_run_tx(tx, &run.id, &reason, None, now, fx);
+                }
+            };
             let question = db::insert_human_question(
                 tx,
                 &key,
@@ -427,6 +446,7 @@ pub fn start_step_tx(
                 &kind,
                 options,
                 if auto { "orchestrator" } else { "person" },
+                link.as_deref(),
                 now,
             )?;
             fx.questions.push(question);

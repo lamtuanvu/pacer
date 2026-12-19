@@ -16,6 +16,7 @@ mod ops;
 pub mod parse;
 pub mod plugin_store;
 pub mod plugins;
+pub mod question_link;
 pub mod replan;
 pub mod schema;
 mod shape;
