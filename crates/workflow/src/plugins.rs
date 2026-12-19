@@ -407,6 +407,10 @@ async fn sync_pages(ctx: &Ctx, host: &Host, plugin_id: &str) -> SyncOutcome {
     if !contributes_workflows(&entry) || !plugin_is_live(Some(&entry)) {
         return SyncOutcome::Skipped;
     }
+    // A bundled plugin whose definitions are compiled in has nothing to page.
+    if entry.bundled && !host.has_builtin(plugin_id) {
+        return SyncOutcome::Skipped;
+    }
     let declared: HashSet<String> = declared_names(&entry).into_iter().collect();
     if declared.is_empty() {
         return SyncOutcome::Skipped;

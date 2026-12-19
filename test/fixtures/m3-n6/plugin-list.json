@@ -1,0 +1,3240 @@
+{
+  "default": {
+    "strategy": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n",
+    "folders": {},
+    "env": {},
+    "list": {
+      "plugins": [
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-executor",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "opencode",
+                "claude",
+                "codex"
+              ]
+            },
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "secrets"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-pacer",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": false,
+          "state": "refused",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "endpoint"
+              ]
+            },
+            {
+              "name": "net.http"
+            },
+            {
+              "name": "assistant.tool"
+            }
+          ],
+          "grant": null,
+          "error": "native executable pacer-assistant-pacer is not installed next to pacer-core",
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-agent-session",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "agentSession"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-classify",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "classifier"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "127.0.0.1",
+                "api.typesafe.ai"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-design",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": false,
+          "state": "disabled",
+          "contributes": [
+            "workflow",
+            "mcpTools",
+            "commands",
+            "canvasCheck",
+            "agentSkill"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.tree"
+            },
+            {
+              "name": "canvas.projects"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-dev",
+          "version": "1.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "workflow"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-endpoints",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "endpoint"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "*"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/opencode",
+                "${PACER_HOME}/opencode/**"
+              ]
+            },
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/endpoints/test-*/hello.txt"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "git",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-direct",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "bun",
+                "codex",
+                "claude",
+                "cursor-agent",
+                "grok",
+                "agy",
+                "opencode"
+              ]
+            },
+            {
+              "name": "worktree",
+              "scopes": [
+                "task-owned"
+              ]
+            },
+            {
+              "name": "hosts",
+              "scopes": [
+                "owned-remote-pipe"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/runs/**"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-orca",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "orca",
+              "scopes": [
+                "task-owned"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-notify",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "notifier"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "osascript",
+                "notify-send"
+              ]
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-planners",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "planner"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "claude",
+                "codex",
+                "cursor-agent",
+                "cursor",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-remote-caller",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "remoteCaller"
+          ],
+          "capabilities": [
+            {
+              "name": "hosts"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-ssh",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "hostRunner"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "ssh"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-usage",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "usage"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/cache/claude-rate-limits*.json",
+                "${HOME}/.claude/state/budget/claude.json",
+                "${ACCOUNT_HOME}/state/budget/claude.json",
+                "${ACCOUNT_HOME}/sessions/**/rollout-*.jsonl"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "arkcli",
+                "opencode",
+                "codex"
+              ]
+            },
+            {
+              "name": "usage.state"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        }
+      ]
+    }
+  },
+  "design-on": {
+    "strategy": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    pacer-design:\n      version: 0.1.0\n      capabilities: [fs.tree, canvas.projects]\n      surfaces: []\n      policy: false\n      workflows: [design, design-single, design-three]\n      mcpTools: [check, critique-rubric, handoff, system-init, system-read, verify]\n      commands: [check, critique-rubric, handoff, system-init, system-read, verify]\n      agentSkills: [pacer-design]\n      canvasChecks: [design]\n",
+    "folders": {},
+    "env": {},
+    "list": {
+      "plugins": [
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-executor",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "opencode",
+                "claude",
+                "codex"
+              ]
+            },
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "secrets"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-pacer",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": false,
+          "state": "refused",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "endpoint"
+              ]
+            },
+            {
+              "name": "net.http"
+            },
+            {
+              "name": "assistant.tool"
+            }
+          ],
+          "grant": null,
+          "error": "native executable pacer-assistant-pacer is not installed next to pacer-core",
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-agent-session",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "agentSession"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-classify",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "classifier"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "127.0.0.1",
+                "api.typesafe.ai"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-design",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "workflow",
+            "mcpTools",
+            "commands",
+            "canvasCheck",
+            "agentSkill"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.tree"
+            },
+            {
+              "name": "canvas.projects"
+            }
+          ],
+          "grant": {
+            "version": "0.1.0",
+            "capabilities": [
+              "fs.tree",
+              "canvas.projects"
+            ],
+            "policy": false,
+            "workflows": [
+              "design",
+              "design-single",
+              "design-three"
+            ],
+            "mcpTools": [
+              "check",
+              "critique-rubric",
+              "handoff",
+              "system-init",
+              "system-read",
+              "verify"
+            ],
+            "commands": [
+              "check",
+              "critique-rubric",
+              "handoff",
+              "system-init",
+              "system-read",
+              "verify"
+            ],
+            "agentSkills": [
+              "pacer-design"
+            ],
+            "canvasChecks": [
+              "design"
+            ]
+          },
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-dev",
+          "version": "1.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "workflow"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-endpoints",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "endpoint"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "*"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/opencode",
+                "${PACER_HOME}/opencode/**"
+              ]
+            },
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/endpoints/test-*/hello.txt"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "git",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-direct",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "bun",
+                "codex",
+                "claude",
+                "cursor-agent",
+                "grok",
+                "agy",
+                "opencode"
+              ]
+            },
+            {
+              "name": "worktree",
+              "scopes": [
+                "task-owned"
+              ]
+            },
+            {
+              "name": "hosts",
+              "scopes": [
+                "owned-remote-pipe"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/runs/**"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-orca",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "orca",
+              "scopes": [
+                "task-owned"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-notify",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "notifier"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "osascript",
+                "notify-send"
+              ]
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-planners",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "planner"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "claude",
+                "codex",
+                "cursor-agent",
+                "cursor",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-remote-caller",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "remoteCaller"
+          ],
+          "capabilities": [
+            {
+              "name": "hosts"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-ssh",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "hostRunner"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "ssh"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-usage",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "usage"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/cache/claude-rate-limits*.json",
+                "${HOME}/.claude/state/budget/claude.json",
+                "${ACCOUNT_HOME}/state/budget/claude.json",
+                "${ACCOUNT_HOME}/sessions/**/rollout-*.jsonl"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "arkcli",
+                "opencode",
+                "codex"
+              ]
+            },
+            {
+              "name": "usage.state"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        }
+      ]
+    }
+  },
+  "design-stale-grant": {
+    "strategy": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  installed:\n    pacer-design:\n      version: 0.0.1\n      capabilities: [fs.tree]\n      policy: false\n",
+    "folders": {},
+    "env": {},
+    "list": {
+      "plugins": [
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-executor",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "opencode",
+                "claude",
+                "codex"
+              ]
+            },
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "secrets"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-pacer",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": false,
+          "state": "refused",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "endpoint"
+              ]
+            },
+            {
+              "name": "net.http"
+            },
+            {
+              "name": "assistant.tool"
+            }
+          ],
+          "grant": null,
+          "error": "native executable pacer-assistant-pacer is not installed next to pacer-core",
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-agent-session",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "agentSession"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-classify",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "classifier"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "127.0.0.1",
+                "api.typesafe.ai"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-design",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": false,
+          "state": "needs_grant",
+          "contributes": [
+            "workflow",
+            "mcpTools",
+            "commands",
+            "canvasCheck",
+            "agentSkill"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.tree"
+            },
+            {
+              "name": "canvas.projects"
+            }
+          ],
+          "grant": {
+            "version": "0.0.1",
+            "capabilities": [
+              "fs.tree"
+            ],
+            "policy": false
+          },
+          "error": "needs a grant for fs.tree, canvas.projects, workflow design, workflow design-single, workflow design-three, tool check, tool critique-rubric, tool handoff, tool system-init, tool system-read, tool verify, command check, command critique-rubric, command handoff, command system-init, command system-read, command verify, skill pacer-design, design checks of canvas kind design",
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-dev",
+          "version": "1.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "workflow"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-endpoints",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "endpoint"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "*"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/opencode",
+                "${PACER_HOME}/opencode/**"
+              ]
+            },
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/endpoints/test-*/hello.txt"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "git",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-direct",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "bun",
+                "codex",
+                "claude",
+                "cursor-agent",
+                "grok",
+                "agy",
+                "opencode"
+              ]
+            },
+            {
+              "name": "worktree",
+              "scopes": [
+                "task-owned"
+              ]
+            },
+            {
+              "name": "hosts",
+              "scopes": [
+                "owned-remote-pipe"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/runs/**"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-orca",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "orca",
+              "scopes": [
+                "task-owned"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-notify",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "notifier"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "osascript",
+                "notify-send"
+              ]
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-planners",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "planner"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "claude",
+                "codex",
+                "cursor-agent",
+                "cursor",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-remote-caller",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "remoteCaller"
+          ],
+          "capabilities": [
+            {
+              "name": "hosts"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-ssh",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "hostRunner"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "ssh"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-usage",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "usage"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/cache/claude-rate-limits*.json",
+                "${HOME}/.claude/state/budget/claude.json",
+                "${ACCOUNT_HOME}/state/budget/claude.json",
+                "${ACCOUNT_HOME}/sessions/**/rollout-*.jsonl"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "arkcli",
+                "opencode",
+                "codex"
+              ]
+            },
+            {
+              "name": "usage.state"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        }
+      ]
+    }
+  },
+  "classify-disabled": {
+    "strategy": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins: { disabled: [ pacer-classify ] }\n",
+    "folders": {},
+    "env": {},
+    "list": {
+      "plugins": [
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-executor",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "opencode",
+                "claude",
+                "codex"
+              ]
+            },
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "secrets"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-pacer",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": false,
+          "state": "refused",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "endpoint"
+              ]
+            },
+            {
+              "name": "net.http"
+            },
+            {
+              "name": "assistant.tool"
+            }
+          ],
+          "grant": null,
+          "error": "native executable pacer-assistant-pacer is not installed next to pacer-core",
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-agent-session",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "agentSession"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-classify",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": false,
+          "state": "disabled",
+          "contributes": [
+            "classifier"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "127.0.0.1",
+                "api.typesafe.ai"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-design",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": false,
+          "state": "disabled",
+          "contributes": [
+            "workflow",
+            "mcpTools",
+            "commands",
+            "canvasCheck",
+            "agentSkill"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.tree"
+            },
+            {
+              "name": "canvas.projects"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-dev",
+          "version": "1.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "workflow"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-endpoints",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "endpoint"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "*"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/opencode",
+                "${PACER_HOME}/opencode/**"
+              ]
+            },
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/endpoints/test-*/hello.txt"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "git",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-direct",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "bun",
+                "codex",
+                "claude",
+                "cursor-agent",
+                "grok",
+                "agy",
+                "opencode"
+              ]
+            },
+            {
+              "name": "worktree",
+              "scopes": [
+                "task-owned"
+              ]
+            },
+            {
+              "name": "hosts",
+              "scopes": [
+                "owned-remote-pipe"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/runs/**"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-orca",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "orca",
+              "scopes": [
+                "task-owned"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-notify",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "notifier"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "osascript",
+                "notify-send"
+              ]
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-planners",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "planner"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "claude",
+                "codex",
+                "cursor-agent",
+                "cursor",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-remote-caller",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "remoteCaller"
+          ],
+          "capabilities": [
+            {
+              "name": "hosts"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-ssh",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "hostRunner"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "ssh"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-usage",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "usage"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/cache/claude-rate-limits*.json",
+                "${HOME}/.claude/state/budget/claude.json",
+                "${ACCOUNT_HOME}/state/budget/claude.json",
+                "${ACCOUNT_HOME}/sessions/**/rollout-*.jsonl"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "arkcli",
+                "opencode",
+                "codex"
+              ]
+            },
+            {
+              "name": "usage.state"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        }
+      ]
+    }
+  },
+  "usage-shadowed": {
+    "strategy": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n",
+    "folders": {
+      "pacer-usage": {
+        "id": "pacer-usage",
+        "version": "9.9.9",
+        "publisher": "fixture",
+        "host": ">=1.0.0",
+        "tier": "free",
+        "reentrant": false,
+        "entry": "run.sh",
+        "capabilities": [
+          {
+            "name": "log"
+          }
+        ],
+        "contributes": {
+          "usage": {
+            "providers": [
+              "fixture"
+            ]
+          }
+        }
+      }
+    },
+    "env": {},
+    "list": {
+      "plugins": [
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-executor",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "opencode",
+                "claude",
+                "codex"
+              ]
+            },
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "secrets"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-pacer",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": false,
+          "state": "refused",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "endpoint"
+              ]
+            },
+            {
+              "name": "net.http"
+            },
+            {
+              "name": "assistant.tool"
+            }
+          ],
+          "grant": null,
+          "error": "native executable pacer-assistant-pacer is not installed next to pacer-core",
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-agent-session",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "agentSession"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-classify",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "classifier"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "127.0.0.1",
+                "api.typesafe.ai"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-design",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": false,
+          "state": "disabled",
+          "contributes": [
+            "workflow",
+            "mcpTools",
+            "commands",
+            "canvasCheck",
+            "agentSkill"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.tree"
+            },
+            {
+              "name": "canvas.projects"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-dev",
+          "version": "1.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "workflow"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-endpoints",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "endpoint"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "*"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/opencode",
+                "${PACER_HOME}/opencode/**"
+              ]
+            },
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/endpoints/test-*/hello.txt"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "git",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-direct",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "bun",
+                "codex",
+                "claude",
+                "cursor-agent",
+                "grok",
+                "agy",
+                "opencode"
+              ]
+            },
+            {
+              "name": "worktree",
+              "scopes": [
+                "task-owned"
+              ]
+            },
+            {
+              "name": "hosts",
+              "scopes": [
+                "owned-remote-pipe"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/runs/**"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-orca",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "orca",
+              "scopes": [
+                "task-owned"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-notify",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "notifier"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "osascript",
+                "notify-send"
+              ]
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-planners",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "planner"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "claude",
+                "codex",
+                "cursor-agent",
+                "cursor",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-remote-caller",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "remoteCaller"
+          ],
+          "capabilities": [
+            {
+              "name": "hosts"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-ssh",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "hostRunner"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "ssh"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-usage",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "usage"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/cache/claude-rate-limits*.json",
+                "${HOME}/.claude/state/budget/claude.json",
+                "${ACCOUNT_HOME}/state/budget/claude.json",
+                "${ACCOUNT_HOME}/sessions/**/rollout-*.jsonl"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "arkcli",
+                "opencode",
+                "codex"
+              ]
+            },
+            {
+              "name": "usage.state"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        }
+      ]
+    }
+  },
+  "sibling-present": {
+    "strategy": "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n",
+    "folders": {},
+    "env": {
+      "PACER_ASSISTANT_PACER_BIN": "$HOME/pacer-assistant-pacer"
+    },
+    "list": {
+      "plugins": [
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-executor",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "opencode",
+                "claude",
+                "codex"
+              ]
+            },
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "secrets"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "assistant-pacer",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "assistant"
+          ],
+          "capabilities": [
+            {
+              "name": "secrets.resolve",
+              "scopes": [
+                "endpoint"
+              ]
+            },
+            {
+              "name": "net.http"
+            },
+            {
+              "name": "assistant.tool"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-agent-session",
+          "version": "1.0.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "agentSession"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-classify",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "classifier"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "127.0.0.1",
+                "api.typesafe.ai"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-design",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": false,
+          "state": "disabled",
+          "contributes": [
+            "workflow",
+            "mcpTools",
+            "commands",
+            "canvasCheck",
+            "agentSkill"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.tree"
+            },
+            {
+              "name": "canvas.projects"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-dev",
+          "version": "1.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "workflow"
+          ],
+          "capabilities": [],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-endpoints",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "endpoint"
+          ],
+          "capabilities": [
+            {
+              "name": "net.http",
+              "scopes": [
+                "*"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/opencode",
+                "${PACER_HOME}/opencode/**"
+              ]
+            },
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/endpoints/test-*/hello.txt"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "git",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-direct",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "bun",
+                "codex",
+                "claude",
+                "cursor-agent",
+                "grok",
+                "agy",
+                "opencode"
+              ]
+            },
+            {
+              "name": "worktree",
+              "scopes": [
+                "task-owned"
+              ]
+            },
+            {
+              "name": "hosts",
+              "scopes": [
+                "owned-remote-pipe"
+              ]
+            },
+            {
+              "name": "secrets.resolve"
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${PACER_HOME}/runs/**"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-exec-orca",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "executor"
+          ],
+          "capabilities": [
+            {
+              "name": "orca",
+              "scopes": [
+                "task-owned"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-notify",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "notifier"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "osascript",
+                "notify-send"
+              ]
+            },
+            {
+              "name": "config.get"
+            },
+            {
+              "name": "log"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-planners",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "planner"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "fs.write",
+              "scopes": [
+                "${ACCOUNT_HOME}/**",
+                "${HOME}/**"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "claude",
+                "codex",
+                "cursor-agent",
+                "cursor",
+                "opencode"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-remote-caller",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "remoteCaller"
+          ],
+          "capabilities": [
+            {
+              "name": "hosts"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-ssh",
+          "version": "0.1.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "hostRunner"
+          ],
+          "capabilities": [
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "ssh"
+              ]
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        },
+        {
+          "ui": {
+            "activity": 0,
+            "panelTabs": 0,
+            "settings": 0,
+            "status": 0
+          },
+          "surfaces": [],
+          "id": "pacer-usage",
+          "version": "0.2.0",
+          "publisher": "pacer",
+          "tier": "free",
+          "bundled": true,
+          "enabled": true,
+          "state": "idle",
+          "contributes": [
+            "usage"
+          ],
+          "capabilities": [
+            {
+              "name": "fs.read",
+              "scopes": [
+                "${PACER_HOME}/cache/claude-rate-limits*.json",
+                "${HOME}/.claude/state/budget/claude.json",
+                "${ACCOUNT_HOME}/state/budget/claude.json",
+                "${ACCOUNT_HOME}/sessions/**/rollout-*.jsonl"
+              ]
+            },
+            {
+              "name": "process.spawn",
+              "scopes": [
+                "arkcli",
+                "opencode",
+                "codex"
+              ]
+            },
+            {
+              "name": "usage.state"
+            }
+          ],
+          "grant": null,
+          "error": null,
+          "pid": null
+        }
+      ]
+    }
+  }
+}

@@ -23,6 +23,7 @@ impl ClassifierPlugins for PluginClassifiers {
         if !self.host.is_serving() {
             return None;
         }
+        // Bundled first, as `find` does: `pacer-classify` answers through the built-in adapters.
         let entries = self.host.snapshot(ctx).ok()?;
         pacer_plugin_ops::extension::find(&entries, "classifier", |contribution| {
             contribution["adapters"]

@@ -297,7 +297,11 @@ async fn a_plugin_cannot_take_a_built_in_or_hand_added_id() {
         "{:?}",
         fx.rows()
     );
-    assert!(fx.log("pacer-dev").contains("built-in workflow namespace"));
+    // The folder never loads: its id belongs to the bundled plugin (N6a1), whose definitions are compiled in.
+    assert!(
+        fx.log("pacer-dev")
+            .contains("installed folder shadows the bundled plugin pacer-dev")
+    );
 
     // An id the person added by hand is theirs.
     let mine = flow("fx-flows/mine", 1, "hand written");

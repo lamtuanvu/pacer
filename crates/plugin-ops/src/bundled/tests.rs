@@ -1,0 +1,155 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+use super::*;
+use serde_json::json;
+
+fn ctx() -> Ctx {
+    let dir = std::env::temp_dir().join("pacer-bundled-test");
+    Ctx::with(dir.clone(), dir, Default::default(), 0.0)
+}
+
+fn config(disabled: &[&str], installed: Value) -> Value {
+    json!({"disabled": disabled, "installed": installed})
+}
+
+#[test]
+fn the_table_is_the_index_in_order_with_every_manifest_present() {
+    let (index, files) = sources();
+    let listed: Vec<Value> = serde_json::from_str(index).unwrap_or_default();
+    let ids: Vec<&str> = listed.iter().filter_map(|r| r["id"].as_str()).collect();
+    assert_eq!(ids.len(), 14);
+    assert_eq!(
+        rows().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ids
+    );
+    assert_eq!(files.iter().map(|(id, _)| *id).collect::<Vec<_>>(), ids);
+    let mut unique = ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), ids.len());
+    for row in rows() {
+        assert_eq!(row.manifest["id"], row.id.as_str(), "{}", row.id);
+        assert!(row.manifest["version"].is_string(), "{}", row.id);
+    }
+    let off: Vec<&str> = rows()
+        .iter()
+        .filter(|r| r.off_by_default)
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(off, ["pacer-design"]);
+    let native: Vec<&str> = rows()
+        .iter()
+        .filter(|r| r.executable.is_some())
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(native, ["assistant-pacer"]);
+}
+
+#[test]
+fn a_bundled_plugin_is_trusted_with_its_manifest_names_only() {
+    assert_eq!(
+        granted("pacer-classify"),
+        ["net.http", "secrets.resolve", "config.get", "log"]
+    );
+    assert!(granted("pacer-dev").is_empty());
+    assert!(granted("nope").is_empty());
+}
+
+#[test]
+fn a_plugin_that_is_on_by_default_is_idle_until_disabled() {
+    let row = row("pacer-usage").expect("row");
+    assert_eq!(
+        state_in(&ctx(), row, &config(&[], json!({}))),
+        State {
+            state: "idle",
+            error: None
+        }
+    );
+    assert_eq!(
+        state_in(&ctx(), row, &config(&["pacer-usage"], json!({}))).state,
+        "disabled"
+    );
+}
+
+#[test]
+fn an_off_by_default_plugin_needs_a_covering_grant() {
+    let row = row("pacer-design").expect("row");
+    assert_eq!(
+        state_in(&ctx(), row, &config(&[], json!({}))).state,
+        "disabled"
+    );
+    let stale = json!({"pacer-design": {"version": "0.0.1", "capabilities": ["fs.tree"]}});
+    let state = state_in(&ctx(), row, &config(&[], stale));
+    assert_eq!(state.state, "needs_grant");
+    assert!(
+        state.error.as_deref().is_some_and(
+            |e| e.starts_with("needs a grant for fs.tree, canvas.projects, workflow design")
+        ),
+        "{state:?}"
+    );
+    let full = json!({"pacer-design": covering_grant("pacer-design").unwrap()});
+    assert_eq!(
+        state_in(&ctx(), row, &config(&[], full.clone())).state,
+        "idle"
+    );
+    assert_eq!(
+        state_in(&ctx(), row, &config(&["pacer-design"], full)).state,
+        "disabled"
+    );
+}
+
+#[test]
+fn the_host_range_grammar_is_the_typescript_one() {
+    for (range, host, ok) in [
+        ("^1.6", "1.13.0", true),
+        (">=1.13.0", "1.13.0", true),
+        (">=1.14.0", "1.13.0", false),
+        ("^2.0", "1.13.0", false),
+        ("~1.13", "1.13.4", true),
+        ("~1.12", "1.13.0", false),
+        ("*", "1.13.0", true),
+        ("1.13.0", "1.13.0", true),
+        ("1.13", "1.13.0", true),
+        (">=01.2", "1.13.0", false),
+    ] {
+        assert_eq!(host_range_accepts(range, host), ok, "{range} {host}");
+    }
+    for row in rows() {
+        let range = row.manifest["host"].as_str().unwrap_or("");
+        assert!(
+            host_range_accepts(range, pacer_plugin_protocol::VERSION),
+            "{}",
+            row.id
+        );
+    }
+}
+
+#[test]
+fn a_missing_native_sibling_refuses_the_row() {
+    let row = row("assistant-pacer").expect("row");
+    let state = state_in(&ctx(), row, &config(&[], json!({})));
+    assert_eq!(state.state, "refused");
+    assert_eq!(
+        state.error.as_deref(),
+        Some("native executable pacer-assistant-pacer is not installed next to pacer-core")
+    );
+    let dir = std::env::temp_dir().join(format!("pacer-sibling-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let bin = dir.join("pacer-assistant-pacer");
+    std::fs::write(&bin, b"").expect("file");
+    let mut ctx = ctx();
+    ctx.env
+        .insert(SIBLING_ENV.into(), bin.display().to_string());
+    assert_eq!(state_in(&ctx, row, &config(&[], json!({}))).state, "idle");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn is_on_reads_the_strategy_file() {
+    let dir = std::env::temp_dir().join(format!("pacer-bundled-on-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let ctx = Ctx::with(dir.clone(), dir.clone(), Default::default(), 0.0);
+    assert!(is_on(&ctx, "pacer-planners"));
+    assert!(!is_on(&ctx, "pacer-design"));
+    assert!(!is_on(&ctx, "not-bundled"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

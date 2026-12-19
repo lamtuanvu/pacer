@@ -23,25 +23,10 @@ pub fn summary(ctx: &Ctx) -> Result<Value, CoreError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(CoreError::new(Code::Internal, e.to_string())),
     };
-    // Installed folders cannot shadow these compiled-in reference plugins (plugins/bundled.ts).
-    const BUNDLED: &[&str] = &[
-        "pacer-planners",
-        "pacer-endpoints",
-        "pacer-notify",
-        "pacer-classify",
-        "pacer-usage",
-        "pacer-agent-session",
-        "assistant-pacer",
-        "assistant-executor",
-        "pacer-ssh",
-        "pacer-remote-caller",
-        "pacer-exec-direct",
-        "pacer-exec-orca",
-        "pacer-dev",
-    ];
+    // Installed folders cannot shadow the compiled-in reference plugins (the bundled table).
     for folder in folders.into_iter().flatten() {
         let folder = folder.map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
-        if BUNDLED.contains(&folder.file_name().to_string_lossy().as_ref())
+        if pacer_plugin_ops::bundled::is_bundled(folder.file_name().to_string_lossy().as_ref())
             || !folder.path().is_dir()
         {
             continue;

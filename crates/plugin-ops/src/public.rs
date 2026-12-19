@@ -98,6 +98,65 @@ impl Entry {
             .map(|o| o.keys().cloned().collect())
             .unwrap_or_default()
     }
+    /// The consent lists a grant names one by one, in `GRANT_NAME_LISTS` order.
+    pub(crate) fn named_lists(&self) -> [(&'static str, Vec<String>); 5] {
+        [
+            ("workflows", self.workflows()),
+            ("mcpTools", self.names("mcpTools")),
+            ("commands", self.names("commands")),
+            ("agentSkills", self.skill_names()),
+            ("canvasChecks", self.canvas_check_names()),
+        ]
+    }
+    /// The capability names the manifest declares.
+    pub(crate) fn needs(&self) -> Vec<Value> {
+        self.manifest()["capabilities"]
+            .as_array()
+            .map(|a| a.iter().map(|c| c["name"].clone()).collect())
+            .unwrap_or_default()
+    }
+    /// `grantCovers`: the stored `grant` lists every capability, surface kind and name the manifest has.
+    pub fn covered_by(&self, grant: &Value) -> bool {
+        let lists = |field: &str| grant[field].as_array();
+        !grant.is_null()
+            && self
+                .needs()
+                .iter()
+                .all(|n| lists("capabilities").is_some_and(|a| a.contains(n)))
+            && self
+                .kinds()
+                .iter()
+                .all(|k| lists("surfaces").is_some_and(|a| a.contains(&json!(k))))
+            && self.named_lists().iter().all(|(field, names)| {
+                names
+                    .iter()
+                    .all(|name| lists(field).is_some_and(|a| a.contains(&json!(name))))
+            })
+    }
+    /// What a grant would cover, as the `needs_grant` message says it.
+    pub fn needs_text(&self) -> String {
+        const WORDS: [&str; 5] = [
+            "workflow",
+            "tool",
+            "command",
+            "skill",
+            "design checks of canvas kind",
+        ];
+        let mut parts: Vec<String> = self
+            .needs()
+            .iter()
+            .filter_map(|n| n.as_str().map(str::to_owned))
+            .collect();
+        parts.extend(self.kinds().iter().map(|k| format!("{k} surfaces")));
+        for ((_, names), word) in self.named_lists().iter().zip(WORDS) {
+            parts.extend(names.iter().map(|name| format!("{word} {name}")));
+        }
+        if parts.is_empty() {
+            "no capabilities".to_owned()
+        } else {
+            parts.join(", ")
+        }
+    }
     pub(crate) fn available(&self) -> bool {
         ENABLED.contains(&self.state.as_str())
     }
