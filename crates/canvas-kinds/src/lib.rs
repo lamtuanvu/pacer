@@ -159,35 +159,26 @@ pub async fn kind_build(ctx: &Ctx, value: Value, runs: &dyn Runs) -> Result<Valu
     build::run(ctx, p, runs).await
 }
 
-/// Only `http:` on a loopback host with no user name or password (`assertLoopbackUrl`).
+/// Only `http:` on a loopback host with no user name or password (`assertLoopbackUrl`), parsed
+/// with the WHATWG rules `new URL` uses (uppercase scheme, `127.1`, a bad port).
 fn assert_loopback(url: &str) -> Result<(), CoreError> {
-    let Some(rest) = url.strip_prefix("http://") else {
-        let scheme = url.split_once(':').filter(|(s, _)| {
-            !s.is_empty()
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
-        });
-        return Err(match scheme {
-            Some((s, _)) => invalid(format!("{}: addresses are not verified", s.to_ascii_lowercase()))
-                .hint("Only http://127.0.0.1:<port>/, http://[::1]:<port>/ and http://localhost:<port>/ are."),
-            None => invalid("that is not a URL").hint("Give the address of the running screen, for example http://127.0.0.1:5173/"),
-        });
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.contains('@') {
+    let parsed = url::Url::parse(url).map_err(|_| {
+        invalid("that is not a URL")
+            .hint("Give the address of the running screen, for example http://127.0.0.1:5173/")
+    })?;
+    if parsed.scheme() != "http" {
+        return Err(invalid(format!("{}: addresses are not verified", parsed.scheme()))
+            .hint("Only http://127.0.0.1:<port>/, http://[::1]:<port>/ and http://localhost:<port>/ are."));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(invalid("the address has a user name or password").hint("Leave them out."));
     }
-    let host = match authority.strip_prefix('[') {
-        Some(inner) => inner.split(']').next().unwrap_or_default().to_owned(),
-        None => authority
-            .split(':')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase(),
-    };
-    if !matches!(host.as_str(), "127.0.0.1" | "::1" | "localhost") {
+    if !matches!(parsed.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")) {
         return Err(invalid("only this machine's own loopback addresses are verified")
             .hint("Use http://127.0.0.1:<port>/, http://[::1]:<port>/ or http://localhost:<port>/; a LAN address or a name is never loaded."));
+    }
+    if url.encode_utf16().count() > 2048 {
+        return Err(invalid("the address is longer than 2048 characters"));
     }
     Ok(())
 }
@@ -205,10 +196,8 @@ pub async fn url_report(ctx: &Ctx, value: Value) -> Result<Value, CoreError> {
     let board = p["board"].as_str().unwrap_or_default();
     pacer_canvas::ops::board_get(ctx, json!({"id": id, "board": board})).await?;
     assert_loopback(p["url"].as_str().unwrap_or_default())?;
-    Err(err(
-        Code::Unavailable,
-        "no_renderer: canvas screenshot renderer is unavailable in this build",
-    )
+    Err(err(Code::Unavailable, "no_renderer")
+    .hint("Screenshots need Chrome, Chromium, Edge or Brave on the machine that runs pacer. PACER_CANVAS_BROWSER names one that is somewhere else.")
     .data(serde_json::Map::from_iter([(
         "reason".to_owned(),
         json!("no_renderer"),

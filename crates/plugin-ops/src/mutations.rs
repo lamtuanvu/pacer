@@ -415,7 +415,7 @@ impl MutationOperations {
                     ("agentSkills", e.skill_names()),
                     ("canvasChecks", e.canvas_check_names()),
                 ];
-                let covered = e.bundled
+                let covered = (e.bundled && !e.off_by_default)
                     || (!current.is_null()
                         && needs.iter().all(|n| {
                             current["capabilities"]
@@ -455,7 +455,7 @@ impl MutationOperations {
                     recorded.sort_unstable();
                     recorded != names.iter().map(String::as_str).collect::<Vec<_>>()
                 });
-                if !e.bundled
+                if (!e.bundled || e.off_by_default)
                     && (!covered
                         || current["version"] != m["version"]
                         || current["policy"] != policy

@@ -88,6 +88,17 @@ fn setup_base(base: Option<&str>) -> (Sandbox, Service, String) {
     (sb, service, id)
 }
 fn task(sb: &Sandbox, run: &str, step: &str, suffix: &str, file: &str, text: &str) -> String {
+    branch_task(sb, run, step, "", suffix, file, text)
+}
+fn branch_task(
+    sb: &Sandbox,
+    run: &str,
+    step: &str,
+    branch: &str,
+    suffix: &str,
+    file: &str,
+    text: &str,
+) -> String {
     let id = format!("t-20261213-120000-{suffix}");
     let base = git(sb, &sb.repo(), &["rev-parse", "HEAD"]);
     let wt = sb.scratch(&format!("wt-{suffix}")).join("tree");
@@ -108,7 +119,7 @@ fn task(sb: &Sandbox, run: &str, step: &str, suffix: &str, file: &str, text: &st
     git(sb, &wt, &["commit", "-m", "task change"]);
     pacer_store::TaskStore::open(sb.pacer_home()).unwrap().insert(&json!({"id": id, "rev": 1, "createdAt": 1_800_000_000, "title": "fixture code", "brief": {"goal": "fixture", "repo": sb.repo()}, "kind": "feature", "state": "done", "attempts": [], "worktree": wt, "baseSha": base, "workflowStep": true}), 1_800_000_000.0).unwrap();
     let conn = db::open(&ctx(sb)).unwrap();
-    conn.execute("INSERT INTO workflow_steps(run_id, step_id, attempt, branch, task_id, status, result, started_at) VALUES (?, ?, 1, '', ?, 'waiting', '{}', 1800000000)", rusqlite::params![run, step, id]).unwrap();
+    conn.execute("INSERT INTO workflow_steps(run_id, step_id, attempt, branch, task_id, status, result, started_at) VALUES (?, ?, 1, ?, ?, 'waiting', '{}', 1800000000)", rusqlite::params![run, step, branch, id]).unwrap();
     id
 }
 fn stored(sb: &Sandbox, id: &str) -> Value {
@@ -1288,5 +1299,62 @@ fn conflicting_legacy_generated_branch_waits_and_retries_without_restart() {
     let step = legacy_step(&sb, &id, "plan").unwrap();
     assert_eq!(step.status, "done");
     assert!(step.result.unwrap().get("adoptError").is_none());
+    drop(service);
+}
+
+/// N6b-7: a reviewed fan-out branch is joined (`joinFanout`), not advanced on its own. With
+/// `join: all` and a code branch under review, accepting every branch writes one join row and the run
+/// carries on once; accepting only the first leaves the join open.
+#[test]
+fn accepted_fan_out_branches_join_once_under_join_all_with_review() {
+    let (sb, service, _) = setup();
+    let def = "id: fanmerge\nversion: 1\nsteps:\n  gate:\n    type: human\n    decision: must\n    question: {text: Proceed?, kind: yes_no}\n  f:\n    type: fanout\n    branches: [x, y]\n    each:\n      type: agent\n      kind: feature\n      prompt: change {{branch}}\n    join: all\n  end:\n    type: end\nedges:\n  - [gate, f]\n  - [f, end]\n";
+    ok(&sb, &service, "workflow.add", json!({"source": def}));
+    let run = ok(
+        &sb,
+        &service,
+        "run.start",
+        json!({"workflow": "fanmerge", "repo": sb.repo(), "brief": "fan merges"}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let c = ctx(&sb);
+    let conn = db::open(&c).unwrap();
+    let row = db::require_run(&conn, &run).unwrap();
+    branch::ensure_run_branch(&c, &conn, &row).unwrap();
+    // Park both branches the way a reported code branch parks, then let the person accept them.
+    conn.execute("DELETE FROM workflow_steps WHERE run_id = ?", [&run])
+        .unwrap();
+    let x = branch_task(&sb, &run, "f", "x", "ab01", "x.txt", "x\n");
+    let y = branch_task(&sb, &run, "f", "y", "ab02", "y.txt", "y\n");
+    let joins = || -> i64 {
+        conn.query_row(
+            "SELECT count(*) FROM workflow_steps WHERE run_id = ? AND step_id = 'f' AND branch = ''",
+            [&run],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": x, "verdict": "accept"}),
+    );
+    wait_step(&sb, &service, &run, &x, "done");
+    assert_eq!(joins(), 0, "one accepted branch does not join the other");
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": y, "verdict": "accept"}),
+    );
+    wait_step(&sb, &service, &run, &y, "done");
+    assert!(
+        sb.wait_until(Duration::from_secs(15), || joins() == 1),
+        "the join row is written once both are accepted"
+    );
+    assert_eq!(joins(), 1);
     drop(service);
 }

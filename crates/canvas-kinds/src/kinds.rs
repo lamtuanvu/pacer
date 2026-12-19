@@ -257,8 +257,8 @@ pub fn preview(ctx: &Ctx, kind: &str) -> Result<Value, CoreError> {
 }
 
 /// Turning the plugin off goes through the plugin operations, so the crash window and the workflow
-/// pages follow as they do for `plugin.disable`. (Enabling uses `enable_for_kind`, which lets a
-/// bundled plugin that is off by default through.)
+/// pages follow as they do for `plugin.disable`. (Enabling does not use this: `enable` calls
+/// `enable_for_kind`, which lets a plugin that is off by default through.)
 async fn plugin_operation(
     ctx: &Ctx,
     host: &Arc<Host>,
@@ -305,16 +305,13 @@ fn change(ctx: &Ctx, host: &Host, plugin: &str, result: &Value) -> Result<Value,
 pub async fn enable(ctx: &Ctx, kind: &str) -> Result<Value, CoreError> {
     let host = host(ctx);
     let plugin = find(ctx, &host, kind)?;
-    let result = plugin_operation(
-        ctx,
-        &host,
-        "plugin.enable",
-        json!({"id": plugin.id, "grant": true}),
-    )
-    .await?;
+    let result = MutationOperations::default()
+        .enable_for_kind(ctx, &mut NativeRuntime::new(Arc::clone(&host)), &plugin.id)
+        .await?;
     tool_consent::set_planner(ctx, &plugin.id, true)?;
-    // The plugin's workflows are paged in the background, as `plugin.enable` does.
-    drop(after(ctx, &host, "plugin.enable", &plugin.id));
+    // The plugin's workflows are paged in before the answer, as TypeScript's `registry.enable`
+    // does, so nothing is left running past the request (and shutdown has nothing to abort).
+    let _ = after(ctx, &host, "plugin.enable", &plugin.id).await;
     publish(ctx);
     change(ctx, &host, &plugin.id, &result)
 }

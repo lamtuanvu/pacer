@@ -416,7 +416,8 @@ pub(crate) async fn run(ctx: &Ctx, p: Value, runs: &dyn Runs) -> Result<Value, C
                     .map_err(internal)?
                     .is_some(),
             })
-        })?
+        })
+        .inspect_err(|_| release_folder(&plan.repo, &plan.folder))?
     };
     if !known {
         let host = kinds::host(ctx);

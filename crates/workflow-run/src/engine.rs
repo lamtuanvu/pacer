@@ -423,7 +423,7 @@ pub fn start_step_tx(
             let scope = pacer_workflow::template::RenderScope {
                 brief: run.brief.clone(),
                 steps: step_results(tx, &run.id)?,
-                branch: None,
+                branch: Some(key.branch.clone()).filter(|b| !b.is_empty()),
                 run_id: run.id.clone(),
                 step_id: step_id.to_owned(),
             };

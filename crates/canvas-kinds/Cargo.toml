@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+url = "2"
 pacer-canvas = { path = "../canvas" }
 pacer-canvas-protocol = { path = "../canvas-protocol" }
 pacer-foundation = { path = "../foundation" }

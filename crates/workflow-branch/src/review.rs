@@ -201,7 +201,24 @@ pub fn settle_reviewed<S: Store>(
                     )?;
                     let failed = S::get_step(tx, &row.key)?
                         .ok_or_else(|| internal("reviewed row vanished"))?;
-                    S::join_fanout_tx(tx, &def, &failed, ctx.now, &mut effects)?;
+                    // `fanoutJoined`: a branch of an attempt that already has its join row is only
+                    // closed; the join is not decided twice.
+                    let attempt = failed
+                        .trigger
+                        .as_deref()
+                        .and_then(|t| t.strip_prefix("retry:"))
+                        .and_then(|rest| rest.split_once(':'))
+                        .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                        .and_then(|(n, _)| n.parse().ok())
+                        .unwrap_or(failed.key.attempt);
+                    let joined = S::steps_of_run(tx, &run.id)?.iter().any(|j| {
+                        j.key.branch.is_empty()
+                            && j.key.step_id == failed.key.step_id
+                            && j.key.attempt == attempt
+                    });
+                    if !joined {
+                        S::join_fanout_tx(tx, &def, &failed, ctx.now, &mut effects)?;
+                    }
                 } else if error.is_some() {
                     S::enqueue_wakeup(
                         tx,

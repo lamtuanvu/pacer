@@ -22,7 +22,7 @@ pub fn resolve(step: &HumanStep, scope: &RenderScope) -> Result<Option<String>, 
     if let Some(canvas) = resolved.as_deref().filter(|c| is_canvas_id(c)) {
         return Ok(Some(canvas.to_owned()));
     }
-    let shown: String = resolved.unwrap_or_default().chars().take(80).collect();
+    let shown: String = crate::js::utf16_prefix(&resolved.unwrap_or_default(), 80);
     Err(CoreError::new(
         Code::InvalidInput,
         format!(

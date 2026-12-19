@@ -725,6 +725,37 @@ fn url_report_is_the_persons_and_answers_no_renderer() {
         json!({"id": id, "board": "one", "url": "https://localhost:3000/"}),
     );
     assert_eq!(https["message"], "https: addresses are not verified");
+    let port = person_err(
+        &sb,
+        &s,
+        "canvas.url.report",
+        json!({"id": id, "board": "one", "url": "http://127.0.0.1:99999/"}),
+    );
+    assert_eq!(port["message"], "that is not a URL");
+    let long = person_err(
+        &sb,
+        &s,
+        "canvas.url.report",
+        json!({"id": id, "board": "one", "url": format!("http://127.0.0.1:1/{}", "a".repeat(2100))}),
+    );
+    // The generated parameter schema stops it first, as TypeScript's does.
+    assert_eq!(long["code"], "invalid_input");
+    assert!(long["message"].as_str().unwrap().contains("2048"));
+    // `new URL` takes an uppercase scheme and host: it reaches the renderer answer.
+    let upper = person_err(
+        &sb,
+        &s,
+        "canvas.url.report",
+        json!({"id": id, "board": "one", "url": "HTTP://LOCALHOST:3000/"}),
+    );
+    assert_eq!(upper["data"]["reason"], "no_renderer");
+    assert_eq!(upper["message"], "no_renderer");
+    assert!(
+        upper["hint"]
+            .as_str()
+            .unwrap()
+            .starts_with("Screenshots need Chrome")
+    );
     let none = person_err(&sb, &s, "canvas.url.report", call);
     assert_eq!(none["code"], "unavailable");
     assert_eq!(none["data"]["reason"], "no_renderer");
