@@ -9,7 +9,10 @@ pub fn stays_forwarded(ctx: &Ctx, op: &str, _params: &Value) -> bool {
         }
         // The bundle's rows are native; an installed planner plugin's need a plugin host, which
         // only the TypeScript core (or a serving core-off service) runs.
-        "agent.detect" => !crate::native::plugin_skills::answers_natively(ctx),
+        "agent.detect" => {
+            !pacer_foundation::core_off::is_off()
+                && !crate::native::plugin_skills::answers_natively(ctx)
+        }
         "service.install" | "update.apply" => {
             crate::native::install_apply_sync::stays_forwarded(ctx, op)
         }

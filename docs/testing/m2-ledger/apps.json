@@ -3,28 +3,33 @@
   "operations": [
     {
       "name": "apps.add",
-      "status": "forwarded",
-      "reason": "Orca Apps settings surface (`src/apps/`); person-only install/list/open/remove/update of approved apps."
+      "status": "native",
+      "reason": "Retired in this version (decision B18, A2): `pacer-install::retired` answers `not_allowed` with the fixed text `retired in this version: apps.add` on both doors, core on or off, and never forwards; the protocol entry stays for one release. The Orca Apps and desktop reconciliation surfaces went with the Orca plugin (docs/decisions/2026-10-20-retire-orca-plugin.md). SW4 pins both doors, core on and off, in `crates/acceptance/tests/s4_no_core.rs`.",
+      "slice": "S4 retired"
     },
     {
       "name": "apps.list",
-      "status": "forwarded",
-      "reason": "Orca Apps settings surface (`src/apps/`); person-only install/list/open/remove/update of approved apps."
+      "status": "native",
+      "reason": "Retired in this version (decision B18, A2): `pacer-install::retired` answers `not_allowed` with the fixed text `retired in this version: apps.list` on both doors, core on or off, and never forwards; the protocol entry stays for one release. The Orca Apps and desktop reconciliation surfaces went with the Orca plugin (docs/decisions/2026-10-20-retire-orca-plugin.md). SW4 pins both doors, core on and off, in `crates/acceptance/tests/s4_no_core.rs`.",
+      "slice": "S4 retired"
     },
     {
       "name": "apps.open",
-      "status": "forwarded",
-      "reason": "Orca Apps settings surface (`src/apps/`); person-only install/list/open/remove/update of approved apps."
+      "status": "native",
+      "reason": "Retired in this version (decision B18, A2): `pacer-install::retired` answers `not_allowed` with the fixed text `retired in this version: apps.open` on both doors, core on or off, and never forwards; the protocol entry stays for one release. The Orca Apps and desktop reconciliation surfaces went with the Orca plugin (docs/decisions/2026-10-20-retire-orca-plugin.md). SW4 pins both doors, core on and off, in `crates/acceptance/tests/s4_no_core.rs`.",
+      "slice": "S4 retired"
     },
     {
       "name": "apps.remove",
-      "status": "forwarded",
-      "reason": "Orca Apps settings surface (`src/apps/`); person-only install/list/open/remove/update of approved apps."
+      "status": "native",
+      "reason": "Retired in this version (decision B18, A2): `pacer-install::retired` answers `not_allowed` with the fixed text `retired in this version: apps.remove` on both doors, core on or off, and never forwards; the protocol entry stays for one release. The Orca Apps and desktop reconciliation surfaces went with the Orca plugin (docs/decisions/2026-10-20-retire-orca-plugin.md). SW4 pins both doors, core on and off, in `crates/acceptance/tests/s4_no_core.rs`.",
+      "slice": "S4 retired"
     },
     {
       "name": "apps.update",
-      "status": "forwarded",
-      "reason": "Orca Apps settings surface (`src/apps/`); person-only install/list/open/remove/update of approved apps."
+      "status": "native",
+      "reason": "Retired in this version (decision B18, A2): `pacer-install::retired` answers `not_allowed` with the fixed text `retired in this version: apps.update` on both doors, core on or off, and never forwards; the protocol entry stays for one release. The Orca Apps and desktop reconciliation surfaces went with the Orca plugin (docs/decisions/2026-10-20-retire-orca-plugin.md). SW4 pins both doors, core on and off, in `crates/acceptance/tests/s4_no_core.rs`.",
+      "slice": "S4 retired"
     }
   ]
 }

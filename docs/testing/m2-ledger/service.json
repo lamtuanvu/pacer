@@ -3,9 +3,10 @@
   "operations": [
     {
       "name": "service.handover",
-      "status": "selective",
-      "reason": "Post-upgrade runner handover wait and running-task/session version inventory for reopen prompts (`src/setup/service.ts`, owner-only handover). `pacer-update::handover` registers both ops and owns the refusals: `service.handover` is an upgrade op, so executors are refused with the upgrade refusal; `service.work` passes executors; both refuse the enforcement identity; `wait_s` is `z.number().int().min(0).max(60).optional()` with Zod issue text and unknown keys dropped. Core supplies the reference effect through the new `handover.effects` bridge (`/_internal/handover-effects`, `_internal.handover.effects`, no front-door deadline): the handover wait and the running-work inventory read the service's live runners and sessions on the TypeScript side. Over stdio an admitted request is forwarded unchanged, because an inline bridge call would hold the request loop for the wait. Work-grant callers forward (hello plus the op). Parity: `test/native-install-apply-parity.test.ts` (native service.handover / service.work refuse and validate like TypeScript and hand the wait / inventory to Core; work-grant callers stay on the TypeScript path) and `test/native-install-apply-e2e.test.ts` (both front doors reply byte-identically to `PACER_FORWARD_OPS` forcing, including errors and caller identity, with native front-door traces and handover effects). `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-update::handover` registers both ops and answers them on both doors, core on or off, with no forward and no bridge (S4.10; an attempt's `_attempt` wrapper outlives a restart, so there is nothing to hand over and the old reply shape carries zero moved). `service.handover` is an upgrade op, so executors are refused with the upgrade refusal; `service.work` passes executors; both refuse the enforcement identity; `wait_s` is `z.number().int().min(0).max(60).optional()` with Zod issue text and unknown keys dropped. A work grant is scoped process-wide (the stdio door forwards everything while the core is on, which the ledger does not count); the per-op grant predicate duplicated that and is gone core off. SW4 pins it in `crates/acceptance/tests/s4_no_core.rs`.",
+      "route": "Native (Selective)",
+      "slice": "S4.10"
     },
     {
       "name": "service.install",
@@ -21,9 +22,10 @@
     },
     {
       "name": "service.work",
-      "status": "selective",
-      "reason": "Post-upgrade runner handover wait and running-task/session version inventory for reopen prompts (`src/setup/service.ts`, owner-only handover). `pacer-update::handover` registers both ops and owns the refusals: `service.handover` is an upgrade op, so executors are refused with the upgrade refusal; `service.work` passes executors; both refuse the enforcement identity; `wait_s` is `z.number().int().min(0).max(60).optional()` with Zod issue text and unknown keys dropped. Core supplies the reference effect through the new `handover.effects` bridge (`/_internal/handover-effects`, `_internal.handover.effects`, no front-door deadline): the handover wait and the running-work inventory read the service's live runners and sessions on the TypeScript side. Over stdio an admitted request is forwarded unchanged, because an inline bridge call would hold the request loop for the wait. Work-grant callers forward (hello plus the op). Parity: `test/native-install-apply-parity.test.ts` (native service.handover / service.work refuse and validate like TypeScript and hand the wait / inventory to Core; work-grant callers stay on the TypeScript path) and `test/native-install-apply-e2e.test.ts` (both front doors reply byte-identically to `PACER_FORWARD_OPS` forcing, including errors and caller identity, with native front-door traces and handover effects). `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-update::handover` registers both ops and answers them on both doors, core on or off, with no forward and no bridge (S4.10; an attempt's `_attempt` wrapper outlives a restart, so there is nothing to hand over and the old reply shape carries zero moved). `service.handover` is an upgrade op, so executors are refused with the upgrade refusal; `service.work` passes executors; both refuse the enforcement identity; `wait_s` is `z.number().int().min(0).max(60).optional()` with Zod issue text and unknown keys dropped. A work grant is scoped process-wide (the stdio door forwards everything while the core is on, which the ledger does not count); the per-op grant predicate duplicated that and is gone core off. SW4 pins it in `crates/acceptance/tests/s4_no_core.rs`.",
+      "route": "Native (Selective)",
+      "slice": "S4.10"
     }
   ]
 }

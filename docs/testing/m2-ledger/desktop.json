@@ -39,15 +39,15 @@
     },
     {
       "name": "desktop.reconcile.cancel",
-      "status": "selective",
-      "slice": "P8/P9 desktop reconcile",
-      "reason": "Rust validates the strict schemas with Zod issue text before returning `unavailable`, after the same executor upgrade and enforcement-token refusals as `status`. Both selectively forward when the process directory is an Orca task worktree, where TypeScript resolves the strategy provider. `PACER_FORWARD_OPS` remains the escape hatch."
+      "status": "native",
+      "slice": "S4 retired",
+      "reason": "Retired in this version (decision B18, A2): `pacer-install::retired` answers `not_allowed` with the fixed text `retired in this version: desktop.reconcile.cancel` on both doors, core on or off, and never forwards; the protocol entry stays for one release. The Orca Apps and desktop reconciliation surfaces went with the Orca plugin (docs/decisions/2026-10-20-retire-orca-plugin.md). SW4 pins both doors, core on and off, in `crates/acceptance/tests/s4_no_core.rs`."
     },
     {
       "name": "desktop.reconcile.request",
-      "status": "selective",
-      "slice": "P8/P9 desktop reconcile",
-      "reason": "Rust validates the strict schemas with Zod issue text before returning `unavailable`, after the same executor upgrade and enforcement-token refusals as `status`. Both selectively forward when the process directory is an Orca task worktree, where TypeScript resolves the strategy provider. `PACER_FORWARD_OPS` remains the escape hatch."
+      "status": "native",
+      "slice": "S4 retired",
+      "reason": "Retired in this version (decision B18, A2): `pacer-install::retired` answers `not_allowed` with the fixed text `retired in this version: desktop.reconcile.request` on both doors, core on or off, and never forwards; the protocol entry stays for one release. The Orca Apps and desktop reconciliation surfaces went with the Orca plugin (docs/decisions/2026-10-20-retire-orca-plugin.md). SW4 pins both doors, core on and off, in `crates/acceptance/tests/s4_no_core.rs`."
     },
     {
       "name": "desktop.reconcile.status",

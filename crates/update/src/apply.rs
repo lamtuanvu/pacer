@@ -7,8 +7,11 @@ use serde_json::{Value, json};
 const UPGRADE_REFUSAL: &str =
     "PACER_ROLE=executor: upgrades are not allowed from a delegated task.";
 
-/// Work-grant callers, whose scope Core checks.
+/// Work-grant callers, whose scope Core checks while the core is on; with it off nothing forwards.
 pub fn stays_forwarded(ctx: &Ctx) -> bool {
+    if pacer_foundation::core_off::is_off() {
+        return false;
+    }
     ctx.env
         .get("PACER_WORK_GRANT")
         .is_some_and(|grant| !grant.is_empty())

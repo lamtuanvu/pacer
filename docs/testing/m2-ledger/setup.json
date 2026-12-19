@@ -18,6 +18,12 @@
       "status": "native",
       "slice": "M2",
       "reason": "Rust (`pacer-config-ops::setup_init_ops`) validates the planner (Zod issue text, local planner IDs), sets the planner on an existing strategy without integrations (`pacer-config::settings::set_planner_without_integrations`) or detects installed CLIs, Ollama and LM Studio (`lms ls --json`) and writes the starter strategy with the accounts migration, then publishes the `config` and `setup` changes. The Ollama `/api/tags` sub-effect uses a bridge: Rust asks Core through the setup effects bridge (`ollama_model`), which runs the `pacer init` `fetch` (`ollamaModel` in `src/install/init.ts`), so every `OLLAMA_HOST` form (scheme, port default, path, query, fragment, userinfo, IPv6, invalid values) and every response framing behaves as in TypeScript. Forwarded while `PACER_WORK_GRANT` is set."
+    },
+    {
+      "name": "setup.skip",
+      "status": "native",
+      "slice": "S4.9",
+      "reason": "`pacer-setup::setup_ops::setup_skip` writes the setup skip marker and publishes the `setup` change on both doors, core on or off, with no forward and no bridge. The caller table refuses an executor session (`PACER_ROLE=executor` or a task worktree) before the handler runs. SW4 pins it in `crates/acceptance/tests/s4_no_core.rs`. It had no ledger row, so the slice table counted it as forwarded."
     }
   ]
 }
