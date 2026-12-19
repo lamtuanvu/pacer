@@ -16,6 +16,7 @@ use pacer_store::{TaskStore, is_task_id};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
+mod messaging;
 pub(crate) mod native;
 use super::files_search_ops::providers;
 use super::lifecycle_ops::{invalid, type_name};
@@ -64,6 +65,8 @@ enum Field {
     Num(f64, f64),
     /// `z.boolean()`.
     Bool,
+    /// `messagingOverrideSchema`.
+    Messaging,
     /// `z.array(id).min(1).max(100)`.
     Ids,
 }
@@ -88,8 +91,7 @@ const KINDS: &[&str] = &[
     "research",
 ];
 
-/// `delegateSchema` with `repo` required. `dispatch` is `z.unknown()`; `messaging` is absent: the
-/// native delegation takes no `messaging` field.
+/// `delegateSchema` with `repo` required. `dispatch` is `z.unknown()`.
 const DELEGATE: Shape = &[
     (
         "difficulty",
@@ -117,6 +119,7 @@ const DELEGATE: Shape = &[
     ("timeout_min", Field::Num(1.0, 240.0), false),
     ("interactive", Field::Bool, false),
     ("group", Field::Group, false),
+    ("messaging", Field::Messaging, false),
     ("grant", Field::Bool, false),
 ];
 const RETRY: Shape = &[
@@ -305,6 +308,7 @@ fn field_issues(name: &str, field: Field, value: &Value, issues: &mut Vec<String
         Field::Bool if value.is_boolean() => {}
         Field::Bool => issues.push(expected(name, "boolean", value)),
         Field::Ids => ids_issues(name, value, issues),
+        Field::Messaging => messaging::issues(name, value, issues),
     }
 }
 
