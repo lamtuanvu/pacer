@@ -383,6 +383,25 @@ fn last_assistant_text(path: &Path) -> String {
     latest
 }
 
+/// `transcriptReport`: the last 16,000 UTF-16 units of the structured assistant text the hooks
+/// kept for this run, trimmed; empty when there is none.
+pub fn transcript_report(dir: &Path) -> String {
+    let Ok(text) = tail_file(&dir.join("transcript-report.md")) else {
+        return String::new();
+    };
+    let mut units = 0;
+    let start = text
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| {
+            units += c.len_utf16();
+            units <= 16_000
+        })
+        .last()
+        .map_or(text.len(), |(i, _)| i);
+    text[start..].trim().to_owned()
+}
+
 /// Read the last `TAIL_BYTES` of a regular file, like `tailFile` in `src/session/reports.ts`.
 /// Non-regular paths (devices, FIFOs, sockets) are refused: `/dev/zero` reports size 0 and
 /// never reaches EOF, so an unbounded read would hang or exhaust memory.

@@ -2520,6 +2520,8 @@ dependencies = [
  "pacer-read-model",
  "pacer-routing",
  "pacer-runner",
+ "pacer-session-host",
+ "pacer-sessions",
  "pacer-store",
  "serde_json",
  "tempfile",
