@@ -1865,6 +1865,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-canvas-kinds"
+version = "0.0.0"
+dependencies = [
+ "pacer-canvas",
+ "pacer-canvas-protocol",
+ "pacer-foundation",
+ "pacer-messaging-ops",
+ "pacer-plugin-ops",
+ "pacer-plugin-registry",
+ "pacer-store",
+ "pacer-workflow",
+ "pacer-workflow-branch",
+ "rand 0.9.5",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "pacer-canvas-protocol"
 version = "0.0.0"
 dependencies = [
@@ -3100,6 +3121,7 @@ dependencies = [
  "pacer-agents",
  "pacer-assistant-ops",
  "pacer-canvas",
+ "pacer-canvas-kinds",
  "pacer-cleanup",
  "pacer-config",
  "pacer-config-ops",
