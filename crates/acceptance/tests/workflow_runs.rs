@@ -49,7 +49,7 @@ fn setup(real: bool) -> Sandbox {
     sb.stub_script(
         "claude",
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*) PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
+            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*|*--version*) PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
             file.display(),
             env!("CARGO_BIN_EXE_pacer-stub-claude")
         ),
@@ -147,6 +147,12 @@ fn a_must_human_step_waits_and_the_answer_ends_the_run() {
 fn a_step_without_a_result_waits_for_the_person_and_a_skip_moves_on() {
     let sb = setup(true);
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     add(&sb, &service, TWO);
     let run = start(&sb, &service, "two");
     let id = run["id"].as_str().unwrap().to_owned();
@@ -226,6 +232,12 @@ fn a_step_without_a_result_waits_for_the_person_and_a_skip_moves_on() {
 fn a_restarted_service_continues_a_run() {
     let sb = setup(true);
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     add(&sb, &service, TWO);
     let id = start(&sb, &service, "two")["id"]
         .as_str()

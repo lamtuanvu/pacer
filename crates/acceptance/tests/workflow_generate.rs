@@ -44,7 +44,7 @@ fn setup() -> Sandbox {
     };
     fs::write(dir.join("scenario.json"), scenario.to_json().to_string()).unwrap();
     sb.stub("claude-probe", pacer_acceptance::Recipe::Ok);
-    sb.stub_script("claude",&format!("#!/bin/sh\ncase \"$*\" in *stream-json*) PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;; *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;; esac\n",dir.join("scenario.json").display(),env!("CARGO_BIN_EXE_pacer-stub-claude")));
+    sb.stub_script("claude",&format!("#!/bin/sh\nif [ -n \"$PACER_CANARY_MARKER\" ]; then exec '{1}' \"$@\"; fi\ncase \"$*\" in *--version*) exec '{1}' \"$@\" ;; esac\ncase \"$*\" in *stream-json*) PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;; *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;; esac\n",dir.join("scenario.json").display(),env!("CARGO_BIN_EXE_pacer-stub-claude")));
     for tool in ["launchctl", "systemctl", "gh", "ssh", "security"] {
         sb.stub_script(tool, "#!/bin/sh\nexit 97\n");
     }
@@ -108,6 +108,12 @@ fn answer(sb: &Sandbox, s: &Service, id: &str, step: &str, answer: &str) {
 fn all_limits_are_reported_and_invalid_submissions_exhaust_retries() {
     let sb = setup();
     let s = sb.serve();
+    let certified = sb.certify(&s, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let (id, token) = start(
         &sb,
         &s,
@@ -136,6 +142,12 @@ fn all_limits_are_reported_and_invalid_submissions_exhaust_retries() {
 fn must_approval_revises_then_starts_a_forced_must_human_child() {
     let sb = setup();
     let s = sb.serve();
+    let certified = sb.certify(&s, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let (id, token) = start(&sb, &s, Some("must"), None, limits());
     let person = sb.http(
         &s,
@@ -172,6 +184,12 @@ fn must_approval_revises_then_starts_a_forced_must_human_child() {
 fn auto_approval_requires_root_auto_and_an_unexpired_own_run_grant() {
     let sb = setup();
     let s = sb.serve();
+    let certified = sb.certify(&s, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let (id, token) = start(&sb, &s, Some("auto"), None, limits());
     submit(&sb, &s, &token, &id, human());
     let p = json!({"id":id,"step":"plan","choice":"approve","reason":"fine"});
@@ -198,6 +216,12 @@ fn auto_approval_requires_root_auto_and_an_unexpired_own_run_grant() {
 fn replan_auto_once_then_person_and_finished_step_cannot_be_dropped() {
     let sb = setup();
     let s = sb.serve();
+    let certified = sb.certify(&s, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let (id, token) = start(
         &sb,
         &s,
@@ -264,6 +288,12 @@ fn replan_auto_once_then_person_and_finished_step_cannot_be_dropped() {
 fn native_decide_summary_matches_storage_and_decision_contract() {
     let sb = setup();
     let s = sb.serve();
+    let certified = sb.certify(&s, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let (id, token) = start(&sb, &s, Some("must"), None, limits());
     let before = get(&sb, &s, &id)["run"].clone();
     let p = json!({"id":id,"kind":"summary","summary":"\u{feff}  Progress made  \u{feff}"});
@@ -306,6 +336,12 @@ fn native_decide_summary_matches_storage_and_decision_contract() {
 fn native_decide_auto_human_uses_root_policy_and_refuses_escalation() {
     let sb = setup();
     let s = sb.serve();
+    let certified = sb.certify(&s, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let (root, token) = start(&sb, &s, Some("must"), None, limits());
     // A normal child workflow, so its auto human is not forced to must by generation.
     let graph = human();
@@ -373,6 +409,12 @@ fn native_decide_auto_human_uses_root_policy_and_refuses_escalation() {
 fn native_source_string_limits_count_utf16_and_report_schema_errors() {
     let mut sb = setup();
     let s = sb.serve();
+    let certified = sb.certify(&s, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let (id, token) = start(&sb, &s, Some("must"), None, limits());
     // UTF-8 / serialized JSON exceeds 256 KiB; UTF-16 is exactly at the boundary.
     let source = format!("#{}\n{}", "😀".repeat(100_000), " ".repeat(62_142));
@@ -413,6 +455,12 @@ fn native_generate_decide_ineligible_auto_with_pending_keeps_audit() {
 fn generate_refusal(approval: &str, pending: bool) {
     let sb = setup();
     let s = sb.serve();
+    let certified = sb.certify(&s, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let (id, token) = start(&sb, &s, Some(approval), None, limits());
     if pending {
         submit(&sb, &s, &token, &id, human());
@@ -443,6 +491,12 @@ fn generate_refusal(approval: &str, pending: bool) {
 fn native_generate_decide_uses_common_blocking_question_filters() {
     let sb = setup();
     let s = sb.serve();
+    let certified = sb.certify(&s, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let (id, token) = start(&sb, &s, Some("auto"), None, limits());
     submit(&sb, &s, &token, &id, human());
     conn(&sb)

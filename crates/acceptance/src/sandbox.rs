@@ -828,6 +828,38 @@ impl Sandbox {
         }
     }
 
+    /// Certifies `runner` for strict work in the sandbox repository: the host's own canary
+    /// (`pacer dispatch probe`, a job) runs the stub Claude, whose guard hook denies the native
+    /// subagent tool, and `service` stores the certificate. Waits until the runner reads as
+    /// certified. Returns the CLI's output, with exit code 1 when it never did.
+    pub fn certify(&self, service: &Service, runner: &str) -> Output {
+        let repo = self.repo().to_string_lossy().into_owned();
+        let port = service.port.to_string();
+        let env = [("PACER_PORT", port.as_str())];
+        let started = self.cli_with_env(
+            &env,
+            &["dispatch", "probe", "--repo", &repo, "--executor", runner],
+        );
+        if started.code != 0 {
+            return started;
+        }
+        let mut last = started;
+        let certified = self.wait_until(Duration::from_secs(60), || {
+            let read = self.cli_with_env(&env, &["dispatch", "enforcement", "--repo", &repo]);
+            let found = serde_json::from_str::<Value>(&read.stdout).is_ok_and(|v| {
+                v["runners"].as_array().into_iter().flatten().any(|row| {
+                    row["runner"] == runner && row.to_string().contains("\"state\":\"certified\"")
+                })
+            });
+            last = read;
+            found
+        });
+        if !certified {
+            last.code = 1;
+        }
+        last
+    }
+
     /// Opens an authenticated event stream.
     pub fn sse(&self, service: &Service, path: &str) -> SseReader {
         SseReader::open(service.port, &service.token, path)

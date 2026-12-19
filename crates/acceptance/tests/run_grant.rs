@@ -230,7 +230,9 @@ for line in sys.stdin:
         );
     std::fs::write(&py, source).unwrap();
     sb.stub("claude-probe", pacer_acceptance::Recipe::Ok);
-    sb.stub_script("claude", &format!("#!/bin/sh\ncase \"$*\" in\n *stream-json*) exec /usr/bin/python3 '{}' \"$@\" ;;\n *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n", py.display()));
+    // The host's own canary (certification of strict work, A3c) and the version read go to the
+    // stub Claude, which runs the real guard hook; the attempt itself goes to the script above.
+    sb.stub_script("claude", &format!("#!/bin/sh\nif [ -n \"$PACER_CANARY_MARKER\" ]; then exec '{}' \"$@\"; fi\ncase \"$*\" in\n *--version*) exec '{}' \"$@\" ;;\n *stream-json*) exec /usr/bin/python3 '{}' \"$@\" ;;\n *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n", env!("CARGO_BIN_EXE_pacer-stub-claude"), env!("CARGO_BIN_EXE_pacer-stub-claude"), py.display()));
     log
 }
 
@@ -255,6 +257,12 @@ fn planner_switch_and_typed_resume_refusal_launch_fresh_handover_once() {
         }
         let service = sb.serve();
         let log = install_launch_stub(&sb, service.port, false);
+        let certified = sb.certify(&service, "claude-code");
+        assert_eq!(
+            certified.code, 0,
+            "{}{}",
+            certified.stdout, certified.stderr
+        );
         let (run, _) = runs(&sb, &service);
         let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
         db.execute_batch("BEGIN IMMEDIATE").unwrap();
@@ -357,6 +365,12 @@ fn workflow_step_attempt_credential_reports_result_and_ends_run() {
     sb.stub("codex", pacer_acceptance::Recipe::Ok);
     let service = sb.serve();
     let log = install_launch_stub(&sb, service.port, true);
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let source = "id: credential-step\nversion: 1\nentry: work\nsteps:\n  work:\n    type: agent\n    kind: research\n    code: false\n    prompt: report result\n  next:\n    type: agent\n    kind: research\n    code: false\n    prompt: report next result\n  done:\n    type: end\nedges:\n  - [work, next]\n  - [next, done]\n";
     assert_eq!(
         sb.http(&service, "workflow.add", json!({"source":source}))
@@ -465,6 +479,12 @@ fn ordinary_first_and_successfully_resumed_turns_receive_current_inputs_and_repo
     sb.set_env("PACER_STUB_STEP_RESULT", "1");
     let service = sb.serve();
     let log = install_launch_stub(&sb, service.port, false);
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let (run, _) = runs(&sb, &service);
     let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
     let definition = json!({"id":"planner-inputs","version":1,"entry":"work","steps":{"work":{"type":"agent","role":"orchestrator","prompt":"Follow definition instructions {{brief}}"},"pause":{"type":"human","decision":"must","question":{"text":"Wait?","kind":"yes_no"}}},"edges":[{"from":"work","to":"pause"}]});
@@ -601,6 +621,12 @@ fn persisted_planner_admission_waits_when_drain_wins_recovery_order() {
     drop(service);
     let service = sb.serve();
     let log = install_launch_stub(&sb, service.port, false);
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     std::fs::remove_file(pause).unwrap();
     // Give multiple drain ticks the unbound task. This is not a status-timer wait.
     let observed = Instant::now();
@@ -657,6 +683,12 @@ fn child_owned_planner_turn_uses_runner_grant_for_run_operation() {
     let sb = launch_sandbox();
     let service = sb.serve();
     let log = install_launch_stub(&sb, service.port, false);
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let (root, child) = runs(&sb, &service);
     let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
     db.execute(

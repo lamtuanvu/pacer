@@ -34,7 +34,7 @@ fn setup(delay: u64) -> Sandbox {
     let path = sb.scratch("scenario").join("scenario.json");
     fs::write(&path, scenario.to_json().to_string()).unwrap();
     sb.stub("claude-probe", pacer_acceptance::Recipe::Ok);
-    sb.stub_script("claude",&format!("#!/bin/sh\ncase \"$*\" in\n *stream-json*) PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",path.display(),env!("CARGO_BIN_EXE_pacer-stub-claude")));
+    sb.stub_script("claude",&format!("#!/bin/sh\nif [ -n \"$PACER_CANARY_MARKER\" ]; then exec '{1}' \"$@\"; fi\ncase \"$*\" in *--version*) exec '{1}' \"$@\" ;; esac\ncase \"$*\" in\n *stream-json*) PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",path.display(),env!("CARGO_BIN_EXE_pacer-stub-claude")));
     sb
 }
 fn ok(sb: &Sandbox, s: &Service, op: &str, p: Value) -> Value {
@@ -70,6 +70,12 @@ fn fail(db: &Connection, run: &str, step: &str) {
 fn lost_wake_scan_and_failure_during_turn_wait_for_next_turn() {
     let sb = setup(5000);
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let run = run(&sb, &service);
     let db = conn(&sb);
     // No wake row: the service's needs-orchestrator scan must discover this failure.
@@ -130,6 +136,12 @@ fn lost_wake_scan_and_failure_during_turn_wait_for_next_turn() {
 fn three_failed_planners_block_and_person_retry_starts_once() {
     let sb = setup(10);
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let run = run(&sb, &service);
     let db = conn(&sb);
     fail(&db, &run, "a");
@@ -191,6 +203,12 @@ fn three_failed_planners_block_and_person_retry_starts_once() {
 fn starting_orphan_restart_twice_refunds_once() {
     let sb = setup(10);
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let run = run(&sb, &service);
     let db = conn(&sb);
     drop(service);
@@ -199,6 +217,12 @@ fn starting_orphan_restart_twice_refunds_once() {
     db.execute("INSERT INTO workflow_wakeups(run_id,cause,ref,created_at,turn_id,by_person) VALUES (?,'message','orphan',1,'orphan',0)",[&run]).unwrap();
     for _ in 0..2 {
         let service = sb.serve();
+        let certified = sb.certify(&service, "claude-code");
+        assert_eq!(
+            certified.code, 0,
+            "{}{}",
+            certified.stdout, certified.stderr
+        );
         assert!(sb.wait_until(WAIT, || count(
             &db,
             "SELECT COUNT(*) FROM workflow_turns WHERE run_id=? AND status='failed'",
@@ -228,6 +252,12 @@ fn starting_orphan_restart_twice_refunds_once() {
 fn concurrent_failure_wakes_start_one_service_turn() {
     let sb = setup(5000);
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let run = run(&sb, &service);
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
     let threads:Vec<_>=(0..2).map(|i| {
@@ -269,6 +299,12 @@ fn concurrent_failure_wakes_start_one_service_turn() {
 fn budget_questions_are_stable_and_current_revision_raise_unblocks() {
     let sb = setup(5000);
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let run = run(&sb, &service);
     let db = conn(&sb);
     // Seed the first 47 successful turns; the next turn crosses the 80% bound.
@@ -347,6 +383,12 @@ fn budget_questions_are_stable_and_current_revision_raise_unblocks() {
 fn pacing_and_person_pauses_survive_mode_changes() {
     let sb = setup(5000);
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let run = run(&sb, &service);
     let db = conn(&sb);
     db.execute(
@@ -411,6 +453,12 @@ fn pacing_and_person_pauses_survive_mode_changes() {
 fn planner_limit_holds_until_reset_and_never_tries_another_runner() {
     let sb = setup(5000);
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let run = run(&sb, &service);
     let db = conn(&sb);
     let reset = std::time::SystemTime::now()
@@ -476,6 +524,12 @@ fn run_controls_queue_switch_and_seen_summary_round_trip() {
     let sb = setup(15000);
     sb.stub_script("cursor-agent", "#!/bin/sh\nexit 97\n");
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let run = run(&sb, &service);
     let db = conn(&sb);
     let current = ok(&sb, &service, "run.get", json!({"id":run}));

@@ -53,7 +53,7 @@ fn claude(sb: &Sandbox, scenario: &Scenario) -> PathBuf {
     sb.stub_script(
         "claude",
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*) echo \"$*\" >> '{}'; PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
+            "#!/bin/sh\nif [ -n \"$PACER_CANARY_MARKER\" ]; then exec '{2}' \"$@\"; fi\ncase \"$*\" in\n  *--version*) exec '{2}' \"$@\" ;;\n  *stream-json*) echo \"$*\" >> '{0}'; PACER_STUB_CLAUDE_SCENARIO='{1}' exec '{2}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
             starts.display(),
             file.display(),
             env!("CARGO_BIN_EXE_pacer-stub-claude")
@@ -139,6 +139,12 @@ fn m6_a_retry_on_done_managed_work_resumes_the_recorded_harness_session() {
     let sb = setup(CLAUDE, true);
     let log = claude(&sb, &quick());
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let reply = sb.http(
         &service,
         "dispatch.submit",
@@ -200,6 +206,12 @@ fn m6_a_resume_the_harness_refuses_falls_back_to_one_fresh_attempt() {
     let sb = setup(CLAUDE, true);
     let log = claude(&sb, &quick());
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let reply = sb.http(
         &service,
         "dispatch.submit",

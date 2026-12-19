@@ -1,12 +1,15 @@
 //! Write-ahead steps 2 and 3 (design §3.5): placement and worktree (S1.7), the environment, the
 //! driver's argv, `launch.json` in a fresh run directory, and the gated wrapper. Step 1 (the
 //! reservation) is the drain's; step 5 (recording the wrapper) is here too.
-use super::{Inner, store};
+use super::{
+    Inner, store,
+    strict::{Refused, Strict},
+};
 use pacer_exec::{
     driver::{AttemptPlan, DriverLaunch, RunnerSpec, SessionSpec, TaskView},
     env::executor_env,
     launch::{self, Launch},
-    login_env::Env,
+    login_env::{Env, TerminalEnv},
     start::start_attempt,
 };
 use pacer_foundation::Ctx;
@@ -54,6 +57,8 @@ pub(crate) struct Refusal {
     pub started_at: f64,
     /// A stop was requested before the wrapper started: no executor ran (R52).
     pub stopped: bool,
+    /// Strict work whose native control is not verified now: the task waits instead of failing.
+    pub unverified: Option<String>,
 }
 
 impl Ready {
@@ -341,6 +346,7 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         model,
         started_at,
         stopped: false,
+        unverified: None,
     };
     pause(inner, ctx, "reserve");
     let strategy = inner.host.strategy().map_err(|e| refuse(e.0, 1, None))?;
@@ -348,6 +354,20 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         .ok_or_else(|| refuse(format!("runner not configured: {executor}"), 1, None))?
         .clone();
     let agent = runner["agent"].as_str().unwrap_or(&executor).to_owned();
+    // Strict work is checked again, right before anything is made for the launch (fail closed).
+    let strict =
+        match super::strict::prepare(inner, ctx, task, &strategy, &executor, &agent, attempt) {
+            Ok(strict) => strict,
+            Err(Refused::Unverified(reason)) => {
+                return Err(Refusal {
+                    unverified: Some(format!(
+                        "Native subagent control unverified for {executor}: {reason}"
+                    )),
+                    ..refuse(reason, 1, None)
+                });
+            }
+            Err(Refused::Failed(text)) => return Err(refuse(text, 1, None)),
+        };
     // A managed task runs the model its decision selected, and records the tier it was chosen under.
     let managed = crate::drain::selected(&inner.home, task);
     let model = match &managed {
@@ -459,7 +479,14 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let base = inner.login.terminal_env(&service, &placed.workdir);
+    // Strict work runs with exactly the service environment its certification checked.
+    let base = if strict.is_some() {
+        TerminalEnv::Service {
+            reason: super::strict::SERVICE_ENV.into(),
+        }
+    } else {
+        inner.login.terminal_env(&service, &placed.workdir)
+    };
     let built = executor_env(&base, &service, &account.env, &id, &placed.workdir);
     let mut env = built.env.clone();
     // `execution.build_cache`: share compiled Rust dependencies across tasks through sccache (#1538).
@@ -523,11 +550,23 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
             ));
         }
     }
+    // The settings file is written once the run directory exists (`launch::prepare` makes it);
+    // the argv names it now.
+    if strict.as_ref().is_some_and(|s| s.settings.is_some()) {
+        argv = super::strict::claude_argv(&argv, &super::strict::settings_path(&dir));
+    }
     env.extend(spec.env.clone());
     env.remove("PACER_ENFORCEMENT_TOKEN");
     env.extend(
         super::credentials::issue(ctx, task, attempt).map_err(|e| refuse(e, 1, model.clone()))?,
     );
+    if let Some(strict) = &strict {
+        env.insert("PACER_ENFORCEMENT_MODE".into(), "strict".into());
+        env.insert(
+            "PACER_GUARD_FAILURE_MARKER".into(),
+            strict.marker.to_string_lossy().into_owned(),
+        );
+    }
     // The brief is the first turn (service side); keep a copy for the tracker.
     let file = Launch {
         driver: driver_id.to_owned(),
@@ -543,6 +582,19 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         stop_grace_ms: None,
     };
     launch::prepare(&dir, file).map_err(|e| refuse(e.to_string(), 1, model.clone()))?;
+    if let Some(Strict {
+        settings: Some(settings),
+        ..
+    }) = &strict
+    {
+        super::strict::write_settings(&dir, settings).map_err(|e| {
+            refuse(
+                format!("the strict Claude settings could not be written: {e}"),
+                1,
+                model.clone(),
+            )
+        })?;
+    }
     let _ = pacer_foundation::fsutil::write_private(&dir.join("turn.txt"), prompt.as_bytes());
     let _ = pacer_foundation::fsutil::write_private(
         &dir.join("environment.json"),

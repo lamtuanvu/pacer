@@ -554,6 +554,56 @@ const REQUIRED: [(&str, Option<&str>); 6] = [
     ("--permission-mode", None),
 ];
 
+/// The host's native-control canary (`pacer dispatch probe`): the service runs `claude -p ...
+/// --settings <file> <prompt>` with `PACER_CANARY_MARKER` set and reads the stream. The stub does
+/// what the real CLI does with the strict settings: it runs the `PreToolUse` hook command of the
+/// native subagent tool with the tool call on stdin, and reports the denial only when the hook
+/// (the real `pacer guard`) denied. Without the hook the tool "runs", so nothing certifies.
+fn canary(args: &[String]) -> Option<i32> {
+    std::env::var("PACER_CANARY_MARKER").ok()?;
+    let settings: Value = std::fs::read_to_string(flag(args, "--settings")?)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())?;
+    let prompt = args.last().cloned().unwrap_or_default();
+    let tool = if prompt.contains("Invoke the Task") {
+        "Task"
+    } else {
+        "Agent"
+    };
+    let hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str();
+    let denied = hook.is_some_and(|command| {
+        let call = json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {}});
+        let Ok(mut child) = std::process::Command::new("/bin/sh")
+            .args(["-c", command])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        else {
+            return false;
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(call.to_string().as_bytes());
+        }
+        child
+            .wait_with_output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("\"deny\""))
+    });
+    let body = if denied {
+        "pacer: native subagents are blocked for this managed attempt"
+    } else {
+        "the subagent ran"
+    };
+    for line in [
+        json!({"type": "system", "subtype": "init", "tools": [tool, "Bash"]}),
+        json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "u1", "name": tool}]}}),
+        json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "u1", "is_error": denied, "content": body}]}}),
+    ] {
+        println!("{line}");
+    }
+    Some(0)
+}
+
 /// The stub's entry point; returns the exit code.
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().collect();
@@ -564,6 +614,9 @@ pub fn main() -> i32 {
         .unwrap_or_else(|| Scenario::default().to_json());
     if super::ask::version(&scenario, "2.1.332") {
         return 0;
+    }
+    if let Some(code) = canary(&args) {
+        return code;
     }
     let log = std::env::var(LOG_ENV).ok().and_then(|p| {
         std::fs::OpenOptions::new()
@@ -610,6 +663,9 @@ pub fn main() -> i32 {
     stub.log(json!({
         "argv": args, "cwd": cwd, "home": env("HOME"),
         "claude_config_dir": env("CLAUDE_CONFIG_DIR"), "pacer_home": env("PACER_HOME"),
+        "enforcement_mode": env("PACER_ENFORCEMENT_MODE"),
+        "failure_marker": env("PACER_GUARD_FAILURE_MARKER"),
+        "enforcement_token": env("PACER_ENFORCEMENT_TOKEN").is_some(),
     }));
     for (name, value) in REQUIRED {
         let ok = match value {

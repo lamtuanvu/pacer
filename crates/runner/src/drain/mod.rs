@@ -12,6 +12,7 @@ mod host;
 mod managed;
 mod order;
 mod reserve;
+mod strict;
 
 pub use host::{DrainError, DrainHost, LaunchError, Launcher, Resolve};
 pub(crate) use managed::selected;
@@ -237,7 +238,13 @@ impl Drain {
         if read_pause(ctx).is_some() {
             return Ok(());
         }
-        for _ in 0..ADMISSION_ATTEMPTS {
+        for round in 0..ADMISSION_ATTEMPTS {
+            // A root that ran out of strict routes loses its work node between rounds.
+            let work = if round == 0 {
+                work.clone()
+            } else {
+                state.work(id)?
+            };
             match self.admit(ctx, state, id, &repo, work.as_ref(), lease, budget, report)? {
                 Step::Retry => {}
                 Step::Done => return Ok(()),
@@ -406,7 +413,10 @@ impl Drain {
         let dropped = selection.is_some()
             && permitted.is_empty()
             && task["interactionMode"] != "conversation";
-        let dispatched = match work.filter(|_| !dropped) {
+        // A planner turn is ranked over its planner alone and is not managed work in TypeScript
+        // (`createTask`, no work node): no engine, no reservation, no native-control check.
+        let planner_turn = task["kind"] == "orchestrate";
+        let dispatched = match work.filter(|_| !dropped && !planner_turn) {
             Some(work) => {
                 match self.resolve(
                     ctx, state, &task, work, &strategy, &routed, &epoch, budget, report,
@@ -449,8 +459,25 @@ impl Drain {
             }
             Reserved::Task { task, queue } => {
                 if let (Some(chosen), Some(work)) = (dispatched.as_deref(), work)
-                    && let Some(step) =
-                        self.revalidate(ctx, state, &task, work, &epoch, chosen, &queue, report)?
+                    && let Some(step) = self.revalidate(
+                        ctx, state, &task, work, &epoch, chosen, &routed, &queue, report,
+                    )?
+                {
+                    return Ok(step);
+                }
+                // Strict work is launched only on a certificate read now (`runner.ts` `:921`).
+                if let Some(work) = work
+                    && !planner_turn
+                    && work["options"]["delegationEnforcement"] == "strict"
+                    && let Some(step) = self.strict_launch(
+                        ctx,
+                        state,
+                        &task,
+                        &strategy,
+                        &routed.candidates,
+                        &queue,
+                        report,
+                    )?
                 {
                     return Ok(step);
                 }
