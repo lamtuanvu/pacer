@@ -9,7 +9,9 @@
 use super::status_loops::StatusParts;
 use pacer_config::strategy::load_strategy;
 use pacer_foundation::{Ctx, api::CoreError, lock::LockOptions};
-use pacer_lifecycle::{AdmissionError, policy::PolicyGate, read_project_strategies};
+use pacer_lifecycle::{
+    AdmissionError, AdmissionState, policy::PolicyGate, read_project_strategies,
+};
 use pacer_routing::machine::{Signals, system_signals};
 use pacer_runner::{
     attempt::AttemptRunner,
@@ -83,10 +85,35 @@ impl DrainHost for ServeHost {
         pacer_task_ops::task_delegation_ops::policy_gate(&self.parts.ctx)
     }
     /// `prepareLaunch`: the picked account's usage is read again before the launch.
-    fn prepare_launch(&self, ctx: &Ctx, runner: &str) -> Option<String> {
+    fn prepare_launch(&self, ctx: &Ctx, runner: &str) -> Option<Value> {
         let cache = &self.parts.cache;
         let prepared = pacer_dispatch_ops::preview_ops::prepare_launch(cache, ctx, runner);
         self.parts.handle.block_on(prepared)
+    }
+    fn launch_evidence_current(&self, ctx: &Ctx, prepared: &Value, runner: &str) -> bool {
+        pacer_dispatch_ops::preview_ops::launch_evidence_current(ctx, prepared, runner)
+    }
+    /// The strict launch check: the certificate evidence read from the task store, or why not.
+    fn strict_check(
+        &self,
+        ctx: &Ctx,
+        strategy: &Value,
+        runner: &str,
+        repo: &str,
+        conversation: bool,
+    ) -> Result<Value, String> {
+        if conversation {
+            return Err(
+                "Native child blocking for conversation launches has not been verified".into(),
+            );
+        }
+        let mut state = AdmissionState::open(&ctx.pacer_home).map_err(|e| e.0)?;
+        let db = state.tasks.connection().map_err(|e| e.to_string())?;
+        let repo = std::path::Path::new(repo);
+        pacer_dispatch_ops::certify::certificate_evidence(ctx, db, strategy, runner, repo)
+    }
+    fn strict_claude_settings(&self, ctx: &Ctx) -> Option<String> {
+        Some(pacer_dispatch_ops::certify::strict_claude_settings(ctx))
     }
     /// `resolveTaskDispatch`: the status as the drain sees it, the engine the strategy names.
     fn dispatch(&self, ctx: &Ctx, request: &Resolve<'_>) -> Result<Value, CoreError> {

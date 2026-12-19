@@ -5,6 +5,7 @@ mod prepare;
 mod prompt;
 pub(crate) mod settle;
 pub(crate) mod store;
+pub(crate) mod strict;
 pub(crate) mod track;
 mod usage;
 
@@ -332,6 +333,8 @@ impl Launcher for AttemptRunner {
             Err(refusal) => {
                 let settled = if refusal.stopped {
                     settle::stopped_unlaunched(&self.inner, task, &refusal)
+                } else if let Some(detail) = &refusal.unverified {
+                    settle::requeue_unverified(&self.inner, task, detail)
                 } else {
                     settle::refuse(&self.inner, task, &refusal)
                 };

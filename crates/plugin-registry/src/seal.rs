@@ -51,6 +51,9 @@ impl Caller {
     }
 }
 
+/// How a lazily bound credential is read: its value, `None` when no key is set, or a failure.
+pub type LazyCredential = std::sync::Arc<dyn Fn() -> Result<Option<String>, String> + Send + Sync>;
+
 /// What one call is issued. The default issues nothing: a plugin then gets `config.get`,
 /// `log` and chunked results, and every other capability is denied.
 #[derive(Default)]
@@ -66,6 +69,9 @@ pub struct CallSeal {
     /// request may carry one as a bearer (`authorization.secretRef`) or a command may take
     /// one in its environment; the plugin never reads the value.
     pub credentials: HashMap<String, String>,
+    /// Credentials read only when a request names the reference (`secrets:NAME`): the host
+    /// holds no value until then, and an unreadable source fails that request alone.
+    pub lazy_credentials: HashMap<String, LazyCredential>,
     /// Directory trees (`fs.tree`): an executor's own task folder, issued by the host.
     pub trees: Vec<TreeGrant>,
     /// Usage state stores (`usage.state`): fixed by the host's own usage reader.
@@ -80,6 +86,10 @@ impl fmt::Debug for CallSeal {
             .field("resources", &self.resources)
             .field("write_root", &self.write_root)
             .field("credentials", &self.credentials.keys().collect::<Vec<_>>())
+            .field(
+                "lazy_credentials",
+                &self.lazy_credentials.keys().collect::<Vec<_>>(),
+            )
             .field(
                 "trees",
                 &self.trees.iter().map(|t| &t.name).collect::<Vec<_>>(),
@@ -165,7 +175,9 @@ impl CallSeal {
         if r.reads.len() > MAX_READS || r.writes.len() > MAX_WRITES {
             return Err("too many issued reads or writes".into());
         }
-        if r.commands.len() > MAX_COMMANDS || self.credentials.len() > MAX_CREDENTIALS {
+        if r.commands.len() > MAX_COMMANDS
+            || self.credentials.len() + self.lazy_credentials.len() > MAX_CREDENTIALS
+        {
             return Err("too many issued commands or credentials".into());
         }
         for read in &r.reads {
@@ -234,7 +246,9 @@ impl CallSeal {
                 }
             }
             for reference in command.secret_env.iter().flatten().map(|(_, v)| v) {
-                if !self.credentials.contains_key(reference) {
+                if !self.credentials.contains_key(reference)
+                    && !self.lazy_credentials.contains_key(reference)
+                {
                     return Err(format!("command credential {reference} was not issued"));
                 }
             }
@@ -248,11 +262,15 @@ impl CallSeal {
                 return Err("an issued credential is malformed".into());
             }
         }
+        if self.lazy_credentials.keys().any(|r| !valid_reference(r)) {
+            return Err("an issued credential is malformed".into());
+        }
         if let Some(http) = &r.http {
             if http.hosts.is_empty() {
                 return Err("issued HTTP names no host".into());
             }
-        } else if !self.credentials.is_empty() && r.commands.iter().all(|c| c.secret_env.is_none())
+        } else if !(self.credentials.is_empty() && self.lazy_credentials.is_empty())
+            && r.commands.iter().all(|c| c.secret_env.is_none())
         {
             return Err("credentials were issued with nothing to use them".into());
         }
@@ -327,6 +345,7 @@ impl Sealer for FileSealer {
             resources,
             write_root: value["writeRoot"].as_str().map(PathBuf::from),
             credentials,
+            lazy_credentials: HashMap::new(),
             trees: value["trees"]
                 .as_array()
                 .into_iter()

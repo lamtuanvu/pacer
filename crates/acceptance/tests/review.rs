@@ -42,7 +42,7 @@ fn claude(sb: &Sandbox, scenario: &Scenario) -> PathBuf {
     sb.stub_script(
         "claude",
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*) echo \"start $*\" >> '{}'; PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
+            "#!/bin/sh\nif [ -n \"$PACER_CANARY_MARKER\" ]; then exec '{2}' \"$@\"; fi\ncase \"$*\" in\n  *--version*) exec '{2}' \"$@\" ;;\n  *stream-json*) echo \"start $*\" >> '{0}'; PACER_STUB_CLAUDE_SCENARIO='{1}' exec '{2}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
             starts.display(),
             file.display(),
             env!("CARGO_BIN_EXE_pacer-stub-claude")
@@ -665,6 +665,12 @@ fn m10_stop_on_running_managed_work_ends_in_stopped() {
         },
     );
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let submitted = http_json(
         &sb,
         &service,
@@ -824,6 +830,12 @@ fn d13_dispatch_answer_reaches_the_live_attempt_of_managed_work() {
         },
     );
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let submitted = http_json(
         &sb,
         &service,

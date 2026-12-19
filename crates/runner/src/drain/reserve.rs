@@ -320,6 +320,25 @@ fn no_candidate(
         })
         .or_else(|| excluded.iter().find(control))
         .or_else(|| excluded.first());
+    // A human root nothing can run strictly runs unmanaged instead of waiting (`runner.ts` `:607`).
+    let expired = state.work(id)?.is_some_and(|w| {
+        w["options"]["expiresAt"]
+            .as_f64()
+            .is_some_and(|at| at <= ctx.now)
+    });
+    if !expired
+        && let Some(task) = state.read(id)?
+        && super::strict::unmanage_unreachable_root(
+            input.host,
+            ctx,
+            state,
+            &task,
+            input.strategy,
+            &input.routed.candidates,
+        )?
+    {
+        return Ok(Reserved::Retry);
+    }
     let written = if d.preview["recommendedAction"] == "fail" {
         let result = hold::failed_result(None, "No dispatch candidate satisfies policy", None);
         hold::refuse(state, id, Some(input.epoch.rev), ctx.now, result, |_| {})?

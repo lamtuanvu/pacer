@@ -65,7 +65,7 @@ fn setup() -> Sandbox {
     sb.stub_script(
         "claude",
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*)\n    if mkdir '{dir}/slot1' 2>/dev/null || mkdir '{dir}/slot2' 2>/dev/null; then s=quick; else s=slow; fi\n    PACER_STUB_CLAUDE_SCENARIO=\"{dir}/$s.json\" exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
+            "#!/bin/sh\nif [ -n \"$PACER_CANARY_MARKER\" ]; then exec '{0}' \"$@\"; fi\ncase \"$*\" in\n  *--version*) exec '{0}' \"$@\" ;;\n  *stream-json*)\n    if mkdir '{dir}/slot1' 2>/dev/null || mkdir '{dir}/slot2' 2>/dev/null; then s=quick; else s=slow; fi\n    PACER_STUB_CLAUDE_SCENARIO=\"{dir}/$s.json\" exec '{0}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
             env!("CARGO_BIN_EXE_pacer-stub-claude")
         ),
     );
@@ -151,6 +151,12 @@ fn grant(sb: &Sandbox, run: &str) -> String {
 fn a_failed_branch_is_dismissed_or_retried_while_the_join_waits() {
     let sb = setup();
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     ok(&sb, &service, "workflow.add", json!({"source": fan("any")}));
     let id = start(&sb, &service, "fan")["id"]
         .as_str()
@@ -271,6 +277,12 @@ fn a_failed_branch_is_dismissed_or_retried_while_the_join_waits() {
 fn a_join_all_fires_once_on_a_failed_branch_and_stops_the_others() {
     let sb = setup();
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     ok(&sb, &service, "workflow.add", json!({"source": fan("all")}));
     let id = start(&sb, &service, "fan")["id"]
         .as_str()
@@ -306,6 +318,12 @@ fn a_join_all_fires_once_on_a_failed_branch_and_stops_the_others() {
 fn workflow_auto_runs_the_router_and_run_choose_starts_a_child_under_it() {
     let sb = setup();
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     ok(&sb, &service, "workflow.add", json!({"source": CHILD}));
     let router = start(&sb, &service, "auto");
     assert_eq!(router["workflow"], "pacer-dev/router", "{router}");
@@ -394,6 +412,12 @@ fn workflow_auto_runs_the_router_and_run_choose_starts_a_child_under_it() {
 fn a_choose_step_without_a_valid_choice_fails_and_a_disabled_choice_is_refused() {
     let sb = setup();
     let service = sb.serve();
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     ok(
         &sb,
         &service,

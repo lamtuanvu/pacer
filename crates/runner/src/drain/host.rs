@@ -55,10 +55,25 @@ pub trait DrainHost: Send + Sync {
             "this host has no dispatch decision engine",
         ))
     }
-    /// `prepareLaunch`: refresh the usage of the picked runner's account and answer its
-    /// eligibility state (`eligible`, `uncertain`, `ineligible`) from the status as it is now.
-    /// `None` when this host has no status to refresh.
-    fn prepare_launch(&self, _: &Ctx, _: &str) -> Option<String> {
+    /// `prepareLaunch`: refresh the usage of the picked runner's account and answer what the
+    /// status says now: `{state (eligible, uncertain or ineligible), eligible (the runners that
+    /// are), revision, validUntil, scope}`. `None` when this host has no status to refresh.
+    fn prepare_launch(&self, _: &Ctx, _: &str) -> Option<Value> {
+        None
+    }
+    /// `launchEvidenceCurrent`: what `prepare_launch` read still holds, from local state alone.
+    fn launch_evidence_current(&self, _: &Ctx, _: &Value, _: &str) -> bool {
+        true
+    }
+    /// The strict launch check (`enforcementExclusion` then `certificateEvidence`, `runner.ts`
+    /// `:921`): the certificate evidence of `runner` in `repo`, or why it cannot run strict work
+    /// now. Fails closed: a host that cannot read certificates refuses every strict launch.
+    fn strict_check(&self, _: &Ctx, _: &Value, _: &str, _: &str, _: bool) -> Result<Value, String> {
+        Err("Native subagent control is unverified".into())
+    }
+    /// The settings file `strictClaudeLaunch` adds to a Claude launch. `None` when this host
+    /// cannot name the guard, which refuses the launch.
+    fn strict_claude_settings(&self, _: &Ctx) -> Option<String> {
         None
     }
     /// The task kind routing ranks for (`taskKind` hook): the classifier's answer for a task

@@ -17,6 +17,9 @@ use std::{
     time::Duration,
 };
 
+/// A key read when it is first used: its value, `None` when no key is set, or why it cannot be read.
+pub type LazyKey = Arc<dyn Fn() -> Result<Option<String>, String> + Send + Sync>;
+
 /// One `classifier.ask` call as the host seals it.
 pub struct PluginAsk {
     pub adapter: String,
@@ -25,8 +28,9 @@ pub struct PluginAsk {
     /// The HTTP hosts and origins the call may reach.
     pub hosts: Vec<String>,
     pub origins: Vec<String>,
-    /// Credential values by reference (`secrets:NAME`); the plugin never reads the value.
-    pub credentials: Vec<(String, String)>,
+    /// Credentials by reference (`secrets:NAME`), each read only when a request of the call
+    /// names it; the plugin never reads the value.
+    pub credentials: Vec<(String, LazyKey)>,
     pub deadline: Duration,
 }
 
@@ -180,17 +184,23 @@ fn answer_of(raw: &Value) -> Result<Answer, String> {
         .and_then(Value::as_f64)
         .filter(|l| *l >= 0.0)
         .ok_or_else(|| invalid("latencyMs"))?;
+    // `z.number().optional()`: absent is fine, `null` is not a number.
     let cost_usd = match object.get("costUsd") {
-        None | Some(Value::Null) => 0.0,
+        None => 0.0,
         Some(cost) => cost.as_f64().ok_or_else(|| invalid("costUsd"))?,
+    };
+    // `z.record(z.string(), z.number()).optional()`: an object of numbers, never `null`.
+    let probabilities = match object.get("probabilities") {
+        None => None,
+        Some(Value::Object(map)) if map.values().all(Value::is_number) => {
+            Some(Value::Object(map.clone()))
+        }
+        Some(_) => return Err(invalid("probabilities")),
     };
     Ok(Answer {
         value,
         confidence,
-        probabilities: object
-            .get("probabilities")
-            .filter(|p| p.is_object())
-            .cloned(),
+        probabilities,
         latency_ms,
         cost_usd,
     })
@@ -207,11 +217,10 @@ impl Classifier for PluginAdapter {
         if self.snapshot.invalid_url {
             return Err(super::INVALID_BASE_URL.to_owned());
         }
-        let mut credentials = Vec::new();
-        if let Some((name, reference)) = &self.snapshot.key
-            && let Ok(Some(value)) = self.keys.key(name)
-        {
-            credentials.push((reference.clone(), value));
+        let mut credentials: Vec<(String, LazyKey)> = Vec::new();
+        if let Some((name, reference)) = &self.snapshot.key {
+            let (keys, name) = (Arc::clone(&self.keys), name.clone());
+            credentials.push((reference.clone(), Arc::new(move || keys.key(&name))));
         }
         let reply = self.host.ask(
             &self.ctx,
@@ -253,6 +262,42 @@ pub(super) fn register_providers(
                 snapshot: snapshot(strategy, id),
                 keys: Arc::clone(keys),
             }));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn answer(extra: Value) -> Value {
+        let mut base = json!({"value": "tests", "confidence": 0.5, "latencyMs": 3});
+        base.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        base
+    }
+
+    #[test]
+    fn the_answer_schema_is_the_zod_one() {
+        let ok = answer_of(&answer(
+            json!({"probabilities": {"tests": 0.8}, "costUsd": 0.25}),
+        ))
+        .unwrap();
+        assert_eq!(ok.probabilities.unwrap()["tests"], 0.8);
+        assert_eq!(ok.cost_usd, 0.25);
+        assert_eq!(answer_of(&answer(json!({}))).unwrap().cost_usd, 0.0);
+        // `z.number().optional()` and `z.record(z.string(), z.number()).optional()` take no null.
+        for bad in [
+            json!({"costUsd": null}),
+            json!({"costUsd": "1"}),
+            json!({"probabilities": null}),
+            json!({"probabilities": {"tests": "high"}}),
+            json!({"probabilities": [0.5]}),
+        ] {
+            let error = answer_of(&answer(bad.clone())).unwrap_err();
+            assert!(error.contains("invalid answer"), "{bad}: {error}");
         }
     }
 }

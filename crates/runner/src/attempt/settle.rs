@@ -82,6 +82,7 @@ pub(crate) fn settle(
     failure: Option<&str>,
 ) -> bool {
     let now = pacer_foundation::ctx::unix_now();
+    guard_failure(inner, r, now);
     let stderr = std::fs::read_to_string(r.dir.join("stderr")).unwrap_or_default();
     let output = seen.final_text.clone().unwrap_or_default();
     let completed = matches!(seen.ended, Some(TurnStatus::Completed));
@@ -398,6 +399,97 @@ pub(crate) fn settle_stopped_without_run(
             "files": "", "backend": "direct",
             "report": if ran { "stopped before the next executor ran" } else { "stopped before an executor ran" }});
         t["state"] = json!("stopped");
+    })
+    .map(|_| ())
+}
+
+/// A guard that could not report its denial to the service left a marker (`runner.ts` `:1108`):
+/// the loss goes on the attempt's decision and in an `enforcement.lost` event, and the marker is
+/// removed. A marker nobody can account for stays out of the record when the task is not strict.
+fn guard_failure(inner: &Inner, r: &Ready, now: f64) {
+    let marker = super::strict::marker_path(&inner.home, &r.id, r.attempt);
+    if !marker.exists() {
+        return;
+    }
+    let _ = std::fs::remove_file(&marker);
+    let Ok(mut state) = pacer_lifecycle::AdmissionState::open(&inner.home) else {
+        return;
+    };
+    if !state
+        .work(&r.id)
+        .ok()
+        .flatten()
+        .is_some_and(|w| w["options"]["delegationEnforcement"] == "strict")
+    {
+        return;
+    }
+    let Ok(db) = state.tasks.connection() else {
+        return;
+    };
+    let reason = "Native guard could not report its denial to the service";
+    let row: Option<String> = db
+        .query_row(
+            "SELECT data FROM work_decisions WHERE task_id=? AND attempt=?",
+            rusqlite::params![r.id, r.attempt as i64],
+            |row| row.get(0),
+        )
+        .ok();
+    if let Some(data) = row {
+        let mut data: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+        let mut enforcement = data["enforcement"].clone();
+        if !enforcement.is_object() {
+            enforcement = json!({});
+        }
+        enforcement["loss"] = json!({"at": now, "reason": reason});
+        data["enforcement"] = enforcement;
+        let _ = db.execute(
+            "UPDATE work_decisions SET data=? WHERE task_id=? AND attempt=?",
+            rusqlite::params![data.to_string(), r.id, r.attempt as i64],
+        );
+    }
+    let _ = pacer_lifecycle::work_grants::append_work_event(
+        db,
+        &r.id,
+        now,
+        "enforcement.lost",
+        &json!({"attempt": r.attempt, "runner": r.executor, "reason": reason}),
+    );
+}
+
+/// Strict work whose native control is not verified at the launch (`runner.ts` `:932`): the
+/// dispatch reservation is released and the task waits `waiting_retry` for 30 s, with no attempt
+/// recorded and no executor kept. A stop that landed first stays stopped.
+pub(crate) fn requeue_unverified(inner: &Inner, task: &Value, detail: &str) -> Result<(), String> {
+    let now = pacer_foundation::ctx::unix_now();
+    let id = task["id"].as_str().unwrap_or("");
+    let detail: String = detail.chars().take(500).collect();
+    pacer_lifecycle::AdmissionState::open(&inner.home)
+        .map_err(|e| e.0)?
+        .tasks
+        .connection()
+        .map_err(|e| e.to_string())?
+        .execute("DELETE FROM work_reservations WHERE task_id=?", [id])
+        .map_err(|e| e.to_string())?;
+    store::try_update(&inner.home, id, now, |t| {
+        if t["state"] != "running" || !t["stopPending"].is_null() {
+            return;
+        }
+        let since = t["queue"]["since"].as_f64().unwrap_or(now);
+        if let Some(m) = t.as_object_mut() {
+            for k in [
+                "pendingAttempt",
+                "attemptStartedAt",
+                "startIntent",
+                "run",
+                "executor",
+                "runnerPid",
+            ] {
+                m.remove(k);
+            }
+        }
+        t["state"] = json!("queued");
+        t["queue"] = json!({"reason": "waiting_retry", "detail": detail, "since": since,
+            "position": 1, "nextAt": now + 30.0});
     })
     .map(|_| ())
 }

@@ -235,9 +235,15 @@ pub fn certificate_evidence(
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    let entries = evidence
-        .and_then(|e| serde_json::from_str::<Value>(&e).ok())
-        .map_or(json!([]), |e| e["entries"].clone());
+    // The stored evidence is part of the check (`JSON.parse(row.evidence)` throws in TypeScript):
+    // a certificate whose evidence is missing or unreadable certifies nothing.
+    let unreadable = || "Native subagent control evidence is unreadable".to_owned();
+    let evidence: Value =
+        serde_json::from_str(&evidence.ok_or_else(unreadable)?).map_err(|_| unreadable())?;
+    if !evidence.is_object() {
+        return Err(unreadable());
+    }
+    let entries = evidence["entries"].clone();
     Ok(json!({
         "policy": "strict",
         "adapter": target.agent,
