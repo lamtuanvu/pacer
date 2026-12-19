@@ -147,6 +147,16 @@ pub fn sync_endpoints_native(ctx: &Ctx) -> Result<(), CoreError> {
 /// A model check that needs model discovery from the core process, which arrives with the
 /// executors slice (S2). Answered promptly, with `data.slice`, and nothing written.
 pub fn models_unavailable(op: &str) -> CoreError {
+    // With the core off nothing arrives later: the listing TypeScript would reply with (a cache
+    // nested deeper than the native reader follows, a catalog entry its fact lookup throws on) is
+    // a fixed refusal (SW2-3b).
+    if pacer_foundation::core_off::is_off() {
+        return CoreError::new(
+            Code::Internal,
+            format!("{op} could not list the models of this runner"),
+        )
+        .hint("Retry with refresh. If it fails again, a saved model list under the pacer home (cache/available-models, cache/models.json) holds data pacer cannot read.");
+    }
     let mut data = serde_json::Map::new();
     data.insert("slice".into(), json!("S2"));
     CoreError::new(

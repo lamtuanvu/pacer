@@ -56,22 +56,17 @@ pub async fn call(
     }
 }
 
-/// Work-grant callers, whose scope Core checks. Every other input is native.
+/// Work-grant callers, whose scope Core checks while it runs. Every other input is native, and
+/// with the core off so is a work-grant caller: nothing is there to take a forward, and the
+/// service's caller-role table judges the caller (`strategy.build` is a launch an executor may not
+/// make).
 pub fn setup_stays_forwarded(ctx: &Ctx, op: &str, _params: &Value) -> bool {
-    if !matches!(
-        op,
-        "strategy.build" | "executor.setup.candidates" | "setup.init"
-    ) {
-        return false;
-    }
-    if ctx
-        .env
-        .get("PACER_WORK_GRANT")
-        .is_some_and(|grant| !grant.is_empty())
-    {
-        return true;
-    }
-    false
+    uses_effects(op)
+        && !pacer_foundation::core_off::is_off()
+        && ctx
+            .env
+            .get("PACER_WORK_GRANT")
+            .is_some_and(|grant| !grant.is_empty())
 }
 
 pub(crate) fn unavailable(message: &str) -> CoreError {

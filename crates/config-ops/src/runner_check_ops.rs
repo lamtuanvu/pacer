@@ -7,8 +7,8 @@
 //! that owns the job files: the Rust service when the core is off ([`check_target`]
 //! gives it the resolved runner id; the five steps are `pacer-runner-check`), the
 //! TypeScript service otherwise, so a running core keeps it forwarded. An
-//! unloadable strategy and prototype-key ids forward too, so TypeScript reports
-//! them in its own words.
+//! unloadable strategy and prototype-key ids forward too while it runs, so TypeScript
+//! reports them in its own words; core off they are refused here (SW2-2).
 #![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 use crate::limits_refresh_ops::PROTOTYPE_KEYS;
 use crate::runner_ops::{authorize, invalid, params_object, type_name};
@@ -27,16 +27,10 @@ enum Plan {
 
 /// Inputs that start the check job (while the core runs), or that only TypeScript reports.
 pub fn runner_check_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if op != "runner.check" || !matches!(plan(ctx, params), Plan::Forward) {
-        return false;
-    }
-    // Core-off the service starts the check job itself, unless TypeScript's words are needed.
-    !pacer_foundation::core_off::is_off() || !native_check(ctx, params)
-}
-
-/// A configured runner of a strategy this build reads: the input the Rust job takes.
-fn native_check(ctx: &Ctx, params: &Value) -> bool {
-    check_target(ctx, params).is_ok()
+    // Core off, the service starts the check job itself and words every refusal (`check_target`).
+    op == "runner.check"
+        && !pacer_foundation::core_off::is_off()
+        && matches!(plan(ctx, params), Plan::Forward)
 }
 
 /// The runner id a `runner.check` job targets (TypeScript's `runner.id`, aliases resolved),
@@ -47,6 +41,7 @@ fn native_check(ctx: &Ctx, params: &Value) -> bool {
 /// input (an unreadable strategy, a prototype key) answers `unavailable`.
 pub fn check_target(ctx: &Ctx, params: &Value) -> Result<String, CoreError> {
     let id = check_id(ctx, params)?;
+    let core_off = pacer_foundation::core_off::is_off();
     let forwarded = || {
         CoreError::new(
             Code::Unavailable,
@@ -54,10 +49,22 @@ pub fn check_target(ctx: &Ctx, params: &Value) -> Result<String, CoreError> {
         )
         .hint("Retry runner.check.")
     };
+    // An inherited object key is no runner: core off it is refused as unknown (SW2-2).
     if PROTOTYPE_KEYS.contains(&id.as_str()) {
-        return Err(forwarded());
+        return Err(if core_off {
+            CoreError::new(Code::UnknownExecutor, format!("unknown runner {id}"))
+        } else {
+            forwarded()
+        });
     }
-    let strategy = load_strategy(&ctx.pacer_home).map_err(|_| forwarded())?;
+    // An unreadable strategy is refused in the loader's words (SW2-2).
+    let strategy = load_strategy(&ctx.pacer_home).map_err(|error| {
+        if core_off {
+            invalid(error.to_string()).hint("Check the strategy file, then retry runner.check.")
+        } else {
+            forwarded()
+        }
+    })?;
     resolve_runner(&strategy, &id)
         .and_then(|runner| runner["id"].as_str().map(str::to_owned))
         .ok_or_else(|| CoreError::new(Code::UnknownExecutor, format!("unknown runner {id}")))

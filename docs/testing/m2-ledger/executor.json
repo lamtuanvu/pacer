@@ -21,9 +21,9 @@
     },
     {
       "name": "executor.setup.models",
-      "status": "selective",
+      "status": "native",
       "slice": "M2",
-      "reason": "`pacer-config-ops::executor_setup_ops` ranks cached catalog models from `cache/models.json` (fresh within 24 hours, strict `parseCatalog` shape): usable filter, coding, context and release ordering with ICU collation, and `classify` usage labels. The `local` group, `base_url` probes and providers without a usable cached catalog entry forward, because they need local model-server probes, the `opencode models` subprocess or a models.dev fetch."
+      "reason": "`pacer-config-ops::executor_setup_ops` ranks cached catalog models from `cache/models.json` (fresh within 24 hours, strict `parseCatalog` shape): usable filter, coding, context and release ordering with ICU collation, and `classify` usage labels. The `local` group and `base_url` probes, and providers without a cached catalog entry, run natively too (the model-server probes and `opencode models` run in Rust); no input forwards with the core on or off. SW2 found the old `selective` text stale: no predicate forwards this operation, and `crates/acceptance/tests/s2_no_core.rs` samples it on both sides."
     }
   ]
 }
