@@ -1,10 +1,9 @@
 //! `messagingOverrideSchema` (`packages/protocol-schema/src/client/params/messaging-types.ts`) as
 //! the Zod issues `task.delegate` reports, in schema key order. Unrecognized keys follow the
 //! issues of the known keys, and an array's size check follows the issues of its items.
-use super::{expected, string_issues};
+use super::{expected, int_issues, invalid_option, string_issues};
 use serde_json::{Map, Value};
 
-const SAFE_MAX: f64 = 9_007_199_254_740_991.0;
 const MSG_KINDS: &[&str] = &["message", "question", "answer", "report", "nudge", "close"];
 const RELATIONS: &[&str] = &[
     "self",
@@ -93,51 +92,6 @@ const LIMITS: &[(&str, Check)] = &[
     ("confirm", Check::Bool),
 ];
 
-fn options(options: &[&str]) -> String {
-    options
-        .iter()
-        .map(|o| format!("\"{o}\""))
-        .collect::<Vec<_>>()
-        .join("|")
-}
-
-fn int_issues(
-    name: &str,
-    value: &Value,
-    positive: bool,
-    min: Option<f64>,
-    max: Option<f64>,
-    issues: &mut Vec<String>,
-) {
-    let Some(n) = value.as_f64() else {
-        return issues.push(expected(name, "number", value));
-    };
-    if n.fract() != 0.0 {
-        return issues.push(format!(
-            "{name}: Invalid input: expected int, received number"
-        ));
-    }
-    if n > SAFE_MAX {
-        issues.push(format!(
-            "{name}: Too big: expected int to be <=9007199254740991"
-        ));
-    }
-    if n < -SAFE_MAX {
-        issues.push(format!(
-            "{name}: Too small: expected int to be >=-9007199254740991"
-        ));
-    }
-    if positive && n <= 0.0 {
-        issues.push(format!("{name}: Too small: expected number to be >0"));
-    }
-    if let Some(min) = min.filter(|min| n < *min) {
-        issues.push(format!("{name}: Too small: expected number to be >={min}"));
-    }
-    if let Some(max) = max.filter(|max| n > *max) {
-        issues.push(format!("{name}: Too big: expected number to be <={max}"));
-    }
-}
-
 fn array<'a>(name: &str, value: &'a Value, issues: &mut Vec<String>) -> Option<&'a Vec<Value>> {
     let items = value.as_array();
     if items.is_none() {
@@ -168,11 +122,20 @@ fn object_issues(name: &str, value: &Value, shape: &[(&str, Check)], issues: &mu
     }
 }
 
+/// The unrecognized keys as Zod words them (raw between quotes) in `for...in` order: integer-like
+/// keys ascending, then the others as given.
 fn unrecognized(map: &Map<String, Value>, shape: &[(&str, Check)]) -> Vec<String> {
-    map.keys()
+    let index = |key: &str| {
+        key.parse::<u32>()
+            .ok()
+            .filter(|n| *n != u32::MAX && n.to_string() == key)
+    };
+    let mut keys: Vec<&String> = map
+        .keys()
         .filter(|key| !shape.iter().any(|(known, _)| known == key))
-        .map(|key| Value::from(key.as_str()).to_string())
-        .collect()
+        .collect();
+    keys.sort_by_key(|key| index(key).map_or((1, 0), |n| (0, n)));
+    keys.iter().map(|key| format!("\"{key}\"")).collect()
 }
 
 fn too_few(name: &str, issues: &mut Vec<String>) {
@@ -185,14 +148,17 @@ fn check_issues(name: &str, value: &Value, check: &Check, issues: &mut Vec<Strin
     match check {
         Check::Enum(list) => {
             if !value.as_str().is_some_and(|text| list.contains(&text)) {
-                issues.push(format!(
-                    "{name}: Invalid option: expected one of {}",
-                    options(list)
-                ));
+                issues.push(invalid_option(name, list));
             }
         }
         Check::Int { positive, min, max } => int_issues(name, value, *positive, *min, *max, issues),
-        Check::Text => string_issues(name, value, Some(1), None, issues),
+        // Zod runs `.min(1)` on anything with a length: an empty array reports it as well.
+        Check::Text => {
+            string_issues(name, value, Some(1), None, issues);
+            if value.as_array().is_some_and(Vec::is_empty) {
+                too_few(name, issues);
+            }
+        }
         Check::Bool if value.is_boolean() => {}
         Check::Bool => issues.push(expected(name, "boolean", value)),
         // `z.union([z.literal("any"), z.array(z.enum(RELATIONS)).min(1)])`: an empty array is the
@@ -228,10 +194,15 @@ fn check_issues(name: &str, value: &Value, check: &Check, issues: &mut Vec<Strin
             let Some(items) = array(name, value, issues) else {
                 return;
             };
+            let before = issues.len();
             for (index, item) in items.iter().enumerate() {
                 object_issues(&format!("{name}.{index}"), item, RULE, issues);
             }
-            if items.len() > 50 {
+            // A fraction where an int is wanted aborts Zod's checks on the array.
+            let aborted = issues[before..]
+                .iter()
+                .any(|i| i.ends_with("expected int, received number"));
+            if items.len() > 50 && !aborted {
                 issues.push(format!(
                     "{name}: Too big: expected array to have <=50 items"
                 ));

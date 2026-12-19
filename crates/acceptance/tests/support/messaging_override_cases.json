@@ -1254,5 +1254,447 @@
    }
   },
   "error": "messaging.liveness.max_nudges: Invalid input: expected int, received number"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "per_minute": 1.5
+     }
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits.per_minute: Invalid input: expected int, received number"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    }
+   ]
+  },
+  "error": "messaging.rules.0.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules: Too big: expected array to have <=50 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "repo": []
+    }
+   ]
+  },
+  "error": "messaging.rules.0.repo: Invalid input: expected string, received array; messaging.rules.0.repo: Too small: expected array to have >=1 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "executor": []
+    }
+   ]
+  },
+  "error": "messaging.rules.0.executor: Invalid input: expected string, received array; messaging.rules.0.executor: Too small: expected array to have >=1 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "executor": [
+      "a"
+     ]
+    }
+   ]
+  },
+  "error": "messaging.rules.0.executor: Invalid input: expected string, received array"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "repo": {}
+    }
+   ]
+  },
+  "error": "messaging.rules.0.repo: Invalid input: expected string, received object"
+ },
+ {
+  "messaging": {
+   "1": 3,
+   "2": 2,
+   "b": 1,
+   "a": 4
+  },
+  "messaging_raw": "{\"b\":1,\"2\":2,\"1\":3,\"a\":4}",
+  "error": "messaging: Unrecognized keys: \"1\", \"2\", \"b\", \"a\""
+ },
+ {
+  "messaging": {
+   "x\"y": 1
+  },
+  "messaging_raw": "{\"x\\\"y\":1}",
+  "error": "messaging: Unrecognized key: \"x\"y\""
+ },
+ {
+  "messaging": {
+   "line\nbreak": 1,
+   "é": 2
+  },
+  "messaging_raw": "{\"line\\nbreak\":1,\"\\u00e9\":2}",
+  "error": "messaging: Unrecognized keys: \"line\nbreak\", \"é\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "9": 3,
+     "10": 2,
+     "effect": "allow",
+     "z": 1
+    }
+   ]
+  },
+  "messaging_raw": "{\"rules\":[{\"effect\":\"allow\",\"z\":1,\"10\":2,\"9\":3}]}",
+  "error": "messaging.rules.0: Unrecognized keys: \"9\", \"10\", \"z\""
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "0": 2,
+    "q": 1
+   }
+  },
+  "messaging_raw": "{\"liveness\":{\"q\":1,\"0\":2}}",
+  "error": "messaging.liveness: Unrecognized keys: \"0\", \"q\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "1": 2,
+      "b": 1
+     }
+    }
+   ]
+  },
+  "messaging_raw": "{\"rules\":[{\"effect\":\"allow\",\"limits\":{\"b\":1,\"1\":2}}]}",
+  "error": "messaging.rules.0.limits: Unrecognized keys: \"1\", \"b\""
+ },
+ {
+  "messaging": {
+   "4294967295": 1,
+   "01": 2,
+   "-1": 3
+  },
+  "messaging_raw": "{\"4294967295\":1,\"01\":2,\"-1\":3}",
+  "error": "messaging: Unrecognized keys: \"4294967295\", \"01\", \"-1\""
  }
 ]
