@@ -2058,6 +2058,7 @@ dependencies = [
  "pacer-models",
  "pacer-repos",
  "pacer-store",
+ "pacer-usage-ledger",
  "rand 0.9.5",
  "regex",
  "ryu-js",
