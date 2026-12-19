@@ -390,14 +390,6 @@ fn admit_unkeyed(
             "interactive delegation is not available in this build yet".into(),
         ));
     }
-    if prepared_input
-        .get("messaging")
-        .is_some_and(|m| !m.is_null())
-    {
-        return Err(AdmitError::Unavailable(
-            "messaging overrides are not available in this build yet".into(),
-        ));
-    }
     let repo = prepared_input["brief"]["repo"]
         .as_str()
         .unwrap_or("")
@@ -574,6 +566,10 @@ fn build_record(
     }
     if let Some(group) = input.get("group").filter(|g| !g.is_null()) {
         task["group"] = group.clone();
+    }
+    // The tree's messaging override (`src/tasks/api.ts:422`); the message policy reads it back.
+    if let Some(messaging) = input.get("messaging").filter(|m| !m.is_null()) {
+        task["messaging"] = messaging.clone();
     }
     // A retry reuses the previous checkout: the record names it, and the base it began from.
     if let Some(path) = input["reuseWorktree"].as_str() {

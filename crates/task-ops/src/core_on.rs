@@ -10,7 +10,8 @@
 //!   the core's supervisor carries out a recorded stop of a running node.
 //! - S1-X7: a runner on a remote host, an executor plugin or an Orca account. Admission, and
 //!   the `retry` and `send_back` review verdicts, exclude them.
-//! - S1-X10: `task.delegate` with a `messaging` override. The native delegation does not store it.
+//! - S1-X10: `task.delegate` with a `messaging` override. The native delegation now stores it
+//!   (M3 A9); the core-on forward stays until the doors close (D1).
 //! - S1-X11: `task.answer` of a task a workflow step or question owns. The native answer does
 //!   not settle the linked workflow question with the core on.
 //!
@@ -192,7 +193,7 @@ pub fn stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
         return false;
     }
     if ADMITTING.contains(&op) {
-        // S1-X10: the native delegation takes no `messaging` override; the core stores it on the task.
+        // S1-X10: the native delegation stores the override too (A9); the core-on forward stays until D1.
         if op == "task.delegate" && params.get("messaging").is_some() {
             return true;
         }
