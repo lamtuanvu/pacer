@@ -70,7 +70,12 @@ pub fn update_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         let available = check.latest.as_deref().is_some_and(|latest| {
             !latest.is_empty() && is_version(current) && compare_versions(latest, current) > 0
         });
-        let mut result = json!({"current": current, "latest": check.latest, "available": available, "plugin": null});
+        let latest = check
+            .latest_raw
+            .clone()
+            .unwrap_or_else(|| json!(check.latest));
+        let mut result =
+            json!({"current": current, "latest": latest, "available": available, "plugin": null});
         if js::truthy(&check.error) {
             result["error"] = check.error;
         }
@@ -82,6 +87,9 @@ pub fn update_check(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 pub(crate) struct Check {
     pub(crate) checked_at: f64,
     pub(crate) latest: Option<String>,
+    /// A cached `latest` that was an array, echoed as stored (TypeScript tests it as the string
+    /// `String(array)` and keeps the array in the reply).
+    pub(crate) latest_raw: Option<Value>,
     pub(crate) error: Value,
 }
 
@@ -100,20 +108,21 @@ pub(crate) fn check_for_update(ctx: &Ctx, force: bool, base: Option<&str>) -> Op
     {
         return cached;
     }
-    let latest = cached.and_then(|c| c.latest);
+    let (latest, latest_raw) = cached.map_or((None, None), |c| (c.latest, c.latest_raw));
     let base = base.map(str::to_owned).or_else(|| {
         ctx.env
             .get("PACER_RELEASE_BASE")
             .filter(|b| !b.is_empty())
             .cloned()
     });
-    let (latest, error) = match feed::latest_for(base.as_deref(), channel) {
-        Ok((version, error)) => (Some(version), error),
-        Err(message) => (latest, Some(message)),
+    let (latest, latest_raw, error) = match feed::latest_for(base.as_deref(), channel) {
+        Ok((version, error)) => (Some(version), None, error),
+        Err(message) => (latest, latest_raw, Some(message)),
     };
     let check = Check {
         checked_at: ctx.now,
         latest,
+        latest_raw,
         error: error.map_or(Value::Null, Value::String),
     };
     write_cache(ctx, &check, channel);
@@ -151,14 +160,31 @@ fn cache_document(ctx: &Ctx) -> Option<Map<String, Value>> {
     }
 }
 
+/// `String(value)` for the shapes a version can take: a string, or an array joined by commas
+/// with null as empty. Any other element reads as text no version matches.
+fn js_string(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        Value::Array(items) => items.iter().map(js_string).collect::<Vec<_>>().join(","),
+        _ => "?".into(),
+    }
+}
+
 /// `readUpdateCheck`: a finite `checkedAt`, a `latest` that is null or a version, and the
 /// current channel (a record without one is stable).
 fn read_cache(ctx: &Ctx, channel: Channel) -> Option<Check> {
     let doc = cache_document(ctx)?;
     let checked_at = doc.get("checkedAt")?.as_f64()?;
+    let mut latest_raw = None;
     let latest = match doc.get("latest") {
         Some(Value::Null) => None,
         Some(Value::String(v)) if is_version(v) => Some(v.clone()),
+        // `isVersion(["1.2.3"])` is a regex test on `String(array)`.
+        Some(array @ Value::Array(_)) if is_version(&js_string(array)) => {
+            latest_raw = Some(array.clone());
+            Some(js_string(array))
+        }
         _ => return None,
     };
     let same_channel = match doc.get("channel") {
@@ -172,6 +198,7 @@ fn read_cache(ctx: &Ctx, channel: Channel) -> Option<Check> {
     Some(Check {
         checked_at,
         latest,
+        latest_raw,
         error: doc.get("error").cloned().unwrap_or(Value::Null),
     })
 }
@@ -181,7 +208,10 @@ fn write_cache(ctx: &Ctx, check: &Check, channel: Channel) {
     let mut text = format!(
         "{{\"checkedAt\":{},\"latest\":{},\"current\":{},\"channel\":\"{}\"",
         js::number_text(check.checked_at),
-        check.latest.as_deref().map_or(Value::Null, Value::from),
+        check
+            .latest_raw
+            .clone()
+            .unwrap_or_else(|| check.latest.as_deref().map_or(Value::Null, Value::from)),
         Value::from(current_version()),
         channel.as_str(),
     );

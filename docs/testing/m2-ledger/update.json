@@ -11,7 +11,7 @@
       "name": "update.check",
       "status": "native",
       "slice": "M2 service and agent",
-      "reason": "`pacer-update` owns the release feed check on both doors, core on or off, with no forward: enforcement refusal, `force` validation, the `update_check: false` opt-out, the cached feed read (`PACER_RELEASE_BASE`) and the cache write. The cached `latest` that is an array (which TypeScript reads through `String(array)`) no longer forwards: it reads as no latest version (SW4-5 in docs/testing/m3-sw4-divergences.md). `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "`pacer-update` owns the release feed check on both doors, core on or off, with no forward: enforcement refusal, `force` validation, the `update_check: false` opt-out, the cached feed read (`PACER_RELEASE_BASE`) and the cache write. A cached `latest` that is an array is read through `String(array)` as TypeScript does and echoed as stored (SW4-5 in docs/testing/m3-sw4-divergences.md). `PACER_FORWARD_OPS` remains the escape hatch."
     }
   ]
 }

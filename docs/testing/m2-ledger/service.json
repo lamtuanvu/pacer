@@ -4,7 +4,7 @@
     {
       "name": "service.handover",
       "status": "native",
-      "reason": "`pacer-update::handover` registers both ops and answers them on both doors, core on or off, with no forward and no bridge (S4.10; an attempt's `_attempt` wrapper outlives a restart, so there is nothing to hand over and the old reply shape carries zero moved). `service.handover` is an upgrade op, so executors are refused with the upgrade refusal; `service.work` passes executors; both refuse the enforcement identity; `wait_s` is `z.number().int().min(0).max(60).optional()` with Zod issue text and unknown keys dropped. A work grant is scoped process-wide (the stdio door forwards everything while the core is on, which the ledger does not count); the per-op grant predicate duplicated that and is gone core off. SW4 pins it in `crates/acceptance/tests/s4_no_core.rs`.",
+      "reason": "`pacer-update::handover` registers both ops and answers them on both doors with no bridge (S4.10; an attempt's `_attempt` wrapper outlives a restart, so there is nothing to hand over and the old reply shape carries zero moved). `service.handover` is an upgrade op, so executors are refused with the upgrade refusal; `service.work` passes executors; both refuse the enforcement identity; `wait_s` is `z.number().int().min(0).max(60).optional()` with Zod issue text and unknown keys dropped. Native on both doors, core on or off, except a caller whose process holds a work grant while the core is on: `pacer_update::handover::stays_forwarded` forwards it (the stdio door forwards a grant process whole as well, which the ledger does not count). Core off nothing forwards. SW4 pins it in `crates/acceptance/tests/s4_no_core.rs`.",
       "route": "Native (Selective)",
       "slice": "S4.10"
     },
@@ -23,7 +23,7 @@
     {
       "name": "service.work",
       "status": "native",
-      "reason": "`pacer-update::handover` registers both ops and answers them on both doors, core on or off, with no forward and no bridge (S4.10; an attempt's `_attempt` wrapper outlives a restart, so there is nothing to hand over and the old reply shape carries zero moved). `service.handover` is an upgrade op, so executors are refused with the upgrade refusal; `service.work` passes executors; both refuse the enforcement identity; `wait_s` is `z.number().int().min(0).max(60).optional()` with Zod issue text and unknown keys dropped. A work grant is scoped process-wide (the stdio door forwards everything while the core is on, which the ledger does not count); the per-op grant predicate duplicated that and is gone core off. SW4 pins it in `crates/acceptance/tests/s4_no_core.rs`.",
+      "reason": "`pacer-update::handover` registers both ops and answers them on both doors with no bridge (S4.10; an attempt's `_attempt` wrapper outlives a restart, so there is nothing to hand over and the old reply shape carries zero moved). `service.handover` is an upgrade op, so executors are refused with the upgrade refusal; `service.work` passes executors; both refuse the enforcement identity; `wait_s` is `z.number().int().min(0).max(60).optional()` with Zod issue text and unknown keys dropped. Native on both doors, core on or off, except a caller whose process holds a work grant while the core is on: `pacer_update::handover::stays_forwarded` forwards it (the stdio door forwards a grant process whole as well, which the ledger does not count). Core off nothing forwards. SW4 pins it in `crates/acceptance/tests/s4_no_core.rs`.",
       "route": "Native (Selective)",
       "slice": "S4.10"
     }

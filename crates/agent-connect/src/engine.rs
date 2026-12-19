@@ -606,9 +606,9 @@ impl Engine {
             CoreError::new(Code::Conflict, "The undo target changed after preview")
                 .hint("Review a fresh repair preview before undoing.")
         };
-        let Some(revision) = revision.filter(|r| !r.is_empty()) else {
-            return Err(stale());
-        };
+        // The record is looked for first, as `undoPlannerRepair` does: no record is `not_found`
+        // whatever revision was sent; a missing or stale revision is refused after that.
+        let revision = revision.filter(|r| !r.is_empty());
         with_install_lock(&self.fs, self.lock_wait, || {
             recover_install(&self.fs)?;
             let mut manifest = read_manifest(&self.fs)?;
@@ -621,7 +621,7 @@ impl Engine {
                 )
                 .hint("Connect the agent first, then undo a repair from Diagnostics."));
             };
-            if revision != snap.revision {
+            if revision.is_none_or(|r| r != snap.revision) {
                 return Err(stale());
             }
             if now - snap.at > UNDO_WINDOW_S {

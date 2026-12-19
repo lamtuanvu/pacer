@@ -9,9 +9,9 @@
     },
     {
       "name": "doctor.run",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 setup and doctor",
-      "reason": "Rust owns the params (`pacer-config-ops::doctor_ops` checks params as the stripping `z.object({})` does — `null` reads as `{}`, non-objects get Zod issue text — and refuses invalid input itself), then runs the diagnostics: it stamps and stores the doctor report (`doctor_ops::store_doctor_report`; the Rust write has no `ctx.readOnly` flag, so it always writes, where `saveDoctorReport` would skip under read-only) and owns the check summary rules. Core supplies the doctor checks over the setup doctor bridge (`/_internal/setup-doctor`, `_internal.setup.doctor` sealed on stdio, `pacer-server::native::setup_doctor_sync`): the planner plugin's `planner.check`/`planner.plan` read the in-process plugin registry, the Claude handler probes run the TypeScript hook handlers (`probeClaudeHandlers`) and the status checks need `computeStatus` over live plugin usage readers. Diagnostic classification (`pacer-config-ops::diagnostic_summary`) is Rust. Parity: `test/native-setup-doctor-parity.test.ts`, `test/native-p8-ops-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch; forwarded while `PACER_WORK_GRANT` is set."
+      "reason": "`pacer-config-ops::doctor_ops` owns the params (the stripping `z.object({})`: `null` reads as `{}`, non-objects get Zod issue text), runs the diagnostics, stamps and stores the report (`store_doctor_report`) and composes the whole reply on both doors. Core off the checks run in process. Core on, only the list of checks is asked of the core over the setup doctor bridge (`/_internal/setup-doctor`, `_internal.setup.doctor`); Rust still composes the reply, so by this ledger's definition (bridges for effects or enrichment do not count) the operation is native. SW4 pins that it does not reach the fake core in `crates/acceptance/tests/s4_no_core.rs`."
     }
   ]
 }

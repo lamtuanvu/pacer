@@ -374,6 +374,15 @@ pub fn run_effect(ctx: &Ctx, registry: &Registry, request: &Value) -> Result<Val
         registry.find(agent)
     };
     let planner = found.ok_or_else(|| {
+        if kind == "undo" {
+            // Undoing a repair needs no plugin: with no planner to serve the agent there is no
+            // record to restore, which `setup.agentUndo` words as `not_found`.
+            return CoreError::new(
+                Code::NotFound,
+                format!("No pacer repair is recorded for {agent}"),
+            )
+            .hint("Connect the agent first, then undo a repair from Diagnostics.");
+        }
         CoreError::new(
             Code::PluginUnavailable,
             format!("planner plugin unavailable: {agent}"),
