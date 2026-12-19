@@ -9,6 +9,20 @@ use pacer_routing::{
 };
 use serde_json::Value;
 
+/// One managed task's own resolve (`resolveTaskDispatch`): what the host asks the decision engine.
+pub struct Resolve<'a> {
+    pub task: &'a Value,
+    /// The task's work node (`options`, `rootId`).
+    pub work: &'a Value,
+    pub strategy: &'a Value,
+    /// Dispatch candidate ids this task already ran.
+    pub tried: &'a [String],
+    /// Runners the tool needs and route policy removed.
+    pub excluded: &'a [String],
+    /// Judge the runners by native-control enforcement (strict work).
+    pub strict: bool,
+}
+
 /// Everything the drain reads that does not live in the task store.
 pub trait DrainHost: Send + Sync {
     /// The strategy as it is on disk now.
@@ -32,10 +46,35 @@ pub trait DrainHost: Send + Sync {
     fn hosts(&self) -> &dyn HostRunner {
         &LocalHost
     }
-    /// The task kind routing ranks for (`taskKind` hook): the tagged kind unless the host
-    /// classifies.
-    fn task_kind(&self, task: &Value) -> Option<String> {
-        task["kind"].as_str().map(str::to_owned)
+    /// `resolveTaskDispatch`: the preview of a managed task, with the decision engine the strategy
+    /// names (a plugin or the ladder) and the status as it is now. The reply is a
+    /// `DispatchPreview`. The default host has no engine.
+    fn dispatch(&self, _: &Ctx, _: &Resolve<'_>) -> Result<Value, CoreError> {
+        Err(CoreError::new(
+            pacer_foundation::api::Code::Unavailable,
+            "this host has no dispatch decision engine",
+        ))
+    }
+    /// `prepareLaunch`: refresh the usage of the picked runner's account and answer its
+    /// eligibility state (`eligible`, `uncertain`, `ineligible`) from the status as it is now.
+    /// `None` when this host has no status to refresh.
+    fn prepare_launch(&self, _: &Ctx, _: &str) -> Option<String> {
+        None
+    }
+    /// The task kind routing ranks for (`taskKind` hook): the classifier's answer for a task
+    /// with no kind, the tagged kind otherwise.
+    fn task_kind(&self, ctx: &Ctx, strategy: &Value, task: &Value) -> Option<String> {
+        super::classify::task_kind(ctx, strategy, task)
+    }
+    /// The runners the `filterExecutors` hook leaves of `ranked`, in their order.
+    fn filter_executors(
+        &self,
+        ctx: &Ctx,
+        strategy: &Value,
+        task: &Value,
+        ranked: &[String],
+    ) -> Vec<String> {
+        super::classify::filter_executors(ctx, strategy, task, ranked)
     }
 }
 
@@ -72,6 +111,12 @@ pub enum DrainError {
 impl From<AdmissionError> for DrainError {
     fn from(error: AdmissionError) -> Self {
         Self::Store(error.0)
+    }
+}
+
+impl From<rusqlite::Error> for DrainError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Store(error.to_string())
     }
 }
 

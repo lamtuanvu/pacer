@@ -31,6 +31,7 @@ use pacer_lifecycle::policy::{
     ProviderGuard, set_provider,
 };
 use pacer_plugin_host::PolicyPrivacy;
+use pacer_routing::classifier::{ClassifierGuard, set_classifier_provider};
 use serde_json::{Value, json};
 use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -64,7 +65,7 @@ pub struct PluginPolicy {
 
 /// What a service registers for its home: policy answers and decision engines.
 #[allow(dead_code)] // held for their `Drop`
-pub struct Providers(ProviderGuard, EngineGuard);
+pub struct Providers(ProviderGuard, EngineGuard, ClassifierGuard);
 
 /// Make the plugins of `host` answer policy decisions (and dispatch decision engines) until
 /// the guard drops. Call from the service's runtime.
@@ -75,7 +76,14 @@ pub fn register(host: &Arc<Host>) -> Providers {
     });
     let home = &host.config().pacer_home;
     let engines = engine_provider(home, Arc::new(crate::engine::PluginEngines(host.clone())));
-    Providers(set_provider(home, provider), engines)
+    let classifiers = set_classifier_provider(
+        home,
+        Arc::new(crate::classifier::PluginClassifiers {
+            host: host.clone(),
+            runtime: tokio::runtime::Handle::current(),
+        }),
+    );
+    Providers(set_provider(home, provider), engines, classifiers)
 }
 
 impl PluginPolicy {

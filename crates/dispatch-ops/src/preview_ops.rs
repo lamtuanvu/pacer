@@ -255,6 +255,19 @@ struct Request<'a> {
     /// The `strategyDraft` the bridge reads the strategy from.
     draft: Option<&'a Value>,
     now: f64,
+    /// `resolveTaskDispatch`: the preview of one managed task, bound to its record.
+    bound: Option<&'a Bound<'a>>,
+}
+
+/// A managed task's own resolve (`resolveTaskDispatch` in `src/dispatch/runtime.ts`): the status
+/// the caller holds, the task's enforcement mode, the candidates it already tried and the
+/// runners route admission removed.
+pub struct Bound<'a> {
+    pub task_id: &'a str,
+    pub status: Value,
+    pub strict: bool,
+    pub tried: &'a [String],
+    pub excluded_runners: &'a [String],
 }
 
 impl Request<'_> {
@@ -478,7 +491,10 @@ async fn preview(
     };
     let key = repo["key"].as_str().unwrap_or_default();
     let selection = project_selection(strategy, key, &projects);
-    let status = r.status(ctx, bridge, false).await?;
+    let status = match r.bound {
+        Some(bound) => bound.status.clone(),
+        None => r.status(ctx, bridge, false).await?,
+    };
     let min_tier = input
         .get("requirements")
         .and_then(|r| r.get("minTier"))
@@ -521,7 +537,10 @@ async fn preview(
                 .push(info("tasks_unavailable", json!({}), None));
         }
     }
-    let strict = text(input, "delegationEnforcement") != Some("cooperative");
+    let strict = r.bound.map_or_else(
+        || text(input, "delegationEnforcement") != Some("cooperative"),
+        |bound| bound.strict,
+    );
     let filter = TaskFilter {
         states: Some(&["running", "needs_input"]),
         all: true,
@@ -535,6 +554,13 @@ async fn preview(
             let db = state.tasks.connection().map_err(internal)?;
             (tasks, stored_observations(db, now).map_err(internal)?)
         }
+    };
+    let tasks: Vec<Value> = match r.bound {
+        Some(bound) => tasks
+            .into_iter()
+            .filter(|t| t["id"] != bound.task_id)
+            .collect(),
+        None => tasks,
     };
     let use_ = slot_use_with_sessions(ctx, &tasks);
     let enforced = match strict {
@@ -586,9 +612,16 @@ async fn preview(
         task["model"] = model.clone();
     }
     task["provenance"] = json!("request");
+    let removed = |m: &Object| {
+        r.bound.is_some_and(|bound| {
+            m.get("runner")
+                .and_then(Value::as_str)
+                .is_some_and(|id| bound.excluded_runners.iter().any(|e| e == id))
+        })
+    };
     let inventory: Vec<Object> = model_inventory(strategy, &observations, now)
         .into_iter()
-        .filter(allowed_runner)
+        .filter(|m| allowed_runner(m) && !removed(m))
         .collect();
     let built = build_candidates(strategy, &task, &inventory, &observations, now);
     let observations: Vec<Value> = observations.into_iter().map(Value::Object).collect();
@@ -603,11 +636,23 @@ async fn preview(
     let request_id = decision_hash(&json!({"task": task, "strategyHash": strategy_hash,
         "observationRevision": observation_revision, "now": now}));
     // F6: preview reads learned fit through the read-only view as explain does.
+    let untried: Vec<_> = built
+        .candidates
+        .iter()
+        .filter(|c| {
+            !r.bound.is_some_and(|bound| {
+                c.get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| bound.tried.iter().any(|t| t == id))
+            })
+        })
+        .cloned()
+        .collect();
     let learning = match ro.as_deref() {
-        Some(ro) => apply_learned_fit(strategy, built.candidates.clone(), &task, now, &ro.store)?,
+        Some(ro) => apply_learned_fit(strategy, untried, &task, now, &ro.store)?,
         None => {
             let store = ReadOnlyStore::open(&ctx.pacer_home, false)?;
-            apply_learned_fit(strategy, built.candidates.clone(), &task, now, &store)?
+            apply_learned_fit(strategy, untried, &task, now, &store)?
         }
     };
     let timeout = config["timeoutMs"].as_f64().unwrap_or(0.0);
@@ -735,6 +780,7 @@ pub async fn dispatch_preview(
         strategy: &strategy,
         draft: input.get("strategyDraft"),
         now: ctx.now,
+        bound: None,
     };
     if !explain {
         let difficulty = "standard";
@@ -942,5 +988,125 @@ async fn explain_delegate(
     Ok(explain_ranked(&explain, &ranked))
 }
 
+/// What one managed task asks of its own resolve.
+pub struct TaskDispatch<'a> {
+    /// The task record and its work node.
+    pub task: &'a Value,
+    pub work: &'a Value,
+    pub strategy: &'a Value,
+    /// The status the caller holds, not a cache-only read.
+    pub status: Value,
+    /// Candidate ids this task already ran, and runners route admission removed.
+    pub tried: &'a [String],
+    pub excluded_runners: &'a [String],
+    /// Judge each runner by native-control enforcement, as strict work is (`getWork(...).options.delegationEnforcement`).
+    pub strict: bool,
+}
+
+/// `resolveTaskDispatch`: `previewDispatch` bound to a managed task (its enforcement mode, its
+/// own slot excluded from the load, the tried candidates and removed runners left out). A
+/// plugin engine is asked as in a preview, with the ladder when `engineFallback` says so.
+pub async fn task_dispatch(
+    ctx: &Ctx,
+    input: TaskDispatch<'_>,
+    bridge: &mut dyn Bridge,
+) -> Result<Value, CoreError> {
+    let (task, options) = (input.task, &input.work["options"]);
+    let mut params = json!({"repo": task["brief"]["repo"], "goal": task["brief"]["goal"]});
+    if let Some(kind) = options["kind"].as_str().or_else(|| task["kind"].as_str()) {
+        params["kind"] = json!(kind);
+    }
+    for key in ["requirements", "preferences", "model"] {
+        if !options[key].is_null() {
+            params[key] = options[key].clone();
+        }
+    }
+    let parsed = validate(false, &params).map_err(|issues| {
+        CoreError::new(Code::InvalidInput, "Invalid dispatch preview input").hint(issues.join("; "))
+    })?;
+    let mut status = input.status;
+    if let Some(providers) = status["providers"].as_array_mut() {
+        mark_unsupported(input.strategy, providers, &LocalHost);
+    }
+    let bound = Bound {
+        task_id: task["id"].as_str().unwrap_or_default(),
+        status,
+        strict: input.strict,
+        tried: input.tried,
+        excluded_runners: input.excluded_runners,
+    };
+    let r = Request {
+        input: &parsed,
+        strategy: input.strategy,
+        draft: None,
+        now: ctx.now,
+        bound: Some(&bound),
+    };
+    let difficulty = options["difficulty"].as_str().unwrap_or("standard");
+    let planner = options["allowDelegation"] == true;
+    preview(ctx, &r, bridge, None, difficulty, planner)
+        .await
+        .map(|(result, _)| result)
+}
+
+/// The bridge of a caller that holds its own status: the guards and enforcement reads are
+/// answered here, the usage broker is never asked.
+pub struct LocalBridge {
+    pub ctx: Ctx,
+}
+
+impl Bridge for LocalBridge {
+    fn status(&mut self, _: Value) -> OpFuture<'_> {
+        Box::pin(async {
+            Err(CoreError::new(
+                Code::Unavailable,
+                "a task-bound dispatch holds its own status",
+            ))
+        })
+    }
+    fn parts(&mut self, params: Value) -> OpFuture<'_> {
+        let ctx = self.ctx.clone();
+        Box::pin(async move { crate::guards::native_parts(&ctx, &params) })
+    }
+}
+
 #[cfg(test)]
 mod tests;
+
+/// `prepareLaunch`: the status after the usage of `runner`'s account is read again, and the
+/// runner's eligibility state in it (`eligible`, `uncertain`, `ineligible`). When the compute
+/// fails the last status stands with its providers uncertain (`refresh_failed`), except the
+/// ineligible ones whose evidence is still valid. `None` with no status or no such runner.
+pub async fn prepare_launch(
+    cache: &pacer_status::cache::StatusCache,
+    ctx: &Ctx,
+    runner: &str,
+) -> Option<String> {
+    let strategy = load_strategy(&ctx.pacer_home).ok()?;
+    let account = strategy["runners"][runner]["account"].as_str()?.to_owned();
+    let mut status = match cache.compute_refreshing(ctx, &[account]).await {
+        Ok(status) => status,
+        Err(_) => {
+            let mut previous = cache.get().await.ok()?;
+            for provider in previous["providers"].as_array_mut()? {
+                let held = provider["eligibility"].clone();
+                let valid = held["validUntil"].is_null()
+                    || held["validUntil"].as_f64().is_some_and(|v| v > ctx.now);
+                if !(held["state"] == "ineligible" && valid) {
+                    provider["eligibility"] = json!({"state": "uncertain",
+                        "reasons": [{"code": "refresh_failed", "evidenceIds": []}],
+                        "evaluatedAt": ctx.now, "validUntil": null,
+                        "evidenceAgeS": held["evidenceAgeS"].clone(),
+                        "availability": "unknown", "budget": "unknown", "spendingRisk": "unknown"});
+                }
+            }
+            previous
+        }
+    };
+    let provider = status["providers"]
+        .as_array_mut()?
+        .iter()
+        .find(|p| p["id"] == runner)?;
+    let state = provider["eligibility"]["state"].as_str();
+    Some(state.unwrap_or("uncertain").to_owned())
+}

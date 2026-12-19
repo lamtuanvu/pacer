@@ -348,10 +348,16 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         .ok_or_else(|| refuse(format!("runner not configured: {executor}"), 1, None))?
         .clone();
     let agent = runner["agent"].as_str().unwrap_or(&executor).to_owned();
-    let model = task["model"]
-        .as_str()
-        .or(runner["model"].as_str())
-        .map(str::to_owned);
+    // A managed task runs the model its decision selected, and records the tier it was chosen under.
+    let managed = crate::drain::selected(&inner.home, task);
+    let model = match &managed {
+        Some(selected) => selected.model.clone(),
+        None => task["model"]
+            .as_str()
+            .or(runner["model"].as_str())
+            .map(str::to_owned),
+    };
+    let tier = managed.and_then(|selected| selected.tier);
     let driver_id = driver_of(&agent).ok_or_else(|| {
         refuse(
             format!("{agent} has no structured agent protocol; not available in this build"),
@@ -380,6 +386,9 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         t["pendingAttempt"] = json!({"model": model,
             "usageAtStart": {"account": account.name, "usedPct": null, "window": null,
                 "at": ctx.now, "stale": true}});
+        if let Some(tier) = &tier {
+            t["pendingAttempt"]["tier"] = tier.clone();
+        }
         t["startIntent"] =
             json!({"attempt": attempt, "providerId": "pacer-exec-direct", "dir": text(&dir)});
     })

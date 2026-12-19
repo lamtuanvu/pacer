@@ -110,6 +110,25 @@ impl StatusCache {
         let _ = pending.await;
     }
 
+    /// One compute that refreshes the usage of `accounts`, kept as the cached value.
+    pub async fn compute_refreshing(
+        &self,
+        ctx: &Ctx,
+        accounts: &[String],
+    ) -> Result<Value, CoreError> {
+        let strategy = load_strategy(&ctx.pacer_home)
+            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+        let options = StatusOptions {
+            refresh_accounts: accounts,
+            ..StatusOptions::default()
+        };
+        let value = compute_status(ctx, &strategy, &options, &self.rt).await?;
+        let mut state = self.state.lock().await;
+        state.value = Some(value.clone());
+        state.error = None;
+        Ok(value)
+    }
+
     /// `refreshStatusAfterPending`: wait for a running refresh, then refresh
     /// again. B1.4's usage loop calls this after `refresh_all_usage`.
     pub async fn refresh_after_pending(&self, ctx: &Ctx) {

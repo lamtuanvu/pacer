@@ -4,14 +4,17 @@
 //! launch order: pause, deadline, `nextAt`, dependencies, repository identity, routing with the
 //! route policy, and the atomic reservation. A reserved task is handed to the [`Launcher`];
 //! if that fails the task is queued again with the wait it had.
+mod classify;
 mod decide;
 mod epoch;
 mod hold;
 mod host;
+mod managed;
 mod order;
 mod reserve;
 
-pub use host::{DrainError, DrainHost, LaunchError, Launcher};
+pub use host::{DrainError, DrainHost, LaunchError, Launcher, Resolve};
+pub(crate) use managed::selected;
 
 use epoch::{Check, capture, needs_of, stopped};
 use hold::Written;
@@ -338,7 +341,7 @@ impl Drain {
             Check::Changed => return Ok(Step::Retry),
             Check::Gone => return Ok(Step::Done),
         }
-        let kind = self.host.task_kind(&task);
+        let kind = self.host.task_kind(ctx, &strategy, &task);
         let needs = needs_of(&task);
         let allow_delegation = work.is_some_and(|w| w["options"]["allowDelegation"] == true);
         let routed = match decide::route(&decide::Inputs {
@@ -350,6 +353,7 @@ impl Drain {
             needs: &needs,
             allow_delegation,
             hosts: self.host.hosts(),
+            filter: &|ranked| self.host.filter_executors(ctx, &strategy, &task, ranked),
         }) {
             Ok(routed) => routed,
             Err(refusal) => {
@@ -373,35 +377,17 @@ impl Drain {
                 );
             }
         };
-        // The route policy runs outside every lock; the epoch is checked again after it.
-        let gate = self.host.policy();
-        let started = Instant::now();
-        let verdict = gate.apply(
-            PolicyPoint::Route,
-            &json!({"taskId": id, "candidates": routed.candidates}),
-            started + budget.left(),
-        );
-        budget.spend(!gate.snapshot.installed.is_empty(), started.elapsed());
-        let permitted: Vec<String> = match verdict {
-            Ok(outcome) => outcome.input["candidates"]
-                .as_array()
-                .map(|list| {
-                    list.iter()
-                        .filter_map(|c| c.as_str().map(str::to_owned))
-                        .filter(|c| routed.candidates.contains(c))
-                        .collect()
-                })
-                .unwrap_or_else(|| routed.candidates.clone()),
-            Err(refusal) => {
+        // The route policy runs outside every lock; the epoch is checked again after it
+        // (`drain.ts` `authorizeRoute` over the ranking). A managed task's engine runners pass
+        // it again in `resolve` (`runner.ts`), so a plugin is asked twice, as in TypeScript.
+        let permitted: Vec<String> = match self.authorize(id, &routed.candidates, budget) {
+            Ok(permitted) => permitted,
+            Err(detail) => {
                 match epoch.check(state, self.host.as_ref())? {
                     Check::Current(_) => {}
                     Check::Changed => return Ok(Step::Retry),
                     Check::Gone => return Ok(Step::Done),
                 }
-                let detail = match refusal {
-                    PolicyRefusal::Unavailable(message) => message,
-                    PolicyRefusal::NotAllowed { reason, .. } => reason,
-                };
                 if hold::hold(state, id, ctx.now, &format!("Route policy: {detail}"))?
                     == Written::Yes
                 {
@@ -415,6 +401,22 @@ impl Drain {
             Check::Changed => return Ok(Step::Retry),
             Check::Gone => return Ok(Step::Done),
         }
+        // A project that names executors none of which the policy leaves ends the task in
+        // `reserve` (DROP4), before the engine is asked.
+        let dropped = selection.is_some()
+            && permitted.is_empty()
+            && task["interactionMode"] != "conversation";
+        let dispatched = match work.filter(|_| !dropped) {
+            Some(work) => {
+                match self.resolve(
+                    ctx, state, &task, work, &strategy, &routed, &epoch, budget, report,
+                )? {
+                    managed::Resolved::Ready(dispatched) => Some(dispatched),
+                    managed::Resolved::Step(step) => return Ok(step),
+                }
+            }
+            None => None,
+        };
         let reserved = reserve(
             state,
             &Reservation {
@@ -427,6 +429,7 @@ impl Drain {
                 repo,
                 routed: &routed,
                 permitted: &permitted,
+                dispatched: dispatched.as_deref(),
             },
         )?;
         match reserved {
@@ -445,10 +448,47 @@ impl Drain {
                 Ok(Step::Done)
             }
             Reserved::Task { task, queue } => {
+                if let (Some(chosen), Some(work)) = (dispatched.as_deref(), work)
+                    && let Some(step) =
+                        self.revalidate(ctx, state, &task, work, &epoch, chosen, &queue, report)?
+                {
+                    return Ok(step);
+                }
                 self.launch(ctx, state, &task, &queue, lease)?;
                 report.launched.push(id.to_owned());
                 Ok(Step::Done)
             }
+        }
+    }
+
+    /// The route policy over `candidates` (`authorizeRoute`): the ones it allows, in order, or
+    /// the reason it refused.
+    fn authorize(
+        &self,
+        id: &str,
+        candidates: &[String],
+        budget: &mut Budget,
+    ) -> Result<Vec<String>, String> {
+        let gate = self.host.policy();
+        let started = Instant::now();
+        let verdict = gate.apply(
+            PolicyPoint::Route,
+            &json!({"taskId": id, "candidates": candidates}),
+            started + budget.left(),
+        );
+        budget.spend(!gate.snapshot.installed.is_empty(), started.elapsed());
+        match verdict {
+            Ok(outcome) => Ok(outcome.input["candidates"]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|c| c.as_str().map(str::to_owned))
+                        .filter(|c| candidates.contains(c))
+                        .collect()
+                })
+                .unwrap_or_else(|| candidates.to_vec())),
+            Err(PolicyRefusal::Unavailable(message)) => Err(message),
+            Err(PolicyRefusal::NotAllowed { reason, .. }) => Err(reason),
         }
     }
 

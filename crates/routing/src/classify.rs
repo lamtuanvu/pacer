@@ -302,7 +302,11 @@ impl Adapters {
 
     fn get(&self, id: &str) -> Option<&dyn Classifier> {
         match id {
-            "rules" => Some(&Rules),
+            // A plugin that provides `rules` answers in its place.
+            "rules" => self
+                .others
+                .get(id)
+                .map_or(Some(&Rules as &dyn Classifier), |a| Some(a.as_ref())),
             other => self.others.get(other).map(Box::as_ref),
         }
     }
@@ -371,6 +375,18 @@ impl Config {
                 str::to_owned,
             ),
         }
+    }
+
+    /// Whether a shadow adapter would be asked beside the one `decision` uses (`hasShadow` of the
+    /// `filterExecutors` hook): an external adapter only when `shadow_external` allows it.
+    pub fn has_shadow(&self, decision: Decision, adapters: &Adapters) -> bool {
+        let used = self.uses(decision);
+        self.shadow.iter().any(|id| {
+            id != used
+                && adapters
+                    .get(id)
+                    .is_some_and(|adapter| !adapter.external() || self.shadow_external)
+        })
     }
 
     fn uses(&self, decision: Decision) -> &str {
