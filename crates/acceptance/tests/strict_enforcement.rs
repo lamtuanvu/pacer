@@ -128,6 +128,10 @@ fn events(sb: &Sandbox, id: &str, kind: &str) -> Vec<Value> {
 }
 
 /// A strict managed root whose origin is `origin`, created while the drain is paused.
+///
+/// The `origin` is written into the task record by hand: no native operation produces a
+/// user-started strict root yet, because native admission does not port `userStartedWork`
+/// (review P2-1, piece A3d). This proves the `unmanageUnreachableRoot` mechanics only.
 fn submit_as(sb: &Sandbox, origin: &str) -> String {
     submit_as_goal(sb, origin, "write a note")
 }
