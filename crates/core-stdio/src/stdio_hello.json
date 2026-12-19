@@ -8,6 +8,7 @@
       "account.list",
       "account.models",
       "account.remove",
+      "account.set",
       "account.signin",
       "account.test",
       "account.usage.check",

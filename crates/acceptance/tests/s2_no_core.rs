@@ -98,8 +98,12 @@ fn not_native(
     let native_answer = NATIVE_UNAVAILABLE
         .iter()
         .any(|(name, message)| *name == op && body["error"]["message"].as_str() == Some(message));
-    let unavailable =
-        !native_answer && (code == "unavailable" || reply.status == 502 || reply.status == 503);
+    // `unknown_op` is an operation no registry serves: never a native answer.
+    let unavailable = !native_answer
+        && (code == "unavailable"
+            || code == "unknown_op"
+            || reply.status == 502
+            || reply.status == 503);
     let empty = reply.status == 200 && body.get("result").is_none();
     (unavailable || empty).then(|| {
         format!(
@@ -218,7 +222,10 @@ fn every_s2_operation_answers_with_the_core_off() {
     for (op, edge) in &edges {
         let reply = rpc.call(op, edge.clone());
         let code = reply["error"]["data"]["code"].as_str().unwrap_or_default();
-        assert!(code != "unavailable", "{op} {edge}: {reply}");
+        assert!(
+            code != "unavailable" && code != "unknown_op",
+            "{op} {edge}: {reply}"
+        );
         assert!(!schema_refused(&reply.to_string()), "{op} {edge}: {reply}");
     }
     assert_eq!(rpc.finish(), Some(0));
@@ -367,33 +374,10 @@ fn an_unreadable_strategy_is_refused_natively_with_the_core_off() {
 #[test]
 fn setup_operations_under_a_work_grant_answer_natively_with_the_core_off() {
     let mut sb = setup();
-    let tid = "t-20261215-120000-abcd";
-    let now = now_s();
-    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
-    store
-        .insert(
-            &json!({"id": tid, "rev": 1, "state": "running", "createdAt": now,
-                "brief": {"repo": sb.repo(), "goal": "work"}, "attempts": [],
-                "worktree": sb.repo(), "executor": "codex"}),
-            now,
-        )
-        .unwrap();
-    let mut state = pacer_lifecycle::AdmissionState::open(sb.pacer_home()).unwrap();
-    state
-        .tasks
-        .connection()
-        .unwrap()
-        .execute(
-            "INSERT INTO work_nodes(task_id,parent_id,root_id,depth,options,dependencies) VALUES(?,NULL,?,0,?, '[]')",
-            rusqlite::params![tid, tid, json!({"allowDelegation": true}).to_string()],
-        )
-        .unwrap();
-    let token =
-        pacer_lifecycle::work_grants::issue_work_grant(store.connection().unwrap(), tid, 1, now)
-            .unwrap();
+    let (tid, token) = work_grant(&sb);
     sb.set_env("PACER_WORK_GRANT", &token);
     sb.set_env("PACER_ROLE", "executor");
-    sb.set_env("PACER_TASK_ID", tid);
+    sb.set_env("PACER_TASK_ID", &tid);
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));
     for (op, params) in [
@@ -429,18 +413,36 @@ fn forwarded_to_fake_core(body: &str) -> bool {
 /// rows of the ledger and the plugin tool operations (native core-off only, ledger exceptions).
 /// Every other S2 operation answers natively for the sweep's requests with the core on.
 fn may_forward_core_on(op: &str) -> bool {
-    let ledger = include_str!("../../../docs/testing/m2-ledger/plugin.json");
-    let selective_ledgers = [
+    selective_s2_ops().iter().any(|selective| selective == op) || TOOL_OPS.contains(&op)
+}
+
+/// The plugin tool operations: native core off only, a ledger exception that D2 must carry.
+const TOOL_OPS: [&str; 4] = [
+    "plugin.tool.list",
+    "plugin.tool.call",
+    "plugin.tool.allow",
+    "plugin.command.run",
+];
+
+/// The S2 operations whose ledger row is `selective`.
+fn selective_s2_ops() -> Vec<String> {
+    let s2: BTreeSet<String> = s2_ops().into_iter().collect();
+    let mut out = Vec::new();
+    for ledger in [
         include_str!("../../../docs/testing/m2-ledger/account.json"),
         include_str!("../../../docs/testing/m2-ledger/runner.json"),
         include_str!("../../../docs/testing/m2-ledger/executor.json"),
-    ];
-    let needle = format!("\"name\": \"{op}\",\n      \"status\": \"selective\"");
-    selective_ledgers.iter().any(|l| l.contains(&needle))
-        || (op.starts_with("plugin.")
-            && ledger.contains(&format!(
-                "\"name\": \"{op}\",\n      \"status\": \"native\""
-            )))
+        include_str!("../../../docs/testing/m2-ledger/plugin.json"),
+    ] {
+        let doc: Value = serde_json::from_str(ledger).unwrap();
+        for op in doc["operations"].as_array().unwrap() {
+            let name = op["name"].as_str().unwrap();
+            if op["status"] == "selective" && s2.contains(name) {
+                out.push(name.to_owned());
+            }
+        }
+    }
+    out
 }
 
 /// With the core on, the sweep's requests reach the fake core only for operations the ledger
@@ -611,4 +613,169 @@ fn an_unspellable_listing_cache_is_a_fixed_refusal_with_the_core_off() {
     );
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert_eq!(rpc.finish(), Some(0));
+}
+
+/// Every selective S2 ledger row still has an input that reaches the core while it is on, so a row
+/// cannot outlive its reason (and `may_forward_core_on` cannot hide a regression).
+#[test]
+fn every_selective_s2_operation_still_forwards_with_the_core_on() {
+    let mut proven: BTreeSet<String> = BTreeSet::new();
+    // A strategy the parser rejects hands every strategy-reading account and listing input on.
+    let sb = setup_rich(Opts::core_on(), "planner: [\n");
+    let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    for (op, params) in [
+        (
+            "account.add",
+            json!({"kind": "endpoint", "source": "opencode", "provider": "acme", "model": "acme/one"}),
+        ),
+        ("account.adopt", json!({"name": "ep", "key_source": "none"})),
+        (
+            "account.edit",
+            json!({"name": "ep", "base_url": "https://example.test/v2"}),
+        ),
+        ("account.models", json!({"name": "ep"})),
+        ("account.test", json!({"name": "ep"})),
+        ("account.remove", json!({"name": "ep"})),
+        ("account.signin", json!({"name": "claude"})),
+        ("account.list", json!([])),
+        ("executor.models.available", json!({"runner": "codex"})),
+    ] {
+        assert_forwards(&sb, &service, &mut rpc, op, params);
+        proven.insert(op.to_owned());
+    }
+    drop(rpc);
+    drop(service);
+    drop(sb);
+    let sb = setup_rich(Opts::core_on(), RICH);
+    let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    assert_forwards(
+        &sb,
+        &service,
+        &mut rpc,
+        "runner.check",
+        json!({"id": "codex"}),
+    );
+    assert_forwards(
+        &sb,
+        &service,
+        &mut rpc,
+        "runner.add",
+        json!({"agent": "codex", "account": "codex", "id": "codex-two"}),
+    );
+    proven.insert("runner.check".into());
+    proven.insert("runner.add".into());
+    drop(rpc);
+    drop(service);
+    drop(sb);
+    // A work-grant caller's setup requests go to the core, which checks the grant's scope.
+    let mut sb = setup_rich(Opts::core_on(), RICH);
+    let (tid, token) = work_grant(&sb);
+    sb.set_env("PACER_WORK_GRANT", &token);
+    sb.set_env("PACER_TASK_ID", &tid);
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let reply = rpc.call("executor.setup.candidates", json!({}));
+    assert!(forwarded_to_fake_core(&reply.to_string()), "{reply}");
+    proven.insert("executor.setup.candidates".into());
+    let expected: BTreeSet<String> = selective_s2_ops().into_iter().collect();
+    assert!(expected.len() >= 12, "{expected:?}");
+    assert_eq!(
+        proven, expected,
+        "a selective S2 row has no proven forward, or the reverse"
+    );
+}
+
+const FOLDERS: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  team: {kind: codex, source: orca, orca_account: team-id}\n  gone: {kind: codex, source: orca, orca_account: gone-id}\n  rel: {kind: codex, home: relative-codex}\n  dots: {kind: codex, home: ./nested/../dotted-codex}\nrunners:\n  claude-code: {}\n  \"codex#team\": {}\n  \"codex#gone\": {}\n  \"codex#rel\": {}\n  \"codex#dots\": {}\nrouting:\n  - default: [claude-code]\n";
+
+/// A saved Codex model list in `folder`.
+fn write_codex_cache(folder: &std::path::Path, slug: &str) {
+    fs::create_dir_all(folder).unwrap();
+    fs::write(
+        folder.join("models_cache.json"),
+        json!({"models": [{"slug": slug, "visibility": "list", "display_name": slug}]}).to_string(),
+    )
+    .unwrap();
+}
+
+/// P2-1 (G-S2-4): the Codex folder of an Orca-linked account, and a relative or dotted `home`
+/// (resolved against the service's working directory), list as TypeScript's `accountFolder`
+/// resolves them, over HTTP and stdio, with the core off.
+#[test]
+fn codex_accounts_with_an_orca_or_relative_folder_list_with_the_core_off() {
+    let mut sb = setup_rich(Opts::core_off(), FOLDERS);
+    let orca = sb.scratch("orca-data");
+    write_codex_cache(&orca.join("codex-accounts/team-id/home"), "orca-model");
+    let cwd = sb.scratch("service-cwd");
+    write_codex_cache(&cwd.join("relative-codex"), "relative-model");
+    write_codex_cache(&cwd.join("dotted-codex"), "dotted-model");
+    sb.set_env("PACER_ORCA_USER_DATA", orca.to_str().unwrap());
+    sb.set_cwd(cwd);
+    let service = sb.serve_ready();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    for (runner, slug) in [
+        ("codex#team", "orca-model"),
+        ("codex#rel", "relative-model"),
+        ("codex#dots", "dotted-model"),
+    ] {
+        let params = json!({"runner": runner});
+        let reply = sb.http(&service, "executor.models.available", params.clone());
+        assert_eq!(reply.status, 200, "{runner}: {}", reply.body);
+        assert_eq!(
+            reply.json()["result"]["models"][0]["id"],
+            slug,
+            "{runner}: {}",
+            reply.body
+        );
+        let reply = rpc.call("executor.models.available", params);
+        assert_eq!(
+            reply["result"]["models"][0]["id"], slug,
+            "{runner}: {reply}"
+        );
+    }
+    // An Orca account whose folder is missing lists with TypeScript's note, not an error.
+    let reply = sb.http(
+        &service,
+        "executor.models.available",
+        json!({"runner": "codex#gone"}),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(
+        reply.json()["result"]["note"],
+        "Codex's folder for this account was not found"
+    );
+    assert_eq!(rpc.finish(), Some(0));
+}
+
+/// A running task in the sandbox's store and a work grant for it: (task id, token).
+fn work_grant(sb: &Sandbox) -> (String, String) {
+    let tid = "t-20261215-120000-abcd";
+    let now = now_s();
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    store
+        .insert(
+            &json!({"id": tid, "rev": 1, "state": "running", "createdAt": now,
+                "brief": {"repo": sb.repo(), "goal": "work"}, "attempts": [],
+                "worktree": sb.repo(), "executor": "codex"}),
+            now,
+        )
+        .unwrap();
+    let mut state = pacer_lifecycle::AdmissionState::open(sb.pacer_home()).unwrap();
+    state
+        .tasks
+        .connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO work_nodes(task_id,parent_id,root_id,depth,options,dependencies) VALUES(?,NULL,?,0,?, '[]')",
+            rusqlite::params![tid, tid, json!({"allowDelegation": true}).to_string()],
+        )
+        .unwrap();
+    let token =
+        pacer_lifecycle::work_grants::issue_work_grant(store.connection().unwrap(), tid, 1, now)
+            .unwrap();
+    (tid.to_owned(), token)
 }

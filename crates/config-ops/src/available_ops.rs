@@ -27,6 +27,13 @@ pub fn executor_models_available(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             ));
         }
         let refresh = p["refresh"] == true;
+        // Core off, the folder TypeScript resolves for a Codex account (`accountFolder`) is
+        // resolved here; with the core on that input forwards.
+        let strategy = if pacer_foundation::core_off::is_off() {
+            with_resolved_codex_folder(ctx, strategy, runner)
+        } else {
+            strategy
+        };
         available_reply(
             &ctx.pacer_home,
             &ctx.home,
@@ -38,6 +45,71 @@ pub fn executor_models_available(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         .await
         .ok_or_else(|| crate::config_writes::models_unavailable(OP))
     })
+}
+
+/// `accountFolder` (`src/install/role.ts`) for the Codex account of `runner`: an Orca-linked
+/// account takes the Orca folder (none: no folder, so the "folder not found" note), and any other
+/// `home` is `~`-expanded and resolved lexically against the working directory, as `path.resolve`
+/// does. The models crate then reads the absolute folder.
+fn with_resolved_codex_folder(ctx: &Ctx, mut strategy: Value, runner: &str) -> Value {
+    let Some(name) = strategy["runners"][runner]["account"]
+        .as_str()
+        .map(str::to_owned)
+    else {
+        return strategy;
+    };
+    let account = &strategy["accounts"][name.as_str()];
+    if account["kind"] != "codex" || account["source"] == "default" {
+        return strategy;
+    }
+    let resolved = if account["source"] == "orca" {
+        pacer_usage_ledger::folders::orca_account_home(
+            ctx,
+            "codex",
+            account["orcaAccount"].as_str().unwrap_or(""),
+        )
+    } else {
+        account["home"]
+            .as_str()
+            .filter(|h| !h.is_empty())
+            .map(|home| {
+                let expanded = match home.strip_prefix('~') {
+                    Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+                        format!("{}{rest}", ctx.home.display())
+                    }
+                    _ => home.to_owned(),
+                };
+                let cwd = pacer_models::core_process()
+                    .map(|p| p.cwd.clone())
+                    .or_else(|| std::env::current_dir().ok())
+                    .unwrap_or_else(|| ctx.home.clone());
+                normalize(&cwd.join(expanded))
+            })
+    };
+    strategy["accounts"][name.as_str()]["home"] = match resolved {
+        Some(path) => Value::String(path.to_string_lossy().into_owned()),
+        None => Value::Null,
+    };
+    strategy["accounts"][name.as_str()]["source"] = Value::Null;
+    strategy
+}
+
+/// `path.resolve`'s lexical normalization of an absolute path.
+fn normalize(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                if out.parent().is_some() {
+                    out.pop();
+                }
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// Forwards a runner only TypeScript resolves (an inherited object key), a

@@ -235,3 +235,48 @@ pub fn run(root: &Path, check: bool) -> Result<(), String> {
         problems.join("\n  ")
     ))
 }
+
+/// The Rust stdio `hello` inventory the service answers and `pacer api call` checks ops against.
+pub const HELLO: &str = "crates/core-stdio/src/stdio_hello.json";
+
+/// `stdio_hello.json` lists exactly the catalog's operations, sorted: a catalog operation missing
+/// from it is unreachable through `api call` and `api list`. Generate mode rewrites the list;
+/// `--check` fails when it is stale.
+pub fn run_hello(root: &Path, check: bool) -> Result<(), String> {
+    let catalog: Value = serde_json::from_str(
+        &fs::read_to_string(root.join(CATALOG)).map_err(|e| format!("{CATALOG}: {e}"))?,
+    )
+    .map_err(|e| format!("{CATALOG}: {e}"))?;
+    let mut ops: Vec<&String> = catalog
+        .as_object()
+        .ok_or("catalog is not an object")?
+        .keys()
+        .collect();
+    ops.sort();
+    let path = root.join(HELLO);
+    let text = fs::read_to_string(&path).map_err(|e| format!("{HELLO}: {e}"))?;
+    let mut hello: Value = serde_json::from_str(&text).map_err(|e| format!("{HELLO}: {e}"))?;
+    hello["v3"]["ops"] = json!(ops);
+    let wanted = serde_json::to_string_pretty(&hello).map_err(|e| e.to_string())? + "\n";
+    if wanted == text {
+        return Ok(());
+    }
+    if check {
+        let have: Vec<String> = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| {
+                v["v3"]["ops"].as_array().map(|a| {
+                    a.iter()
+                        .filter_map(|o| o.as_str().map(str::to_owned))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        let missing: Vec<&&String> = ops.iter().filter(|o| !have.contains(**o)).collect();
+        let extra: Vec<&String> = have.iter().filter(|h| !ops.contains(h)).collect();
+        return Err(format!(
+            "{HELLO} is stale: missing {missing:?}, extra {extra:?}\nrun: cargo xtask gen"
+        ));
+    }
+    fs::write(&path, wanted).map_err(|e| format!("{HELLO}: {e}"))
+}
