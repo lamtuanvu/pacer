@@ -7,10 +7,14 @@ mod hosted;
 mod http;
 mod keys;
 mod ollama;
+mod plugin;
 
 pub use hosted::Hosted;
 pub use keys::{EnvSecretsKeys, KeyLookup};
 pub use ollama::Ollama;
+pub use plugin::{
+    ClassifierGuard, ClassifierPlugins, PluginAsk, set_provider as set_classifier_provider,
+};
 
 use crate::classify::Adapters;
 use pacer_foundation::Ctx;
@@ -104,7 +108,10 @@ pub fn build_adapters(strategy: &Value, keys: Arc<dyn KeyLookup>) -> Adapters {
 /// The adapters with the default key lookup: the process environment, then
 /// `$PACER_HOME/secrets` (mode 0600).
 pub fn default_adapters(ctx: &Ctx, strategy: &Value) -> Adapters {
-    build_adapters(strategy, Arc::new(EnvSecretsKeys::from_ctx(ctx)))
+    let keys: Arc<dyn KeyLookup> = Arc::new(EnvSecretsKeys::from_ctx(ctx));
+    let mut adapters = build_adapters(strategy, Arc::clone(&keys));
+    plugin::register_providers(ctx, strategy, &keys, &mut adapters);
+    adapters
 }
 
 #[cfg(test)]

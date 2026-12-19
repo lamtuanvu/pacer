@@ -82,13 +82,15 @@ impl DrainHost for ServeHost {
     fn policy(&self) -> PolicyGate {
         pacer_task_ops::task_delegation_ops::policy_gate(&self.parts.ctx)
     }
+    /// `prepareLaunch`: the picked account's usage is read again before the launch.
+    fn prepare_launch(&self, ctx: &Ctx, runner: &str) -> Option<String> {
+        let cache = &self.parts.cache;
+        let prepared = pacer_dispatch_ops::preview_ops::prepare_launch(cache, ctx, runner);
+        self.parts.handle.block_on(prepared)
+    }
     /// `resolveTaskDispatch`: the status as the drain sees it, the engine the strategy names.
     fn dispatch(&self, ctx: &Ctx, request: &Resolve<'_>) -> Result<Value, CoreError> {
         use pacer_dispatch_ops::preview_ops::{LocalBridge, TaskDispatch, task_dispatch};
-        // The launch-time resolve reads the status again (`prepareLaunch`), not the cached one.
-        if request.fresh {
-            self.parts.handle.block_on(self.parts.cache.refresh(ctx));
-        }
         let status = self.parts.handle.block_on(self.parts.cache.get())?;
         let mut bridge = LocalBridge { ctx: ctx.clone() };
         self.parts.handle.block_on(task_dispatch(

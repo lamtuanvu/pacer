@@ -723,3 +723,136 @@ fn h3_a_hook_that_times_out_or_fails_leaves_the_ranking_alone() {
         no_service_manager_call(&sb);
     }
 }
+
+const CLASSIFIER_ID: &str = "fx-classifier";
+
+/// A classifier plugin for the `ollama` adapter: `classifier.ask` answers the kind named in
+/// `kind` and the score in `score`, or not at all (`slow`) or by dying (`die`), as `mode` says.
+const CLASSIFY_DRIVER: &str = r#"#!/bin/sh
+reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | grep -o '"id":[0-9][0-9]*' | head -1 | cut -d: -f2)
+  case "$line" in
+    *'"method":"plugin.hello"'*)
+      reply "$id" "{\"id\":\"$PACER_PLUGIN_ID\",\"version\":\"1.0.0\",\"protocol\":\"$PACER_PLUGIN_PROTOCOL\",\"contributes\":[\"classifier\"]}";;
+    *'"method":"classifier.ask"'*)
+      echo x >> calls.txt
+      case "$(cat mode)" in slow) continue;; die) exit 3;; esac
+      case "$line" in
+        *'"id":"difficulty"'*) reply "$id" "{\"value\":$(cat score),\"confidence\":0.95,\"latencyMs\":1}";;
+        *) reply "$id" "{\"value\":\"$(cat kind)\",\"confidence\":0.95,\"latencyMs\":1}";;
+      esac;;
+    *) reply "$id" '{}';;
+  esac
+done
+"#;
+
+fn install_classifier(sb: &Sandbox, mode: &str) -> PathBuf {
+    let root = sb.pacer_home().join("plugins");
+    let dir = root.join(CLASSIFIER_ID);
+    fs::create_dir_all(&dir).unwrap();
+    for path in [&root, &dir] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let manifest = json!({
+        "id": CLASSIFIER_ID, "version": "1.0.0", "publisher": "fixture", "host": ">=1.13.0",
+        "tier": "free", "reentrant": false, "entry": "run.sh",
+        "capabilities": [{"name": "log"}], "contributes": {"classifier": {"adapters": ["ollama"]}}
+    });
+    fs::write(dir.join("pacer-plugin.json"), manifest.to_string()).unwrap();
+    fs::set_permissions(
+        dir.join("pacer-plugin.json"),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    fs::write(dir.join("run.sh"), CLASSIFY_DRIVER).unwrap();
+    fs::set_permissions(dir.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(dir.join("mode"), mode).unwrap();
+    fs::write(dir.join("kind"), "performance").unwrap();
+    fs::write(dir.join("score"), "0.2").unwrap();
+    dir
+}
+
+/// The strategy of H2 with the built-in adapter pointed at an address nothing listens on, so
+/// only a plugin can answer `performance`.
+fn plugin_classified() -> (String, Classifier) {
+    let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let c = Classifier {
+        url: format!("http://{}", dead.local_addr().unwrap()),
+        asked: Default::default(),
+    };
+    drop(dead);
+    let strategy = format!(
+        "{}{}",
+        STRATEGY.replace(
+            "routing:\n  - default: [codex, grok]\n",
+            "routing:\n  - kinds: [performance]\n    executors: [grok]\n  - default: [codex, grok]\n"
+        ),
+        classified(&c, "codex")
+    );
+    (strategy, c)
+}
+
+/// I1 to I4: a plugin that provides the `ollama` classifier adapter is asked, under its grant
+/// and the call's deadline. Answering, it decides the kind (`performance`, so grok). Disabled,
+/// not granted, too slow or dead, it is not the answer: the built-in adapter (nothing listens)
+/// fails, the decision falls back to the rules and codex takes the task.
+#[test]
+fn i1_to_i4_a_classifier_plugin_answers_and_a_missing_one_falls_back() {
+    for (case, mode, enable, disable) in [
+        ("answers", "ok", true, false),
+        ("disabled", "ok", true, true),
+        ("not granted", "ok", false, false),
+        ("times out", "slow", true, false),
+        ("crashes", "die", true, false),
+    ] {
+        let (strategy, _c) = plugin_classified();
+        let (sb, _engine) = sandbox("", "first");
+        fs::write(sb.pacer_home().join("strategy.yaml"), strategy).unwrap();
+        let dir = install_classifier(&sb, mode);
+        let service = sb.serve_ready();
+        if enable {
+            ok(
+                &sb,
+                &service,
+                "plugin.enable",
+                json!({"id": CLASSIFIER_ID, "grant": true}),
+            );
+        }
+        if disable {
+            ok(
+                &sb,
+                &service,
+                "plugin.disable",
+                json!({"id": CLASSIFIER_ID}),
+            );
+        }
+        let id = delegated(&sb, &service);
+        assert!(
+            sb.wait_until(WAIT, || launched(&sb, &id) == 1),
+            "{case}: never launched: {}",
+            task(&sb, &service, &id)
+        );
+        let kind = logged(&sb, "task_kind", &id);
+        assert_eq!(kind.len(), 1, "{case}: {kind:?}");
+        if case == "answers" {
+            assert_eq!(task(&sb, &service, &id)["executor"], "grok", "{case}");
+            assert_eq!(kind[0]["adapter"], "ollama", "{case}: {}", kind[0]);
+            assert_eq!(kind[0]["fallback"], false, "{case}");
+            assert!(calls(&dir) >= 1, "{case}");
+        } else {
+            assert_eq!(task(&sb, &service, &id)["executor"], "codex", "{case}");
+            assert_eq!(kind[0]["fallback"], true, "{case}: {}", kind[0]);
+            assert_eq!(kind[0]["fallback_from"], "ollama", "{case}");
+            assert_eq!(kind[0]["adapter"], "rules", "{case}");
+            let asked = calls(&dir);
+            if matches!(case, "disabled" | "not granted") {
+                assert_eq!(asked, 0, "{case}: the plugin was asked");
+            } else {
+                assert!(asked >= 1, "{case}: the plugin was never asked");
+            }
+        }
+        drop(service);
+        no_service_manager_call(&sb);
+    }
+}

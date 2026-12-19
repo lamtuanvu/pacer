@@ -13,7 +13,7 @@ use super::{
 };
 use pacer_foundation::{
     Ctx,
-    api::{Code, CoreError},
+    api::CoreError,
     lock::{LockOptions, with_lock},
 };
 use pacer_lifecycle::{AdmissionState, get_work, work_grants::append_work_event};
@@ -254,7 +254,6 @@ impl Drain {
                     tried: &tried_candidates,
                     excluded: &excluded,
                     strict: strict(work),
-                    fresh: false,
                 },
             ) {
                 Ok(preview) => preview,
@@ -337,8 +336,9 @@ impl Drain {
         }
     }
 
-    /// The engine could not be asked: a request the schema refuses fails the task (as the
-    /// runner's throw does); anything else holds it.
+    /// The engine could not be asked: an error that says "try again later" (FIX8) holds the
+    /// task; any other fails it with the runner's text (`pacer runner error: ...`), as the
+    /// thrown error of `resolveTaskDispatch` does.
     fn unresolved(
         &self,
         ctx: &Ctx,
@@ -347,10 +347,10 @@ impl Drain {
         error: &CoreError,
         report: &mut Report,
     ) -> Result<Step, DrainError> {
-        if error.code == Code::InvalidInput {
+        if !super::transient(error) {
             let text = match &error.hint {
-                Some(hint) => format!("{} ({hint})", error.message),
-                None => error.message.clone(),
+                Some(hint) => format!("pacer runner error: {}. {hint}", error.message),
+                None => format!("pacer runner error: {}", error.message),
             };
             let result = hold::failed_result(None, &text, None);
             return Ok(
@@ -392,6 +392,9 @@ impl Drain {
         let original = chosen.candidates.iter().find(|c| c["runner"] == executor);
         let current = self.host.strategy()?;
         let (tried_candidates, _) = tried(state, task)?;
+        // `prepareLaunch`: the picked account's usage is read again, and a runner that is now
+        // ineligible is not launched (`runner.ts` `:862`).
+        let ineligible = self.host.prepare_launch(ctx, executor).as_deref() == Some("ineligible");
         let fresh = self.host.dispatch(
             ctx,
             &Resolve {
@@ -401,10 +404,10 @@ impl Drain {
                 tried: &tried_candidates,
                 excluded: &chosen.excluded,
                 strict: strict(work),
-                fresh: true,
             },
         );
         let valid = match &fresh {
+            _ if ineligible => false,
             Err(_) => false,
             Ok(fresh) => {
                 let outer = with_lock(ctx, "slots", LockOptions::default(), || {

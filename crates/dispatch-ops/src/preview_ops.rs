@@ -1072,3 +1072,41 @@ impl Bridge for LocalBridge {
 
 #[cfg(test)]
 mod tests;
+
+/// `prepareLaunch`: the status after the usage of `runner`'s account is read again, and the
+/// runner's eligibility state in it (`eligible`, `uncertain`, `ineligible`). When the compute
+/// fails the last status stands with its providers uncertain (`refresh_failed`), except the
+/// ineligible ones whose evidence is still valid. `None` with no status or no such runner.
+pub async fn prepare_launch(
+    cache: &pacer_status::cache::StatusCache,
+    ctx: &Ctx,
+    runner: &str,
+) -> Option<String> {
+    let strategy = load_strategy(&ctx.pacer_home).ok()?;
+    let account = strategy["runners"][runner]["account"].as_str()?.to_owned();
+    let mut status = match cache.compute_refreshing(ctx, &[account]).await {
+        Ok(status) => status,
+        Err(_) => {
+            let mut previous = cache.get().await.ok()?;
+            for provider in previous["providers"].as_array_mut()? {
+                let held = provider["eligibility"].clone();
+                let valid = held["validUntil"].is_null()
+                    || held["validUntil"].as_f64().is_some_and(|v| v > ctx.now);
+                if !(held["state"] == "ineligible" && valid) {
+                    provider["eligibility"] = json!({"state": "uncertain",
+                        "reasons": [{"code": "refresh_failed", "evidenceIds": []}],
+                        "evaluatedAt": ctx.now, "validUntil": null,
+                        "evidenceAgeS": held["evidenceAgeS"].clone(),
+                        "availability": "unknown", "budget": "unknown", "spendingRisk": "unknown"});
+                }
+            }
+            previous
+        }
+    };
+    let provider = status["providers"]
+        .as_array_mut()?
+        .iter()
+        .find(|p| p["id"] == runner)?;
+    let state = provider["eligibility"]["state"].as_str();
+    Some(state.unwrap_or("uncertain").to_owned())
+}

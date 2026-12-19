@@ -377,27 +377,23 @@ impl Drain {
                 );
             }
         };
-        // The route policy runs outside every lock; the epoch is checked again after it. A managed
-        // task's engine candidates pass the policy in `resolve`, once, so this pass leaves it to
-        // them (DROP4 reads the ranking's own candidates).
-        let permitted: Vec<String> = if work.is_some() {
-            routed.candidates.clone()
-        } else {
-            match self.authorize(id, &routed.candidates, budget) {
-                Ok(permitted) => permitted,
-                Err(detail) => {
-                    match epoch.check(state, self.host.as_ref())? {
-                        Check::Current(_) => {}
-                        Check::Changed => return Ok(Step::Retry),
-                        Check::Gone => return Ok(Step::Done),
-                    }
-                    if hold::hold(state, id, ctx.now, &format!("Route policy: {detail}"))?
-                        == Written::Yes
-                    {
-                        report.held.push(id.to_owned());
-                    }
-                    return Ok(Step::Done);
+        // The route policy runs outside every lock; the epoch is checked again after it
+        // (`drain.ts` `authorizeRoute` over the ranking). A managed task's engine runners pass
+        // it again in `resolve` (`runner.ts`), so a plugin is asked twice, as in TypeScript.
+        let permitted: Vec<String> = match self.authorize(id, &routed.candidates, budget) {
+            Ok(permitted) => permitted,
+            Err(detail) => {
+                match epoch.check(state, self.host.as_ref())? {
+                    Check::Current(_) => {}
+                    Check::Changed => return Ok(Step::Retry),
+                    Check::Gone => return Ok(Step::Done),
                 }
+                if hold::hold(state, id, ctx.now, &format!("Route policy: {detail}"))?
+                    == Written::Yes
+                {
+                    report.held.push(id.to_owned());
+                }
+                return Ok(Step::Done);
             }
         };
         match epoch.check(state, self.host.as_ref())? {
@@ -405,7 +401,12 @@ impl Drain {
             Check::Changed => return Ok(Step::Retry),
             Check::Gone => return Ok(Step::Done),
         }
-        let dispatched = match work {
+        // A project that names executors none of which the policy leaves ends the task in
+        // `reserve` (DROP4), before the engine is asked.
+        let dropped = selection.is_some()
+            && permitted.is_empty()
+            && task["interactionMode"] != "conversation";
+        let dispatched = match work.filter(|_| !dropped) {
             Some(work) => {
                 match self.resolve(
                     ctx, state, &task, work, &strategy, &routed, &epoch, budget, report,

@@ -21,9 +21,6 @@ pub struct Resolve<'a> {
     pub excluded: &'a [String],
     /// Judge the runners by native-control enforcement (strict work).
     pub strict: bool,
-    /// Read the status again before answering, as `prepareLaunch` does for the launch-time
-    /// resolve.
-    pub fresh: bool,
 }
 
 /// Everything the drain reads that does not live in the task store.
@@ -57,6 +54,12 @@ pub trait DrainHost: Send + Sync {
             pacer_foundation::api::Code::Unavailable,
             "this host has no dispatch decision engine",
         ))
+    }
+    /// `prepareLaunch`: refresh the usage of the picked runner's account and answer its
+    /// eligibility state (`eligible`, `uncertain`, `ineligible`) from the status as it is now.
+    /// `None` when this host has no status to refresh.
+    fn prepare_launch(&self, _: &Ctx, _: &str) -> Option<String> {
+        None
     }
     /// The task kind routing ranks for (`taskKind` hook): the classifier's answer for a task
     /// with no kind, the tagged kind otherwise.

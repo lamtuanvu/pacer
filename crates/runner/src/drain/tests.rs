@@ -61,6 +61,9 @@ struct Host {
     engine: Mutex<Option<Engine>>,
     /// What each resolve was told: `(tried, excluded)`.
     resolves: Mutex<Vec<(Vec<String>, Vec<String>)>>,
+    /// What `prepare_launch` answers, one entry per call (`eligible` once they run out).
+    launch_states: Mutex<Vec<String>>,
+    prepares: AtomicUsize,
 }
 
 type Engine = Box<dyn Fn(&Resolve<'_>, usize) -> Result<Value, CoreError> + Send>;
@@ -83,6 +86,8 @@ impl Host {
             on_providers: Mutex::new(None),
             engine: Mutex::new(None),
             resolves: Mutex::default(),
+            launch_states: Mutex::default(),
+            prepares: AtomicUsize::new(0),
         })
     }
 }
@@ -122,6 +127,15 @@ impl DrainHost for Host {
     }
     fn policy(&self) -> PolicyGate {
         self.policy.lock().unwrap().clone()
+    }
+    fn prepare_launch(&self, _: &Ctx, _: &str) -> Option<String> {
+        self.prepares.fetch_add(1, Ordering::SeqCst);
+        let mut states = self.launch_states.lock().unwrap();
+        Some(if states.is_empty() {
+            "eligible".to_owned()
+        } else {
+            states.remove(0)
+        })
     }
     fn dispatch(&self, _: &Ctx, request: &Resolve<'_>) -> Result<Value, CoreError> {
         let mut resolves = self.resolves.lock().unwrap();
@@ -1362,4 +1376,119 @@ fn reservations_share_a_pool_and_a_node_limit_holds_a_candidate() {
     assert_eq!(tier["selectedTier"], "frontier");
     assert_eq!(tier["effectiveDifficulty"], "standard");
     assert_eq!(tier["difficultySource"], "legacy");
+}
+
+/// A policy hook that records how often the route policy is asked and what it was asked
+/// about, and leaves `keep` of the candidates.
+struct Counting {
+    calls: Arc<Mutex<Vec<Vec<String>>>>,
+    keep: bool,
+}
+
+impl pacer_lifecycle::policy::PolicyHook for Counting {
+    fn id(&self) -> &str {
+        "counting"
+    }
+    fn mode(&self) -> PolicyMode {
+        PolicyMode::Open
+    }
+    fn decide(
+        &self,
+        _: PolicyPoint,
+        input: &Value,
+        _: Instant,
+    ) -> Result<pacer_lifecycle::policy::PolicyReceipt, pacer_lifecycle::policy::AdapterError> {
+        let mut input = input.clone();
+        let asked: Vec<String> = input["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c.as_str().map(str::to_owned))
+            .collect();
+        self.calls.lock().unwrap().push(asked);
+        if !self.keep {
+            input["candidates"] = json!([]);
+        }
+        Ok(pacer_lifecycle::policy::PolicyReceipt { input })
+    }
+}
+
+fn counting(f: &Fixture, keep: bool) -> Arc<Mutex<Vec<Vec<String>>>> {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    *f.host.policy.lock().unwrap() = PolicyGate::new(
+        PolicySnapshot {
+            mode: Some(PolicyMode::Open),
+            installed: vec!["counting".into()],
+            unavailable: vec![],
+        },
+        vec![Arc::new(Counting {
+            calls: Arc::clone(&calls),
+            keep,
+        })],
+    );
+    calls
+}
+
+#[test]
+fn route_policy_is_asked_over_the_ranking_and_again_over_the_engines_runners() {
+    let f = Fixture::new();
+    let calls = counting(&f, true);
+    f.create_with(A, 1.0, strict(), |_| {});
+    assert_eq!(f.tick(10.0).launched, [A]);
+    let asked = calls.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+}
+
+#[test]
+fn a_project_whose_runners_the_policy_all_denies_ends_a_managed_task_before_the_engine() {
+    let f = Fixture::new();
+    *f.host.projects.lock().unwrap() = json!({"projects": {
+        "local:abcdef": {"executors": ["codex"], "rev": 1}}});
+    let calls = counting(&f, false);
+    f.create_with(A, 1.0, strict(), |_| {});
+    let report = f.tick(10.0);
+    assert_eq!(report.refused, [A]);
+    let task = f.task(A);
+    // DROP4: failed with a code, where TypeScript wrote `limit`.
+    assert_eq!(task["state"], "failed");
+    assert_eq!(task["result"]["code"], "no_project_executor");
+    assert!(
+        f.host.resolves.lock().unwrap().is_empty(),
+        "the engine was asked"
+    );
+    assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_runner_that_is_ineligible_when_the_launch_is_prepared_is_not_launched() {
+    let f = Fixture::new();
+    *f.host.launch_states.lock().unwrap() = vec!["ineligible".to_owned()];
+    f.create_with(A, 1.0, strict(), |_| {});
+    assert_eq!(f.tick(10.0).launched, [A]);
+    // The first pick was dropped after the refresh; the second was prepared and launched.
+    assert_eq!(f.host.prepares.load(Ordering::SeqCst), 2);
+    assert_eq!(f.recorder.launched.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_error_that_is_not_transient_fails_a_managed_task_and_a_transient_one_holds_it() {
+    let f = Fixture::new();
+    *f.host.engine.lock().unwrap() = Some(Box::new(|_, _| {
+        Err(CoreError::new(Code::Internal, "database is locked").hint("Retry."))
+    }));
+    f.create_with(A, 1.0, strict(), |_| {});
+    assert_eq!(f.tick(10.0).refused, [A]);
+    let task = f.task(A);
+    assert_eq!(task["state"], "failed");
+    assert_eq!(
+        task["result"]["report"],
+        "pacer runner error: database is locked. Retry."
+    );
+    let f = Fixture::new();
+    *f.host.engine.lock().unwrap() = Some(Box::new(|_, _| {
+        Err(CoreError::new(Code::Unavailable, "status is warming up"))
+    }));
+    f.create_with(A, 1.0, strict(), |_| {});
+    assert_eq!(f.tick(10.0).held, [A]);
+    assert_eq!(f.task(A)["state"], "queued");
 }

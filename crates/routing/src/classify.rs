@@ -302,7 +302,11 @@ impl Adapters {
 
     fn get(&self, id: &str) -> Option<&dyn Classifier> {
         match id {
-            "rules" => Some(&Rules),
+            // A plugin that provides `rules` answers in its place.
+            "rules" => self
+                .others
+                .get(id)
+                .map_or(Some(&Rules as &dyn Classifier), |a| Some(a.as_ref())),
             other => self.others.get(other).map(Box::as_ref),
         }
     }
