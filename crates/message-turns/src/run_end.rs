@@ -53,7 +53,7 @@ fn release_disk(ctx: &Ctx, id: &str) {
 /// Who reads this task's run-end report. Managed work children report through
 /// `dispatch.review`; any other task reports to its parent (its origin, else the source's
 /// default: the planner or the human).
-fn report_reader(store: &mut TaskStore, id: &str) -> Result<Option<String>, CoreError> {
+pub(crate) fn report_reader(store: &mut TaskStore, id: &str) -> Result<Option<String>, CoreError> {
     if work_parent(store, id)?.is_some() {
         return Ok(None);
     }
@@ -164,7 +164,7 @@ pub(crate) fn report(
 }
 
 /// A report the agent itself sent, as opposed to one pacer wrote for an earlier run.
-fn agent_report(m: &Value) -> bool {
+pub(crate) fn agent_report(m: &Value) -> bool {
     text(m, "kind") == Some("report")
         && !text(m, "requestId")
             .is_some_and(|r| r.starts_with("report:") || r.starts_with("undelivered:"))
