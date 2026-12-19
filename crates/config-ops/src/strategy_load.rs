@@ -11,6 +11,7 @@ pub fn native_load(home: &Path) -> Option<Result<Value, StrategyError>> {
 }
 
 /// Whether the active strategy does not load: callers whose reply needs it hand the request on.
+/// With the core off there is nothing to hand it to; the native operation words the refusal.
 pub fn active_strategy_needs_core(home: &Path) -> bool {
-    load_strategy(home).is_err()
+    !pacer_foundation::core_off::is_off() && load_strategy(home).is_err()
 }

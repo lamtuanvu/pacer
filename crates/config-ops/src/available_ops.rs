@@ -45,7 +45,7 @@ pub fn executor_models_available(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 /// strategy only TypeScript loads. Invalid params and unknown runners stay
 /// native.
 pub fn executor_models_available_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if op != OP {
+    if op != OP || pacer_foundation::core_off::is_off() {
         return false;
     }
     let Ok(p) = parse(OP, params.clone()) else {

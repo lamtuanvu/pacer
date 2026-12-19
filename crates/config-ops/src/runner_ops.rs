@@ -558,16 +558,17 @@ pub(crate) async fn model_check(ctx: &Ctx, strategy: &Value, id: &str, model: &s
 /// terminal), params outside the schema always do, and so does an unreadable or syntactically
 /// invalid strategy file: TypeScript reports it in its own parser's words.
 pub fn runner_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    if op != "runner.add" || orca_requested(params) {
+    // With the core off nothing takes a forward: params outside the schema and a strategy file
+    // TypeScript would word are refused here (`runner_add`), and the check job is the service's.
+    if op != "runner.add" || orca_requested(params) || pacer_foundation::core_off::is_off() {
         return false;
     }
-    let core_runs = !pacer_foundation::core_off::is_off();
     if interactive_params(params) {
-        return core_runs;
+        return true;
     }
     match add_params(params) {
         None => true,
-        Some(_) => !strategy_parses(ctx) || (add_starts_check(params) && core_runs),
+        Some(_) => !strategy_parses(ctx) || add_starts_check(params),
     }
 }
 
@@ -796,6 +797,12 @@ pub fn runner_add(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             );
         }
         let p = add_params(&params).ok_or_else(|| {
+            // With the core on this never arrives (the operation forwards); core off it is a
+            // fixed refusal (docs/testing/m3-sw2-divergences.md, SW2-1).
+            if pacer_foundation::core_off::is_off() {
+                return invalid("the runner.add params do not match the operation's schema")
+                    .hint("Check the agent, account, model, rank, max_tasks and kinds.");
+            }
             CoreError::new(
                 Code::Unavailable,
                 "runner.add params outside the schema require the forwarded operation",
