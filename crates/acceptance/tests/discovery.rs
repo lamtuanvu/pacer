@@ -382,10 +382,10 @@ fn d1c_a_sandbox_with_a_fresh_home_opens_no_socket() {
     assert!(!sb.marker_present());
 }
 
-/// D4: Pair with no pairing plugin is `unavailable` with a hint, the core is not asked, and the
-/// prompt stays open.
+/// D4: Pair with no pairing plugin hands nothing over (as with the core on), the core is not
+/// asked, and the prompt stays open.
 #[test]
-fn d4_pair_without_a_pairing_plugin_is_unavailable_and_the_prompt_stays_open() {
+fn d4_pair_without_a_pairing_plugin_hands_nothing_over_and_the_prompt_stays_open() {
     let sb = off();
     write_state(
         &sb,
@@ -393,17 +393,13 @@ fn d4_pair_without_a_pairing_plugin_is_unavailable_and_the_prompt_stays_open() {
     );
     let before = fs::read(state_path(&sb)).unwrap_or_default();
     let service = sb.serve();
-    let error = err(
+    let reply = ok(
         &sb,
         &service,
         "discovery.respond",
         json!({"discoveryId": PEER, "action": "pair"}),
     );
-    assert_eq!(error["code"], "unavailable", "{error}");
-    assert!(
-        error["hint"].as_str().is_some_and(|h| h.contains("plugin")),
-        "{error}"
-    );
+    assert_eq!(reply["pairing"], json!({"handedOver": false}), "{reply}");
     assert_eq!(
         fs::read(state_path(&sb)).unwrap_or_default(),
         before,

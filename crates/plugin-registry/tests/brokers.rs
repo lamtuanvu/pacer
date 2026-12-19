@@ -905,6 +905,21 @@ async fn unsupported_capabilities_are_refused_at_load() {
     }
 }
 
+/// `net.p2p` is declarative for a plugin that contributes `pairing` (its manifest must declare it):
+/// that plugin loads. Without `pairing` the capability is still refused.
+#[tokio::test]
+async fn net_p2p_loads_for_a_pairing_plugin_only() {
+    let fx = Fx::new();
+    let mut m = support::manifest("fx-pair");
+    m["capabilities"] = json!([{"name": "net.p2p"}]);
+    m["contributes"] = json!({"pairing": {}});
+    fx.install_with("fx-pair", m);
+    let host = fx.host();
+    let entry = host.snapshot(&fx.ctx).unwrap().remove(0);
+    assert_ne!(entry.state, "refused", "{:?}", entry.error);
+    host.shutdown().await;
+}
+
 #[allow(dead_code)]
 fn unused(_: &Path) {}
 
