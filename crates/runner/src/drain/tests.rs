@@ -1548,18 +1548,13 @@ fn reservations(f: &Fixture, id: &str) -> i64 {
 }
 
 #[test]
-fn a_certified_strict_launch_keeps_its_evidence_and_says_so_in_an_event() {
+fn a_certified_strict_launch_leaves_the_evidence_to_the_attempt_that_starts() {
     let f = Fixture::new();
     f.create_with(A, 1.0, strict(), |_| {});
     assert_eq!(f.tick(10.0).launched, [A]);
-    let checked = events(&f, A, "enforcement.checked");
-    assert_eq!(checked.len(), 1, "{checked:?}");
-    assert_eq!(checked[0]["attempt"], 1);
-    assert_eq!(checked[0]["runner"], "codex");
-    assert_eq!(checked[0]["state"], "certified");
-    assert_eq!(checked[0]["certificate"]["policy"], "strict");
-    let decision = rows(&f, "SELECT data FROM work_decisions WHERE task_id=?", A);
-    assert_eq!(decision[0]["enforcement"]["policy"], "strict");
+    // The attempt's own check writes the evidence and the `enforcement.checked` event, so a
+    // launch it refuses (or a relaunch it makes) is never left with a stale `certified`.
+    assert!(events(&f, A, "enforcement.checked").is_empty());
     // The check is made for the runner that was picked.
     assert_eq!(*f.host.checks.lock().unwrap(), ["codex"]);
 }

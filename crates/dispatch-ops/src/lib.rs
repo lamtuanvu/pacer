@@ -13,4 +13,5 @@ pub mod planning_ops;
 pub mod policy;
 mod preview_input;
 pub mod preview_ops;
+pub mod strict_skip;
 pub mod tier_targets_ops;

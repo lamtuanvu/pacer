@@ -9,8 +9,8 @@ use super::{
     managed::release,
 };
 use pacer_foundation::Ctx;
-use pacer_lifecycle::{AdmissionState, work_grants::append_work_event};
-use rusqlite::{Connection, TransactionBehavior, params};
+use pacer_lifecycle::AdmissionState;
+use rusqlite::{Connection, TransactionBehavior};
 use serde_json::{Value, json};
 
 /// How long the wait of an unverified runner lasts before the drain asks again.
@@ -109,8 +109,8 @@ pub(super) fn unmanage_unreachable_root(
 
 impl Drain {
     /// The strict check right before the launch (`runner.ts` `:921`). `None` when the runner is
-    /// certified: the evidence is on the attempt's decision and in an `enforcement.checked`
-    /// event. Otherwise the task is released and either runs unmanaged (a root nothing can run
+    /// certified (the evidence and the `enforcement.checked` event are written by the attempt's own
+    /// check, `attempt::strict::prepare`). Otherwise the task is released and either runs unmanaged (a root nothing can run
     /// strictly: read again) or waits `waiting_retry`, never launched on doubt.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn strict_launch(
@@ -125,7 +125,6 @@ impl Drain {
     ) -> Result<Option<Step>, DrainError> {
         let id = task["id"].as_str().unwrap_or_default();
         let executor = task["executor"].as_str().unwrap_or_default();
-        let attempt = task["run"]["attempt"].as_u64().unwrap_or(1);
         let checked = self.host.strict_check(
             ctx,
             strategy,
@@ -134,13 +133,9 @@ impl Drain {
             task["interactionMode"] == "conversation",
         );
         let reason = match checked {
-            Ok(evidence) => {
-                return match record(state, ctx, id, attempt, executor, &evidence) {
-                    Ok(()) => Ok(None),
-                    // The evidence cannot be recorded, so the launch is not made (fail closed).
-                    Err(error) => self.wait(ctx, state, id, executor, &error, queue, report),
-                };
-            }
+            // The evidence and the `enforcement.checked` event are written by the attempt's own
+            // check (`attempt::strict::prepare`), so a launch that never starts leaves none.
+            Ok(_) => return Ok(None),
             Err(reason) => reason,
         };
         if unmanage_unreachable_root(self.host.as_ref(), ctx, state, task, strategy, routable)? {
@@ -173,44 +168,4 @@ impl Drain {
         }
         Ok(Some(Step::Done))
     }
-}
-
-/// `updateWorkDecision` with the evidence, and the `enforcement.checked` event.
-fn record(
-    state: &mut AdmissionState,
-    ctx: &Ctx,
-    id: &str,
-    attempt: u64,
-    executor: &str,
-    evidence: &Value,
-) -> Result<(), String> {
-    let db = state.tasks.connection().map_err(|e| e.to_string())?;
-    let data: String = db
-        .query_row(
-            "SELECT data FROM work_decisions WHERE task_id=? AND attempt=?",
-            params![id, attempt as i64],
-            |r| r.get(0),
-        )
-        .map_err(|_| "Dispatch decision is missing for this attempt".to_owned())?;
-    let mut data: Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
-    data["enforcement"] = evidence.clone();
-    let text = data.to_string();
-    if text.len() > 256 * 1024 {
-        return Err("Work record exceeds 256 KiB".into());
-    }
-    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
-    tx.execute(
-        "UPDATE work_decisions SET data=? WHERE task_id=? AND attempt=?",
-        params![text, id, attempt as i64],
-    )
-    .map_err(|e| e.to_string())?;
-    append_work_event(
-        &tx,
-        id,
-        ctx.now,
-        "enforcement.checked",
-        &json!({"attempt": attempt, "runner": executor, "state": "certified", "certificate": evidence}),
-    )
-    .map_err(|e| e.message)?;
-    tx.commit().map_err(|e| e.to_string())
 }

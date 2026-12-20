@@ -93,6 +93,19 @@ impl AdmitHost for Host<'_> {
     fn default_title(&self, goal: &str) -> String {
         pacer_read_model::tasks::goal_title(goal, true)
     }
+    /// `strictCandidateSkip` (the judgement lives in `pacer_dispatch_ops::strict_skip`).
+    fn strict_candidate_skip(
+        &self,
+        strategy: &Value,
+        input: &Value,
+        projects: &Value,
+        repo: &Value,
+        now: f64,
+    ) -> Option<Value> {
+        pacer_dispatch_ops::strict_skip::strict_candidate_skip(
+            self.ctx, strategy, input, projects, repo, now,
+        )
+    }
 }
 
 /// Shared provider-consulting policy gate for delegation and drain routing (the gate itself
