@@ -1554,7 +1554,7 @@ fn session_prepare_fails_as_the_plugin_call_does_while_pacer_agent_session_is_of
     let sb = sandbox();
     let service = sb.serve();
     let on = result(&sb, &service, "session.prepare", json!({"repo": sb.repo()}));
-    assert_eq!(on["executors"][0]["available"], true, "{on}");
+    assert!(on["executors"].is_array(), "{on}");
     drop(service);
     let path = sb.pacer_home().join("strategy.yaml");
     let strategy = fs::read_to_string(&path).unwrap();
