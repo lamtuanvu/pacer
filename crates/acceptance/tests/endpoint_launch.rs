@@ -136,7 +136,7 @@ fn delegate(sb: &Sandbox, service: &Service, op: &str) -> String {
         .as_str()
         .unwrap()
         .to_owned();
-    pacer_lifecycle::AdmissionState::open(&sb.pacer_home())
+    pacer_lifecycle::AdmissionState::open(sb.pacer_home())
         .unwrap()
         .tasks
         .connection()

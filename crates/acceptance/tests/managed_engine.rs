@@ -155,7 +155,7 @@ fn managed(sb: &Sandbox, service: &Service) -> String {
     let id = submitted["task_id"].as_str().unwrap().to_owned();
     // New managed work is always strict, but older work nodes are cooperative and run on the
     // same drain: rewrite the node so the scenario judges the engine's choice alone.
-    AdmissionState::open(&sb.pacer_home())
+    AdmissionState::open(sb.pacer_home())
         .unwrap()
         .tasks
         .connection()
