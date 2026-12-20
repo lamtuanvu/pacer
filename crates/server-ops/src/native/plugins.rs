@@ -138,6 +138,7 @@ pub struct Service {
 impl Service {
     /// Stops the workflow syncs a plugin enable started (service shutdown).
     pub fn abort_workflow_tasks(&self) {
+        pacer_canvas_kinds::abort_workflow_tasks();
         self.workflow_tasks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

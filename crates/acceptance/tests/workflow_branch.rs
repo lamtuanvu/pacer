@@ -1302,13 +1302,13 @@ fn conflicting_legacy_generated_branch_waits_and_retries_without_restart() {
     drop(service);
 }
 
-/// N6b-7: a reviewed fan-out branch is joined (`joinFanout`), not advanced on its own. With
-/// `join: all` and a code branch under review, accepting every branch writes one join row and the run
-/// carries on once; accepting only the first leaves the join open.
-#[test]
-fn accepted_fan_out_branches_join_once_under_join_all_with_review() {
+/// A two-branch code fan-out under review with the given `join:`: both branches parked as a
+/// reported code branch parks, behind a gate that is already answered.
+fn fan_review(join: &str) -> (Sandbox, Service, String, String, String) {
     let (sb, service, _) = setup();
-    let def = "id: fanmerge\nversion: 1\nsteps:\n  gate:\n    type: human\n    decision: must\n    question: {text: Proceed?, kind: yes_no}\n  f:\n    type: fanout\n    branches: [x, y]\n    each:\n      type: agent\n      kind: feature\n      prompt: change {{branch}}\n    join: all\n  end:\n    type: end\nedges:\n  - [gate, f]\n  - [f, end]\n";
+    let def = format!(
+        "id: fanmerge\nversion: 1\nsteps:\n  gate:\n    type: human\n    decision: must\n    question: {{text: Proceed?, kind: yes_no}}\n  f:\n    type: fanout\n    branches: [x, y]\n    each:\n      type: agent\n      kind: feature\n      prompt: change {{{{branch}}}}\n    join: {join}\n  end:\n    type: end\nedges:\n  - [gate, f]\n  - [f, end]\n"
+    );
     ok(&sb, &service, "workflow.add", json!({"source": def}));
     let run = ok(
         &sb,
@@ -1323,38 +1323,127 @@ fn accepted_fan_out_branches_join_once_under_join_all_with_review() {
     let conn = db::open(&c).unwrap();
     let row = db::require_run(&conn, &run).unwrap();
     branch::ensure_run_branch(&c, &conn, &row).unwrap();
-    // Park both branches the way a reported code branch parks, then let the person accept them.
     conn.execute("DELETE FROM workflow_steps WHERE run_id = ?", [&run])
         .unwrap();
     let x = branch_task(&sb, &run, "f", "x", "ab01", "x.txt", "x\n");
     let y = branch_task(&sb, &run, "f", "y", "ab02", "y.txt", "y\n");
-    let joins = || -> i64 {
-        conn.query_row(
+    (sb, service, run, x, y)
+}
+fn joins(sb: &Sandbox, run: &str) -> i64 {
+    db::open(&ctx(sb))
+        .unwrap()
+        .query_row(
             "SELECT count(*) FROM workflow_steps WHERE run_id = ? AND step_id = 'f' AND branch = ''",
-            [&run],
+            [run],
             |r| r.get(0),
         )
         .unwrap()
-    };
+}
+fn reached_end(sb: &Sandbox, service: &Service, run: &str) -> bool {
+    ok(sb, service, "run.get", json!({"id": run}))["run"]["status"] == "done"
+}
+fn accept(sb: &Sandbox, service: &Service, run: &str, task: &str) {
     ok(
-        &sb,
-        &service,
+        sb,
+        service,
         "task.review",
-        json!({"id": x, "verdict": "accept"}),
+        json!({"id": task, "verdict": "accept"}),
     );
-    wait_step(&sb, &service, &run, &x, "done");
-    assert_eq!(joins(), 0, "one accepted branch does not join the other");
-    ok(
-        &sb,
+    wait_step(sb, service, run, task, "done");
+}
+
+/// N6b-7: a reviewed fan-out branch is joined (`joinFanout`), not advanced on its own. Under
+/// `join: all`, accepting the first branch leaves the join open and the run where it is; accepting
+/// the second writes the one join row and the run carries on.
+#[test]
+fn accepted_fan_out_branches_join_once_under_join_all_with_review() {
+    let (sb, service, run, x, y) = fan_review("all");
+    accept(&sb, &service, &run, &x);
+    assert_eq!(
+        joins(&sb, &run),
+        0,
+        "one accepted branch does not join the other"
+    );
+    assert!(
+        !reached_end(&sb, &service, &run),
+        "the run stays put after the first accept"
+    );
+    accept(&sb, &service, &run, &y);
+    assert!(
+        sb.wait_until(Duration::from_secs(15), || joins(&sb, &run) == 1),
+        "the join row is written once both are accepted"
+    );
+    assert!(sb.wait_until(Duration::from_secs(15), || reached_end(&sb, &service, &run)));
+    assert_eq!(joins(&sb, &run), 1);
+    drop(service);
+}
+
+/// The same under `join: any` and `join: {quorum: 2}`: `any` joins on the first accepted branch
+/// (and the second one does not join again); a quorum of two waits for both.
+#[test]
+fn accepted_fan_out_branches_join_by_any_and_quorum_with_review() {
+    let (sb, service, run, x, y) = fan_review("any");
+    accept(&sb, &service, &run, &x);
+    assert!(
+        sb.wait_until(Duration::from_secs(15), || joins(&sb, &run) == 1),
+        "any joins on the first accepted branch"
+    );
+    assert!(sb.wait_until(Duration::from_secs(15), || reached_end(&sb, &service, &run)));
+    // The late verdict may be refused or taken; either way it does not join a second time.
+    let _ = sb.http(
         &service,
         "task.review",
         json!({"id": y, "verdict": "accept"}),
     );
-    wait_step(&sb, &service, &run, &y, "done");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(joins(&sb, &run), 1, "the second accept does not join again");
+    drop(service);
+
+    let (sb, service, run, x, y) = fan_review("{quorum: 2}");
+    accept(&sb, &service, &run, &x);
+    assert_eq!(joins(&sb, &run), 0);
     assert!(
-        sb.wait_until(Duration::from_secs(15), || joins() == 1),
-        "the join row is written once both are accepted"
+        !reached_end(&sb, &service, &run),
+        "one of two is short of the quorum"
     );
-    assert_eq!(joins(), 1);
+    accept(&sb, &service, &run, &y);
+    assert!(sb.wait_until(Duration::from_secs(15), || joins(&sb, &run) == 1));
+    assert!(sb.wait_until(Duration::from_secs(15), || reached_end(&sb, &service, &run)));
+    drop(service);
+}
+
+/// Under `join: settled` a rejected branch settles at review, but an attempt that already has its
+/// join row is only closed (`fanoutJoined`): the join is not decided twice.
+#[test]
+fn a_settled_reject_after_the_join_only_closes_the_branch() {
+    let (sb, service, run, x, _y) = fan_review("settled");
+    let conn = db::open(&ctx(&sb)).unwrap();
+    conn.execute(
+        "INSERT INTO workflow_steps(run_id, step_id, attempt, branch, status, result, started_at, advanced_at) VALUES (?, 'f', 1, '', 'done', '{\"sentinel\":true}', 1800000000, 1800000000)",
+        [&run],
+    )
+    .unwrap();
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": x, "verdict": "reject"}),
+    );
+    wait_step(&sb, &service, &run, &x, "failed");
+    let row = db::step_by_task(&conn, &x).unwrap().unwrap();
+    assert_eq!(row.error.as_deref(), Some("review rejected"));
+    assert!(row.advanced_at.is_some(), "the rejected branch is closed");
+    assert_eq!(joins(&sb, &run), 1, "no second join row");
+    let result: String = conn
+        .query_row(
+            "SELECT result FROM workflow_steps WHERE run_id = ? AND step_id = 'f' AND branch = ''",
+            [&run],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        result, "{\"sentinel\":true}",
+        "the join row was not rewritten"
+    );
     drop(service);
 }

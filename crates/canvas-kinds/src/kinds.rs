@@ -271,11 +271,36 @@ async fn plugin_operation(
         .await
 }
 
-fn after(ctx: &Ctx, host: &Arc<Host>, op: &'static str, id: &str) -> tokio::task::JoinHandle<()> {
+fn after(
+    ctx: &Ctx,
+    host: &Arc<Host>,
+    op: &'static str,
+    id: &str,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
     let (ctx, host, id) = (ctx.clone(), Arc::clone(host), id.to_owned());
-    tokio::spawn(async move {
+    async move {
         pacer_workflow::plugins::after_plugin_operation(&ctx, &host, op, &id).await;
-    })
+    }
+}
+
+/// Workflow syncs a kind enable started; aborted at shutdown (`abort_workflow_tasks`).
+static TASKS: std::sync::LazyLock<std::sync::Mutex<tokio::task::JoinSet<()>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn track(task: impl std::future::Future<Output = ()> + Send + 'static) {
+    let mut tasks = TASKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while tasks.try_join_next().is_some() {}
+    tasks.spawn(task);
+}
+
+/// Stops the workflow syncs a kind enable started (service shutdown).
+pub fn abort_workflow_tasks() {
+    TASKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .abort_all();
 }
 
 fn publish(ctx: &Ctx) {
@@ -309,9 +334,10 @@ pub async fn enable(ctx: &Ctx, kind: &str) -> Result<Value, CoreError> {
         .enable_for_kind(ctx, &mut NativeRuntime::new(Arc::clone(&host)), &plugin.id)
         .await?;
     tool_consent::set_planner(ctx, &plugin.id, true)?;
-    // The plugin's workflows are paged in before the answer, as TypeScript's `registry.enable`
-    // does, so nothing is left running past the request (and shutdown has nothing to abort).
-    let _ = after(ctx, &host, "plugin.enable", &plugin.id).await;
+    // The plugin's workflows are paged in the background, as TypeScript's `syncWorkflows` and the
+    // public `plugin.enable` do: the answer does not wait for the plugin. Tracked, so shutdown
+    // can abort it.
+    track(after(ctx, &host, "plugin.enable", &plugin.id));
     publish(ctx);
     change(ctx, &host, &plugin.id, &result)
 }
@@ -322,7 +348,7 @@ pub async fn disable(ctx: &Ctx, kind: &str) -> Result<Value, CoreError> {
     let plugin = find(ctx, &host, kind)?;
     tool_consent::set_planner(ctx, &plugin.id, false)?;
     let result = plugin_operation(ctx, &host, "plugin.disable", json!({"id": plugin.id})).await?;
-    let _ = after(ctx, &host, "plugin.disable", &plugin.id).await;
+    after(ctx, &host, "plugin.disable", &plugin.id).await;
     publish(ctx);
     change(ctx, &host, &plugin.id, &result)
 }

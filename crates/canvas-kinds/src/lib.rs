@@ -17,7 +17,7 @@ mod build;
 mod kinds;
 mod start;
 
-pub use kinds::{KindPlugin, describe, kind_plugins};
+pub use kinds::{KindPlugin, abort_workflow_tasks, describe, kind_plugins};
 pub use start::{normal_repo, slug_of};
 
 /// A pattern written in this crate: constant text, so it always compiles (tests run every one).
