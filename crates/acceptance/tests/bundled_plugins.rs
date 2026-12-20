@@ -93,20 +93,30 @@ fn read_strategy(sb: &Sandbox) -> String {
 fn plugin_list_matches_the_typescript_core_for_every_scenario() {
     let fixtures = fixtures();
     let scenarios = fixtures.as_object().unwrap();
-    assert_eq!(scenarios.len(), 6);
+    assert_eq!(scenarios.len(), 11);
     for (name, scenario) in scenarios {
         let mut sb = sandbox(scenario["strategy"].as_str().unwrap());
+        let home = sb.home();
+        let at_home = |text: &str| text.replace("$HOME", &home.display().to_string());
+        for (path, content) in scenario["files"].as_object().unwrap() {
+            let file = home.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let content = content.as_str().unwrap();
+            fs::write(&file, content).unwrap();
+            if content.starts_with("#!") {
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
         for (id, manifest) in scenario["folders"].as_object().unwrap() {
             folder(&sb, id, manifest);
         }
+        let unreadable = scenario["unreadable"].as_array().unwrap();
+        for id in unreadable {
+            let dir = sb.pacer_home().join("plugins").join(id.as_str().unwrap());
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o000)).unwrap();
+        }
         for (key, value) in scenario["env"].as_object().unwrap() {
-            let home = sb.home();
-            let path = value
-                .as_str()
-                .unwrap()
-                .replace("$HOME", &home.display().to_string());
-            fs::write(&path, "").unwrap();
-            sb.set_env(key, &path);
+            sb.set_env(key, &at_home(value.as_str().unwrap()));
         }
         let service = sb.serve_ready();
         let got = list(&sb, &service);
@@ -118,6 +128,10 @@ fn plugin_list_matches_the_typescript_core_for_every_scenario() {
         );
         for (got, expected) in got.iter().zip(expected) {
             assert_eq!(got, expected, "{name}: {}", expected["id"]);
+        }
+        for id in unreadable {
+            let dir = sb.pacer_home().join("plugins").join(id.as_str().unwrap());
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
         }
     }
 }
@@ -252,4 +266,49 @@ fn doctor_pings_an_on_built_in_and_reports_a_disabled_one() {
         ok(&sb, &service, "plugin.doctor", json!({"id": "pacer-usage"}))["reports"][0].clone();
     assert_eq!(report["ok"], false, "{report}");
     assert_eq!(report["state"], "disabled");
+}
+
+#[test]
+fn the_never_enabled_design_plugin_is_in_no_tool_list() {
+    let sb = sandbox(STRATEGY);
+    let service = sb.serve_ready();
+    let listed = ok(&sb, &service, "plugin.tool.list", json!({}));
+    let plugins = listed["plugins"].as_array().unwrap();
+    assert!(
+        plugins.iter().all(|p| p["id"] != "pacer-design"),
+        "{listed}"
+    );
+}
+
+#[test]
+fn route_goal_fails_with_plugin_unavailable_while_pacer_classify_is_off() {
+    let sb = sandbox(STRATEGY);
+    let service = sb.serve_ready();
+    let on = ok(
+        &sb,
+        &service,
+        "routing.route",
+        json!({"goal": "fix the failing test"}),
+    );
+    assert!(on.get("ranked").is_some(), "{on}");
+    ok(
+        &sb,
+        &service,
+        "plugin.disable",
+        json!({"id": "pacer-classify"}),
+    );
+    let reply = sb.http(
+        &service,
+        "routing.route",
+        json!({"goal": "fix the failing test"}),
+    );
+    assert_eq!(reply.status, 503, "{}", reply.body);
+    let body = reply.json();
+    assert_eq!(body["error"]["code"], "plugin_unavailable", "{body}");
+    assert_eq!(
+        body["error"]["message"], "no enabled plugin provides classifier rules",
+        "{body}"
+    );
+    // A call with a kind needs no classifier, as in TypeScript.
+    ok(&sb, &service, "routing.route", json!({"kind": "debug"}));
 }

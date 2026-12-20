@@ -20,6 +20,10 @@ interface Scenario {
   strategy?: string;
   /** Plugin folders created under PACER_HOME/plugins (id -> manifest). */
   folders?: Record<string, unknown>;
+  /** Files under $HOME (path -> content; a shebang line makes it executable). */
+  files?: Record<string, string>;
+  /** Plugin folders (ids from `folders`) made unreadable (mode 000) after they are written. */
+  unreadable?: string[];
   /** Extra environment (values may use $HOME). */
   env?: Record<string, string>;
   /** `pacer` argument lists to run before the list. */
@@ -42,7 +46,12 @@ const SCENARIOS: Record<string, Scenario> = {
   "design-stale-grant": { strategyAfter: `${STRATEGY}plugins:\n  installed:\n    pacer-design:\n      version: 0.0.1\n      capabilities: [fs.tree]\n      policy: false\n` },
   "classify-disabled": { steps: [["plugin", "disable", "pacer-classify"]] },
   "usage-shadowed": { folders: { "pacer-usage": shadow("pacer-usage") } },
-  "sibling-present": { env: { PACER_ASSISTANT_PACER_BIN: "$HOME/pacer-assistant-pacer" } },
+  "sibling-present": { files: { "pacer-assistant-pacer": "" }, env: { PACER_ASSISTANT_PACER_BIN: "$HOME/pacer-assistant-pacer" } },
+  "design-granted-but-disabled": { strategyAfter: `${DESIGN_GRANT}  disabled: [pacer-design]\n` },
+  "host-range-refused": { folders: { "fx-future": { ...shadow("fx-future"), host: ">=99.0.0" } } },
+  "unreadable-shadow-folder": { folders: { "pacer-usage": shadow("pacer-usage") }, unreadable: ["pacer-usage"] },
+  "sibling-outdated": { files: { "bin/pacer-assistant-pacer": "#!/bin/sh\necho pacer 0.0.1\n" }, env: { PACER_CORE_ARGV: '["$HOME/bin/pacer-core"]' } },
+  "sibling-current": { files: { "bin/pacer-assistant-pacer": `#!/bin/sh\necho pacer ${JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version}\n` }, env: { PACER_CORE_ARGV: '["$HOME/bin/pacer-core"]' } },
 };
 
 async function run(name: string, s: Scenario) {
@@ -51,7 +60,12 @@ async function run(name: string, s: Scenario) {
   mkdirSync(home, { recursive: true }); mkdirSync(join(pacerHome, "plugins"), { recursive: true });
   chmodSync(join(pacerHome, "plugins"), 0o755);
   writeFileSync(join(pacerHome, "strategy.yaml"), s.strategy ?? STRATEGY);
-  writeFileSync(join(home, "pacer-assistant-pacer"), "");
+  for (const [path, content] of Object.entries(s.files ?? {})) {
+    const file = join(home, path);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, content);
+    if (content.startsWith("#!")) chmodSync(file, 0o755);
+  }
   for (const [id, manifest] of Object.entries(s.folders ?? {})) {
     const folder = join(pacerHome, "plugins", id);
     mkdirSync(folder, { recursive: true });
@@ -59,6 +73,7 @@ async function run(name: string, s: Scenario) {
     writeFileSync(join(folder, "pacer-plugin.json"), JSON.stringify(manifest));
     writeFileSync(join(folder, "run.sh"), "#!/bin/sh\n"); chmodSync(join(folder, "run.sh"), 0o755);
   }
+  for (const id of s.unreadable ?? []) chmodSync(join(pacerHome, "plugins", id), 0o000);
   const env: Record<string, string> = { ...process.env as Record<string, string>, HOME: home, PACER_HOME: pacerHome, PACER_CORE: "off", PACER_LOGIN_ENV: "off" };
   for (const [k, v] of Object.entries(s.env ?? {})) env[k] = v.replaceAll("$HOME", home);
   const pacer = (args: string[]) => Bun.spawnSync(["bun", join(ROOT, "src/cli.ts"), ...args], { env, cwd: dir, stdout: "pipe", stderr: "pipe" });
@@ -70,8 +85,9 @@ async function run(name: string, s: Scenario) {
   const list = pacer(["plugin", "list", "--json"]);
   if (list.exitCode !== 0) throw new Error(`${name}: plugin list failed: ${list.stderr.toString()}`);
   const strategy = readFileSync(join(pacerHome, "strategy.yaml"), "utf8");
+  for (const id of s.unreadable ?? []) chmodSync(join(pacerHome, "plugins", id), 0o755);
   rmSync(dir, { recursive: true, force: true });
-  return { strategy, folders: s.folders ?? {}, env: s.env ?? {}, list: JSON.parse(list.stdout.toString()) };
+  return { strategy, folders: s.folders ?? {}, files: s.files ?? {}, unreadable: s.unreadable ?? [], env: s.env ?? {}, list: JSON.parse(list.stdout.toString()) };
 }
 
 const out: Record<string, unknown> = {};

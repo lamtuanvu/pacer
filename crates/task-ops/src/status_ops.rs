@@ -15,7 +15,7 @@ use pacer_read_model::retry;
 use pacer_routing::{
     capacity::SlotUse,
     classifier::default_adapters,
-    classify::{Config as ClassifierConfig, classify_task_kind},
+    classify::{Ask, Config as ClassifierConfig, Decision, KINDS, decide},
     project::project_selection,
     route::{RouteRequest, route},
     support::{LocalHost, mark_unsupported},
@@ -253,6 +253,14 @@ fn parse_route_params(params: &Value) -> Result<RouteParams, CoreError> {
     })
 }
 
+/// A classification failure keeps its code: `plugin_unavailable: <why>` is the registry's refusal.
+fn classifier_error(error: String) -> CoreError {
+    match error.strip_prefix("plugin_unavailable: ") {
+        Some(why) => CoreError::new(Code::PluginUnavailable, why),
+        None => internal(error),
+    }
+}
+
 fn internal(error: impl ToString) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())
 }
@@ -304,19 +312,30 @@ pub async fn routing_route(
         // The configured adapter may make a blocking HTTP call (S2.3), so it runs off the
         // async workers. A failure of any kind falls back to the rules inside `decide`.
         let (task_ctx, task_strategy) = (ctx.clone(), strategy.clone());
-        kind = tokio::task::spawn_blocking(move || {
-            classify_task_kind(
+        // TS `route` calls `decide` with no catch, so a failure (a disabled `pacer-classify`
+        // is `plugin_unavailable`) is the answer; only the drain's callers swallow it.
+        let decided = tokio::task::spawn_blocking(move || {
+            decide(
                 &task_ctx,
                 &ClassifierConfig::from_strategy(&task_strategy),
                 &default_adapters(&task_ctx, &task_strategy),
-                &state,
-                None,
-                false,
+                &Ask {
+                    decision: Decision::TaskKind,
+                    state: &state,
+                    acted_on: false,
+                    task_id: None,
+                    use_adapter: None,
+                },
             )
+            .map(|d| d.answer.value)
         })
         .await
         .map_err(internal)?
-        .map(|(kind, _)| kind);
+        .map_err(classifier_error)?;
+        kind = decided
+            .as_str()
+            .filter(|v| KINDS.contains(v))
+            .map(str::to_owned);
     }
     let selection = policy
         .as_ref()

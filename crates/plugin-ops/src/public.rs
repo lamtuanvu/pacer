@@ -157,6 +157,10 @@ impl Entry {
             parts.join(", ")
         }
     }
+    /// `neverEnabled` (`src/core/plugins.ts`): a bundled plugin that is off and has no grant is in no list.
+    pub fn never_enabled(&self) -> bool {
+        self.bundled && !(self.available() || self.state == "failing") && self.grant.is_null()
+    }
     pub(crate) fn available(&self) -> bool {
         ENABLED.contains(&self.state.as_str())
     }

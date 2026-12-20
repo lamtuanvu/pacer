@@ -62,12 +62,36 @@ fn parsed(id: &str) -> Option<&'static ParsedManifest> {
         .get(id)
 }
 
+/// `net_scopes`, read again only when the strategy file changes (a snapshot is taken per call).
+fn classifier_scopes(home: &std::path::Path) -> Option<Vec<String>> {
+    type Cached = (std::path::PathBuf, u128, u64, Option<Vec<String>>);
+    static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+    let meta = std::fs::metadata(home.join("strategy.yaml")).ok();
+    let stamp = meta.as_ref().map_or((0, 0), |m| {
+        let at = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        (at, m.len())
+    });
+    if let Some((path, at, len, scopes)) = locked(&CACHE).as_ref()
+        && path == home
+        && (*at, *len) == stamp
+    {
+        return scopes.clone();
+    }
+    let scopes = pacer_routing::classifier::net_scopes(home);
+    *locked(&CACHE) = Some((home.to_path_buf(), stamp.0, stamp.1, scopes.clone()));
+    scopes
+}
+
 /// The manifest a row lists. `pacer-classify` shows the `net.http` scopes of the configured adapters
 /// (TypeScript `classifierGeneration`); every other row lists its embedded manifest.
 fn listed(ctx: &Ctx, row: &Row) -> Value {
     let mut manifest = row.manifest.clone();
     if row.id == "pacer-classify"
-        && let Some(scopes) = pacer_routing::classifier::net_scopes(&ctx.pacer_home)
+        && let Some(scopes) = classifier_scopes(&ctx.pacer_home)
         && let Some(capabilities) = manifest["capabilities"].as_array_mut()
     {
         for capability in capabilities.iter_mut().filter(|c| c["name"] == "net.http") {
@@ -257,5 +281,34 @@ impl BuiltinCaps for SessionCaps {
                 )
             })
         })
+    }
+}
+
+/// `discover::find` for a plugin folder: an id the bundled table owns names no folder (the
+/// shadow rule), so a folder with that id is never read as a policy, classifier or decision plugin.
+pub(crate) fn find_folder(
+    pacer_home: &std::path::Path,
+    id: &str,
+) -> Option<crate::discover::Found> {
+    if pacer_plugin_ops::bundled::is_bundled(id) {
+        return None;
+    }
+    crate::discover::find(pacer_home, id)
+}
+
+#[cfg(test)]
+mod find_folder_tests {
+    #![allow(clippy::unwrap_used)]
+    #[test]
+    fn a_folder_with_a_bundled_id_is_not_found() {
+        let home = std::env::temp_dir().join(format!("pacer-find-folder-{}", std::process::id()));
+        for id in ["pacer-classify", "fx-own"] {
+            let dir = home.join("plugins").join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("pacer-plugin.json"), "{}").unwrap();
+        }
+        assert!(super::find_folder(&home, "pacer-classify").is_none());
+        assert!(super::find_folder(&home, "fx-own").is_some());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

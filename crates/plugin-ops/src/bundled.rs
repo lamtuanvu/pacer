@@ -269,6 +269,71 @@ pub fn is_on(ctx: &Ctx, id: &str) -> bool {
     }
 }
 
+/// Whether the person switched bundled plugin `id` off (`plugins.disabled`, or never turned on).
+/// A consumer that runs compiled-in code in place of a sibling process that cannot start (`refused`) asks this.
+pub fn is_disabled(ctx: &Ctx, id: &str) -> bool {
+    matches!(state(ctx, id), Ok(Some(s)) if s.state == "disabled")
+}
+
+/// Why a call to bundled plugin `id` cannot be made: the text `PluginRegistry.call` throws while the
+/// row is not on (`plugin <id> is <state>[: <why>]`). `None` while it is on.
+pub fn unavailable(ctx: &Ctx, id: &str) -> Option<String> {
+    let state = state(ctx, id).ok().flatten()?;
+    (!state.is_on()).then(|| {
+        format!(
+            "plugin {id} is {}{}",
+            state.state,
+            state.error.map_or(String::new(), |e| format!(": {e}"))
+        )
+    })
+}
+
+/// What `find("endpoint", openai-compatible)` finding nothing says (`src/plugins/endpoint-adapter.ts`).
+pub const NO_ENDPOINTS: &str = "no enabled plugin provides OpenAI-compatible endpoints";
+
+/// `PluginRegistry.call` on bundled plugin `id`: `plugin_unavailable` with the registry's text while it is not on.
+pub fn call_gate(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
+    match unavailable(ctx, id) {
+        None => Ok(()),
+        Some(text) => Err(CoreError::new(
+            pacer_foundation::api::Code::PluginUnavailable,
+            text,
+        )),
+    }
+}
+
+/// `pluginAvailabilityReason` (`src/remote/eligibility.ts`): why remote hosts cannot be used because
+/// the SSH remote caller or host runner plugin is not on. `None` while both are.
+pub fn ssh_unavailable_reason(ctx: &Ctx) -> Option<String> {
+    [
+        ("pacer-remote-caller", "SSH remote caller"),
+        ("pacer-ssh", "SSH host runner"),
+    ]
+    .into_iter()
+    .find_map(|(id, label)| {
+        let state = state(ctx, id).ok().flatten()?;
+        (!state.is_on()).then(|| {
+            format!(
+                "{label} plugin {id} is {}{}",
+                state.state,
+                state.error.map_or(String::new(), |e| format!(": {e}"))
+            )
+        })
+    })
+}
+
+/// The none-branch of a consumer's `registry.find`: `plugin_unavailable` with `none` while `id` is not on.
+pub fn require(ctx: &Ctx, id: &str, none: &str) -> Result<(), CoreError> {
+    if is_on(ctx, id) {
+        Ok(())
+    } else {
+        Err(CoreError::new(
+            pacer_foundation::api::Code::PluginUnavailable,
+            none,
+        ))
+    }
+}
+
 /// `src/plugins/manifest.ts` `hostRangeAccepts`: `*`, `=`, `>=`, `^` and `~` over up to three plain numbers.
 fn host_range_accepts(range: &str, host: &str) -> bool {
     fn parse(text: &str) -> Option<[u64; 3]> {
@@ -313,9 +378,9 @@ fn host_range_accepts(range: &str, host: &str) -> bool {
     }
 }
 
-/// `nativeSiblingRefusal`, for the sibling's presence. The version it reports is compared with
-/// `PACER_VERSION` only when the environment names one (the build's own version is not known to
-/// this crate), so a current install is never refused for a version this layer cannot see.
+/// `inspectBundledNativeExecutable` + `nativeSiblingRefusal`: the sibling must be next to
+/// `pacer-core` (or the running binary) and report this build's version. An explicit
+/// `PACER_ASSISTANT_PACER_BIN` skips the version guard, as in TypeScript.
 fn sibling_refusal(ctx: &Ctx, name: &str) -> Option<String> {
     if let Some(explicit) = ctx.env.get(SIBLING_ENV)
         && !explicit.is_empty()
@@ -350,9 +415,9 @@ fn sibling_refusal(ctx: &Ctx, name: &str) -> Option<String> {
         if !path.exists() {
             continue;
         }
-        let expected = ctx.env.get("PACER_VERSION")?;
+        let expected = current_version();
         let reported = sibling_version(&path);
-        if reported.as_deref() == Some(expected.as_str()) {
+        if reported.as_deref() == Some(expected) {
             return None;
         }
         return Some(format!(
@@ -363,6 +428,22 @@ fn sibling_refusal(ctx: &Ctx, name: &str) -> Option<String> {
     Some(format!(
         "native executable {name} is not installed next to pacer-core"
     ))
+}
+
+/// `currentVersion()` (`src/update/version.ts`): the build define, else the package version.
+/// `pacer-update` is a layer above this crate, so the same two sources are read here.
+fn current_version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(|| {
+        if let Some(version) = option_env!("PACER_BUILD_VERSION") {
+            return version.to_owned();
+        }
+        serde_json::from_str::<Value>(include_str!("../../../package.json"))
+            .ok()
+            .and_then(|pkg| pkg["version"].as_str().map(str::to_owned))
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "0.0.0-dev".to_owned())
+    })
 }
 
 /// `pacer <version>` from a sibling's `--version`, cached by file identity.

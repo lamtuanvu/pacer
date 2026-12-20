@@ -8,8 +8,8 @@ use unicode_normalization::UnicodeNormalization;
 pub enum ManifestError {
     #[error("invalid plugin manifest: {0}")]
     Invalid(String),
-    #[error("plugin host range does not include this host")]
-    IncompatibleHost,
+    #[error("{0}")]
+    IncompatibleHost(String),
 }
 
 /// Generated wire type plus source-key presence. The generated schema represents
@@ -614,7 +614,11 @@ pub fn parse_manifest(raw: Value) -> Result<ParsedManifest, ManifestError> {
         return Err(ManifestError::Invalid("version is not semver".into()));
     }
     if !host_range_accepts(manifest.host.as_str(), pacer_plugin_protocol::VERSION) {
-        return Err(ManifestError::IncompatibleHost);
+        return Err(ManifestError::IncompatibleHost(format!(
+            "needs host {}; this pacer serves {}",
+            manifest.host.as_str(),
+            pacer_plugin_protocol::VERSION
+        )));
     }
     Ok(ParsedManifest {
         wire: manifest,

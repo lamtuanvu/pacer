@@ -144,6 +144,38 @@ fn a_missing_native_sibling_refuses_the_row() {
 }
 
 #[test]
+fn an_outdated_or_current_sibling_next_to_pacer_core_is_judged_by_its_version() {
+    use std::os::unix::fs::PermissionsExt;
+    let row = row("assistant-pacer").expect("row");
+    let dir = std::env::temp_dir().join(format!("pacer-sibling-ver-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let bin = dir.join("pacer-assistant-pacer");
+    let mut ctx = ctx();
+    ctx.env.insert(
+        "PACER_CORE_ARGV".into(),
+        json!([dir.join("pacer-core").display().to_string()]).to_string(),
+    );
+    let write = |version: &str| {
+        let _ = std::fs::remove_file(&bin);
+        std::fs::write(&bin, format!("#!/bin/sh\necho pacer {version}\n")).expect("file");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    };
+    write("0.0.1");
+    let old = state_in(&ctx, row, &config(&[], json!({})));
+    assert_eq!(old.state, "refused");
+    assert_eq!(
+        old.error,
+        Some(format!(
+            "native executable pacer-assistant-pacer is outdated (reports 0.0.1, pacer is {})",
+            current_version()
+        ))
+    );
+    write(current_version());
+    assert_eq!(state_in(&ctx, row, &config(&[], json!({}))).state, "idle");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn is_on_reads_the_strategy_file() {
     let dir = std::env::temp_dir().join(format!("pacer-bundled-on-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
