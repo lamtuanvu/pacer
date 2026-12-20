@@ -375,6 +375,20 @@ pub fn run_effect(ctx: &Ctx, registry: &Registry, request: &Value) -> Result<Val
     };
     let planner = found.ok_or_else(|| {
         if kind == "undo" {
+            // The consent and revision checks of `agentUndo` come before any record lookup.
+            if params.get("consent").and_then(Value::as_bool) != Some(true) {
+                return CoreError::new(Code::NotAllowed, "undoing a repair requires consent").hint(
+                    "Review that pacer will restore the previous copies, then pass consent: true",
+                );
+            }
+            if params
+                .get("preview_revision")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+            {
+                return CoreError::new(Code::Conflict, "The undo target changed after preview")
+                    .hint("Review a fresh repair preview before undoing.");
+            }
             // Undoing a repair needs no plugin: with no planner to serve the agent there is no
             // record to restore, which `setup.agentUndo` words as `not_found`.
             return CoreError::new(

@@ -553,6 +553,22 @@ fn agent_operations_without_a_native_planner_answer_with_the_core_off() {
         for (op, params) in GRANT_OPS.iter().filter(|(op, _)| op.starts_with("agent.")) {
             let mut params: Value = serde_json::from_str(params).unwrap();
             if *op == "agent.undo" {
+                // The reference refuses a missing revision before looking for a record.
+                let bare = json!({"agent": "claude-code", "consent": true});
+                let conflict = Expect::Refused("conflict", "The undo target changed after preview");
+                let http = sb.http(&service, op, bare.clone());
+                let body: Value = serde_json::from_str(&http.body).unwrap_or(Value::Null);
+                out.check(
+                    &body,
+                    conflict,
+                    &format!("{what} http {op} without a revision"),
+                );
+                let reply = rpc.call(op, bare);
+                out.check(
+                    &reply,
+                    conflict,
+                    &format!("{what} stdio {op} without a revision"),
+                );
                 // Past the consent and revision checks, so the missing record is what answers.
                 params = json!({"agent": "claude-code", "consent": true, "preview_revision": "r"});
             }
@@ -793,6 +809,22 @@ fn the_native_s4_rows_do_not_forward_with_the_core_on() {
     let service = sb.serve_ready();
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));
+    // Prove the fake core is attached on both doors first, with an operation that forwards (no
+    // planner serves the agent), so "not forwarded" below cannot be a core that is not there.
+    let strategy = sb.pacer_home().join("strategy.yaml");
+    fs::write(
+        &strategy,
+        format!("{STRATEGY}plugins:\n  disabled: [pacer-planners]\n"),
+    )
+    .unwrap();
+    assert_forwards(
+        &sb,
+        &service,
+        &mut rpc,
+        "agent.preview",
+        json!({"agent": "claude-code"}),
+    );
+    fs::remove_file(&strategy).unwrap();
     for op in [
         "apps.add",
         "apps.list",
