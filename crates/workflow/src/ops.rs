@@ -167,7 +167,19 @@ fn add<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
 fn list<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
     Box::pin(async move {
         empty_param(&params)?;
-        let rows = defs::with_store(ctx, |db| defs::list_definitions(db))?;
+        let mut rows = defs::with_store(ctx, |db| defs::list_definitions(db))?;
+        // The compiled-in `pacer-dev` workflows are disabled with their plugin, as the plugin's rows are in TypeScript.
+        for row in &mut rows {
+            if crate::plugins::bundled_workflow_plugin_off(
+                ctx,
+                row["origin"].as_str(),
+                row["id"].as_str(),
+            )
+            .is_some()
+            {
+                row["disabled"] = Value::Bool(true);
+            }
+        }
         Ok(Value::Array(rows))
     })
 }

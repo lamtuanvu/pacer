@@ -11,6 +11,7 @@ rust-version.workspace = true
 pacer-foundation = { path = "../foundation" }
 pacer-config = { path = "../config" }
 pacer-routing = { path = "../routing" }
+pacer-plugin-ops = { path = "../plugin-ops" }
 base64 = "0.22"
 nix = { version = "0.31", features = ["signal", "process", "user"] }
 regex = "1"

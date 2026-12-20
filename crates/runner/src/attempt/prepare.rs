@@ -161,6 +161,12 @@ fn account_env(ctx: &Ctx, strategy: &Value, runner: &Value) -> Result<Account, S
         // `runnerEnv`: re-render `opencode.json`, point OPENCODE_CONFIG at it and read the key
         // now, at launch, so every attempt (a retry included) gets a fresh fd-3 frame. An absent
         // key fails the launch rather than starting an agent without it.
+        pacer_plugin_ops::bundled::require(
+            ctx,
+            "pacer-endpoints",
+            pacer_plugin_ops::bundled::NO_ENDPOINTS,
+        )
+        .map_err(|e| e.message)?;
         let keys = pacer_endpoints::KeyStore::from_ctx(ctx);
         let launch = pacer_endpoints::launch_env(ctx, &keys, Some(&name)).map_err(|e| match e {
             pacer_endpoints::EndpointError::KeyMissing(_) => {
@@ -367,6 +373,11 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
     })?;
     let account = account_env(ctx, &strategy, &runner).map_err(|e| refuse(e, 1, model.clone()))?;
     let placed = place(inner, ctx, task, &strategy).map_err(|e| refuse(e, 1, model.clone()))?;
+    // Every local attempt is owned by the bundled `pacer-exec-direct` plugin: with its row off the
+    // call is refused as `PluginRegistry.call` refuses it, before anything is recorded.
+    if let Some(why) = pacer_plugin_ops::bundled::unavailable(ctx, "pacer-exec-direct") {
+        return Err(refuse(why, 1, model.clone()));
+    }
     let dir = PathBuf::from(task["run"]["dir"].as_str().unwrap_or(""));
     let id_ref = id.as_str();
     // Placement is on the record before the wrapper exists.

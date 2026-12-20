@@ -16,6 +16,7 @@ pacer-store = { path = "../store" }
 pacer-repos = { path = "../repos" }
 pacer-read-model = { path = "../read-model" }
 pacer-ssh = { path = "../ssh" }
+pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-jobs = { path = "../jobs" }
 pacer-usage-ledger = { path = "../usage-ledger" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }

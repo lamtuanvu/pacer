@@ -13,6 +13,7 @@ test-seams = []
 pacer-agents = { path = "../agents" }
 pacer-exec = { path = "../exec" }
 pacer-hooks = { path = "../hooks" }
+pacer-plugin-ops = { path = "../plugin-ops" }
 serde_json.workspace = true
 sha2 = "0.10"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }

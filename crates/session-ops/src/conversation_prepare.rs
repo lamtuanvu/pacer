@@ -304,6 +304,10 @@ pub(crate) async fn prepare(ctx: &Ctx, params: &Value) -> Result<Value, CoreErro
             }
             Err(error) => (String::new(), "unknown".into(), Some(error.message)),
         };
+        // A usable CLI asks `agentSession.capabilities`, which fails while its plugin is off, so `session.prepare` fails.
+        if reason.is_none() {
+            pacer_plugin_ops::bundled::call_gate(ctx, "pacer-agent-session")?;
+        }
         let available = reason.is_none();
         let mut entry = json!({"id":id,"agent":agent,"account":pacer_lifecycle::resolve_runner(&strategy,id).map(|r| &r["account"]),"version":version,"available":available,
             "capabilities":{"interactive":available,"resume":available,"launchImages":available && agent=="codex","liveImages":false,"files":available}});
