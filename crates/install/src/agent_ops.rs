@@ -47,8 +47,11 @@ pub fn agent_effects_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
     })
 }
 
-/// Work-grant callers, whose scope Core checks.
+/// Work-grant callers, whose scope Core checks while the core is on; with it off nothing forwards.
 pub fn stays_forwarded(ctx: &Ctx) -> bool {
+    if pacer_foundation::core_off::is_off() {
+        return false;
+    }
     ctx.env
         .get("PACER_WORK_GRANT")
         .is_some_and(|grant| !grant.is_empty())

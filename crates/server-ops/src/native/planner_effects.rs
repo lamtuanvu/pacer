@@ -41,10 +41,40 @@ impl SetupEffects for PlannerEffects<'_> {
                 (Some("strategy_terminal"), _) => {
                     pacer_session_ops::planner::open_planner_terminal(&self.ctx, &request).await
                 }
+                // With the core off there is no core to ask: the two probes of `setup.init`
+                // run here (SW4-4). With it on they stay the core's.
+                (Some("build_clis"), _) if pacer_foundation::core_off::is_off() => {
+                    let ctx = self.ctx.clone();
+                    tokio::task::spawn_blocking(move || build_clis(&ctx))
+                        .await
+                        .map_err(|e| CoreError::new(Code::Internal, e.to_string()))
+                }
+                (Some("ollama_model"), _) if pacer_foundation::core_off::is_off() => {
+                    let ctx = self.ctx.clone();
+                    let model = tokio::task::spawn_blocking(move || {
+                        pacer_endpoints::local::ollama_first_model(&ctx)
+                    })
+                    .await
+                    .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+                    Ok(json!({ "model": model }))
+                }
                 _ => self.inner.call(request).await,
             }
         })
     }
+}
+
+/// `discoverBuildClis`: whether a Cursor CLI (native or a migrated Grok alias) and a Grok CLI
+/// that is not the same executable are installed.
+fn build_clis(ctx: &Ctx) -> Value {
+    use pacer_status::cursor_cli::resolve_build_cli;
+    let cursor = resolve_build_cli(ctx, None, &ctx.env, "cursor", true);
+    let grok = resolve_build_cli(ctx, None, &ctx.env, "grok", true);
+    let path = ctx.env.get("PATH").map(String::as_str).unwrap_or_default();
+    let has_cursor = (cursor.path.is_some() && matches!(cursor.kind, Some("cursor" | "grok")))
+        || pacer_doctor::env::which_in("cursor-agent", path).is_some();
+    let has_grok = grok.path.is_some() && grok.kind == Some("grok") && cursor.kind != Some("grok");
+    json!({ "cursor": has_cursor, "grok": has_grok })
 }
 
 /// `config.set`, with the native installer of a changed planner (`integrations: "install"`).
