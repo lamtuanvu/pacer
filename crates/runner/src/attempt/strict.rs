@@ -77,12 +77,6 @@ pub(super) fn prepare(
             task["interactionMode"] == "conversation",
         )
         .map_err(Refused::Unverified)?;
-    // The certificate read now is the one the attempt launches on: it goes on the decision and
-    // into `enforcement.checked`, for a first launch and a recovery relaunch alike (and only
-    // when the check passed, so a refusal leaves no `certified` event).
-    let mut state = AdmissionState::open(&inner.home).map_err(|e| Refused::Unverified(e.0))?;
-    record(&mut state, ctx, id, attempt as u64, executor, &evidence)
-        .map_err(Refused::Unverified)?;
     let settings = if agent == "claude-code" {
         Some(inner.host.strict_claude_settings(ctx).ok_or_else(|| {
             Refused::Failed("the strict Claude launch settings are unavailable".into())
@@ -95,6 +89,12 @@ pub(super) fn prepare(
     private_dir(dir)
         .map_err(|e| Refused::Failed(format!("the guard failure folder could not be made: {e}")))?;
     let _ = std::fs::remove_file(&marker);
+    // The certificate read now is the one the attempt launches on: it goes on the decision and
+    // into `enforcement.checked`, for a first launch and a recovery relaunch alike. It is the
+    // last step, so a launch that fails before this leaves no `certified` event.
+    let mut state = AdmissionState::open(&inner.home).map_err(|e| Refused::Unverified(e.0))?;
+    record(&mut state, ctx, id, attempt as u64, executor, &evidence)
+        .map_err(Refused::Unverified)?;
     Ok(Some(Strict { marker, settings }))
 }
 

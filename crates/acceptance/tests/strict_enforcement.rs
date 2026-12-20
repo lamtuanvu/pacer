@@ -130,9 +130,9 @@ fn events(sb: &Sandbox, id: &str, kind: &str) -> Vec<Value> {
 
 /// A strict managed root another agent made (origin `agent`), created while the drain is paused.
 ///
-/// Only the origin is written by hand: the CLI is always a person, and no native operation here
-/// makes a root for another participant. The person's own roots below use the real
-/// `pacer delegate` (the `userStartedWork` port, A3d).
+/// Only the origin is written by hand: no native operation here makes a managed root for another
+/// participant with a certified runner. The person's own roots use the real door and terminal paths
+/// below (the `userStartedWork` port, A3d).
 fn submit_agent(sb: &Sandbox) -> String {
     submit_agent_goal(sb, "write a note")
 }
@@ -628,4 +628,128 @@ fn g2_strict_a_failing_engine_falls_back_to_the_ladder_and_still_launches_strict
     // The evidence is on the decision the ladder made, and the event says certified.
     assert_eq!(decisions[0]["enforcement"]["policy"], "strict");
     assert_eq!(events(&sb, &id, "enforcement.checked").len(), 1);
+}
+
+// ---- who counts as a person --------------------------------------------------------------
+
+fn delegate_args<'a>(repo: &'a str, goal: &'a str) -> Vec<&'a str> {
+    vec!["delegate", "--goal", goal, "--repo", repo]
+}
+
+fn first_word(out: &pacer_acceptance::Output) -> String {
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    out.stdout.split_whitespace().next().unwrap().to_owned()
+}
+
+#[test]
+fn a_person_at_a_terminal_delegates_as_the_human_and_launches_guarded() {
+    let (sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    pause(&sb);
+    let repo = sb.repo().to_string_lossy().into_owned();
+    // A terminal on stdin is the local human signal (`localHuman`).
+    let id = first_word(&sb.cli_tty(&delegate_args(&repo, "write a note"), ""));
+    assert_eq!(task(&sb, &id)["origin"], "human");
+    assert!(
+        work_exists(&sb, &id),
+        "a person's terminal task is user-started work"
+    );
+    resume(&sb);
+    wait_for(&sb, &id, "finished", |t| t["state"] == "done");
+    let launched = launches(&sb);
+    assert_eq!(launched.len(), 1, "{launched:?}");
+    assert_eq!(launched[0]["enforcement_mode"], "strict");
+}
+
+#[test]
+fn a_script_or_an_agent_never_delegates_as_the_human() {
+    let (mut sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    pause(&sb);
+    let repo = sb.repo().to_string_lossy().into_owned();
+    // No terminal: an unnamed local caller.
+    let plain = first_word(&sb.cli(&delegate_args(&repo, "a script's note")));
+    assert_eq!(task(&sb, &plain)["origin"], "external:local");
+    assert!(!work_exists(&sb, &plain));
+    assert_eq!(task(&sb, &plain)["managedSkip"], Value::Null);
+    // A terminal in a planner session is the planner, not the person.
+    sb.set_env("PACER_PLANNER_SESSION", "claude-code:abc123");
+    let planner = first_word(&sb.cli_tty(&delegate_args(&repo, "a planner's note"), ""));
+    assert_ne!(task(&sb, &planner)["origin"], "human");
+    assert!(!work_exists(&sb, &planner));
+    // A terminal holding a work grant (or an enforcement identity) is refused or is not human.
+    sb.set_env("PACER_PLANNER_SESSION", "");
+    sb.set_env("PACER_WORK_GRANT", &format!("pwg_{}", "0".repeat(64)));
+    let granted = sb.cli_tty(&delegate_args(&repo, "a grant's note"), "");
+    if granted.code == 0 {
+        let id = first_word(&granted);
+        assert_ne!(task(&sb, &id)["origin"], "human");
+        assert!(!work_exists(&sb, &id));
+    }
+    resume(&sb);
+}
+
+#[test]
+fn the_door_gives_the_human_only_to_a_valid_session_on_delegate() {
+    let (sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    pause(&sb);
+    let repo = sb.repo().to_string_lossy().into_owned();
+    let send = |goal: &str, headers: &[(&str, &str)]| {
+        let mut all = vec![("content-type", "application/json")];
+        all.extend_from_slice(headers);
+        let body = json!({"goal": goal, "repo": repo}).to_string();
+        let reply = sb.http_request(
+            &service,
+            "POST",
+            "/v3/ops/task.delegate",
+            &all,
+            Some(body.as_bytes()),
+        );
+        reply.json()["result"]["task_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{}", reply.body))
+            .to_owned()
+    };
+    // The owner bearer alone: an unnamed local caller.
+    let bare = send("bearer only", &[]);
+    assert_eq!(task(&sb, &bare)["origin"], "external:local");
+    assert!(!work_exists(&sb, &bare));
+    // A session header that names no session the service issued.
+    let unknown = send("unknown session", &[("x-pacer-session", &"cd".repeat(32))]);
+    assert_ne!(task(&sb, &unknown)["origin"], "human");
+    assert!(!work_exists(&sb, &unknown));
+    // A header that is not 64 hex digits.
+    let malformed = send("malformed session", &[("x-pacer-session", "human")]);
+    assert_ne!(task(&sb, &malformed)["origin"], "human");
+    assert!(!work_exists(&sb, &malformed));
+    // A planner header is read for messages only.
+    let planner = send(
+        "planner header",
+        &[("x-pacer-planner-session", "claude-code:abc123")],
+    );
+    assert_ne!(task(&sb, &planner)["origin"], "human");
+    assert!(!work_exists(&sb, &planner));
+    // A grant bearer is not the owner bearer.
+    let granted = sb.http_with_token(
+        &service,
+        &format!("pwg_{}", "0".repeat(64)),
+        "task.delegate",
+        json!({"goal": "grant bearer", "repo": repo}),
+    );
+    assert_ne!(granted.status, 200, "{}", granted.body);
+    // `task.retry_all` takes no origin from the caller: it is never the human either.
+    let retry = sb.http_request(
+        &service,
+        "POST",
+        "/v3/ops/task.retry_all",
+        &[("content-type", "application/json")],
+        Some(b"{}"),
+    );
+    assert!(
+        !retry.body.contains("\"origin\":\"human\""),
+        "{}",
+        retry.body
+    );
+    resume(&sb);
 }

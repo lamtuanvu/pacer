@@ -421,8 +421,18 @@ pub fn delegate(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
     if wait && !reaches_service(inv, "task.delegate")? {
         return Err(not_running("--wait"));
     }
+    // The person at a terminal delegates as the human (`origin: localHuman(ctx)`), so their task
+    // is user-started work; any other caller (an agent, a script) is not.
+    let human = crate::review::local_human_here(inv);
     let created = inv
-        .call("task.delegate", Value::Object(params))
+        .client_for("task.delegate")
+        .and_then(|client| {
+            if human {
+                client.call_as_human("task.delegate", Value::Object(params))
+            } else {
+                client.call("task.delegate", Value::Object(params))
+            }
+        })
         .map_err(|e| {
             if needs_front_door(&e) {
                 not_running("delegating a task")

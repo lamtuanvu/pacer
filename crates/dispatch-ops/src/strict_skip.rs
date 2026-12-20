@@ -46,10 +46,13 @@ pub fn strict_candidate_skip(
             })
             .collect()
     };
+    // `repo?.path ?? realpathSafe(input.brief.repo)`: a path that cannot be resolved stands as given.
+    let given = input["brief"]["repo"].as_str().unwrap_or_default();
+    let resolved = std::fs::canonicalize(given).ok();
     let path = repo["path"]
         .as_str()
-        .or_else(|| input["brief"]["repo"].as_str())
-        .unwrap_or_default();
+        .or_else(|| resolved.as_deref().and_then(Path::to_str))
+        .unwrap_or(given);
     let store =
         std::cell::RefCell::new(pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).ok());
     let stored = |key: &str| -> Option<(String, f64)> {

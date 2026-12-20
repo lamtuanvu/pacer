@@ -16,7 +16,7 @@ use pacer_foundation::{
 };
 use pacer_lifecycle::AdmissionState;
 use pacer_routing::{
-    capacity::{SLOT_STATES, SlotUse, slot_block},
+    capacity::{SLOT_STATES, SlotUse, local_machine_guard, slot_block},
     project::{Selection, require_policy_identity},
 };
 use pacer_store::{StoreError, Transition};
@@ -175,16 +175,16 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
     let executor = match choice {
         Pick::Executor(executor) => executor,
         Pick::Wait(block) => {
-            // `machineHeld` (`runner.ts` `:604`): on a fresh start, any untried candidate the
-            // machine guard alone holds keeps the task waiting instead of unmanaging its root.
+            // `machineHeld` (`runner.ts` `:604`): on a fresh start, any untried full candidate with a
+            // local machine guard keeps the task waiting instead of unmanaging its root.
             let candidates = dispatched.map_or(permitted, |d| d.permitted.as_slice());
             let machine_held = task["attempts"].as_array().is_none_or(Vec::is_empty)
                 && candidates.iter().any(|p| {
+                    // Any untried candidate that is full (a slot or the guard) and has a local
+                    // machine guard, as `localMachineGuard` on `full` does.
                     exclusion(p).is_none()
-                        && matches!(
-                            slot_block(strategy, p, &use_, Some(&signals)),
-                            Some(pacer_routing::capacity::Block::Machine(_))
-                        )
+                        && slot_block(strategy, p, &use_, Some(&signals)).is_some()
+                        && local_machine_guard(strategy, p, &signals).is_some()
                 });
             if let Some(d) = dispatched
                 && !machine_held
