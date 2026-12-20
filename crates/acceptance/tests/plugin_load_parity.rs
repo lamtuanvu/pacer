@@ -1,7 +1,7 @@
 //! OP1: the load decision for a folder plugin's manifest is the TypeScript registry's. Each
 //! case in `support/plugin_load_parity_cases.json` was listed by the real `PluginRegistry`
 //! (`scripts/gen-plugin-load-parity-cases.ts`); this suite installs the same manifest in a
-//! sandbox home and asserts `plugin.list` agrees: refused or not, and the same refusal text.
+//! sandbox home and asserts `plugin.list` agrees: the same state and error text.
 //! Core off, stub `/bin/sh` entries only.
 #![allow(clippy::unwrap_used)]
 use pacer_acceptance::{Opts, Sandbox};
@@ -38,7 +38,7 @@ fn listed(sb: &Sandbox, service: &pacer_acceptance::Service, id: &str) -> Value 
 #[test]
 fn folder_manifests_load_or_are_refused_as_the_typescript_registry_decides() {
     let cases: Vec<Value> = serde_json::from_str(CASES).unwrap();
-    assert!(cases.len() > 40, "{} cases", cases.len());
+    assert!(cases.len() > 60, "{} cases", cases.len());
     let mut opts = Opts::core_off();
     opts.strategy_yaml = Some(STRATEGY.to_owned());
     let sb = Sandbox::new(opts);
@@ -50,19 +50,18 @@ fn folder_manifests_load_or_are_refused_as_the_typescript_registry_decides() {
         install(&sb, folder, &case["manifest"]);
         let row = listed(&sb, &service, folder);
         assert_ne!(row, Value::Null, "{name}: not listed");
-        let state = row["state"].as_str().unwrap();
-        let expected = case["state"].as_str().unwrap();
-        if expected == "refused" {
+        // Refused or loaded, the state and the text (a refusal, or what a loaded plugin needs
+        // granted) are the TypeScript registry's.
+        assert_eq!(row["state"], case["state"], "{name}: {row}");
+        assert_eq!(row["error"], case["error"], "{name}");
+        if case["state"] == "refused" {
             refused += 1;
-            assert_eq!(state, "refused", "{name}: {row}");
-            assert_eq!(row["error"], case["error"], "{name}");
         } else {
             loaded += 1;
-            assert_ne!(state, "refused", "{name}: {row}");
         }
     }
     assert!(
-        refused >= 15 && loaded >= 30,
+        refused >= 25 && loaded >= 30,
         "{refused} refused, {loaded} loaded"
     );
 }

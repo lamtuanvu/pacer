@@ -8,7 +8,7 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use pacer_foundation::Ctx;
-use pacer_machine_ops::machine_identity::{self, Env};
+use pacer_machine_ops::machine_identity::{self, Env, SignRefusal};
 use serde_json::{Value, json};
 
 const MAX_PAYLOAD_TEXT: usize = 87_384;
@@ -129,7 +129,7 @@ pub(crate) fn sign(
     plugin: &str,
     request: &Request,
 ) -> Result<Value, (&'static str, String, bool)> {
-    match machine_identity::sign(
+    match machine_identity::sign_plugin(
         ctx,
         &Env::system(),
         plugin,
@@ -141,9 +141,7 @@ pub(crate) fn sign(
             "machineId": signed.machine_id,
         })),
         // Maintainer decision 2026-10-29 (SEC-15): a copied home signs nothing until rotated.
-        Err(error) if error.message.starts_with("This home looks copied") => {
-            Err(("capability_denied", COPIED_HOME.to_owned(), true))
-        }
-        Err(error) => Err(("invalid_input", error.message, false)),
+        Err(SignRefusal::CopiedHome) => Err(("capability_denied", COPIED_HOME.to_owned(), true)),
+        Err(SignRefusal::Other(error)) => Err(("invalid_input", error.message, false)),
     }
 }

@@ -269,7 +269,10 @@ impl Host {
             return ("disabled", None);
         }
         if !config.grant_covers(&loaded.manifest) {
-            return ("needs_grant", None);
+            return (
+                "needs_grant",
+                Some(PluginsConfig::needs_text(&loaded.manifest)),
+            );
         }
         let live = self.live();
         if self.crashes.is_failing(id) {

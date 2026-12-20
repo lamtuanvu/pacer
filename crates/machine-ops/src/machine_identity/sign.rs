@@ -160,6 +160,34 @@ pub fn audit_refusal(
     }
 }
 
+/// Why `sign_plugin` signed nothing.
+#[derive(Debug)]
+pub enum SignRefusal {
+    /// The home looks copied from another machine (SEC-15): it signs nothing until rotated.
+    /// Already audited.
+    CopiedHome,
+    /// Any other refusal or failure, as `sign` reports it.
+    Other(CoreError),
+}
+
+/// `sign`, telling the caller a copied-home refusal apart from the rest without reading text.
+pub fn sign_plugin(
+    ctx: &Ctx,
+    env: &Env<'_>,
+    plugin_id: &str,
+    purpose: &str,
+    payload: &[u8],
+) -> Result<Signed, SignRefusal> {
+    let copied = std::cell::Cell::new(false);
+    sign_flagged(ctx, env, plugin_id, purpose, payload, &copied).map_err(|error| {
+        if copied.get() {
+            SignRefusal::CopiedHome
+        } else {
+            SignRefusal::Other(error)
+        }
+    })
+}
+
 /// Sign with the machine key under the identity lock. Refusals (bad purpose, bad transport-key
 /// payload) are audited and returned as `invalid_input`.
 pub fn sign(
@@ -168,6 +196,24 @@ pub fn sign(
     plugin_id: &str,
     purpose: &str,
     payload: &[u8],
+) -> Result<Signed, CoreError> {
+    sign_flagged(
+        ctx,
+        env,
+        plugin_id,
+        purpose,
+        payload,
+        &std::cell::Cell::new(false),
+    )
+}
+
+fn sign_flagged(
+    ctx: &Ctx,
+    env: &Env<'_>,
+    plugin_id: &str,
+    purpose: &str,
+    payload: &[u8],
+    copied: &std::cell::Cell<bool>,
 ) -> Result<Signed, CoreError> {
     if !valid_purpose(plugin_id) {
         return Err(refuse(
@@ -193,6 +239,7 @@ pub fn sign(
     with_identity_lock(ctx, || {
         let (identity, key) = load_locked(ctx, env)?;
         if identity.clone_suspected {
+            copied.set(true);
             // Deliberate change from TS: a copied home must not sign as the original machine.
             return Err(refuse(
                 ctx,

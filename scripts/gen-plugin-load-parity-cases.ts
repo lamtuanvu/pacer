@@ -53,6 +53,24 @@ export function cases(): Case[] {
   out.push({ name: "hostRunner before host range", folder: "fx-case", manifest: base("fx-case", { host: ">=99.0.0", contributes: runner }) });
   out.push({ name: "host range alone", folder: "fx-case", manifest: base("fx-case", { host: ">=99.0.0" }) });
   out.push({ name: "executor and agentSession together load", folder: "fx-case", manifest: base("fx-case", { contributes: { executor: { backends: ["orca"] }, agentSession: {} } }) });
+  // Every issue the schema finds is joined, in the schema's field order.
+  const bad = (name: string, manifest: Record<string, unknown>) => out.push({ name, folder: "fx-case", manifest });
+  bad("capability issues join", base("fx-case", { capabilities: [{ name: "run" }, { name: "log" }, { name: "remote" }] }));
+  bad("bad version and capability", base("fx-case", { version: "1.0", capabilities: [{ name: "bogus" }] }));
+  bad("bad host and version", base("fx-case", { host: "latest", version: "x" }));
+  bad("empty publisher", base("fx-case", { publisher: "" }));
+  bad("long publisher", base("fx-case", { publisher: "p".repeat(129) }));
+  bad("missing id", (() => { const m = base("fx-case"); delete m.id; return m; })());
+  bad("numeric version", base("fx-case", { version: 1 }));
+  bad("bad id", { ...base("Fx_Case"), entry: "run.sh" });
+  bad("reserved id", base("pacer"));
+  bad("prerelease version loads", base("fx-case", { version: "1.0.0-rc.1+b5" }));
+  bad("leading zero version", base("fx-case", { version: "01.0.0" }));
+  bad("range forms load", base("fx-case", { host: "~1.13" }));
+  // What a plugin that is not granted yet is told it needs: capabilities, then tool and command names.
+  const tool = (name: string) => ({ name, description: "d", inputSchema: { type: "object" } });
+  bad("consent names", base("fx-case", { capabilities: [{ name: "log" }], contributes: { mcpTools: [tool("zeta"), tool("alpha")], commands: [{ name: "count", summary: "s" }] } }));
+  bad("workflow names", base("fx-case", { contributes: { workflow: { demo: { title: "Demo" }, other: { title: "Other" } } } }));
   out.push({ name: "plain", folder: "fx-case", manifest: base("fx-case") });
   return out;
 }

@@ -1034,6 +1034,151 @@ async fn identity_sign_undeclared_is_refused_and_audited() {
     host.shutdown().await;
 }
 
+/// `transport-key` signs only its fixed payload (the prefix and a 32-byte key), records the key as the
+/// plugin's current transport key, and refuses any other payload with TypeScript's text.
+#[tokio::test]
+async fn identity_sign_transport_key_needs_its_fixed_payload() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    pacer_machine_ops::machine_identity::set_identity_platform_for_tests(Some("files"));
+    let fx = Fx::new();
+    let p = plugin(
+        &fx,
+        json!([{"name": "identity.sign", "scopes": ["transport-key"]}]),
+    );
+    let mut good = b"transport-key/v1\0".to_vec();
+    good.extend_from_slice(&[7u8; 32]);
+    let mut short = b"transport-key/v1\0".to_vec();
+    short.extend_from_slice(&[7u8; 31]);
+    let sign =
+        |payload: &[u8]| json!({"purpose": "transport-key", "payload": STANDARD.encode(payload)});
+    p.requests(&[
+        request(1, "capability.identity.sign", sign(&good)),
+        request(2, "capability.identity.sign", sign(&short)),
+        request(3, "capability.identity.sign", sign(b"hello")),
+    ]);
+    let host = fx.host();
+    p.run(&host, CallSeal::none(Caller::Operator), T)
+        .await
+        .unwrap();
+    let a = p.answers();
+    assert_eq!(a.len(), 3, "{a:?}");
+    let signature = base64_decode(a[0]["result"]["signature"].as_str().unwrap());
+    assert!(pacer_machine_ops::machine_identity::verify_from(
+        a[0]["result"]["machineId"].as_str().unwrap(),
+        "fx-b",
+        "transport-key",
+        &good,
+        &signature
+    ));
+    for answer in &a[1..] {
+        assert_eq!(answer["error"]["data"]["code"], "invalid_input", "{answer}");
+        assert_eq!(
+            answer["error"]["message"],
+            "transport-key payload must be \"transport-key/v1\" 0x00 followed by a 32-byte key"
+        );
+    }
+    let keys: Value = serde_json::from_slice(
+        &fs::read(fx.ctx.pacer_home.join("identity/transport-keys.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(keys["fx-b"].is_string(), "{keys}");
+    let reasons: Vec<String> = audit_lines(&fx)
+        .iter()
+        .map(|l| {
+            format!(
+                "{}:{}",
+                l["outcome"].as_str().unwrap(),
+                l["reason"].as_str().unwrap_or("")
+            )
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "signed:",
+            "refused:invalid transport-key payload",
+            "refused:invalid transport-key payload"
+        ]
+    );
+    host.shutdown().await;
+}
+
+/// SEC-15: a home that looks copied from another machine signs nothing for a plugin until it is
+/// rotated. The refusal is `capability_denied` with TypeScript's text, audited once, and recorded.
+#[tokio::test]
+async fn identity_sign_refuses_on_a_copied_home() {
+    pacer_machine_ops::machine_identity::set_identity_platform_for_tests(Some("files"));
+    let fx = Fx::new();
+    let p = plugin(
+        &fx,
+        json!([{"name": "identity.sign", "scopes": ["fx-sign"]}]),
+    );
+    let ask = request(
+        1,
+        "capability.identity.sign",
+        json!({"purpose": "fx-sign", "payload": "aGVsbG8="}),
+    );
+    p.requests(std::slice::from_ref(&ask));
+    let host = fx.host();
+    p.run(&host, CallSeal::none(Caller::Operator), T)
+        .await
+        .unwrap();
+    assert!(p.answers()[0]["result"]["signature"].is_string());
+    // Mark the home as copied, as the machine identity does when its key or salt does not match.
+    let meta_path = fx.ctx.pacer_home.join("identity/machine.json");
+    let mut meta: Value = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
+    meta["cloneDetected"] = json!(true);
+    fs::write(&meta_path, meta.to_string()).unwrap();
+    p.requests(&[ask]);
+    p.run(&host, CallSeal::none(Caller::Operator), T)
+        .await
+        .unwrap();
+    let a = p.answers();
+    assert!(denied(&a[0]), "{}", a[0]);
+    assert_eq!(
+        a[0]["error"]["message"],
+        "This home looks copied from another machine, so pacer will not sign with its key. Run pacer machine rotate --yes to give it its own identity."
+    );
+    let audit = audit_lines(&fx);
+    let refused: Vec<&Value> = audit.iter().filter(|l| l["outcome"] == "refused").collect();
+    assert_eq!(refused.len(), 1, "{audit:?}");
+    assert_eq!(refused[0]["reason"], "home looks copied");
+    assert_eq!(audit.iter().filter(|l| l["outcome"] == "signed").count(), 1);
+    assert_eq!(p.activity().lines().count(), 1, "{}", p.activity());
+    assert!(
+        p.activity().contains("identity.sign was denied"),
+        "{}",
+        p.activity()
+    );
+    host.shutdown().await;
+}
+
+/// A plugin that declares `identity.sign` but whose grant does not list it is not run at all, so
+/// it can sign nothing and the audit log stays empty.
+#[tokio::test]
+async fn identity_sign_declared_but_not_granted_is_never_reached() {
+    pacer_machine_ops::machine_identity::set_identity_platform_for_tests(Some("files"));
+    let fx = Fx::new();
+    let p = plugin(
+        &fx,
+        json!([{"name": "identity.sign", "scopes": ["fx-sign"]}]),
+    );
+    let grant =
+        json!({"version": "1.0.0", "capabilities": ["log"], "mcpTools": [], "policy": false});
+    edit_config(&fx.ctx, "fx-b", Some(false), Some(Some(grant))).unwrap();
+    p.requests(&[request(
+        1,
+        "capability.identity.sign",
+        json!({"purpose": "fx-sign", "payload": "aGVsbG8="}),
+    )]);
+    let host = fx.host();
+    let outcome = p.run(&host, CallSeal::none(Caller::Operator), T).await;
+    assert!(outcome.is_err(), "an ungranted plugin must not run");
+    assert!(p.answers().is_empty());
+    assert!(audit_lines(&fx).is_empty());
+    host.shutdown().await;
+}
+
 fn base64_decode(text: &str) -> Vec<u8> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     STANDARD.decode(text).unwrap()

@@ -60,6 +60,63 @@ impl PluginsConfig {
         self.disabled.iter().any(|item| item == id)
     }
 
+    /// What a plugin that is not covered asks for, as the TS registry words it
+    /// (`needs a grant for ...`): capability names, UI surface kinds, then the names of
+    /// workflows, tools, commands, skills and the canvas check kind.
+    pub fn needs_text(manifest: &Manifest) -> String {
+        let mut parts: Vec<String> = manifest
+            .capabilities
+            .iter()
+            .map(|capability| capability.name.to_string())
+            .collect();
+        let value = serde_json::to_value(&manifest.contributes).unwrap_or(Value::Null);
+        if let Some(ui) = value.get("ui").and_then(Value::as_object) {
+            for kind in ["activity", "panelTabs", "settings", "status"] {
+                if ui
+                    .get(kind)
+                    .and_then(Value::as_array)
+                    .is_some_and(|items| !items.is_empty())
+                {
+                    parts.push(format!("{kind} surfaces"));
+                }
+            }
+        }
+        let sorted = |mut names: Vec<String>| {
+            names.sort();
+            names
+        };
+        let named = |items: Option<&Value>| -> Vec<String> {
+            items
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item["name"].as_str().map(str::to_owned))
+                .collect()
+        };
+        let workflows: Vec<String> = value["workflow"]
+            .as_object()
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default();
+        let canvas: Vec<String> = value["canvasCheck"]["kind"]["id"]
+            .as_str()
+            .map(|kind| vec![kind.to_owned()])
+            .unwrap_or_default();
+        for (word, names) in [
+            ("workflow", sorted(workflows)),
+            ("tool", sorted(named(value.get("mcpTools")))),
+            ("command", sorted(named(value.get("commands")))),
+            ("skill", sorted(named(value["agentSkill"].get("skills")))),
+            ("design checks of canvas kind", canvas),
+        ] {
+            parts.extend(names.into_iter().map(|name| format!("{word} {name}")));
+        }
+        if parts.is_empty() {
+            "needs a grant for no capabilities".to_owned()
+        } else {
+            format!("needs a grant for {}", parts.join(", "))
+        }
+    }
+
     pub fn grant_covers(&self, manifest: &Manifest) -> bool {
         let Some(grant) = self.installed.get(manifest.id.as_str()) else {
             return false;

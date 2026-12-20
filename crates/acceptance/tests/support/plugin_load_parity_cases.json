@@ -888,6 +888,242 @@
     "error": "needs a grant for no capabilities"
   },
   {
+    "name": "capability issues join",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "run"
+        },
+        {
+          "name": "log"
+        },
+        {
+          "name": "remote"
+        }
+      ]
+    },
+    "state": "refused",
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"; capabilities.2.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+  },
+  {
+    "name": "bad version and capability",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "bogus"
+        }
+      ]
+    },
+    "state": "refused",
+    "error": "version: version is semver (MAJOR.MINOR.PATCH); capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+  },
+  {
+    "name": "bad host and version",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "x",
+      "publisher": "test",
+      "host": "latest",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "version: version is semver (MAJOR.MINOR.PATCH); host: host is a semver range such as ^1 or ^1.2.0"
+  },
+  {
+    "name": "empty publisher",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "publisher: Too small: expected string to have >=1 characters"
+  },
+  {
+    "name": "long publisher",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "publisher: Too big: expected string to have <=128 characters"
+  },
+  {
+    "name": "missing id",
+    "folder": "fx-case",
+    "manifest": {
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "id: Invalid input: expected string, received undefined"
+  },
+  {
+    "name": "numeric version",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": 1,
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "version: Invalid input: expected string, received number"
+  },
+  {
+    "name": "bad id",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "Fx_Case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "id: id is 2-64 lowercase letters, digits and hyphens"
+  },
+  {
+    "name": "reserved id",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "pacer",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "id: plugin id pacer is reserved"
+  },
+  {
+    "name": "prerelease version loads",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0-rc.1+b5",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "leading zero version",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "01.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "version: version is semver (MAJOR.MINOR.PATCH)"
+  },
+  {
+    "name": "range forms load",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "~1.13",
+      "entry": "run.sh"
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities"
+  },
+  {
+    "name": "consent names",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "log"
+        }
+      ],
+      "contributes": {
+        "mcpTools": [
+          {
+            "name": "zeta",
+            "description": "d",
+            "inputSchema": {
+              "type": "object"
+            }
+          },
+          {
+            "name": "alpha",
+            "description": "d",
+            "inputSchema": {
+              "type": "object"
+            }
+          }
+        ],
+        "commands": [
+          {
+            "name": "count",
+            "summary": "s"
+          }
+        ]
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for log, tool alpha, tool zeta, command count"
+  },
+  {
+    "name": "workflow names",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "contributes": {
+        "workflow": {
+          "demo": {
+            "title": "Demo"
+          },
+          "other": {
+            "title": "Other"
+          }
+        }
+      }
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for workflow demo, workflow other"
+  },
+  {
     "name": "plain",
     "folder": "fx-case",
     "manifest": {

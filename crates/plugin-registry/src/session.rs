@@ -693,3 +693,55 @@ impl Drop for Session {
         self.broker.revoke();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use pacer_plugin_host::parse_manifest;
+    use std::time::Duration;
+
+    /// The session refuses `identity.sign` when the capability is declared but not granted to the
+    /// call, and the refusal is audited. (The host never starts such a plugin; this is the check
+    /// behind that.)
+    #[tokio::test]
+    async fn identity_sign_declared_but_not_granted_is_refused_and_audited() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let pacer_home = home.join("pacer-home");
+        std::fs::create_dir_all(&pacer_home).unwrap();
+        let ctx = Ctx::with(home, pacer_home.clone(), HashMap::new(), 0.0);
+        let cfg = HostConfig::from_ctx(&ctx, None, false);
+        let manifest = parse_manifest(json!({
+            "id": "fx-g", "version": "1.0.0", "publisher": "fixture", "host": ">=1.13.0",
+            "capabilities": [{"name": "identity.sign", "scopes": ["fx-sign"]}]
+        }))
+        .unwrap();
+        let mut session = Session::open(Opening {
+            ctx: &ctx,
+            cfg: &cfg,
+            plugin: "fx-g",
+            method: "diagnostic.ping",
+            manifest,
+            observe: None,
+            granted: vec![],
+            features: vec![],
+            config: json!({}),
+            seal: CallSeal::none(Caller::Operator),
+            deadline: Instant::now() + Duration::from_secs(10),
+            budget: StagingBudget::new(1 << 20),
+        })
+        .unwrap();
+        let answer = session
+            .answer(
+                "capability.identity.sign",
+                json!({"purpose": "fx-sign", "payload": "aGVsbG8="}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(answer["data"]["code"], "capability_denied", "{answer}");
+        let audit = std::fs::read_to_string(pacer_home.join("logs/identity-audit.jsonl")).unwrap();
+        assert!(audit.contains("capability not granted"), "{audit}");
+        assert!(!audit.contains("\"signed\""), "{audit}");
+    }
+}
