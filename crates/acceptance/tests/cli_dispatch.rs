@@ -282,7 +282,7 @@ fn claude(sb: &Sandbox, scenario: &Scenario) {
     sb.stub_script(
         "claude",
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*) PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
+            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*|*--version*) PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
             file.display(),
             env!("CARGO_BIN_EXE_pacer-stub-claude")
         ),
@@ -372,6 +372,13 @@ fn a_service_answers_the_machine_reads_as_in_process() {
 #[test]
 fn work_runs_to_the_end_and_is_reviewed_through_the_cli() {
     let (sb, service) = running(&turns());
+    // Strict work launches only on a certificate the host observed (A3c).
+    let certified = sb.certify(&service, "claude-code");
+    assert_eq!(
+        certified.code, 0,
+        "{}{}",
+        certified.stdout, certified.stderr
+    );
     let repo = sb.repo().to_string_lossy().into_owned();
     let out = sb.cli(&[
         "dispatch",

@@ -7,8 +7,9 @@
 //! `PACER_HOME` whose `mode` file says what it answers. Stub agents only; nothing here touches
 //! an installed plugin or the real home.
 //!
-//! A new managed root is strict. The native resolve does not yet judge runners by native-control
-//! enforcement (`ENFORCE_STRICT_AT_RESOLVE`), so the stub runners need no certificate.
+//! These roots are cooperative: the scenarios are about the engine's choice, and a strict root
+//! judges its runners by native-control enforcement (A3c), which the Codex and Grok stubs here
+//! cannot pass. Strict work with an engine is in `strict_enforcement.rs`.
 use pacer_acceptance::{Opts, Recipe, Sandbox, Service};
 use pacer_lifecycle::AdmissionState;
 use serde_json::{Value, json};
@@ -140,7 +141,7 @@ fn serve(sb: &Sandbox) -> Service {
     service
 }
 
-/// A strict managed root, submitted while the drain is paused so the engine plugin is granted
+/// A cooperative managed root (a strict submit, its node rewritten while paused), submitted while the drain is paused so the engine plugin is granted
 /// before the first resolve.
 fn managed(sb: &Sandbox, service: &Service) -> String {
     ok(sb, service, "delegation.pause", json!({"for": "1h"}));
@@ -152,6 +153,18 @@ fn managed(sb: &Sandbox, service: &Service) -> String {
             "options": {"delegationEnforcement": "strict", "difficulty": "simple"}}),
     );
     let id = submitted["task_id"].as_str().unwrap().to_owned();
+    // New managed work is always strict, but older work nodes are cooperative and run on the
+    // same drain: rewrite the node so the scenario judges the engine's choice alone.
+    AdmissionState::open(sb.pacer_home())
+        .unwrap()
+        .tasks
+        .connection()
+        .unwrap()
+        .execute(
+            "UPDATE work_nodes SET options=json_set(options,'$.delegationEnforcement','cooperative') WHERE task_id=?",
+            [&id],
+        )
+        .unwrap();
     ok(sb, service, "delegation.resume", json!({}));
     id
 }

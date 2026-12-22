@@ -29,8 +29,10 @@ pub const UNSUPPORTED_POINTS: &[&str] = &[
 ];
 
 /// Capabilities removed for outside plugins (brokered by compiled-in code or gone), and
-/// those no broker serves: `identity.sign` and `entitlement.report` (the machine's own),
-/// `net.p2p`. `fs.tree` and `usage.state` are served since S2.14.
+/// those no broker serves: `identity.sign` and `entitlement.report` (the machine's own).
+/// `net.p2p` is not here: as in the TypeScript host it is declarative, so a plugin that declares
+/// it loads and is granted it like any capability, but every `capability.net.p2p.*` request is
+/// still denied (no host method serves it). `fs.tree` and `usage.state` are served since S2.14.
 /// `tasks.read` and `events.subscribe` belong to policy plugins (S2.13) and are denied by
 /// the broker until then. Refusing at load beats a plugin that starts and fails later.
 pub const UNSUPPORTED_CAPABILITIES: &[&str] = &[
@@ -44,7 +46,6 @@ pub const UNSUPPORTED_CAPABILITIES: &[&str] = &[
     "assistant.tool",
     "identity.sign",
     "entitlement.report",
-    "net.p2p",
 ];
 
 /// One plugin folder.

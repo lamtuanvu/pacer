@@ -16,6 +16,7 @@ use pacer_store::{TaskStore, is_task_id};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
+mod messaging;
 pub(crate) mod native;
 use super::files_search_ops::providers;
 use super::lifecycle_ops::{invalid, type_name};
@@ -64,6 +65,8 @@ enum Field {
     Num(f64, f64),
     /// `z.boolean()`.
     Bool,
+    /// `messagingOverrideSchema`.
+    Messaging,
     /// `z.array(id).min(1).max(100)`.
     Ids,
 }
@@ -88,8 +91,7 @@ const KINDS: &[&str] = &[
     "research",
 ];
 
-/// `delegateSchema` with `repo` required. `dispatch` is `z.unknown()`; `messaging` is absent: the
-/// native delegation takes no `messaging` field.
+/// `delegateSchema` with `repo` required. `dispatch` is `z.unknown()`.
 const DELEGATE: Shape = &[
     (
         "difficulty",
@@ -117,6 +119,7 @@ const DELEGATE: Shape = &[
     ("timeout_min", Field::Num(1.0, 240.0), false),
     ("interactive", Field::Bool, false),
     ("group", Field::Group, false),
+    ("messaging", Field::Messaging, false),
     ("grant", Field::Bool, false),
 ];
 const RETRY: Shape = &[
@@ -233,6 +236,57 @@ fn ids_issues(name: &str, value: &Value, issues: &mut Vec<String>) {
     }
 }
 
+/// `z.enum([...])`'s issue.
+fn invalid_option(name: &str, options: &[&str]) -> String {
+    let options = options
+        .iter()
+        .map(|option| format!("\"{option}\""))
+        .collect::<Vec<_>>()
+        .join("|");
+    format!("{name}: Invalid option: expected one of {options}")
+}
+
+/// `z.number().int()` with `.positive()`, `.min` and `.max`. A fraction is not an int and stops
+/// the checks that follow (so -1.5 is only "expected int"); past 2^53 - 1 it is not safe; the
+/// range and the positive check both report.
+fn int_issues(
+    name: &str,
+    value: &Value,
+    positive: bool,
+    min: Option<f64>,
+    max: Option<f64>,
+    issues: &mut Vec<String>,
+) {
+    const SAFE_MAX: f64 = 9_007_199_254_740_991.0;
+    let Some(n) = value.as_f64() else {
+        return issues.push(expected(name, "number", value));
+    };
+    if n.fract() != 0.0 {
+        return issues.push(format!(
+            "{name}: Invalid input: expected int, received number"
+        ));
+    }
+    if n > SAFE_MAX {
+        issues.push(format!(
+            "{name}: Too big: expected int to be <=9007199254740991"
+        ));
+    }
+    if n < -SAFE_MAX {
+        issues.push(format!(
+            "{name}: Too small: expected int to be >=-9007199254740991"
+        ));
+    }
+    if positive && n <= 0.0 {
+        issues.push(format!("{name}: Too small: expected number to be >0"));
+    }
+    if let Some(min) = min.filter(|min| n < *min) {
+        issues.push(format!("{name}: Too small: expected number to be >={min}"));
+    }
+    if let Some(max) = max.filter(|max| n > *max) {
+        issues.push(format!("{name}: Too big: expected number to be <={max}"));
+    }
+}
+
 fn field_issues(name: &str, field: Field, value: &Value, issues: &mut Vec<String>) {
     match field {
         Field::Str(min, max) => string_issues(name, value, min, max, issues),
@@ -244,14 +298,7 @@ fn field_issues(name: &str, field: Field, value: &Value, issues: &mut Vec<String
         },
         Field::Enum(options) => {
             if !value.as_str().is_some_and(|text| options.contains(&text)) {
-                let options = options
-                    .iter()
-                    .map(|option| format!("\"{option}\""))
-                    .collect::<Vec<_>>()
-                    .join("|");
-                issues.push(format!(
-                    "{name}: Invalid option: expected one of {options}"
-                ));
+                issues.push(invalid_option(name, options));
             }
         }
         Field::Base => {
@@ -278,33 +325,11 @@ fn field_issues(name: &str, field: Field, value: &Value, issues: &mut Vec<String
             Some(n) => number_issues(name, n, min, max, issues),
             None => issues.push(expected(name, "number", value)),
         },
-        // `z.number().int().positive()`: a fraction is not an int and stops the checks that follow
-        // (so -1.5 is only "expected int"); past 2^53 - 1 it is not safe; the range and the
-        // positive check both report.
-        Field::PositiveInt => match value.as_f64() {
-            Some(n) if n.fract() != 0.0 => {
-                issues.push(format!("{name}: Invalid input: expected int, received number"));
-            }
-            Some(n) if n > 9_007_199_254_740_991.0 => {
-                issues.push(format!(
-                    "{name}: Too big: expected int to be <=9007199254740991"
-                ));
-            }
-            Some(n) => {
-                if n < -9_007_199_254_740_991.0 {
-                    issues.push(format!(
-                        "{name}: Too small: expected int to be >=-9007199254740991"
-                    ));
-                }
-                if n <= 0.0 {
-                    issues.push(format!("{name}: Too small: expected number to be >0"));
-                }
-            }
-            None => issues.push(expected(name, "number", value)),
-        },
+        Field::PositiveInt => int_issues(name, value, true, None, None, issues),
         Field::Bool if value.is_boolean() => {}
         Field::Bool => issues.push(expected(name, "boolean", value)),
         Field::Ids => ids_issues(name, value, issues),
+        Field::Messaging => messaging::issues(name, value, issues),
     }
 }
 
@@ -322,14 +347,7 @@ fn params_issues(shape: Shape, p: &Map<String, Value>) -> Vec<String> {
 
 fn missing(name: &str, field: Field) -> String {
     match field {
-        Field::Enum(options) => format!(
-            "{name}: Invalid option: expected one of {}",
-            options
-                .iter()
-                .map(|option| format!("\"{option}\""))
-                .collect::<Vec<_>>()
-                .join("|")
-        ),
+        Field::Enum(options) => invalid_option(name, options),
         Field::Ids => format!("{name}: Invalid input: expected array, received undefined"),
         Field::Int(..) | Field::Num(..) | Field::PositiveInt => {
             format!("{name}: Invalid input: expected number, received undefined")
@@ -367,7 +385,18 @@ fn unmanaged(ctx: &Ctx, id: &str) -> Option<bool> {
 /// the core on too since S1.15 step 7). Any other operation of the shape table goes to Core.
 fn proceed(ctx: &Ctx, op: &str, p: &Map<String, Value>) -> Result<Admission, CoreError> {
     match op {
-        "task.delegate" => native::delegate(ctx, p),
+        // Zod strips the keys the schema does not name; an unknown `brief` must not reach admission.
+        "task.delegate" => native::delegate(
+            ctx,
+            &p.iter()
+                // `force` is the CLI's flag (TypeScript passed it in process); admission reads it.
+                .filter(|(key, _)| {
+                    matches!(key.as_str(), "dispatch" | "force")
+                        || DELEGATE.iter().any(|(name, ..)| name == key)
+                })
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        ),
         "task.retry" => native::retry(ctx, p),
         "task.retry_all" => native::retry_all(ctx, p),
         "task.answer" => native::answer(ctx, p),

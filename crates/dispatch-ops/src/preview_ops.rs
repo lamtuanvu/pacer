@@ -1081,10 +1081,17 @@ pub async fn prepare_launch(
     cache: &pacer_status::cache::StatusCache,
     ctx: &Ctx,
     runner: &str,
-) -> Option<String> {
+) -> Option<Value> {
     let strategy = load_strategy(&ctx.pacer_home).ok()?;
     let account = strategy["runners"][runner]["account"].as_str()?.to_owned();
-    let mut status = match cache.compute_refreshing(ctx, &[account]).await {
+    let row = strategy["accounts"][&account].clone();
+    // An account whose usage cannot be read again is not refreshed (`usageRefreshCapability`).
+    let refresh = if pacer_config::usage_refresh::refresh_capability(&row) == "unavailable" {
+        Vec::new()
+    } else {
+        vec![account]
+    };
+    let mut status = match cache.compute_refreshing(ctx, &refresh).await {
         Ok(status) => status,
         Err(_) => {
             let mut previous = cache.get().await.ok()?;
@@ -1103,10 +1110,36 @@ pub async fn prepare_launch(
             previous
         }
     };
+    let eligible: Vec<Value> = status["providers"]
+        .as_array()?
+        .iter()
+        .filter(|p| p["eligibility"]["state"] == "eligible")
+        .map(|p| p["id"].clone())
+        .collect();
     let provider = status["providers"]
         .as_array_mut()?
         .iter()
         .find(|p| p["id"] == runner)?;
     let state = provider["eligibility"]["state"].as_str();
-    Some(state.unwrap_or("uncertain").to_owned())
+    let hosts = strategy.get("hosts").cloned().unwrap_or(Value::Null);
+    Some(json!({
+        "state": state.unwrap_or("uncertain"),
+        "eligible": eligible,
+        "revision": provider["evidenceRevision"].clone(),
+        "validUntil": provider["eligibility"]["validUntil"].clone(),
+        "scope": pacer_status::evidence::account_scope(&row, &hosts),
+    }))
+}
+
+/// `launchEvidenceCurrent`: no provider I/O while a launch reservation is held. The evidence
+/// the pick was judged on has not expired or changed, and the runner is not blocked or broken.
+pub fn launch_evidence_current(ctx: &Ctx, prepared: &Value, runner: &str) -> bool {
+    let live = prepared["validUntil"].is_null()
+        || prepared["validUntil"].as_f64().is_some_and(|v| v > ctx.now);
+    let same = prepared["revision"].is_null()
+        || pacer_status::evidence::read_evidence(ctx, &prepared["scope"])["revision"]
+            == prepared["revision"];
+    live && same
+        && !pacer_status::marks::read_blocked(ctx).contains_key(runner)
+        && !pacer_status::marks::read_broken(ctx).contains_key(runner)
 }

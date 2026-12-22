@@ -16,8 +16,12 @@ use pacer_foundation::{
 };
 use serde_json::{Value, json};
 
-/// Work-grant callers, whose scope Core checks, forward like every operation.
+/// Work-grant callers, whose scope Core checks, forward like every operation while the core is
+/// on. With it off nothing forwards: the caller table refuses a grant (SW4-1).
 pub fn stays_forwarded(ctx: &Ctx) -> bool {
+    if pacer_foundation::core_off::is_off() {
+        return false;
+    }
     ctx.env
         .get("PACER_WORK_GRANT")
         .is_some_and(|grant| !grant.is_empty())

@@ -121,10 +121,33 @@ fn delegate(sb: &Sandbox, service: &Service, op: &str) -> String {
     } else {
         json!({"goal": "write a note", "repo": sb.repo().display().to_string(), "options": {}})
     };
-    call(sb, service, op, params)["task_id"]
+    if op == "task.delegate" {
+        return call(sb, service, op, params)["task_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    }
+    // New managed work is strict, and an OpenCode endpoint cannot be certified without a
+    // host-observed canary, so a strict root would (rightly) wait. This scenario is about the
+    // key's delivery, so the node is rewritten to cooperative, as older work nodes are, while
+    // the drain is paused.
+    call(sb, service, "delegation.pause", json!({"for": "1h"}));
+    let id = call(sb, service, op, params)["task_id"]
         .as_str()
         .unwrap()
-        .to_owned()
+        .to_owned();
+    pacer_lifecycle::AdmissionState::open(sb.pacer_home())
+        .unwrap()
+        .tasks
+        .connection()
+        .unwrap()
+        .execute(
+            "UPDATE work_nodes SET options=json_set(options,'$.delegationEnforcement','cooperative') WHERE task_id=?",
+            [&id],
+        )
+        .unwrap();
+    call(sb, service, "delegation.resume", json!({}));
+    id
 }
 
 fn settled(sb: &Sandbox, service: &Service, id: &str) -> Value {

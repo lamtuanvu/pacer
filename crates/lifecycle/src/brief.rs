@@ -275,8 +275,9 @@ pub(crate) fn parse_delegate_value(
             }
         });
     }
+    // Validated by `task.delegate` (task-ops) as `messagingOverrideSchema` before admission.
     if let Some(messaging) = raw.get("messaging") {
-        input.insert("messaging".into(), crate::schema::messaging(messaging)?);
+        input.insert("messaging".into(), messaging.clone());
     }
     for (source, target) in [
         ("request_id", "requestId"),

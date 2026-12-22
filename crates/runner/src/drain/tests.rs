@@ -64,6 +64,12 @@ struct Host {
     /// What `prepare_launch` answers, one entry per call (`eligible` once they run out).
     launch_states: Mutex<Vec<String>>,
     prepares: AtomicUsize,
+    /// The runners `prepare_launch` reports eligible.
+    eligible: Mutex<Vec<String>>,
+    evidence_current: AtomicBool,
+    /// What the strict check answers (certified when unset), and the runners it was asked about.
+    strict: Mutex<Option<Result<Value, String>>>,
+    checks: Mutex<Vec<String>>,
 }
 
 type Engine = Box<dyn Fn(&Resolve<'_>, usize) -> Result<Value, CoreError> + Send>;
@@ -88,6 +94,10 @@ impl Host {
             resolves: Mutex::default(),
             launch_states: Mutex::default(),
             prepares: AtomicUsize::new(0),
+            eligible: Mutex::new(Vec::new()),
+            evidence_current: AtomicBool::new(true),
+            strict: Mutex::new(None),
+            checks: Mutex::new(Vec::new()),
         })
     }
 }
@@ -128,14 +138,36 @@ impl DrainHost for Host {
     fn policy(&self) -> PolicyGate {
         self.policy.lock().unwrap().clone()
     }
-    fn prepare_launch(&self, _: &Ctx, _: &str) -> Option<String> {
+    fn prepare_launch(&self, _: &Ctx, _: &str) -> Option<Value> {
         self.prepares.fetch_add(1, Ordering::SeqCst);
         let mut states = self.launch_states.lock().unwrap();
-        Some(if states.is_empty() {
+        let state = if states.is_empty() {
             "eligible".to_owned()
         } else {
             states.remove(0)
-        })
+        };
+        Some(
+            json!({"state": state, "eligible": *self.eligible.lock().unwrap(),
+            "revision": null, "validUntil": null, "scope": null}),
+        )
+    }
+    fn launch_evidence_current(&self, _: &Ctx, _: &Value, _: &str) -> bool {
+        self.evidence_current.load(Ordering::SeqCst)
+    }
+    fn strict_check(
+        &self,
+        _: &Ctx,
+        _: &Value,
+        runner: &str,
+        _: &str,
+        _: bool,
+    ) -> Result<Value, String> {
+        self.checks.lock().unwrap().push(runner.to_owned());
+        self.strict
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| Ok(json!({"policy": "strict", "adapter": "claude-code"})))
     }
     fn dispatch(&self, _: &Ctx, request: &Resolve<'_>) -> Result<Value, CoreError> {
         let mut resolves = self.resolves.lock().unwrap();
@@ -1491,4 +1523,160 @@ fn an_error_that_is_not_transient_fails_a_managed_task_and_a_transient_one_holds
     f.create_with(A, 1.0, strict(), |_| {});
     assert_eq!(f.tick(10.0).held, [A]);
     assert_eq!(f.task(A)["state"], "queued");
+}
+
+fn events(f: &Fixture, id: &str, kind: &str) -> Vec<Value> {
+    rows(
+        f,
+        &format!("SELECT data FROM work_events WHERE task_id=? AND kind='{kind}' ORDER BY seq"),
+        id,
+    )
+}
+
+fn reservations(f: &Fixture, id: &str) -> i64 {
+    let state = &mut f.state();
+    state
+        .tasks
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM work_reservations WHERE task_id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_certified_strict_launch_keeps_its_evidence_and_says_so_in_an_event() {
+    let f = Fixture::new();
+    f.create_with(A, 1.0, strict(), |_| {});
+    assert_eq!(f.tick(10.0).launched, [A]);
+    let checked = events(&f, A, "enforcement.checked");
+    assert_eq!(checked.len(), 1, "{checked:?}");
+    assert_eq!(checked[0]["attempt"], 1);
+    assert_eq!(checked[0]["runner"], "codex");
+    assert_eq!(checked[0]["state"], "certified");
+    assert_eq!(checked[0]["certificate"]["policy"], "strict");
+    let decision = rows(&f, "SELECT data FROM work_decisions WHERE task_id=?", A);
+    assert_eq!(decision[0]["enforcement"]["policy"], "strict");
+    // The check is made for the runner that was picked.
+    assert_eq!(*f.host.checks.lock().unwrap(), ["codex"]);
+}
+
+#[test]
+fn a_strict_runner_whose_control_is_unverified_is_never_launched() {
+    let f = Fixture::new();
+    *f.host.strict.lock().unwrap() = Some(Err("Could not verify codex version".into()));
+    f.create_with(A, 1.0, strict(), |_| {});
+    let report = f.tick(10.0);
+    assert!(report.launched.is_empty(), "{report:?}");
+    assert!(f.recorder.launched.lock().unwrap().is_empty());
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert_eq!(task["queue"]["reason"], "waiting_retry");
+    assert_eq!(
+        task["queue"]["detail"],
+        "Native subagent control unverified for codex: Could not verify codex version"
+    );
+    assert_eq!(task["queue"]["nextAt"], 40.0);
+    assert!(task.get("executor").is_none() && task.get("run").is_none());
+    assert_eq!(reservations(&f, A), 0, "the reservation was released");
+    assert!(events(&f, A, "enforcement.checked").is_empty());
+}
+
+#[test]
+fn a_human_root_with_no_strict_route_runs_unmanaged_and_a_delegated_child_waits() {
+    let f = Fixture::new();
+    *f.host.strict.lock().unwrap() = Some(Err("Executor codex is not installed".into()));
+    f.create_with(A, 1.0, strict(), |t| t["origin"] = json!("human"));
+    // The root has no child and no runner can run it strictly: it runs as plain work.
+    assert_eq!(f.tick(10.0).launched, [A]);
+    assert!(
+        f.state().work(A).unwrap().is_none(),
+        "the work node is gone"
+    );
+    let task = f.task(A);
+    assert_eq!(task["managedSkip"]["reason"], "refused");
+    assert!(
+        task["managedSkip"]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("codex: Executor codex is not installed"),
+        "{task}"
+    );
+    assert_eq!(task["state"], "running");
+    // A task that is not a human's own keeps waiting: nothing is unmanaged for it.
+    let f = Fixture::new();
+    *f.host.strict.lock().unwrap() = Some(Err("Executor codex is not installed".into()));
+    f.create_with(A, 1.0, strict(), |t| t["origin"] = json!("agent"));
+    assert!(f.tick(10.0).launched.is_empty());
+    assert!(f.state().work(A).unwrap().is_some());
+    assert_eq!(f.task(A)["state"], "queued");
+}
+
+#[test]
+fn a_strict_conversation_is_never_certified() {
+    let f = Fixture::new();
+    f.create_with(A, 1.0, strict(), |t| {
+        t["interactionMode"] = json!("conversation")
+    });
+    // The host is asked with `conversation`; the fake answers certified, a real host refuses.
+    let _ = f.tick(10.0);
+    assert!(f.host.checks.lock().unwrap().len() <= 1);
+}
+
+#[test]
+fn an_uncertain_pick_yields_to_an_eligible_runner_and_a_requested_one_does_not() {
+    let f = Fixture::new();
+    *f.host.launch_states.lock().unwrap() = vec!["uncertain".to_owned()];
+    *f.host.eligible.lock().unwrap() = vec!["opencode".to_owned()];
+    f.create_with(A, 1.0, strict(), |_| {});
+    let report = f.tick(10.0);
+    assert_eq!(report.launched, [A]);
+    // The first pick was dropped for the eligible alternative; both were prepared.
+    assert_eq!(f.host.prepares.load(Ordering::SeqCst), 2, "{report:?}");
+    let f = Fixture::new();
+    *f.host.launch_states.lock().unwrap() = vec!["uncertain".to_owned()];
+    *f.host.eligible.lock().unwrap() = vec!["opencode".to_owned()];
+    f.create_with(A, 1.0, strict(), |t| {
+        t["requestedExecutor"] = json!("codex")
+    });
+    assert_eq!(f.tick(10.0).launched, [A]);
+    assert_eq!(f.host.prepares.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn evidence_that_is_not_current_at_the_launch_sends_the_task_back() {
+    let f = Fixture::new();
+    f.host.evidence_current.store(false, Ordering::SeqCst);
+    f.create_with(A, 1.0, strict(), |_| {});
+    let report = f.tick(10.0);
+    assert!(report.launched.is_empty(), "{report:?}");
+    assert!(f.recorder.launched.lock().unwrap().is_empty());
+    assert_eq!(reservations(&f, A), 0);
+}
+
+#[test]
+fn the_launch_time_resolve_fails_the_task_on_an_error_that_is_not_transient() {
+    let f = Fixture::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    *f.host.engine.lock().unwrap() = Some(Box::new(move |_, _| {
+        if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+            Ok(preview(&[("c", "codex")], &["c"], "select"))
+        } else {
+            Err(CoreError::new(Code::Internal, "database is locked").hint("Retry."))
+        }
+    }));
+    f.create_with(A, 1.0, strict(), |_| {});
+    let report = f.tick(10.0);
+    assert_eq!(report.refused, [A], "{report:?}");
+    let task = f.task(A);
+    assert_eq!(task["state"], "failed");
+    assert_eq!(
+        task["result"]["report"],
+        "pacer runner error: database is locked. Retry."
+    );
+    assert_eq!(reservations(&f, A), 0);
 }

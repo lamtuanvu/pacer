@@ -186,6 +186,28 @@ fn a_host_observed_denial_certifies_and_the_launch_check_then_passes() {
 }
 
 #[test]
+fn a_certificate_whose_evidence_cannot_be_read_certifies_nothing() {
+    let (_dir, ctx, strategy, repo) = world(GOOD);
+    probe_native_control(&ctx, &strategy, "claude-code", &repo).unwrap();
+    let mut state = pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).unwrap();
+    let db = state.tasks.connection().unwrap();
+    assert!(certificate_evidence(&ctx, db, &strategy, "claude-code", &repo).is_ok());
+    for forged in ["not json", "[]", "null", ""] {
+        db.execute("UPDATE enforcement_certificates SET evidence=?", [forged])
+            .unwrap();
+        let reason = certificate_evidence(&ctx, db, &strategy, "claude-code", &repo).unwrap_err();
+        assert_eq!(
+            reason, "Native subagent control evidence is unreadable",
+            "{forged}"
+        );
+    }
+    // No evidence row at all certifies nothing either.
+    db.execute("DELETE FROM enforcement_certificates", [])
+        .unwrap();
+    assert!(certificate_evidence(&ctx, db, &strategy, "claude-code", &repo).is_err());
+}
+
+#[test]
 fn no_guard_run_means_no_certificate_and_a_stale_one_is_deleted() {
     let (_dir, ctx, strategy, repo) = world(GOOD);
     assert_eq!(

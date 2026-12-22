@@ -277,7 +277,7 @@ pub fn discovery_respond(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move { respond(ctx, params, crate::handover::pairing_handler()).await })
 }
 
-/// `discovery.respond` with an explicit handler (none: pairing is unavailable).
+/// `discovery.respond` with an explicit handler (none: pairing is unavailable; `pacer serve` always installs one).
 pub async fn respond(
     ctx: &Ctx,
     params: Value,

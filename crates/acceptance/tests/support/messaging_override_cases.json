@@ -1,0 +1,1700 @@
+[
+ {
+  "messaging": 1,
+  "error": "messaging: Invalid input: expected object, received number"
+ },
+ {
+  "messaging": null,
+  "error": "messaging: Invalid input: expected object, received null"
+ },
+ {
+  "messaging": "x",
+  "error": "messaging: Invalid input: expected object, received string"
+ },
+ {
+  "messaging": [],
+  "error": "messaging: Invalid input: expected object, received array"
+ },
+ {
+  "messaging": {},
+  "error": null
+ },
+ {
+  "messaging": {
+   "rules": []
+  },
+  "error": null
+ },
+ {
+  "messaging": {
+   "rules": "x"
+  },
+  "error": "messaging.rules: Invalid input: expected array, received string"
+ },
+ {
+  "messaging": {
+   "rules": [
+    1
+   ]
+  },
+  "error": "messaging.rules.0: Invalid input: expected object, received number"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {}
+   ]
+  },
+  "error": "messaging.rules.0.effect: Invalid option: expected one of \"allow\"|\"deny\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "maybe"
+    }
+   ]
+  },
+  "error": "messaging.rules.0.effect: Invalid option: expected one of \"allow\"|\"deny\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "bogus": 1
+    }
+   ]
+  },
+  "error": "messaging.rules.0: Unrecognized key: \"bogus\""
+ },
+ {
+  "messaging": {
+   "bogus": 1
+  },
+  "error": "messaging: Unrecognized key: \"bogus\""
+ },
+ {
+  "messaging": {
+   "bogus": 1,
+   "other": 2
+  },
+  "error": "messaging: Unrecognized keys: \"bogus\", \"other\""
+ },
+ {
+  "messaging": {
+   "max_turns": 0
+  },
+  "error": "messaging.max_turns: Too small: expected number to be >0"
+ },
+ {
+  "messaging": {
+   "max_turns": 1.5
+  },
+  "error": "messaging.max_turns: Invalid input: expected int, received number"
+ },
+ {
+  "messaging": {
+   "max_turns": 10001
+  },
+  "error": "messaging.max_turns: Too big: expected number to be <=10000"
+ },
+ {
+  "messaging": {
+   "max_turns": "3"
+  },
+  "error": "messaging.max_turns: Invalid input: expected number, received string"
+ },
+ {
+  "messaging": {
+   "max_turns": -1e+300
+  },
+  "error": "messaging.max_turns: Too small: expected int to be >=-9007199254740991; messaging.max_turns: Too small: expected number to be >0"
+ },
+ {
+  "messaging": {
+   "max_turns": 1e+300
+  },
+  "error": "messaging.max_turns: Too big: expected int to be <=9007199254740991; messaging.max_turns: Too big: expected number to be <=10000"
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "interval_s": 5
+   }
+  },
+  "error": "messaging.liveness.interval_s: Too small: expected number to be >=10"
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "max_nudges": -1
+   }
+  },
+  "error": "messaging.liveness.max_nudges: Too small: expected number to be >=0"
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "x": 1
+   }
+  },
+  "error": "messaging.liveness: Unrecognized key: \"x\""
+ },
+ {
+  "messaging": {
+   "liveness": 1
+  },
+  "error": "messaging.liveness: Invalid input: expected object, received number"
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "escalate_after_s": 9.5
+   }
+  },
+  "error": "messaging.liveness.escalate_after_s: Invalid input: expected int, received number"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    }
+   ]
+  },
+  "error": "messaging.rules: Too big: expected array to have <=50 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": []
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Too small: expected array to have >=1 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": [
+      "x"
+     ]
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Invalid input"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": "all"
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Invalid input"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": "any"
+    }
+   ]
+  },
+  "error": null
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "kinds": []
+    }
+   ]
+  },
+  "error": "messaging.rules.0.kinds: Too small: expected array to have >=1 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "kinds": [
+      "zz"
+     ]
+    }
+   ]
+  },
+  "error": "messaging.rules.0.kinds.0: Invalid option: expected one of \"message\"|\"question\"|\"answer\"|\"report\"|\"nudge\"|\"close\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "repo": ""
+    }
+   ]
+  },
+  "error": "messaging.rules.0.repo: Too small: expected string to have >=1 characters"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "executor": 5
+    }
+   ]
+  },
+  "error": "messaging.rules.0.executor: Invalid input: expected string, received number"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "from_kind": "x",
+     "to_kind": "y",
+     "from_position": "z",
+     "grant": "q"
+    }
+   ]
+  },
+  "error": "messaging.rules.0.from_kind: Invalid option: expected one of \"human\"|\"external\"|\"launched\"|\"broker\"|\"any\"; messaging.rules.0.to_kind: Invalid option: expected one of \"human\"|\"external\"|\"launched\"|\"broker\"|\"any\"; messaging.rules.0.from_position: Invalid option: expected one of \"top\"|\"child\"|\"any\"; messaging.rules.0.grant: Invalid option: expected one of \"required\"|\"not_required\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "per_minute": 0
+     }
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits.per_minute: Too small: expected number to be >0"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "max_bytes": 2000000
+     }
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits.max_bytes: Too big: expected number to be <=1048576"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "confirm": 1
+     }
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits.confirm: Invalid input: expected boolean, received number"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "x": 1
+     }
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits: Unrecognized key: \"x\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": 5
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits: Invalid input: expected object, received number"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "per_minute": 1.5
+     }
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits.per_minute: Invalid input: expected int, received number"
+ },
+ {
+  "messaging": {
+   "max_turns": 5,
+   "rules": [
+    {
+     "effect": "deny",
+     "kinds": [
+      "nudge"
+     ]
+    }
+   ],
+   "liveness": {
+    "interval_s": 10,
+    "max_nudges": 0,
+    "escalate_after_s": 10
+   }
+  },
+  "error": null
+ },
+ {
+  "messaging": {
+   "rules": [
+    {},
+    {
+     "effect": "zz"
+    }
+   ],
+   "max_turns": 0
+  },
+  "error": "messaging.rules.0.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.1.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.max_turns: Too small: expected number to be >0"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": 5
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Invalid input"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": [
+      1
+     ]
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Invalid input"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": [
+      "x",
+      "y"
+     ]
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Invalid input"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": null
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Invalid input"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": {}
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Invalid input"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": [
+      "self",
+      "x"
+     ]
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Invalid input"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": true
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Invalid input"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": [
+      "self"
+     ]
+    }
+   ]
+  },
+  "error": null
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "interval_s": "a"
+   }
+  },
+  "error": "messaging.liveness.interval_s: Invalid input: expected number, received string"
+ },
+ {
+  "messaging": {
+   "liveness": null
+  },
+  "error": "messaging.liveness: Invalid input: expected object, received null"
+ },
+ {
+  "messaging": {
+   "rules": null
+  },
+  "error": "messaging.rules: Invalid input: expected array, received null"
+ },
+ {
+  "messaging": {
+   "max_turns": null
+  },
+  "error": "messaging.max_turns: Invalid input: expected number, received null"
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "interval_s": 1e+300
+   }
+  },
+  "error": "messaging.liveness.interval_s: Too big: expected int to be <=9007199254740991"
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "interval_s": -1e+300
+   }
+  },
+  "error": "messaging.liveness.interval_s: Too small: expected int to be >=-9007199254740991; messaging.liveness.interval_s: Too small: expected number to be >=10"
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "max_nudges": -1e+300
+   }
+  },
+  "error": "messaging.liveness.max_nudges: Too small: expected int to be >=-9007199254740991; messaging.liveness.max_nudges: Too small: expected number to be >=0"
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "max_nudges": 1e+300
+   }
+  },
+  "error": "messaging.liveness.max_nudges: Too big: expected int to be <=9007199254740991"
+ },
+ {
+  "messaging": {
+   "bogus": 1,
+   "max_turns": 0
+  },
+  "error": "messaging.max_turns: Too small: expected number to be >0; messaging: Unrecognized key: \"bogus\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "bogus": 1,
+     "effect": "x"
+    }
+   ]
+  },
+  "error": "messaging.rules.0.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.0: Unrecognized key: \"bogus\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "kinds": "x"
+    }
+   ]
+  },
+  "error": "messaging.rules.0.kinds: Invalid input: expected array, received string"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "kinds": [
+      1
+     ]
+    }
+   ]
+  },
+  "error": "messaging.rules.0.kinds.0: Invalid option: expected one of \"message\"|\"question\"|\"answer\"|\"report\"|\"nudge\"|\"close\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "repo": 5
+    }
+   ]
+  },
+  "error": "messaging.rules.0.repo: Invalid input: expected string, received number"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "from_kind": 5
+    }
+   ]
+  },
+  "error": "messaging.rules.0.from_kind: Invalid option: expected one of \"human\"|\"external\"|\"launched\"|\"broker\"|\"any\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "per_minute": 1e+300
+     }
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits.per_minute: Too big: expected int to be <=9007199254740991"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "per_minute": -5
+     }
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits.per_minute: Too small: expected number to be >0"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "max_bytes": 0
+     }
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits.max_bytes: Too small: expected number to be >0"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": 5
+    }
+   ]
+  },
+  "error": "messaging.rules.0.effect: Invalid option: expected one of \"allow\"|\"deny\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    []
+   ]
+  },
+  "error": "messaging.rules.0: Invalid input: expected object, received array"
+ },
+ {
+  "messaging": {
+   "rules": [
+    null
+   ]
+  },
+  "error": "messaging.rules.0: Invalid input: expected object, received null"
+ },
+ {
+  "messaging": {
+   "rules": {}
+  },
+  "error": "messaging.rules: Invalid input: expected array, received object"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "x": 1,
+      "y": 2
+     }
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits: Unrecognized keys: \"x\", \"y\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "a": 1,
+     "b": 2
+    }
+   ]
+  },
+  "error": "messaging.rules.0: Unrecognized keys: \"a\", \"b\""
+ },
+ {
+  "messaging": {
+   "max_turns": true
+  },
+  "error": "messaging.max_turns: Invalid input: expected number, received boolean"
+ },
+ {
+  "messaging": {
+   "max_turns": null
+  },
+  "error": "messaging.max_turns: Invalid input: expected number, received null"
+ },
+ {
+  "messaging": {
+   "max_turns": 1e+300,
+   "bogus": 1
+  },
+  "error": "messaging.max_turns: Too big: expected int to be <=9007199254740991; messaging.max_turns: Too big: expected number to be <=10000; messaging: Unrecognized key: \"bogus\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "zz"
+    }
+   ]
+  },
+  "error": "messaging.rules.0.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.1.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.2.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.3.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.4.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.5.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.6.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.7.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.8.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.9.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.10.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.11.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.12.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.13.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.14.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.15.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.16.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.17.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.18.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.19.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.20.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.21.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.22.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.23.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.24.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.25.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.26.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.27.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.28.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.29.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.30.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.31.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.32.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.33.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.34.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.35.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.36.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.37.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.38.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.39.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.40.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.41.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.42.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.43.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.44.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.45.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.46.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.47.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.48.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.49.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules.50.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules: Too big: expected array to have <=50 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "zz"
+    }
+   ]
+  },
+  "error": "messaging.rules.51.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules: Too big: expected array to have <=50 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": []
+    },
+    {
+     "effect": "allow",
+     "kinds": []
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Too small: expected array to have >=1 items; messaging.rules.1.kinds: Too small: expected array to have >=1 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "relation": [],
+     "kinds": []
+    }
+   ]
+  },
+  "error": "messaging.rules.0.relation: Too small: expected array to have >=1 items; messaging.rules.0.kinds: Too small: expected array to have >=1 items"
+ },
+ {
+  "messaging": {
+   "max_turns": 0.5
+  },
+  "error": "messaging.max_turns: Invalid input: expected int, received number"
+ },
+ {
+  "messaging": {
+   "max_turns": -0.5
+  },
+  "error": "messaging.max_turns: Invalid input: expected int, received number"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "per_minute": 0.5
+     }
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits.per_minute: Invalid input: expected int, received number"
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "interval_s": 1.5
+   }
+  },
+  "error": "messaging.liveness.interval_s: Invalid input: expected int, received number"
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "max_nudges": -0.5
+   }
+  },
+  "error": "messaging.liveness.max_nudges: Invalid input: expected int, received number"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "per_minute": 1.5
+     }
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    }
+   ]
+  },
+  "error": "messaging.rules.0.limits.per_minute: Invalid input: expected int, received number"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "zz"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    },
+    {
+     "effect": "allow"
+    }
+   ]
+  },
+  "error": "messaging.rules.0.effect: Invalid option: expected one of \"allow\"|\"deny\"; messaging.rules: Too big: expected array to have <=50 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "repo": []
+    }
+   ]
+  },
+  "error": "messaging.rules.0.repo: Invalid input: expected string, received array; messaging.rules.0.repo: Too small: expected array to have >=1 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "executor": []
+    }
+   ]
+  },
+  "error": "messaging.rules.0.executor: Invalid input: expected string, received array; messaging.rules.0.executor: Too small: expected array to have >=1 items"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "executor": [
+      "a"
+     ]
+    }
+   ]
+  },
+  "error": "messaging.rules.0.executor: Invalid input: expected string, received array"
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "repo": {}
+    }
+   ]
+  },
+  "error": "messaging.rules.0.repo: Invalid input: expected string, received object"
+ },
+ {
+  "messaging": {
+   "1": 3,
+   "2": 2,
+   "b": 1,
+   "a": 4
+  },
+  "messaging_raw": "{\"b\":1,\"2\":2,\"1\":3,\"a\":4}",
+  "error": "messaging: Unrecognized keys: \"1\", \"2\", \"b\", \"a\""
+ },
+ {
+  "messaging": {
+   "x\"y": 1
+  },
+  "messaging_raw": "{\"x\\\"y\":1}",
+  "error": "messaging: Unrecognized key: \"x\"y\""
+ },
+ {
+  "messaging": {
+   "line\nbreak": 1,
+   "é": 2
+  },
+  "messaging_raw": "{\"line\\nbreak\":1,\"\\u00e9\":2}",
+  "error": "messaging: Unrecognized keys: \"line\nbreak\", \"é\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "9": 3,
+     "10": 2,
+     "effect": "allow",
+     "z": 1
+    }
+   ]
+  },
+  "messaging_raw": "{\"rules\":[{\"effect\":\"allow\",\"z\":1,\"10\":2,\"9\":3}]}",
+  "error": "messaging.rules.0: Unrecognized keys: \"9\", \"10\", \"z\""
+ },
+ {
+  "messaging": {
+   "liveness": {
+    "0": 2,
+    "q": 1
+   }
+  },
+  "messaging_raw": "{\"liveness\":{\"q\":1,\"0\":2}}",
+  "error": "messaging.liveness: Unrecognized keys: \"0\", \"q\""
+ },
+ {
+  "messaging": {
+   "rules": [
+    {
+     "effect": "allow",
+     "limits": {
+      "1": 2,
+      "b": 1
+     }
+    }
+   ]
+  },
+  "messaging_raw": "{\"rules\":[{\"effect\":\"allow\",\"limits\":{\"b\":1,\"1\":2}}]}",
+  "error": "messaging.rules.0.limits: Unrecognized keys: \"1\", \"b\""
+ },
+ {
+  "messaging": {
+   "4294967295": 1,
+   "01": 2,
+   "-1": 3
+  },
+  "messaging_raw": "{\"4294967295\":1,\"01\":2,\"-1\":3}",
+  "error": "messaging: Unrecognized keys: \"4294967295\", \"01\", \"-1\""
+ }
+]

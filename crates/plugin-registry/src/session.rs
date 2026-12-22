@@ -174,10 +174,22 @@ fn range_conflict(why: &str) -> bool {
     )
 }
 
-fn bindings(credentials: &HashMap<String, String>) -> Result<CredentialBindings, BrokerError> {
+fn bindings(seal: &crate::seal::CallSeal) -> Result<CredentialBindings, BrokerError> {
     let mut out = CredentialBindings::default();
-    for (reference, value) in credentials {
+    for (reference, value) in &seal.credentials {
         out.bind_value(reference, Some(value.clone()))?;
+    }
+    for (reference, read) in &seal.lazy_credentials {
+        let read = std::sync::Arc::clone(read);
+        out.bind(
+            reference,
+            Box::new(move || {
+                let read = std::sync::Arc::clone(&read);
+                Box::pin(
+                    async move { read().map_err(|_| BrokerError::Invalid("credential lookup")) },
+                )
+            }),
+        )?;
     }
     Ok(out)
 }
@@ -289,13 +301,13 @@ impl Session {
             ]);
             let process = NativeProcess::prepare(&resources.commands, &selected, &env)
                 .map_err(deny)?
-                .with_credentials(bindings(&seal.credentials).map_err(deny)?);
+                .with_credentials(bindings(&seal).map_err(deny)?);
             broker = broker.with_native_process(process);
         }
         // A credential bound for a command's environment must also answer `secrets.check`;
         // with no HTTP issued, `net.http` itself stays denied by the authority.
         if resources.http.is_some() || !seal.credentials.is_empty() {
-            let http = NativeHttp::new(bindings(&seal.credentials).map_err(deny)?).map_err(deny)?;
+            let http = NativeHttp::new(bindings(&seal).map_err(deny)?).map_err(deny)?;
             broker = broker.with_native_http(http);
         }
         Ok(Self {

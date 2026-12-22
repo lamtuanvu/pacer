@@ -1,6 +1,8 @@
 //! Pair: the hand-over of a found machine to the first plugin that contributes `pairing`
-//! (`src/discovery/handover.ts`). The core never pairs itself. The plugin owner (S2) installs a
-//! [`PairingHandler`]; without one `pair` answers `unavailable` with a hint and the prompt stays open.
+//! (`src/discovery/handover.ts`). The core never pairs itself. The service installs a
+//! [`PairingHandler`] (`pacer serve` always does: the native plugin host core-off, the core's
+//! registry core-on); with no pairing plugin it answers `handedOver: false` and the prompt stays open.
+//! Only a process with no handler at all (a library caller) answers `unavailable` with a hint.
 #![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 use crate::discovery_ops::update_state;
 use pacer_foundation::{

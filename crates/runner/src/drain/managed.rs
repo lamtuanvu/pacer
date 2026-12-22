@@ -20,15 +20,10 @@ use pacer_lifecycle::{AdmissionState, get_work, work_grants::append_work_event};
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
-/// Whether a resolve of strict work judges its runners by native-control enforcement, as
-/// `previewDispatch` does for a task id. Off: no native launch checks a certificate yet, so a
-/// strict task would never find an eligible runner (`certify` stores one, but the attempt
-/// runner does not read it). Turning it on needs a certificate for every strict managed
-/// scenario; see `docs/testing/m3-a3b-divergences.md`.
-pub(super) const ENFORCE_STRICT_AT_RESOLVE: bool = false;
-
+/// Whether a resolve judges its runners by native-control enforcement, as `previewDispatch`
+/// does for a task id: strict work only (`work.options.delegationEnforcement`).
 fn strict(work: &Value) -> bool {
-    ENFORCE_STRICT_AT_RESOLVE && work["options"]["delegationEnforcement"] == "strict"
+    work["options"]["delegationEnforcement"] == "strict"
 }
 
 /// The engine's answer for one managed task, after route policy.
@@ -384,6 +379,7 @@ impl Drain {
         work: &Value,
         epoch: &Epoch,
         chosen: &Dispatched,
+        routed: &Routed,
         queue: &Value,
         report: &mut Report,
     ) -> Result<Option<Step>, DrainError> {
@@ -391,10 +387,38 @@ impl Drain {
         let executor = task["executor"].as_str().unwrap_or_default();
         let original = chosen.candidates.iter().find(|c| c["runner"] == executor);
         let current = self.host.strategy()?;
-        let (tried_candidates, _) = tried(state, task)?;
+        let (tried_candidates, tried_runners) = tried(state, task)?;
         // `prepareLaunch`: the picked account's usage is read again, and a runner that is now
         // ineligible is not launched (`runner.ts` `:862`).
-        let ineligible = self.host.prepare_launch(ctx, executor).as_deref() == Some("ineligible");
+        let prepared = self.host.prepare_launch(ctx, executor);
+        let state_now = prepared.as_ref().and_then(|p| p["state"].as_str());
+        let ineligible = state_now == Some("ineligible");
+        // An uncertain pick yields to a runner that is eligible now, unless the task asked for
+        // this one or the pick is the planner tier fallback (`runner.ts` `:872`).
+        let tier_fallback = routed
+            .ranking
+            .ranked
+            .iter()
+            .any(|r| r["id"] == executor && pacer_routing::runner::truthy(&r["tierFallback"]));
+        let yields = state_now == Some("uncertain")
+            && task["requestedExecutor"].as_str().is_none_or(str::is_empty)
+            && !tier_fallback
+            && prepared
+                .as_ref()
+                .and_then(|p| p["eligible"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .any(|r| {
+                    r != executor
+                        && chosen.permitted.iter().any(|p| p == r)
+                        && !tried_runners.iter().any(|t| t == r)
+                });
+        if yields {
+            release(state, id)?;
+            hold::requeue(state, id, ctx.now, queue)?;
+            return Ok(Some(Step::Retry));
+        }
         let fresh = self.host.dispatch(
             ctx,
             &Resolve {
@@ -432,7 +456,9 @@ impl Drain {
                                         .is_some_and(|ch| ch.iter().any(|ch| ch["id"] == c["id"]))
                             });
                         Ok::<_, DrainError>(
-                            held && self
+                            held && prepared.as_ref().is_none_or(|p| {
+                                self.host.launch_evidence_current(ctx, p, executor)
+                            }) && self
                                 .host
                                 .executor_exclusion(ctx, &current, executor)
                                 .is_none()
@@ -453,11 +479,10 @@ impl Drain {
         }
         release(state, id)?;
         if let Err(error) = &fresh {
-            if hold::requeue(state, id, ctx.now, queue)? == Written::Yes
-                && hold::hold(state, id, ctx.now, &format!("Dispatch: {}", error.message))?
-                    == Written::Yes
-            {
-                report.held.push(id.to_owned());
+            // As for the first resolve: an error that says "later" holds the task, any other
+            // fails it with the runner's text.
+            if hold::requeue(state, id, ctx.now, queue)? == Written::Yes {
+                return Ok(Some(self.unresolved(ctx, state, id, error, report)?));
             }
             return Ok(Some(Step::Done));
         }

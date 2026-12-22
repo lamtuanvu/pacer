@@ -41,7 +41,7 @@ impl ClassifierPlugins for PluginClassifiers {
         }
         let mut seal = CallSeal {
             caller: Caller::System,
-            credentials: ask.credentials.into_iter().collect(),
+            lazy_credentials: ask.credentials.into_iter().collect(),
             ..CallSeal::default()
         };
         if !ask.hosts.is_empty() {

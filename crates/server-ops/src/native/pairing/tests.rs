@@ -162,8 +162,21 @@ async fn a_core_that_is_down_hands_nothing_over() {
 }
 
 #[test]
-fn no_handler_is_installed_without_a_core() {
+fn a_handler_is_installed_with_or_without_a_core() {
     let make = || handler(Ok(vec![])).0;
-    assert!(installed(true, make).is_none());
+    assert!(installed(true, make).is_some());
     assert!(installed(false, make).is_some());
+}
+
+/// With no serving plugin host in the process, the native handler asks nobody.
+#[tokio::test]
+async fn the_native_handler_without_a_host_hands_nothing_over() {
+    let ctx = Ctx::with(
+        "/nonexistent".into(),
+        "/nonexistent".into(),
+        Default::default(),
+        1.0,
+    );
+    let got = NativePairing::new(ctx).hand_over(target(), BUDGET).await;
+    assert!(!got.handed_over && got.plugin.is_none());
 }
