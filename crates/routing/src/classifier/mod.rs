@@ -13,7 +13,8 @@ pub use hosted::Hosted;
 pub use keys::{EnvSecretsKeys, KeyLookup};
 pub use ollama::Ollama;
 pub use plugin::{
-    ClassifierGuard, ClassifierPlugins, PluginAsk, set_provider as set_classifier_provider,
+    ClassifierGuard, ClassifierPlugins, PluginAsk, net_scopes,
+    set_provider as set_classifier_provider,
 };
 
 use crate::classify::Adapters;

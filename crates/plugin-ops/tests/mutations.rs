@@ -745,3 +745,28 @@ async fn enable_refuses_a_plugin_that_is_off_by_default_like_typescript() {
     let entry: Entry = serde_json::from_value(json!({"id":"a","manifest":null,"bundled":true,"offByDefault":true,"grant":null,"state":"disabled","error":null,"pid":null,"served":[],"protocol":null,"restarts":0})).unwrap();
     assert!(entry.off_by_default);
 }
+
+/// The canvas kind's enable lets a bundled plugin that is off by default through, and records
+/// its grant (TypeScript `registry.enable(ctx, id, true)`), while plugin.enable refuses it.
+#[tokio::test]
+async fn enable_for_kind_grants_a_plugin_that_is_off_by_default() {
+    let (_dir, ctx, mut host, ops) = fixture();
+    host.entries[0].bundled = true;
+    host.entries[0].off_by_default = true;
+    host.entries[0].state = "disabled".into();
+    let refused = ops
+        .call(
+            &ctx,
+            &mut host,
+            "plugin.enable",
+            json!({"id":"fx-ui","grant":true}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, Code::NotAllowed);
+    let out = ops.enable_for_kind(&ctx, &mut host, "fx-ui").await.unwrap();
+    assert_eq!(out["id"], "fx-ui");
+    let config = fs::read_to_string(ctx.pacer_home.join("strategy.yaml")).unwrap();
+    assert!(config.contains("fx-ui"), "the grant is recorded: {config}");
+    assert!(config.contains("# keep me"));
+}

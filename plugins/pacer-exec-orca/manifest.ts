@@ -1,9 +1,5 @@
-import type { PluginManifest } from "@pacer/plugin";
+import { manifestSchema, type PluginManifest } from "@pacer/protocol-schema/plugin/protocol";
+import raw from "../../crates/plugin-ops/bundled/pacer-exec-orca.json";
 
-/** The orca capability answers only the host-issued attempt of the owning executor call; it names no argv or path. */
-export const manifest = {
-  id: "pacer-exec-orca", version: "0.1.0", publisher: "pacer", host: ">=1.10.0",
-  contributes: { executor: { backends: ["orca"] } },
-  capabilities: [{ name: "orca", scopes: ["task-owned"] }],
-  reentrant: true, tier: "free",
-} satisfies PluginManifest;
+/** Data lives in crates/plugin-ops/bundled (one source for the TS and Rust hosts). */
+export const manifest: PluginManifest = manifestSchema.parse(raw);

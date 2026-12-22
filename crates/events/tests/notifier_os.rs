@@ -240,3 +240,22 @@ fn text_beyond_the_bounds_is_clipped_and_nul_is_replaced() {
         " -edo"
     );
 }
+
+#[test]
+fn a_disabled_pacer_notify_delivers_nothing_and_runs_no_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bin, log) = (dir.path().join("bin"), dir.path().join("argv.log"));
+    std::fs::create_dir(&bin).unwrap();
+    fake(&bin, "notify-send", &log, 0, "");
+    let notifier = OsNotifier::with_platform(Platform::Linux).with_search_path(bin.as_os_str());
+    let ctx = ctx(dir.path());
+    assert!(notifier.deliver(&ctx, &message("t", "b")).unwrap());
+    std::fs::remove_file(&log).unwrap();
+    std::fs::write(
+        dir.path().join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  disabled: [pacer-notify]\n",
+    )
+    .unwrap();
+    assert!(!notifier.deliver(&ctx, &message("t", "b")).unwrap());
+    assert!(!log.exists(), "the notifier command ran");
+}

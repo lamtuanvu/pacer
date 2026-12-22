@@ -18,6 +18,7 @@ thiserror.workspace = true
 pacer-workflow-run = { path = "../workflow-run" }
 pacer-foundation = { path = "../foundation" }
 pacer-planner-host = { path = "../planner-host" }
+pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-doctor = { path = "../doctor" }
 pacer-install = { path = "../install" }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls", "gzip", "brotli"] }

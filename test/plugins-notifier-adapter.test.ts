@@ -19,7 +19,7 @@ function fixture(platform: unknown = 'darwin', spawn: (params: any) => Promise<S
 }
 test('manifest names precise notifier contribution and only required tool scopes', () => {
   expect(manifest.host).toBe('^1.6');
-  expect(manifest.contributes.notifier.kinds).toEqual(['os']);
+  expect(manifest.contributes.notifier!.kinds).toEqual(['os']);
   expect(manifest.capabilities).toEqual([{ name: 'process.spawn', scopes: ['osascript', 'notify-send'] }, { name: 'config.get' }, { name: 'log' }]);
 });
 test('macOS preserves exact fixed script and treats quotes/newlines/shell text as literal arguments', async () => {

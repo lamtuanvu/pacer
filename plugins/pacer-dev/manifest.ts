@@ -1,19 +1,5 @@
-import type { PluginManifest } from "@pacer/plugin";
+import { manifestSchema, type PluginManifest } from "@pacer/protocol-schema/plugin/protocol";
+import raw from "../../crates/plugin-ops/bundled/pacer-dev.json";
 
-export const manifest = {
-  id: "pacer-dev",
-  version: "1.1.0",
-  publisher: "pacer",
-  host: ">=1.12.0",
-  contributes: {
-    workflow: {
-      router: { title: "Router" },
-      feature: { title: "Feature" },
-      bug: { title: "Bug fix" },
-      ask: { title: "Ask" },
-    },
-  },
-  capabilities: [],
-  reentrant: true,
-  tier: "free",
-} satisfies PluginManifest;
+/** Data lives in crates/plugin-ops/bundled (one source for the TS and Rust hosts). */
+export const manifest: PluginManifest = manifestSchema.parse(raw);

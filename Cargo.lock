@@ -1710,6 +1710,7 @@ dependencies = [
  "pacer-exec",
  "pacer-foundation",
  "pacer-models",
+ "pacer-plugin-ops",
  "pacer-usage-ledger",
  "rand 0.9.5",
  "regex",
@@ -1792,6 +1793,7 @@ dependencies = [
  "pacer-exec",
  "pacer-foundation",
  "pacer-hooks",
+ "pacer-plugin-ops",
  "pacer-read-model",
  "pacer-repos",
  "pacer-status",
@@ -1865,6 +1867,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-canvas-kinds"
+version = "0.0.0"
+dependencies = [
+ "pacer-canvas",
+ "pacer-canvas-protocol",
+ "pacer-foundation",
+ "pacer-messaging-ops",
+ "pacer-plugin-ops",
+ "pacer-plugin-registry",
+ "pacer-store",
+ "pacer-workflow",
+ "pacer-workflow-branch",
+ "rand 0.9.5",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "pacer-canvas-protocol"
 version = "0.0.0"
 dependencies = [
@@ -1910,6 +1934,7 @@ dependencies = [
  "pacer-lifecycle",
  "pacer-messaging-ops",
  "pacer-planner-host",
+ "pacer-plugin-ops",
  "pacer-routing",
  "pacer-server",
  "pacer-session-host",
@@ -2058,6 +2083,7 @@ dependencies = [
  "pacer-js-json",
  "pacer-lifecycle",
  "pacer-models",
+ "pacer-plugin-ops",
  "pacer-repos",
  "pacer-store",
  "pacer-usage-ledger",
@@ -2244,6 +2270,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-js-json",
  "pacer-lifecycle",
+ "pacer-plugin-ops",
  "pacer-repos",
  "pacer-routing",
  "pacer-sessions",
@@ -2322,6 +2349,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-js-json",
  "pacer-lifecycle",
+ "pacer-plugin-ops",
  "pacer-sessions",
  "pacer-store",
  "rusqlite",
@@ -2888,6 +2916,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-jobs",
  "pacer-lifecycle",
+ "pacer-plugin-ops",
  "pacer-read-model",
  "pacer-repos",
  "pacer-ssh",
@@ -2922,6 +2951,7 @@ dependencies = [
  "pacer-engine",
  "pacer-foundation",
  "pacer-js-json",
+ "pacer-plugin-ops",
  "pacer-store",
  "regex",
  "rusqlite",
@@ -2947,6 +2977,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-hooks",
  "pacer-lifecycle",
+ "pacer-plugin-ops",
  "pacer-repos",
  "pacer-routing",
  "pacer-store",
@@ -3102,6 +3133,7 @@ dependencies = [
  "pacer-agents",
  "pacer-assistant-ops",
  "pacer-canvas",
+ "pacer-canvas-kinds",
  "pacer-cleanup",
  "pacer-config",
  "pacer-config-ops",
@@ -3190,6 +3222,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-js-json",
  "pacer-lifecycle",
+ "pacer-plugin-ops",
  "pacer-repos",
  "pacer-session-host",
  "pacer-sessions",
@@ -3246,6 +3279,7 @@ dependencies = [
  "pacer-install",
  "pacer-js-json",
  "pacer-plugin-host",
+ "pacer-plugin-ops",
  "pacer-status",
  "pacer-store",
  "rand 0.9.5",
@@ -3272,6 +3306,7 @@ dependencies = [
  "nix 0.31.4",
  "pacer-config",
  "pacer-foundation",
+ "pacer-plugin-ops",
  "pacer-routing",
  "regex",
  "serde_json",

@@ -123,6 +123,15 @@ impl SshHosts {
     /// Probe now, bypassing the cache, and record the reading.
     pub fn probe(&self, alias: &str) -> Option<Reading> {
         let entry = self.hosts.get(alias)?;
+        // `probeHosts`: with an SSH plugin off nothing is probed or recorded; the host reads unreachable.
+        if pacer_plugin_ops::bundled::ssh_unavailable_reason(&self.ctx).is_some() {
+            return Some(Reading {
+                target: target_key(alias, &entry.ssh),
+                at: unix_now(),
+                reachable: false,
+                failures: read_reachability(&self.ctx, alias, &entry.ssh).map_or(0, |r| r.failures),
+            });
+        }
         let up = HostTarget::new(alias, &entry.ssh).is_ok_and(|t| self.host.reachable(&t));
         Some(record_reachability(
             &self.ctx,
@@ -165,6 +174,10 @@ impl HostRunner for SshHosts {
         };
         if entry.paused {
             return Some(format!("{alias} paused"));
+        }
+        // A healthy cached target does not authorize routing after its plugin is disabled.
+        if let Some(reason) = pacer_plugin_ops::bundled::ssh_unavailable_reason(&self.ctx) {
+            return Some(reason);
         }
         if self.reachable(alias, entry) {
             None

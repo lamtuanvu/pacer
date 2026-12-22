@@ -1,0 +1,725 @@
+[
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-planners",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "fs.read",
+     "scopes": [
+      "${ACCOUNT_HOME}/**",
+      "${HOME}/**"
+     ]
+    },
+    {
+     "name": "fs.write",
+     "scopes": [
+      "${ACCOUNT_HOME}/**",
+      "${HOME}/**"
+     ]
+    },
+    {
+     "name": "process.spawn",
+     "scopes": [
+      "claude",
+      "codex",
+      "cursor-agent",
+      "cursor",
+      "opencode"
+     ]
+    }
+   ],
+   "contributes": {
+    "planner": {
+     "agents": [
+      "claude-code",
+      "codex",
+      "cursor",
+      "opencode"
+     ]
+    }
+   },
+   "host": "^1.6",
+   "id": "pacer-planners",
+   "publisher": "pacer",
+   "reentrant": false,
+   "tier": "free",
+   "version": "0.1.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-endpoints",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "net.http",
+     "scopes": [
+      "*"
+     ]
+    },
+    {
+     "name": "fs.write",
+     "scopes": [
+      "${PACER_HOME}/opencode",
+      "${PACER_HOME}/opencode/**"
+     ]
+    },
+    {
+     "name": "fs.read",
+     "scopes": [
+      "${PACER_HOME}/endpoints/test-*/hello.txt"
+     ]
+    },
+    {
+     "name": "secrets.resolve"
+    },
+    {
+     "name": "process.spawn",
+     "scopes": [
+      "git",
+      "opencode"
+     ]
+    }
+   ],
+   "contributes": {
+    "endpoint": {
+     "apis": [
+      "openai-compatible"
+     ]
+    }
+   },
+   "host": "^1.6",
+   "id": "pacer-endpoints",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "0.2.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-notify",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "process.spawn",
+     "scopes": [
+      "osascript",
+      "notify-send"
+     ]
+    },
+    {
+     "name": "config.get"
+    },
+    {
+     "name": "log"
+    }
+   ],
+   "contributes": {
+    "notifier": {
+     "kinds": [
+      "os"
+     ]
+    }
+   },
+   "host": "^1.6",
+   "id": "pacer-notify",
+   "publisher": "pacer",
+   "reentrant": false,
+   "tier": "free",
+   "version": "0.1.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-classify",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "net.http",
+     "scopes": [
+      "127.0.0.1",
+      "api.typesafe.ai"
+     ]
+    },
+    {
+     "name": "secrets.resolve"
+    },
+    {
+     "name": "config.get"
+    },
+    {
+     "name": "log"
+    }
+   ],
+   "contributes": {
+    "classifier": {
+     "adapters": [
+      "rules",
+      "ollama",
+      "jev"
+     ]
+    }
+   },
+   "host": "^1.6",
+   "id": "pacer-classify",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "0.2.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-usage",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "fs.read",
+     "scopes": [
+      "${PACER_HOME}/cache/claude-rate-limits*.json",
+      "${HOME}/.claude/state/budget/claude.json",
+      "${ACCOUNT_HOME}/state/budget/claude.json",
+      "${ACCOUNT_HOME}/sessions/**/rollout-*.jsonl"
+     ]
+    },
+    {
+     "name": "process.spawn",
+     "scopes": [
+      "arkcli",
+      "opencode",
+      "codex"
+     ]
+    },
+    {
+     "name": "usage.state"
+    }
+   ],
+   "contributes": {
+    "usage": {
+     "providers": [
+      "claude-code",
+      "codex",
+      "arkcli",
+      "metered"
+     ]
+    }
+   },
+   "host": "^1.6",
+   "id": "pacer-usage",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "0.2.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-agent-session",
+  "manifest": {
+   "capabilities": [],
+   "contributes": {
+    "agentSession": {}
+   },
+   "host": "^1",
+   "id": "pacer-agent-session",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "1.0.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": "pacer-assistant-pacer",
+  "hasMain": false,
+  "id": "assistant-pacer",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "secrets.resolve",
+     "scopes": [
+      "endpoint"
+     ]
+    },
+    {
+     "name": "net.http"
+    },
+    {
+     "name": "assistant.tool"
+    }
+   ],
+   "contributes": {
+    "assistant": {
+     "backend": "pacer",
+     "reply": true
+    }
+   },
+   "host": ">=1.11.0",
+   "id": "assistant-pacer",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "1.0.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "assistant-executor",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "process.spawn",
+     "scopes": [
+      "opencode",
+      "claude",
+      "codex"
+     ]
+    },
+    {
+     "name": "secrets.resolve",
+     "scopes": [
+      "secrets"
+     ]
+    }
+   ],
+   "contributes": {
+    "assistant": {
+     "backend": "executor",
+     "reply": true
+    }
+   },
+   "host": ">=1.11.0",
+   "id": "assistant-executor",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "1.0.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-ssh",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "process.spawn",
+     "scopes": [
+      "ssh"
+     ]
+    }
+   ],
+   "contributes": {
+    "hostRunner": {
+     "kinds": [
+      "ssh"
+     ]
+    }
+   },
+   "host": "^1.7",
+   "id": "pacer-ssh",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "0.1.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-remote-caller",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "hosts"
+    }
+   ],
+   "contributes": {
+    "remoteCaller": {}
+   },
+   "host": "^1.7",
+   "id": "pacer-remote-caller",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "0.1.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-exec-direct",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "process.spawn",
+     "scopes": [
+      "bun",
+      "codex",
+      "claude",
+      "cursor-agent",
+      "grok",
+      "agy",
+      "opencode"
+     ]
+    },
+    {
+     "name": "worktree",
+     "scopes": [
+      "task-owned"
+     ]
+    },
+    {
+     "name": "hosts",
+     "scopes": [
+      "owned-remote-pipe"
+     ]
+    },
+    {
+     "name": "secrets.resolve"
+    },
+    {
+     "name": "fs.write",
+     "scopes": [
+      "${PACER_HOME}/runs/**"
+     ]
+    }
+   ],
+   "contributes": {
+    "executor": {
+     "backends": [
+      "direct"
+     ]
+    }
+   },
+   "host": ">=1.9.0",
+   "id": "pacer-exec-direct",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "0.1.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-exec-orca",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "orca",
+     "scopes": [
+      "task-owned"
+     ]
+    }
+   ],
+   "contributes": {
+    "executor": {
+     "backends": [
+      "orca"
+     ]
+    }
+   },
+   "host": ">=1.10.0",
+   "id": "pacer-exec-orca",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "0.1.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-dev",
+  "manifest": {
+   "capabilities": [],
+   "contributes": {
+    "workflow": {
+     "ask": {
+      "title": "Ask"
+     },
+     "bug": {
+      "title": "Bug fix"
+     },
+     "feature": {
+      "title": "Feature"
+     },
+     "router": {
+      "title": "Router"
+     }
+    }
+   },
+   "host": ">=1.12.0",
+   "id": "pacer-dev",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "1.1.0"
+  },
+  "offByDefault": false
+ },
+ {
+  "executable": null,
+  "hasMain": true,
+  "id": "pacer-design",
+  "manifest": {
+   "capabilities": [
+    {
+     "name": "fs.tree"
+    },
+    {
+     "name": "canvas.projects"
+    }
+   ],
+   "contributes": {
+    "agentSkill": {
+     "skills": [
+      {
+       "description": "Design boards on pacer's canvas with a design system, check them, and revise them with the person's comments.",
+       "file": "skill/design.md",
+       "name": "pacer-design"
+      }
+     ]
+    },
+    "canvasCheck": {
+     "kind": {
+      "handoffTool": "handoff",
+      "id": "design",
+      "startVariants": {
+       "1": "pacer-design/design-single",
+       "2": "pacer-design/design",
+       "3": "pacer-design/design-three"
+      },
+      "startWorkflow": "pacer-design/design",
+      "title": "Design"
+     }
+    },
+    "commands": [
+     {
+      "name": "system-read",
+      "summary": "Read a project's design system: tokens, components and rules"
+     },
+     {
+      "name": "system-init",
+      "summary": "Create, import or extract a project's design system"
+     },
+     {
+      "name": "check",
+      "summary": "Run the design checks on a project's boards"
+     },
+     {
+      "name": "handoff",
+      "summary": "Write a build brief and acceptance points from approved boards"
+     },
+     {
+      "name": "verify",
+      "summary": "Compare a built screen on a loopback URL with its board"
+     },
+     {
+      "name": "critique-rubric",
+      "summary": "Print the rubric a design critic follows"
+     }
+    ],
+    "mcpTools": [
+     {
+      "description": "Read the design system of a canvas project: its tokens, its components with an example file each, and its rules text.",
+      "inputSchema": {
+       "additionalProperties": false,
+       "properties": {
+        "project": {
+         "description": "canvas project id",
+         "type": "string"
+        }
+       },
+       "required": [
+        "project"
+       ],
+       "type": "object"
+      },
+      "name": "system-read"
+     },
+     {
+      "description": "Write system/ for a canvas project: create a neutral starter, import a token file, or extract tokens and components from a source in the repository.",
+      "inputSchema": {
+       "additionalProperties": false,
+       "properties": {
+        "force": {
+         "type": "boolean"
+        },
+        "from": {
+         "description": "source folder or token file, for import and extract",
+         "type": "string"
+        },
+        "mode": {
+         "enum": [
+          "create",
+          "import",
+          "extract"
+         ]
+        },
+        "project": {
+         "description": "canvas project id",
+         "type": "string"
+        }
+       },
+       "required": [
+        "project",
+        "mode"
+       ],
+       "type": "object"
+      },
+      "name": "system-init"
+     },
+     {
+      "description": "Run the deterministic design checks on a canvas board and return the findings.",
+      "inputSchema": {
+       "additionalProperties": false,
+       "properties": {
+        "board": {
+         "description": "board id; every board when omitted",
+         "type": "string"
+        },
+        "project": {
+         "description": "canvas project id",
+         "type": "string"
+        }
+       },
+       "required": [
+        "project"
+       ],
+       "type": "object"
+      },
+      "name": "check"
+     },
+     {
+      "description": "Write handoff/<board>.md and handoff/<board>.accept.json in a canvas project for boards a person approved: what to build, the tokens and components to use, and measurable acceptance points taken from the board's layout report. With write false, nothing is written and the files come back in the result (files), for a build run that commits them on its own branch.",
+      "inputSchema": {
+       "additionalProperties": false,
+       "properties": {
+        "boards": {
+         "description": "board ids; every approved board when omitted",
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "project": {
+         "description": "canvas project id",
+         "type": "string"
+        },
+        "write": {
+         "description": "false returns the files instead of writing them; true when omitted",
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "project"
+       ],
+       "type": "object"
+      },
+      "name": "handoff"
+     },
+     {
+      "description": "Load a built screen at http://127.0.0.1:<port>/, http://[::1]:<port>/ or http://localhost:<port>/ (never a port pacer itself uses) in pacer's own headless browser, measure it as a board is measured, and compare it with the acceptance points of the board's handoff (handoff/<board>.accept.json). Returns the differences (missing elements, style and text) and the paths of two pictures, the built screen and the board. Only the points are compared. Never changes product code. Refused when the handoff is out of date; run handoff again.",
+      "inputSchema": {
+       "additionalProperties": false,
+       "properties": {
+        "board": {
+         "description": "board id that was handed off",
+         "type": "string"
+        },
+        "project": {
+         "description": "canvas project id",
+         "type": "string"
+        },
+        "theme": {
+         "enum": [
+          "light",
+          "dark"
+         ]
+        },
+        "url": {
+         "description": "address of the running screen, http://127.0.0.1:<port>/... or http://localhost:<port>/...",
+         "type": "string"
+        },
+        "viewport": {
+         "additionalProperties": false,
+         "description": "width and height in pixels; the handoff's own when omitted",
+         "properties": {
+          "h": {
+           "type": "integer"
+          },
+          "w": {
+           "type": "integer"
+          }
+         },
+         "required": [
+          "w",
+          "h"
+         ],
+         "type": "object"
+        }
+       },
+       "required": [
+        "project",
+        "board",
+        "url"
+       ],
+       "type": "object"
+      },
+      "name": "verify"
+     },
+     {
+      "description": "The rubric a critic scores a board by: what to look at, a pass question and a score from 1 to 5 for each.",
+      "inputSchema": {
+       "additionalProperties": false,
+       "properties": {},
+       "required": [],
+       "type": "object"
+      },
+      "name": "critique-rubric"
+     }
+    ],
+    "workflow": {
+     "design": {
+      "title": "Design"
+     },
+     "design-single": {
+      "title": "Design, one variant"
+     },
+     "design-three": {
+      "title": "Design, three variants"
+     }
+    }
+   },
+   "host": ">=1.13.0",
+   "id": "pacer-design",
+   "publisher": "pacer",
+   "reentrant": true,
+   "tier": "free",
+   "version": "0.1.0"
+  },
+  "offByDefault": true
+ }
+]

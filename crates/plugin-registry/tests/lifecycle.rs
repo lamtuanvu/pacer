@@ -43,7 +43,7 @@ async fn enabled_plugin_is_idle_then_ready_after_a_call_with_a_sealed_env() {
     let reply = call(&fx, &host, "fx-one", "fx.echo").await.unwrap();
     assert_eq!(reply, json!({"ok": true}));
     assert_eq!(fx.state(&host, "fx-one"), "ready");
-    let entry = host.snapshot(&fx.ctx).unwrap().remove(0);
+    let entry = fx.folders(&host).remove(0);
     assert!(entry.pid.is_some() && entry.served == ["diagnostic"]);
     assert_eq!(
         entry.protocol.as_deref(),
@@ -123,7 +123,7 @@ async fn a_handshake_with_another_id_or_major_is_refused_and_not_left_running() 
             matches!(&err, CallError::Refused(m) if m.contains(expect)),
             "{mode}: {err}"
         );
-        let entry = host.snapshot(&fx.ctx).unwrap().remove(0);
+        let entry = fx.folders(&host).remove(0);
         assert!(entry.pid.is_none(), "{mode}: child left running");
         assert_eq!(entry.restarts, 1, "{mode}: the refusal counts as a crash");
         host.shutdown().await;
@@ -196,7 +196,7 @@ async fn a_hello_that_misses_its_deadline_is_a_timeout_and_counts_as_a_crash() {
         .await
         .unwrap_err();
     assert!(matches!(err, CallError::Timeout(_)), "{err}");
-    let entry = host.snapshot(&fx.ctx).unwrap().remove(0);
+    let entry = fx.folders(&host).remove(0);
     assert_eq!(entry.restarts, 1);
     assert!(entry.pid.is_none(), "the silent child was left running");
     host.shutdown().await;
@@ -280,7 +280,7 @@ async fn three_crashes_in_a_minute_mean_failing_until_enabled() {
         matches!(&err, CallError::Unavailable(m) if m.contains("is failing") && m.contains("exited with code 3") && m.contains("plugin.enable")),
         "{err}"
     );
-    assert_eq!(host.snapshot(&fx.ctx).unwrap()[0].restarts, 3);
+    assert_eq!(fx.folders(&host)[0].restarts, 3);
     // Enabling clears the window; the plugin can start again.
     host.reset("fx-die");
     assert_eq!(fx.state(&host, "fx-die"), "idle");
@@ -380,14 +380,14 @@ async fn stop_and_shutdown_end_the_children() {
     let host = fx.host();
     call(&fx, &host, "fx-a1", "fx.echo").await.unwrap();
     call(&fx, &host, "fx-b1", "fx.echo").await.unwrap();
-    let entries = host.snapshot(&fx.ctx).unwrap();
+    let entries = fx.folders(&host);
     let pid = |id: &str| entries.iter().find(|e| e.id == id).unwrap().pid.unwrap();
     let (a, b) = (pid("fx-a1"), pid("fx-b1"));
     host.stop("fx-a1").await.unwrap();
     assert!(!pid_alive(a) && pid_alive(b));
     // A stop is not a crash.
     assert_eq!(fx.state(&host, "fx-a1"), "idle");
-    assert_eq!(host.snapshot(&fx.ctx).unwrap()[0].restarts, 0);
+    assert_eq!(fx.folders(&host)[0].restarts, 0);
     host.shutdown().await;
     assert!(!pid_alive(b));
     // Nothing starts after shutdown.
@@ -401,9 +401,9 @@ async fn disabling_in_config_stops_a_running_child_at_the_next_snapshot() {
     fx.grant("fx-off");
     let host = fx.host();
     call(&fx, &host, "fx-off", "fx.echo").await.unwrap();
-    let pid = host.snapshot(&fx.ctx).unwrap()[0].pid.unwrap();
+    let pid = fx.folders(&host)[0].pid.unwrap();
     pacer_plugin_ops::config::edit_config(&fx.ctx, "fx-off", Some(true), None).unwrap();
-    let entry = host.snapshot(&fx.ctx).unwrap().remove(0);
+    let entry = fx.folders(&host).remove(0);
     assert_eq!(entry.state, "disabled");
     for _ in 0..40 {
         if !pid_alive(pid) {
@@ -421,7 +421,7 @@ async fn disk_only_lists_without_running_anything() {
     fx.install("fx-disk");
     fx.grant("fx-disk");
     let host = Host::disk_only(fx.cfg(None));
-    let entries = host.snapshot(&fx.ctx).unwrap();
+    let entries = fx.folders(&host);
     assert_eq!(entries[0].state, "idle");
     assert!(entries[0].pid.is_none() && entries[0].error.is_none());
     let err = call(&fx, &host, "fx-disk", "fx.echo").await.unwrap_err();
@@ -473,9 +473,9 @@ async fn a_child_that_ignores_sigterm_is_killed_after_the_grace_and_it_is_no_cra
     fx.grant("fx-deaf");
     let host = fx.host();
     call(&fx, &host, "fx-deaf", "fx.echo").await.unwrap();
-    let pid = host.snapshot(&fx.ctx).unwrap()[0].pid.unwrap();
+    let pid = fx.folders(&host)[0].pid.unwrap();
     pacer_plugin_ops::config::edit_config(&fx.ctx, "fx-deaf", Some(true), None).unwrap();
-    host.snapshot(&fx.ctx).unwrap();
+    fx.folders(&host);
     for _ in 0..100 {
         if !pid_alive(pid) {
             break;
@@ -483,6 +483,6 @@ async fn a_child_that_ignores_sigterm_is_killed_after_the_grace_and_it_is_no_cra
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(!pid_alive(pid), "a deaf child survived its disable");
-    assert_eq!(host.snapshot(&fx.ctx).unwrap()[0].restarts, 0);
+    assert_eq!(fx.folders(&host)[0].restarts, 0);
     host.shutdown().await;
 }

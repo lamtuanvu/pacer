@@ -118,6 +118,9 @@ fn place(settings: &Settings) -> Place {
     }
 }
 
+/// What `service.ts` says while no plugin answers a backend's turns.
+pub(super) const NO_EXECUTOR_PLUGIN: &str = "No plugin answers the assistant's executor backend.";
+
 /// Pacing for one turn. A refused turn is never moved to another account.
 async fn admit(
     ctx: &Ctx,
@@ -128,6 +131,15 @@ async fn admit(
     let Some(account) = settings.account.as_deref().filter(|a| !a.is_empty()) else {
         return Ok(Some(refuse(NOT_SET_UP.0, Some(NOT_SET_UP.1))));
     };
+    // Each backend needs a plugin that answers whole turns with `assistant.reply`.
+    if settings.backend == "executor"
+        && !pacer_plugin_ops::bundled::is_on(ctx, "assistant-executor")
+    {
+        return Ok(Some(refuse(
+            NO_EXECUTOR_PLUGIN,
+            Some("Choose pacer's agent in Settings › Assistant."),
+        )));
+    }
     let strategy = strategy::load(ctx)?;
     let Some(endpoint) = endpoint_for(ctx, &strategy, &place(settings)) else {
         return Ok(Some(refuse(
@@ -135,6 +147,13 @@ async fn admit(
             Some("Choose another account in Settings › Assistant."),
         )));
     };
+    if settings.backend == "pacer" && pacer_plugin_ops::bundled::is_disabled(ctx, "assistant-pacer")
+    {
+        return Ok(Some(refuse(
+            super::backends::PACER_UNAVAILABLE,
+            Some("Update or repair pacer to install its assistant binary."),
+        )));
+    }
     // Ask mode runs only on an account that passed the fail-closed check with today's CLI.
     if settings.backend == "executor" {
         let adapter = backends::ask_adapter_for(ctx, &strategy["accounts"][&endpoint.name]);

@@ -26,6 +26,15 @@ pub fn is_held(row: &StepRow) -> bool {
             .is_some_and(|e| e.starts_with("review"))
 }
 
+/// `settlesOnReject`: under `join: settled` the person's reject settles the branch as failed,
+/// owing no retry or skip.
+pub fn settles_on_reject(step: &FanoutStep, row: &StepRow) -> bool {
+    matches!(&step.join, Join::Word(w) if w == "settled")
+        && !row.key.branch.is_empty()
+        && row.status == "failed"
+        && row.error.as_deref() == Some("review rejected")
+}
+
 /// `fanoutJoined`: whether the fan-out attempt `row` belongs to already has its join row.
 pub fn joined(rows: &[StepRow], row: &StepRow) -> bool {
     let attempt = fanout_attempt(row);
@@ -183,7 +192,13 @@ pub fn join_tx(
         match by_branch.get(branch.as_str()) {
             None => starting += 1,
             Some(row) if row.status == "done" => done.push(*row),
-            Some(row) if is_held(row) => running.push(*row),
+            Some(row) if is_held(row) => {
+                if settles_on_reject(step, row) {
+                    failed.push(*row);
+                } else {
+                    running.push(*row);
+                }
+            }
             Some(row) if row.status == "failed" => failed.push(*row),
             Some(row) if row.status == "running" || row.status == "waiting" => running.push(*row),
             // Stopped rows are already out of the attempt.
@@ -198,6 +213,10 @@ pub fn join_tx(
             } else {
                 (open == 0).then_some("done")
             }
+        }
+        Join::Word(w) if w == "settled" => {
+            // Waits until no branch is running or starting; fails only when every branch failed.
+            (open == 0).then_some(if done.is_empty() { "failed" } else { "done" })
         }
         Join::Word(w) if w == "any" => {
             if !done.is_empty() {
@@ -240,6 +259,11 @@ pub fn join_tx(
         branches.insert(b.clone(), result);
     }
     let mut result = json!({"branches": branches, "done": done.len(), "failed": failed.len()});
+    if matches!(&step.join, Join::Word(w) if w == "settled") {
+        let mut names: Vec<&str> = failed.iter().map(|r| r.key.branch.as_str()).collect();
+        names.sort_unstable();
+        result["failedBranches"] = json!(names);
+    }
     if let Some(v) = verdict(&done) {
         result["verdict"] = json!(v);
     }

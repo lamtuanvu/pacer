@@ -201,7 +201,7 @@ fn an_incompatible_host_range_or_malformed_manifest_is_refused() {
     m["host"] = json!(">=99.0.0");
     fx.install_with("fx-host", m);
     assert!(
-        refusal(&fx, "fx-host").contains("host range"),
+        refusal(&fx, "fx-host").contains("needs host >=99.0.0"),
         "{}",
         refusal(&fx, "fx-host")
     );

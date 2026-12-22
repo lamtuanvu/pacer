@@ -1,5 +1,6 @@
 pub mod agent_apply_sync;
 pub mod assistant_reads;
+pub(crate) mod canvas_kinds;
 pub mod extension_calls;
 pub mod forward;
 pub mod pairing;

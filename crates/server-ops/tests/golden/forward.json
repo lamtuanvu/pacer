@@ -1297,6 +1297,116 @@
       "representative": true
     }
   },
+  "canvas.kind.build": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.kind.disable": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.kind.enable": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.kind.list": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.kind.start": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
   "canvas.project.close": {
     "base": {
       "empty": true,
@@ -1430,6 +1540,28 @@
     }
   },
   "canvas.project.set": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "canvas.url.report": {
     "base": {
       "empty": true,
       "representative": true

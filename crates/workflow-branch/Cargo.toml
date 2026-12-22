@@ -22,10 +22,10 @@ uuid = { version = "1", features = ["v4"] }
 regex = "1"
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde_json.workspace = true
+tempfile = "3"
 
 [dev-dependencies]
 serde_json.workspace = true
-tempfile = "3"
 
 [lints]
 workspace = true

@@ -386,3 +386,22 @@ fn a_marker_with_other_content_is_not_a_denial_record() {
     );
     assert_eq!(stored(&ctx), 0);
 }
+
+#[test]
+fn a_disabled_agent_session_plugin_fails_the_probe_before_the_canary_runs() {
+    let ran = "ran-marker";
+    let stub = format!("{GOOD}touch \"$(dirname \"$0\")/{ran}\"\n");
+    let (_dir, ctx, strategy, repo) = world(&stub);
+    std::fs::create_dir_all(&ctx.pacer_home).unwrap();
+    std::fs::write(
+        ctx.pacer_home.join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  disabled: [pacer-agent-session]\n",
+    )
+    .unwrap();
+    let err = probe_native_control(&ctx, &strategy, "claude-code", &repo).unwrap_err();
+    assert_eq!(err.code, pacer_foundation::api::Code::PluginUnavailable);
+    assert_eq!(err.message, "plugin pacer-agent-session is disabled");
+    let bin = ctx.env["PATH"].split(':').next().unwrap();
+    assert!(!std::path::Path::new(bin).join(ran).exists());
+    assert_eq!(stored(&ctx), 0);
+}

@@ -991,6 +991,22 @@ async fn answer(
     let account =
         account_for(ctx, settings).ok_or_else(|| CoreError::new(Code::NotAllowed, GONE))?;
     let redactor = progress.redactor();
+    // Admission refuses a backend with no reply plugin; recheck so a setting changed mid-turn cannot send a turn nowhere.
+    if settings.backend == "executor"
+        && !pacer_plugin_ops::bundled::is_on(ctx, "assistant-executor")
+    {
+        return Err(CoreError::new(
+            Code::NotAllowed,
+            super::admission::NO_EXECUTOR_PLUGIN,
+        ));
+    }
+    if settings.backend == "pacer" && pacer_plugin_ops::bundled::is_disabled(ctx, "assistant-pacer")
+    {
+        return Err(CoreError::new(
+            Code::NotAllowed,
+            super::backends::PACER_UNAVAILABLE,
+        ));
+    }
     let backend = rt
         .backend(&settings.backend)
         .ok_or_else(|| CoreError::new(Code::NotAllowed, NO_EXECUTOR).hint(CHOOSE_PACER))?;

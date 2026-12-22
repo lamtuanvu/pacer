@@ -26,6 +26,10 @@ pub struct StartInput {
     pub priority: Option<String>,
     pub publish: Option<String>,
     pub origin: Option<String>,
+    /// Files the run branch starts with (`canvas.kind.build`): the branch is made before the row.
+    pub seed: Option<pacer_workflow_branch::seed::RunSeed>,
+    /// The id a seeded run is written with (set by [`start`], never by a caller).
+    pub preset_id: Option<String>,
 }
 
 /// A `choose_workflow` child (`startRun`'s `child` options): it runs under the root's planner
@@ -91,7 +95,7 @@ pub(crate) fn insert_run(
     project_key: &str,
     now: f64,
 ) -> Result<String, CoreError> {
-    let id = new_id("run_");
+    let id = input.preset_id.clone().unwrap_or_else(|| new_id("run_"));
     let (budget, spent) = if child.is_some() {
         (None, None)
     } else {
@@ -216,9 +220,27 @@ pub fn start(
     let project_key = resolve_project_key(ctx, &input.repo);
     let now = ctx.now;
     let mode = crate::pacing::mode(ctx);
-    let (run_id, fx) = db::immediate(&mut db, |tx| {
+    // A seeded run's branch (its base plus one commit of the seed) exists before its row, and
+    // the row is written with it: no tick can find the run runnable without its seed. A row
+    // that cannot be written takes the branch back.
+    let seeded = match (&input.seed, child) {
+        (Some(seed), None) => Some(seed_branch(ctx, &db, input, seed)?),
+        _ => None,
+    };
+    let input = &StartInput {
+        preset_id: seeded.as_ref().map(|s| s.0.clone()),
+        ..input.clone()
+    };
+    let started = db::immediate(&mut db, |tx| {
         let mut fx = Effects::default();
         let run_id = insert_run(tx, &def, input, child, &project_key, now)?;
+        if let Some((_, branch, base)) = &seeded {
+            tx.execute(
+                "UPDATE workflow_runs SET branch = ?, base_ref = ?, base_sha = ? WHERE id = ?",
+                params![branch, base.0, base.1, run_id],
+            )
+            .map_err(internal)?;
+        }
         fx.publish(&run_id);
         let run = crate::pacing::sync(tx, &db::require_run(tx, &run_id)?, &mode, now)?;
         if run.paused().is_some() {
@@ -230,7 +252,14 @@ pub fn start(
             engine::start_step_tx(tx, &run, &def, &def.entry, 1, None, now, &mut fx)?;
         }
         Ok((run_id, fx))
-    })?;
+    });
+    if let Some((id, branch, _)) = &seeded {
+        if started.is_err() {
+            pacer_workflow_branch::seed::drop_seeded_branch(ctx, &input.repo, branch);
+        }
+        pacer_workflow_branch::seed::seeding_done(ctx, id);
+    }
+    let (run_id, fx) = started?;
     let entry = crate::model::StepKey {
         run_id: run_id.clone(),
         step_id: def.entry.clone(),
@@ -268,6 +297,25 @@ pub fn start(
         }
     }
     db::require_run(&db, &run_id)
+}
+
+/// Makes the seeded run branch before the run's row: `(run id, branch, (base ref, base sha))`.
+fn seed_branch(
+    ctx: &Ctx,
+    db: &Connection,
+    input: &StartInput,
+    seed: &pacer_workflow_branch::seed::RunSeed,
+) -> Result<(String, String, (String, String)), CoreError> {
+    use pacer_workflow_branch::seed;
+    let id = new_id("run_");
+    let branch = pacer_workflow_branch::branch::run_branch_name(&id);
+    seed::drop_orphan_seeded_branches(ctx, |run| matches!(db::get_run(db, run), Ok(Some(_))));
+    seed::note_seeding(ctx, &id, &input.repo)?;
+    if let Err(error) = seed::create_seeded_branch(ctx, &input.repo, &branch, seed) {
+        seed::seeding_done(ctx, &id);
+        return Err(error);
+    }
+    Ok((id, branch, (seed.base_ref.clone(), seed.base_sha.clone())))
 }
 
 /// `run.choose`: the child run the step chose.

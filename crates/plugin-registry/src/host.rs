@@ -115,6 +115,8 @@ pub struct Host {
     pub(crate) pumping: std::sync::atomic::AtomicBool,
     pub(crate) me: std::sync::Weak<Host>,
     budget: Arc<StagingBudget>,
+    /// The bundled plugins this host runs itself.
+    pub(crate) builtins: crate::builtin::Builtins,
 }
 
 /// The host of the most recent serving registry in this process (`pacer serve` with no core).
@@ -196,6 +198,7 @@ impl Host {
             pumping: std::sync::atomic::AtomicBool::new(false),
             me: me.clone(),
             budget: StagingBudget::new(HOST_BUDGET),
+            builtins: Default::default(),
         });
         if host.cfg.serving {
             note_runtime();
@@ -225,6 +228,10 @@ impl Host {
 
     pub fn config(&self) -> &HostConfig {
         &self.cfg
+    }
+
+    pub(crate) fn budget(&self) -> Arc<StagingBudget> {
+        self.budget.clone()
     }
 
     pub fn is_serving(&self) -> bool {
@@ -293,6 +300,12 @@ impl Host {
 
     /// The state of plugin `id` (`peek`): `None` when no such folder exists.
     pub fn state(&self, ctx: &Ctx, id: &str) -> Option<&'static str> {
+        if pacer_plugin_ops::bundled::is_bundled(id) {
+            return pacer_plugin_ops::bundled::state(ctx, id)
+                .ok()
+                .flatten()
+                .map(|s| s.state);
+        }
         let found = discover::find(&self.cfg.pacer_home, id)?;
         let (_, config) = self.grants(ctx).ok()?;
         Some(self.state_of(&found, &config).0)
@@ -301,10 +314,14 @@ impl Host {
     /// One entry per plugin folder, as the plugin operations read them. A lane that no
     /// longer has a runnable, enabled, granted plugin behind it is asked to stop.
     pub fn snapshot(&self, ctx: &Ctx) -> Result<Vec<Entry>, CoreError> {
-        let found =
+        let mut found =
             discover::scan(&self.cfg.pacer_home).map_err(|m| core_error(Code::Internal, m))?;
+        // A folder named like a bundled plugin never replaces it: it is not listed.
+        let present: HashSet<String> = found.iter().map(|f| f.id.clone()).collect();
+        found.retain(|f| !self.shadowed(&f.id));
+        self.forget_shadows(&present);
         let (raw, config) = self.grants(ctx)?;
-        let mut entries = Vec::new();
+        let mut entries = self.bundled_rows(ctx, &raw);
         let mut runnable = HashSet::new();
         for f in &found {
             let (state, error) = self.state_of(f, &config);
@@ -430,6 +447,11 @@ impl Host {
     /// The runnable plugin `id`: found, valid, enabled and granted. Anything else is the
     /// reason it cannot answer.
     pub(crate) fn runnable(&self, ctx: &Ctx, id: &str) -> Result<(PathBuf, Loaded), CallError> {
+        if pacer_plugin_ops::bundled::is_bundled(id) {
+            return Err(CallError::Unavailable(format!(
+                "plugin {id} is bundled with pacer and runs inside it"
+            )));
+        }
         if !self.cfg.serving {
             return Err(CallError::Unavailable(format!(
                 "plugin {id} is not running: the pacer service is not running, and plugins run only inside it"
@@ -684,6 +706,11 @@ impl Host {
         seal.validate().map_err(|why| {
             CallError::Refused(format!("plugin {id}: the call seal was refused: {why}"))
         })?;
+        if pacer_plugin_ops::bundled::is_bundled(id) {
+            return self
+                .call_builtin(ctx, id, method, params, deadline, seal)
+                .await;
+        }
         let (dir, loaded) = self.runnable(ctx, id)?;
         // A dropped call never leaves `starting` behind.
         let _starting = StartingGuard(self, id);

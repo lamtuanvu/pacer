@@ -29,11 +29,13 @@ use pacer_lifecycle::{
     resolve_runner, slot_limit, slot_use,
 };
 use pacer_routing::classifier_config::classifier_problems;
-use pacer_routing::classify::{Classifier, Decision, Rules};
 use pacer_routing::support::{LocalHost, mark_unsupported};
+use pacer_routing::{
+    classifier::default_adapters,
+    classify::{Config, Decision},
+};
 use pacer_store::TaskFilter;
 use serde_json::{Map, Value, json};
-use std::time::Duration;
 
 use crate::dispatch_ops::authorize;
 use crate::engine_plugin::decide;
@@ -805,10 +807,11 @@ pub async fn dispatch_preview(
                 .to_owned(),
         ),
     };
-    // With no kind, the rules classifier answers over the goal alone (TypeScript `detectKind`
-    // asks the `rules` adapter): nothing is logged and no other adapter is consulted. A
-    // `classifier` section that fails validation (`classifierConfig`) leaves the kind unknown and
-    // adds `classifier_unavailable` (`invalid_config`) to the uncertainty.
+    // With no kind, the plugin that provides the `rules` classifier answers over the goal alone
+    // (TypeScript `detectKind`): nothing is logged and no other adapter is consulted. A
+    // `classifier` section that fails validation (`classifierConfig`), or no plugin to answer
+    // (`pacer-classify` off), leaves the kind unknown and adds `classifier_unavailable` to the
+    // uncertainty with the reason.
     let mut issue: Option<Value> = None;
     let kind: Value = match kind {
         Some(kind) => json!({"value": kind, "source": "given"}),
@@ -821,15 +824,17 @@ pub async fn dispatch_preview(
             json!({"value": null, "source": "unknown"})
         }
         None => {
-            let state = json!({
-                "goal": text(&input, "goal").unwrap_or_default(),
-                "planner_kind": null,
-            });
-            let detected = Rules
-                .ask(&state, Decision::TaskKind, Duration::ZERO)
-                .ok()
-                .and_then(|answer| answer.value.as_str().map(str::to_owned))
-                .filter(|value| TASK_KINDS.contains(&value.as_str()));
+            let detected = match detect_kind(ctx, &strategy, &input).await {
+                Ok(value) => value.filter(|value| TASK_KINDS.contains(&value.as_str())),
+                Err(code) => {
+                    issue = Some(info(
+                        "classifier_unavailable",
+                        json!({ "error": code }),
+                        None,
+                    ));
+                    None
+                }
+            };
             match detected {
                 Some(value) => json!({"value": value, "source": "detected"}),
                 None => json!({"value": null, "source": "unknown"}),
@@ -894,6 +899,32 @@ pub async fn dispatch_preview(
         engine_not_running: ro.engine_not_running.as_deref(),
     };
     build_explanation(&explain, &ladder).map(with_issue)
+}
+
+/// The kind the `rules` adapter detects in the goal, or the code of the error that kept it from
+/// answering (`failed` for one without a code). A plugin may answer, so it runs off the async threads.
+async fn detect_kind(
+    ctx: &Ctx,
+    strategy: &Value,
+    input: &Object,
+) -> Result<Option<String>, String> {
+    let (ctx, strategy) = (ctx.clone(), strategy.clone());
+    let state = json!({"goal": text(input, "goal").unwrap_or_default()});
+    let answer = tokio::task::spawn_blocking(move || {
+        let timeout = Config::from_strategy(&strategy).timeout;
+        default_adapters(&ctx, &strategy)
+            .get("rules")
+            .ok_or_else(|| "failed".to_owned())?
+            .ask(&state, Decision::TaskKind, timeout)
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?;
+    match answer {
+        Ok(answer) => Ok(answer.value.as_str().map(str::to_owned)),
+        // An adapter's error is text; only "nothing provides it" carries its code there.
+        Err(error) if error.starts_with("plugin_unavailable: ") => Err("plugin_unavailable".into()),
+        Err(_) => Err("failed".into()),
+    }
 }
 
 /// `classifierConfig(strategy)` accepts the strategy's `classifier` section: provider tiers are

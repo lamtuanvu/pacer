@@ -262,19 +262,25 @@ pub(super) fn run_with(
         render(planner, reason.as_deref())
     };
     if !shell {
-        let opinion = classify::decide(
-            ctx,
-            &Config::from_strategy(&strategy),
-            adapters,
-            &Ask {
-                decision: Decision::Guard,
-                state: &state,
-                acted_on: true,
-                task_id: None,
-                use_adapter: None,
-            },
-        );
-        if opinion.is_ok_and(|d| d.adapter != "rules" && !d.fallback && d.answer.value == false) {
+        // With `pacer-classify` off no classifier has an opinion and none is logged.
+        let opinion = pacer_plugin_ops::bundled::is_on(ctx, "pacer-classify").then(|| {
+            classify::decide(
+                ctx,
+                &Config::from_strategy(&strategy),
+                adapters,
+                &Ask {
+                    decision: Decision::Guard,
+                    state: &state,
+                    acted_on: true,
+                    task_id: None,
+                    use_adapter: None,
+                },
+            )
+        });
+        if opinion
+            .and_then(Result::ok)
+            .is_some_and(|d| d.adapter != "rules" && !d.fallback && d.answer.value == false)
+        {
             label_source(ctx, &id, false, "classifier");
             return allow();
         }

@@ -44,7 +44,9 @@ async fn list_enable_disable_remove_with_no_core() {
 
     let listed = read(&fx, &host, "plugin.list", json!({})).await.unwrap();
     let rows = listed["plugins"].as_array().unwrap();
-    assert_eq!(rows.len(), 2, "{listed}");
+    // The 14 bundled plugins are listed with the two folders (N6a1).
+    assert_eq!(rows.len(), 16, "{listed}");
+    assert_eq!(rows.iter().filter(|r| r["bundled"] == true).count(), 14);
     let row = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap().clone();
     assert_eq!(row("fx-ops")["state"], "needs_grant");
     assert_eq!(row("fx-ops")["bundled"], false);
@@ -142,9 +144,16 @@ async fn enable_clears_a_failing_plugin() {
             .await;
     }
     let listed = read(&fx, &host, "plugin.list", json!({})).await.unwrap();
-    assert_eq!(listed["plugins"][0]["state"], "failing");
+    let flaky = listed["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "fx-flaky")
+        .unwrap()
+        .clone();
+    assert_eq!(flaky["state"], "failing");
     assert!(
-        listed["plugins"][0]["error"]
+        flaky["error"]
             .as_str()
             .unwrap()
             .contains("exited with code 3")
@@ -203,9 +212,15 @@ async fn disk_only_list_says_the_service_is_not_running() {
     let host = Host::disk_only(fx.cfg(None));
     let listed = read(&fx, &host, "plugin.list", json!({})).await.unwrap();
     assert_eq!(listed["service"], "not running");
-    assert_eq!(listed["plugins"][0]["id"], "fx-disk");
-    assert_eq!(listed["plugins"][0]["pid"], Value::Null);
-    assert_eq!(listed["plugins"][0]["error"], Value::Null);
+    let disk = listed["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "fx-disk")
+        .unwrap()
+        .clone();
+    assert_eq!(disk["pid"], Value::Null);
+    assert_eq!(disk["error"], Value::Null);
     // Config edits still work with no service.
     let ops = MutationOperations::default();
     let off = mutate(&fx, &ops, &host, "plugin.disable", json!({"id": "fx-disk"}))

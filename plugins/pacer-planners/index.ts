@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import type { Handler, PluginManifest } from "@pacer/plugin";
+import { manifestSchema } from "@pacer/protocol-schema/plugin/protocol";
+import rawManifest from "../../crates/plugin-ops/bundled/pacer-planners.json";
 import {
   preparePlannerInstall,
   preparePlannerUninstallFiles,
@@ -18,25 +20,7 @@ import { installCodex } from "./codex";
 import { installCursor } from "./cursor";
 import { installOpencodeFiles } from "./opencode";
 import { pluginSkillPaths, renderPluginSkill } from "./skill";
-export const manifest: PluginManifest = {
-  id: "pacer-planners",
-  version: "0.1.0",
-  publisher: "pacer",
-  host: "^1.6",
-  contributes: {
-    planner: { agents: ["claude-code", "codex", "cursor", "opencode"] },
-  },
-  capabilities: [
-    { name: "fs.read", scopes: ["${ACCOUNT_HOME}/**", "${HOME}/**"] },
-    { name: "fs.write", scopes: ["${ACCOUNT_HOME}/**", "${HOME}/**"] },
-    {
-      name: "process.spawn",
-      scopes: ["claude", "codex", "cursor-agent", "cursor", "opencode"],
-    },
-  ],
-  tier: "free",
-  reentrant: false,
-};
+export const manifest: PluginManifest = manifestSchema.parse(rawManifest);
 const prepare: Handler = async (raw, host, signal) => {
   const params = raw as any;
   const prior = params.priorRange

@@ -16,6 +16,7 @@ pacer-config = { path = "../config" }
 pacer-engine = { path = "../engine" }
 pacer-account-ops = { path = "../account-ops" }
 pacer-endpoints = { path = "../endpoints" }
+pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-store = { path = "../store" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-repos = { path = "../repos" }

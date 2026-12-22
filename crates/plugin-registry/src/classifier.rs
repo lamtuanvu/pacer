@@ -4,7 +4,7 @@
 //! deadline, sealed to the adapter's HTTP origin and key reference.
 
 use crate::{
-    Host, discover,
+    Host,
     seal::{CallSeal, Caller},
 };
 use pacer_foundation::Ctx;
@@ -23,6 +23,7 @@ impl ClassifierPlugins for PluginClassifiers {
         if !self.host.is_serving() {
             return None;
         }
+        // Bundled first, as `find` does: `pacer-classify` answers through the built-in adapters.
         let entries = self.host.snapshot(ctx).ok()?;
         pacer_plugin_ops::extension::find(&entries, "classifier", |contribution| {
             contribution["adapters"]
@@ -32,7 +33,7 @@ impl ClassifierPlugins for PluginClassifiers {
     }
 
     fn ask(&self, ctx: &Ctx, id: &str, ask: PluginAsk) -> Result<Value, String> {
-        let serves = discover::find(&self.host.config().pacer_home, id)
+        let serves = crate::builtin::find_folder(&self.host.config().pacer_home, id)
             .and_then(|found| found.outcome.ok())
             .is_some_and(|loaded| loaded.manifest.declared_points.contains("classifier"));
         if !serves {

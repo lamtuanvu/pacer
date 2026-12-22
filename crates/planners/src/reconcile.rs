@@ -474,3 +474,19 @@ pub fn reconcile_integrations(
         .map(|key| run_target(ctx, registry, key, false))
         .collect())
 }
+
+/// The rows of [`reconcile_integrations`] when no planner may be asked: every recorded integration
+/// is a conflict with `error`, and nothing is read or written for it.
+pub fn refuse_integrations(
+    ctx: &Ctx,
+    error: &CoreError,
+) -> Result<Vec<IntegrationResult>, CoreError> {
+    let manifest = engine(ctx, &crate::registry())?.manifest()?;
+    Ok(manifest
+        .planners
+        .keys()
+        .filter(|k| recorded_agent(k).is_some())
+        // A strategy that cannot be read is no `CoreError` in TypeScript, so the row has no code.
+        .map(|key| error_result(key, error.message.clone(), None))
+        .collect())
+}
