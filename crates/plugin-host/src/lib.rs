@@ -36,7 +36,7 @@ pub use hardening::{
     PolicyPrivacy, allowed_planner_command, js_canonical_json, planner_environment,
 };
 pub use host_lease::{HostLeaseBroker, HostLeaseError, ProviderSnapshot};
-pub use manifest::{ManifestError, ParsedManifest, host_range_accepts, parse_manifest};
+pub use manifest::{ManifestError, ParsedManifest, host_range_accepts, is_version, parse_manifest};
 pub use native_write::NativeWrite;
 pub use observation_generation::{ObservationCall, ObservationGeneration};
 pub use observations::{

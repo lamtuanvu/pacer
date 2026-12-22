@@ -31,6 +31,7 @@ mod runtime;
 pub mod seal;
 pub mod seams;
 mod session;
+mod signing;
 pub mod staging;
 pub mod sweep;
 pub mod tools;

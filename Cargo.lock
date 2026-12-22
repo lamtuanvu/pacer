@@ -2832,6 +2832,7 @@ dependencies = [
  "pacer-exec",
  "pacer-foundation",
  "pacer-lifecycle",
+ "pacer-machine-ops",
  "pacer-messaging-ops",
  "pacer-plugin-capabilities",
  "pacer-plugin-host",
