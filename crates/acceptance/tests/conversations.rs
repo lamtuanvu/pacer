@@ -1559,6 +1559,12 @@ fn session_prepare_fails_as_the_plugin_call_does_while_pacer_agent_session_is_of
         .and_then(|all| all.iter().find(|e| e["id"] == "claude-code"))
         .unwrap_or_else(|| panic!("no claude-code executor: {on}"));
     assert_eq!(claude["available"], true, "{on}");
+    let capabilities = claude["capabilities"].clone();
+    assert_eq!(
+        capabilities,
+        json!({"interactive": true, "resume": true, "launchImages": false, "liveImages": false, "files": true}),
+        "{on}"
+    );
     drop(service);
     let path = sb.pacer_home().join("strategy.yaml");
     let strategy = fs::read_to_string(&path).unwrap();
@@ -1573,6 +1579,8 @@ fn session_prepare_fails_as_the_plugin_call_does_while_pacer_agent_session_is_of
         .and_then(|all| all.iter().find(|e| e["id"] == "claude-code"))
         .unwrap_or_else(|| panic!("no claude-code executor: {listed}"));
     assert_eq!(claude["available"], false, "{listed}");
+    // The plugin answers for the CLI, so the exclusion does not change what it can do.
+    assert_eq!(claude["capabilities"], capabilities, "{listed}");
     assert!(
         claude["reason"].as_str().unwrap().contains("disabled"),
         "{listed}"

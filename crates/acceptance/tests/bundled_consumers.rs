@@ -185,3 +185,28 @@ fn the_pacer_dev_workflows_cannot_start_while_pacer_dev_is_off() {
         "{listed}"
     );
 }
+
+#[test]
+fn the_pacer_dev_workflows_are_listed_but_do_not_start_while_the_strategy_cannot_be_read() {
+    let (sb, service) = off(&[]);
+    let before = ok(&sb, &service, "workflow.list", json!({}));
+    let path = sb.pacer_home().join("strategy.yaml");
+    fs::write(&path, "plugins:\n  disabled: [pacer-dev\nplanner: {{{\n").unwrap();
+    // `listDefinitions` shows the stored rows and reads no plugin configuration.
+    assert_eq!(ok(&sb, &service, "workflow.list", json!({})), before);
+    let got = error(
+        &sb,
+        &service,
+        "run.start",
+        json!({"workflow": "pacer-dev/feature", "repo": sb.repo(), "brief": "fixture"}),
+    );
+    assert_eq!(got["code"], "internal", "{got}");
+    assert!(
+        got["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("invalid strategy "),
+        "{got}"
+    );
+    assert_eq!(ok(&sb, &service, "run.list", json!({})), json!([]));
+}

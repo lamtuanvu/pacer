@@ -748,18 +748,22 @@ pub fn probe_definition_startable(ctx: &Ctx, host: &Host, def_ref: &str) -> Resu
 }
 
 /// The state of the bundled plugin that owns a compiled-in workflow's namespace (`pacer-dev/...`)
-/// while that plugin is not on; `None` for any other definition.
+/// while that plugin is not on; `None` for any other definition. A strategy file that cannot be read is
+/// the error: nobody can tell whether the person switched the plugin off, so a start is refused, as in TypeScript.
 pub fn bundled_workflow_plugin_off(
     ctx: &Ctx,
     origin: Option<&str>,
     id: Option<&str>,
-) -> Option<(String, String)> {
-    if origin != Some(crate::bundled::ORIGIN) {
-        return None;
-    }
-    let namespace = id?.split('/').next()?;
-    let state = pacer_plugin_ops::bundled::state(ctx, namespace).ok()??;
-    (!state.is_on()).then(|| (namespace.to_owned(), state.state.to_owned()))
+) -> Result<Option<(String, String)>, CoreError> {
+    let Some(namespace) = id
+        .filter(|_| origin == Some(crate::bundled::ORIGIN))
+        .and_then(|id| id.split('/').next())
+    else {
+        return Ok(None);
+    };
+    Ok(pacer_plugin_ops::bundled::state(ctx, namespace)?
+        .filter(|state| !state.is_on())
+        .map(|state| (namespace.to_owned(), state.state.to_owned())))
 }
 
 fn definition_startable(
@@ -786,7 +790,7 @@ fn definition_startable(
         }
     } else {
         if let Some((plugin_id, state)) =
-            bundled_workflow_plugin_off(ctx, Some(&row.origin), Some(&row.id))
+            bundled_workflow_plugin_off(ctx, Some(&row.origin), Some(&row.id))?
         {
             return Err(not_allowed(format!(
                 "workflow '{}' cannot start: plugin '{plugin_id}' is {state}",
