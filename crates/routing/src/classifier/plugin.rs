@@ -149,6 +149,26 @@ fn snapshot(strategy: &Value, adapter: &str) -> Snapshot {
     }
 }
 
+/// The `net.http` scopes the canonical classifier plugin lists: the hosts of the `ollama` and `jev`
+/// adapters, once each, in that order (TypeScript `classifierGeneration`). `None` when the strategy
+/// cannot be read, so the listing keeps the manifest's own scopes.
+pub fn net_scopes(pacer_home: &Path) -> Option<Vec<String>> {
+    let strategy = match pacer_config::strategy::load_strategy(pacer_home) {
+        Ok(strategy) => strategy,
+        Err(pacer_config::strategy::StrategyError::Missing(_)) => Value::Null,
+        Err(_) => return None,
+    };
+    let mut scopes: Vec<String> = Vec::new();
+    for adapter in ["ollama", "jev"] {
+        for host in snapshot(&strategy, adapter).hosts {
+            if !scopes.contains(&host) {
+                scopes.push(host);
+            }
+        }
+    }
+    Some(scopes)
+}
+
 /// An adapter a plugin answers for.
 struct PluginAdapter {
     id: &'static str,
@@ -233,26 +253,57 @@ impl Classifier for PluginAdapter {
     }
 }
 
-/// Registers, in `adapters`, a proxy for every adapter a plugin of the registered host provides.
+/// An adapter nothing provides: the compiled-in `pacer-classify` is off and no installed plugin
+/// contributes it. Every ask fails, as TypeScript's `classifier.ask` through `find` does with no
+/// provider; `decide` then falls back to the rules, and a rules failure reaches the caller.
+struct Unavailable {
+    id: &'static str,
+}
+
+impl Classifier for Unavailable {
+    fn id(&self) -> &str {
+        self.id
+    }
+    fn external(&self) -> bool {
+        false
+    }
+    fn ask(&self, _: &Value, _: Decision, _: Duration) -> Result<Answer, String> {
+        Err(format!(
+            "plugin_unavailable: no enabled plugin provides classifier {}",
+            self.id
+        ))
+    }
+}
+
+/// Decides, for every adapter, who answers it, as `registry.find("classifier", ...)` does (bundled
+/// first): the compiled-in `pacer-classify` while it is on, else an enabled installed plugin that
+/// contributes the adapter (a proxy to its `classifier.ask`), else nothing. The built-in adapter
+/// already in `adapters` stands for `pacer-classify`, so it is replaced only when it is off or a
+/// plugin is the provider. With no host the bundled row's own state decides.
 pub(super) fn register_providers(
     ctx: &Ctx,
     strategy: &Value,
     keys: &Arc<dyn KeyLookup>,
     adapters: &mut crate::classify::Adapters,
 ) {
-    let Some(host) = provider(&ctx.pacer_home) else {
-        return;
-    };
+    let host = provider(&ctx.pacer_home);
+    let bundled_on = pacer_plugin_ops::bundled::is_on(ctx, "pacer-classify");
     for id in ["rules", "ollama", "jev"] {
-        if let Some(plugin) = host.provider(ctx, id) {
-            adapters.register(Box::new(PluginAdapter {
-                id,
-                plugin,
-                ctx: ctx.clone(),
-                host: Arc::clone(&host),
-                snapshot: snapshot(strategy, id),
-                keys: Arc::clone(keys),
-            }));
+        let found = host.as_ref().and_then(|host| host.provider(ctx, id));
+        match (found, &host) {
+            (Some(plugin), Some(host)) if !pacer_plugin_ops::bundled::is_bundled(&plugin) => {
+                adapters.register(Box::new(PluginAdapter {
+                    id,
+                    plugin,
+                    ctx: ctx.clone(),
+                    host: Arc::clone(host),
+                    snapshot: snapshot(strategy, id),
+                    keys: Arc::clone(keys),
+                }));
+            }
+            (Some(_), _) => {}
+            (None, _) if bundled_on => {}
+            (None, _) => adapters.register(Box::new(Unavailable { id })),
         }
     }
 }

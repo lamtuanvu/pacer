@@ -299,6 +299,84 @@ impl MutationOperations {
         s.cache
             .retain(|(key, _)| surface.is_some_and(|id| !key.starts_with(&format!("{id}\0"))));
     }
+    /// `registry.enable(ctx, id, grant)`: the one enable core, for `plugin.enable` and for the canvas kind
+    /// operations (which pass `grant: true`, since they hold the person's consent for the kind).
+    ///
+    /// A bundled plugin is covered by its manifest, except one that is off by default: that one is on
+    /// only while a stored grant covers it, and enabling it with `grant` writes that grant.
+    pub async fn enable(
+        &self,
+        ctx: &Ctx,
+        runtime: &mut dyn MutationRuntime,
+        id: &str,
+        grant: bool,
+    ) -> Result<Value, CoreError> {
+        let entries = runtime.refresh(ctx)?;
+        let e = find(&entries, id)?;
+        if e.state == "refused" {
+            return Err(CoreError::new(
+                Code::PluginRefused,
+                format!(
+                    "plugin {id} cannot be enabled: {}",
+                    e.error.as_deref().unwrap_or("null")
+                ),
+            ));
+        }
+        let cfg = read_config(ctx)?;
+        let current = &cfg["installed"][id];
+        let m = e.manifest();
+        let needs = e.needs();
+        let surfaces = e.kinds();
+        let named = e.named_lists();
+        let covered = (e.bundled && !e.off_by_default) || e.covered_by(current);
+        if !covered && !grant {
+            let mut out = json!({"id":id,"state":"needs_grant","needs":needs});
+            if !surfaces.is_empty() {
+                out["surfaces"] = json!(surfaces);
+            }
+            for (field, names) in named.iter().filter(|(_, names)| !names.is_empty()) {
+                out[*field] = json!(names);
+            }
+            return Ok(out);
+        }
+        let policy = m["contributes"].get("policy").is_some();
+        let renamed = named.iter().any(|(field, names)| {
+            let mut recorded: Vec<&str> = current[*field]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            recorded.sort_unstable();
+            recorded != names.iter().map(String::as_str).collect::<Vec<_>>()
+        });
+        if (!e.bundled || e.off_by_default)
+            && (!covered
+                || current["version"] != m["version"]
+                || current["policy"] != policy
+                || renamed)
+        {
+            // A first grant is for a plugin the person has allowed nothing yet,
+            // whatever one of the same id left behind.
+            if current.is_null() {
+                tool_consent::forget(ctx, id)?;
+            }
+            let mut grant = json!({"version":m["version"],"capabilities":needs});
+            if !surfaces.is_empty() {
+                grant["surfaces"] = json!(surfaces);
+            }
+            grant["policy"] = json!(policy);
+            for (field, names) in named.iter().filter(|(_, names)| !names.is_empty()) {
+                grant[*field] = json!(names);
+            }
+            edit_config(ctx, id, None, Some(Some(grant)))?;
+        }
+        edit_config(ctx, id, Some(false), None)?;
+        runtime.reset(id);
+        let changed = runtime.changed(ctx, id, false).await?;
+        let e = find(&runtime.refresh(ctx)?, id)?;
+        Ok(with_skill_notes(json!({"id":id,"state":e.state}), &changed))
+    }
     pub async fn call(
         &self,
         ctx: &Ctx,
@@ -363,96 +441,8 @@ impl MutationOperations {
                     )
                     .hint("Run pacer canvas kinds, then pacer canvas enable <kind> in your own terminal."));
                 }
-                if e.state == "refused" {
-                    return Err(CoreError::new(
-                        Code::PluginRefused,
-                        format!(
-                            "plugin {id} cannot be enabled: {}",
-                            e.error.as_deref().unwrap_or("null")
-                        ),
-                    ));
-                }
-                let cfg = read_config(ctx)?;
-                let current = &cfg["installed"][id];
-                let m = e.manifest();
-                let needs = m["capabilities"]
-                    .as_array()
-                    .map(|a| a.iter().map(|c| c["name"].clone()).collect::<Vec<_>>())
-                    .unwrap_or_default();
-                let surfaces = e.kinds();
-                let named = [
-                    ("workflows", e.workflows()),
-                    ("mcpTools", e.names("mcpTools")),
-                    ("commands", e.names("commands")),
-                    ("agentSkills", e.skill_names()),
-                    ("canvasChecks", e.canvas_check_names()),
-                ];
-                let covered = e.bundled
-                    || (!current.is_null()
-                        && needs.iter().all(|n| {
-                            current["capabilities"]
-                                .as_array()
-                                .is_some_and(|a| a.contains(n))
-                        })
-                        && surfaces.iter().all(|k| {
-                            current["surfaces"]
-                                .as_array()
-                                .is_some_and(|a| a.contains(&json!(k)))
-                        })
-                        && named.iter().all(|(field, names)| {
-                            names.iter().all(|name| {
-                                current[*field]
-                                    .as_array()
-                                    .is_some_and(|a| a.contains(&json!(name)))
-                            })
-                        }));
-                if !covered && p["grant"] != true {
-                    let mut out = json!({"id":id,"state":"needs_grant","needs":needs});
-                    if !surfaces.is_empty() {
-                        out["surfaces"] = json!(surfaces);
-                    }
-                    for (field, names) in named.iter().filter(|(_, names)| !names.is_empty()) {
-                        out[*field] = json!(names);
-                    }
-                    return Ok(out);
-                }
-                let policy = m["contributes"].get("policy").is_some();
-                let renamed = named.iter().any(|(field, names)| {
-                    let mut recorded: Vec<&str> = current[*field]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .collect();
-                    recorded.sort_unstable();
-                    recorded != names.iter().map(String::as_str).collect::<Vec<_>>()
-                });
-                if !e.bundled
-                    && (!covered
-                        || current["version"] != m["version"]
-                        || current["policy"] != policy
-                        || renamed)
-                {
-                    // A first grant is for a plugin the person has allowed nothing yet,
-                    // whatever one of the same id left behind.
-                    if current.is_null() {
-                        tool_consent::forget(ctx, id)?;
-                    }
-                    let mut grant = json!({"version":m["version"],"capabilities":needs});
-                    if !surfaces.is_empty() {
-                        grant["surfaces"] = json!(surfaces);
-                    }
-                    grant["policy"] = json!(policy);
-                    for (field, names) in named.iter().filter(|(_, names)| !names.is_empty()) {
-                        grant[*field] = json!(names);
-                    }
-                    edit_config(ctx, id, None, Some(Some(grant)))?;
-                }
-                edit_config(ctx, id, Some(false), None)?;
-                runtime.reset(id);
-                let changed = runtime.changed(ctx, id, false).await?;
-                let e = find(&runtime.refresh(ctx)?, id)?;
-                Ok(with_skill_notes(json!({"id":id,"state":e.state}), &changed))
+                let grant = p["grant"] == true;
+                self.enable(ctx, runtime, id, grant).await
             }
             "plugin.disable" => {
                 if e.state == "refused" {

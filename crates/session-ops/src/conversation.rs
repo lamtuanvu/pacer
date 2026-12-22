@@ -675,6 +675,8 @@ fn attachment_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     if draft.is_empty() || record["state"] != "running" {
         return Err(CoreError::new(Code::Conflict, "Session is not running"));
     }
+    // `prepareAgentAttachment` is a call to the bundled agent-session plugin.
+    pacer_plugin_ops::bundled::call_gate(ctx, "pacer-agent-session")?;
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     let attachment = text(params, "attachmentId");
     let file = attachments::read(&mut store, draft, attachment, ctx.now)?;

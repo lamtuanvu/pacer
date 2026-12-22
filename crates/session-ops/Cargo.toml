@@ -21,6 +21,7 @@ sha1 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 pacer-foundation = { path = "../foundation", features = ["async"] }
+pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-js-json = { path = "../js-json" }
 pacer-config = { path = "../config" }
 pacer-repos = { path = "../repos" }

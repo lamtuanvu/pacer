@@ -162,6 +162,20 @@ fn account_env(ctx: &Ctx, strategy: &Value, runner: &Value) -> Result<Account, S
         // now, at launch, so every attempt (a retry included) gets a fresh fd-3 frame. An absent
         // key fails the launch rather than starting an agent without it.
         let keys = pacer_endpoints::KeyStore::from_ctx(ctx);
+        // TS reads the key before it asks the endpoint plugin for launch settings, so a missing or
+        // unreadable key is what a launch reports first. Only its presence is checked here: the
+        // value is read once, by `launch_env`, and never while the plugin is off.
+        if let Some(source) = account["connection"]["key"].as_str()
+            && !keys.has(&name, source).map_err(|e| e.to_string())?
+        {
+            return Err(format!("Key missing for endpoint {name}"));
+        }
+        pacer_plugin_ops::bundled::require(
+            ctx,
+            "pacer-endpoints",
+            pacer_plugin_ops::bundled::NO_ENDPOINTS,
+        )
+        .map_err(|e| e.message)?;
         let launch = pacer_endpoints::launch_env(ctx, &keys, Some(&name)).map_err(|e| match e {
             pacer_endpoints::EndpointError::KeyMissing(_) => {
                 format!("Key missing for endpoint {name}")
@@ -367,6 +381,11 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
     })?;
     let account = account_env(ctx, &strategy, &runner).map_err(|e| refuse(e, 1, model.clone()))?;
     let placed = place(inner, ctx, task, &strategy).map_err(|e| refuse(e, 1, model.clone()))?;
+    // Every local attempt is owned by the bundled `pacer-exec-direct` plugin: with its row off the
+    // call is refused as `PluginRegistry.call` refuses it, before anything is recorded.
+    if let Some(why) = pacer_plugin_ops::bundled::unavailable(ctx, "pacer-exec-direct") {
+        return Err(refuse(why, 1, model.clone()));
+    }
     let dir = PathBuf::from(task["run"]["dir"].as_str().unwrap_or(""));
     let id_ref = id.as_str();
     // Placement is on the record before the wrapper exists.

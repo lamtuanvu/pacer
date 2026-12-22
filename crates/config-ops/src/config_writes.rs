@@ -133,7 +133,27 @@ pub fn endpoint_sync_required(op: &str) -> bool {
 pub fn sync_endpoints_native(ctx: &Ctx) -> Result<(), CoreError> {
     // No loadable strategy means no endpoints to render; a write that already committed (a host
     // edit with a broken strategy beside it) must not report failure for that.
-    if pacer_config::strategy::load_strategy(&ctx.pacer_home).is_err() {
+    let Ok(strategy) = pacer_config::strategy::load_strategy(&ctx.pacer_home) else {
+        return Ok(());
+    };
+    // The edit is saved; with the endpoint plugin off the config is not rendered, and the person is told.
+    if let Err(error) = pacer_plugin_ops::bundled::require(
+        ctx,
+        "pacer-endpoints",
+        pacer_plugin_ops::bundled::NO_ENDPOINTS,
+    ) {
+        if strategy["accounts"]
+            .as_object()
+            .is_some_and(|a| a.values().any(|account| account["connection"].is_object()))
+        {
+            let _ = pacer_store::append_activity(
+                ctx,
+                serde_json::json!({"kind": "config", "level": "warn", "text": format!(
+                    "Settings saved, but the OpenCode endpoint configuration was not updated: {}",
+                    error.message
+                )}),
+            );
+        }
         return Ok(());
     }
     pacer_endpoints::sync_config(ctx).map(|_| ()).map_err(|_| {

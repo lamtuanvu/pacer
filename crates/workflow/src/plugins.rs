@@ -407,6 +407,10 @@ async fn sync_pages(ctx: &Ctx, host: &Host, plugin_id: &str) -> SyncOutcome {
     if !contributes_workflows(&entry) || !plugin_is_live(Some(&entry)) {
         return SyncOutcome::Skipped;
     }
+    // A bundled plugin whose definitions are compiled in has nothing to page.
+    if entry.bundled && !host.has_builtin(plugin_id) {
+        return SyncOutcome::Skipped;
+    }
     let declared: HashSet<String> = declared_names(&entry).into_iter().collect();
     if declared.is_empty() {
         return SyncOutcome::Skipped;
@@ -743,6 +747,21 @@ pub fn probe_definition_startable(ctx: &Ctx, host: &Host, def_ref: &str) -> Resu
     definition_startable(ctx, host, def_ref, false)
 }
 
+/// The state of the bundled plugin that owns a compiled-in workflow's namespace (`pacer-dev/...`)
+/// while that plugin is not on; `None` for any other definition.
+pub fn bundled_workflow_plugin_off(
+    ctx: &Ctx,
+    origin: Option<&str>,
+    id: Option<&str>,
+) -> Option<(String, String)> {
+    if origin != Some(crate::bundled::ORIGIN) {
+        return None;
+    }
+    let namespace = id?.split('/').next()?;
+    let state = pacer_plugin_ops::bundled::state(ctx, namespace).ok()??;
+    (!state.is_on()).then(|| (namespace.to_owned(), state.state.to_owned()))
+}
+
 fn definition_startable(
     ctx: &Ctx,
     host: &Host,
@@ -765,8 +784,18 @@ fn definition_startable(
                 plugin_store::set_plugin_disabled(db, plugin_id, false)
             });
         }
-    } else if row.disabled {
-        return Err(not_allowed(format!("workflow '{shown}' is disabled")));
+    } else {
+        if let Some((plugin_id, state)) =
+            bundled_workflow_plugin_off(ctx, Some(&row.origin), Some(&row.id))
+        {
+            return Err(not_allowed(format!(
+                "workflow '{}' cannot start: plugin '{plugin_id}' is {state}",
+                row.id
+            )));
+        }
+        if row.disabled {
+            return Err(not_allowed(format!("workflow '{shown}' is disabled")));
+        }
     }
     Ok(())
 }

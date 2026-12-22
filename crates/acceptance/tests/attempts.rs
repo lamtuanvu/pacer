@@ -117,6 +117,32 @@ fn d1_a_claude_task_runs_to_done_and_exits_on_the_close_frame() {
     quiet(&sb);
 }
 
+#[test]
+fn a_task_is_refused_as_the_plugin_call_is_while_pacer_exec_direct_is_off() {
+    // Every local attempt is owned by the bundled `pacer-exec-direct` plugin (`runOwnedDirect*`).
+    let sb = setup(&format!(
+        "{CLAUDE}plugins:\n  disabled: [pacer-exec-direct]\n"
+    ));
+    claude(
+        &sb,
+        &Scenario {
+            turns: vec![vec![Act::text("all done"), Act::ok("all done")]],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "write a note");
+    let t = settled(&sb, &service, &id);
+    assert_ne!(t["state"], "done", "{t}");
+    assert!(
+        t.to_string()
+            .contains("plugin pacer-exec-direct is disabled"),
+        "{t}"
+    );
+    drop(service);
+    quiet(&sb);
+}
+
 const BOTH: &str = "planner: cursor\naccounts:\n  claude: {kind: claude, usage: unmetered, usage_source: unmetered}\n  codex: {kind: codex, usage: unmetered, usage_source: unmetered}\n  cursor: {kind: cursor, usage: unmetered, usage_source: unmetered}\nrunners:\n  claude-code: {}\n  codex: {}\nrouting:\n  - default: [claude-code, codex]\n";
 
 fn codex(sb: &Sandbox, scenario: &pacer_acceptance::stubs::codex::Scenario) {

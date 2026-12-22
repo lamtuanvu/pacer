@@ -267,15 +267,18 @@ pub(crate) async fn prepare(ctx: &Ctx, params: &Value) -> Result<Value, CoreErro
             continue;
         }
         let input = json!({"brief":{"goal":"Interactive conversation","repo":path},"kind":null,"executor":id,"dispatch":{"allowDelegation":true}});
-        let selected = pacer_lifecycle::validate_current(
+        // Applied after the CLI probe, as `prepareSession` does: a CLI that cannot be used says so
+        // first, and the plugin gate sees every usable CLI, an excluded one included.
+        let excluded = pacer_lifecycle::validate_current(
             &strategy,
             &input,
             &projects,
             Some(&repo),
             &json!({}),
         )
-        .map_err(|e| refused(e.to_string()))
-        .and_then(|()| executor(ctx, id, path));
+        .err()
+        .map(|e| refused(e.to_string()).message);
+        let selected = executor(ctx, id, path);
         let (agent, version, reason) = match selected {
             Ok(e) => {
                 let version = command(&[e.binary.clone(), "--version".into()], path, &e.env).await;
@@ -304,6 +307,11 @@ pub(crate) async fn prepare(ctx: &Ctx, params: &Value) -> Result<Value, CoreErro
             }
             Err(error) => (String::new(), "unknown".into(), Some(error.message)),
         };
+        // A usable CLI asks `agentSession.capabilities`, which fails while its plugin is off, so `session.prepare` fails.
+        if reason.is_none() {
+            pacer_plugin_ops::bundled::call_gate(ctx, "pacer-agent-session")?;
+        }
+        let reason = reason.or(excluded);
         let available = reason.is_none();
         let mut entry = json!({"id":id,"agent":agent,"account":pacer_lifecycle::resolve_runner(&strategy,id).map(|r| &r["account"]),"version":version,"available":available,
             "capabilities":{"interactive":available,"resume":available,"launchImages":available && agent=="codex","liveImages":false,"files":available}});

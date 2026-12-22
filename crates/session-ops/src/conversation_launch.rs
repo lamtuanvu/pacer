@@ -24,6 +24,8 @@ pub(crate) async fn prepare(
     mut e: Executor,
     resume: Option<&str>,
 ) -> Result<PreparedLaunch, CoreError> {
+    // `prepareAgentSession` is a call to the bundled agent-session plugin.
+    pacer_plugin_ops::bundled::call_gate(ctx, "pacer-agent-session")?;
     let cwd = Path::new(text(task, "worktree"));
     std::fs::create_dir_all(dir).map_err(internal)?;
     let mut request = text(&task["brief"], "goal").to_string();

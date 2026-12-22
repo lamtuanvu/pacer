@@ -557,6 +557,8 @@ pub fn probe_native_control(
     if let Some(reason) = support_reason(&target, repo) {
         return Ok(json!({"state": "uncertified", "reason": reason}));
     }
+    // `agentDelegationControl` is a call to the bundled agent-session plugin: with it off, no canary runs.
+    pacer_plugin_ops::bundled::call_gate(ctx, "pacer-agent-session")?;
     if target.agent != "claude-code" {
         return Ok(
             json!({"state": "uncertified", "reason": "This native control adapter does not yet have a host-observed canary"}),

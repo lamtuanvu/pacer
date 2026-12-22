@@ -260,9 +260,13 @@ fn p6_list_with_no_service_reads_disk_and_reports_not_running() {
     assert!(reply.get("error").is_none(), "{reply}");
     let result = &reply["result"];
     assert_eq!(result["service"], "not running", "{result}");
-    assert_eq!(result["plugins"][0]["id"], "fx-disk");
-    assert_eq!(result["plugins"][0]["state"], "needs_grant");
-    assert_eq!(result["plugins"][0]["pid"], Value::Null);
+    // The bundled plugins are listed with it (N6a1), sorted by id.
+    let rows = result["plugins"].as_array().unwrap();
+    let fx = rows.iter().find(|r| r["id"] == "fx-disk").unwrap();
+    assert_eq!(fx["state"], "needs_grant");
+    assert_eq!(fx["bundled"], false);
+    assert_eq!(fx["pid"], Value::Null);
+    assert_eq!(rows.iter().filter(|r| r["bundled"] == true).count(), 14);
     assert_eq!(rpc.finish(), Some(0));
 }
 

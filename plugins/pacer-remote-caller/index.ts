@@ -1,10 +1,9 @@
 #!/usr/bin/env bun
 import { serve, type Handler, type PluginManifest } from "@pacer/plugin";
+import { manifestSchema } from "@pacer/protocol-schema/plugin/protocol";
+import rawManifest from "../../crates/plugin-ops/bundled/pacer-remote-caller.json";
 
-export const manifest: PluginManifest = {
-  id: "pacer-remote-caller", version: "0.1.0", publisher: "pacer", host: "^1.7",
-  contributes: { remoteCaller: {} }, capabilities: [{ name: "hosts" }], reentrant: true, tier: "free",
-};
+export const manifest: PluginManifest = manifestSchema.parse(rawManifest);
 
 export const handlers: Record<string, Handler> = {
   "remoteCaller.reachability": async (raw, host) => {

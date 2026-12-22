@@ -898,7 +898,7 @@ async fn parity_capabilities_load() {
         m["capabilities"] = json!([{"name": name, "scopes": ["fx-sign"]}]);
         fx.install_with("fx-c", m);
         let host = fx.host();
-        let entry = host.snapshot(&fx.ctx).unwrap().remove(0);
+        let entry = fx.folders(&host).remove(0);
         assert_eq!(entry.state, "needs_grant", "{name}: {:?}", entry.error);
         host.shutdown().await;
     }

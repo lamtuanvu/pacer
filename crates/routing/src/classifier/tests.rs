@@ -622,3 +622,39 @@ fn a_secrets_directory_means_no_file_key_and_ollama_goes_anonymous() {
             .contains("authorization")
     );
 }
+
+/// N6a1: switching the bundled `pacer-classify` off (`plugins.disabled`) leaves no provider, so a
+/// classification fails with the same text TypeScript's `find` gives, and a rules failure reaches
+/// the caller instead of being answered by the built-in adapter.
+#[test]
+fn a_disabled_pacer_classify_provides_no_adapter() {
+    let d = dir();
+    let ctx = ctx(&d, &[]);
+    std::fs::create_dir_all(&ctx.pacer_home).unwrap();
+    std::fs::write(
+        ctx.pacer_home.join("strategy.yaml"),
+        "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nplugins:\n  disabled: [pacer-classify]\n",
+    )
+    .unwrap();
+    let s = strategy(json!({}));
+    let adapters = default_adapters(&ctx, &s);
+    let err = decide(
+        &ctx,
+        &Config::from_strategy(&s),
+        &adapters,
+        &Ask {
+            decision: Decision::TaskKind,
+            state: &state(),
+            acted_on: true,
+            task_id: None,
+            use_adapter: None,
+        },
+    )
+    .map(|_| ())
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("no enabled plugin provides classifier rules"),
+        "{err}"
+    );
+}

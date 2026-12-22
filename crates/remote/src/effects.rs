@@ -109,7 +109,13 @@ fn check_using(
     step(progress, "start", "ssh", None);
     let host = c["host"].clone();
     let target = target(alias, &host)?;
-    c["probe"] = probe(runner, &target, &Op::Probe);
+    // `hosts.ts`: with an SSH plugin off the ssh step fails with the reason and nothing is probed.
+    if let Some(reason) = pacer_plugin_ops::bundled::ssh_unavailable_reason(ctx) {
+        c["unavailable"] = json!(reason);
+        c["probe"] = json!({"ok": false, "facts": {}});
+    } else {
+        c["probe"] = probe(runner, &target, &Op::Probe);
+    }
     if c["probe"]["ok"] == true {
         let mut homes = serde_json::Map::new();
         for (account, cfg) in host["accounts"].as_object().into_iter().flatten() {

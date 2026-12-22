@@ -56,3 +56,23 @@ fn an_opencode_source_endpoint_account_takes_the_plain_env() {
     assert!(account.env.is_empty());
     assert!(account.secrets.is_empty());
 }
+
+#[test]
+fn with_the_endpoint_plugin_off_a_missing_key_is_still_reported_first() {
+    let off = |with_key| {
+        let (dir, ctx, strategy) = home(with_key);
+        std::fs::write(
+            ctx.pacer_home.join("strategy.yaml"),
+            format!("{STRATEGY}plugins:\n  disabled: [pacer-endpoints]\n"),
+        )
+        .unwrap();
+        let error = account_env(&ctx, &strategy, &json!({"account": "ep"}))
+            .err()
+            .unwrap();
+        drop(dir);
+        error
+    };
+    // `runnerEnv` reads the key, then asks the plugin.
+    assert_eq!(off(false), "Key missing for endpoint ep");
+    assert_eq!(off(true), pacer_plugin_ops::bundled::NO_ENDPOINTS);
+}

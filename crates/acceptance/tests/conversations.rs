@@ -1547,3 +1547,52 @@ fn pending_cleanup_settles_after_host_dies_without_receipt() {
     assert_eq!(task(&sb, id)["state"], "failed");
     assert_eq!(fs::read_to_string(dir.join("exit")).unwrap(), "127");
 }
+
+#[test]
+fn session_prepare_fails_as_the_plugin_call_does_while_pacer_agent_session_is_off() {
+    // `agentSessionCapabilities` is a call to the bundled agent-session plugin (`session/capabilities.ts`).
+    let sb = sandbox();
+    let service = sb.serve();
+    let on = result(&sb, &service, "session.prepare", json!({"repo": sb.repo()}));
+    let claude = on["executors"]
+        .as_array()
+        .and_then(|all| all.iter().find(|e| e["id"] == "claude-code"))
+        .unwrap_or_else(|| panic!("no claude-code executor: {on}"));
+    assert_eq!(claude["available"], true, "{on}");
+    drop(service);
+    let path = sb.pacer_home().join("strategy.yaml");
+    let strategy = fs::read_to_string(&path).unwrap();
+    // An excluded executor whose CLI works is listed with its reason while the plugin is on.
+    let excluded = strategy.replace("claude-code: {}", "claude-code: {enabled: false}");
+    assert_ne!(excluded, strategy);
+    fs::write(&path, &excluded).unwrap();
+    let service = sb.serve();
+    let listed = result(&sb, &service, "session.prepare", json!({"repo": sb.repo()}));
+    let claude = listed["executors"]
+        .as_array()
+        .and_then(|all| all.iter().find(|e| e["id"] == "claude-code"))
+        .unwrap_or_else(|| panic!("no claude-code executor: {listed}"));
+    assert_eq!(claude["available"], false, "{listed}");
+    assert!(
+        claude["reason"].as_str().unwrap().contains("disabled"),
+        "{listed}"
+    );
+    drop(service);
+    // With the plugin off both fail: TypeScript asks it for every usable CLI before it applies the exclusion.
+    for strategy in [&strategy, &excluded] {
+        fs::write(
+            &path,
+            format!("{strategy}plugins:\n  disabled: [pacer-agent-session]\n"),
+        )
+        .unwrap();
+        let service = sb.serve();
+        let reply = sb.http(&service, "session.prepare", json!({"repo": sb.repo()}));
+        assert_ne!(reply.status, 200, "{}", reply.body);
+        let body = reply.json();
+        assert_eq!(body["error"]["code"], "plugin_unavailable", "{body}");
+        assert_eq!(
+            body["error"]["message"], "plugin pacer-agent-session is disabled",
+            "{body}"
+        );
+    }
+}

@@ -1,15 +1,5 @@
-import type { PluginManifest } from "@pacer/plugin";
+import { manifestSchema, type PluginManifest } from "@pacer/protocol-schema/plugin/protocol";
+import raw from "../../crates/plugin-ops/bundled/pacer-exec-direct.json";
 
-/** The process capability accepts only exact commands issued by the owning host call. */
-export const manifest = {
-  id: "pacer-exec-direct", version: "0.1.0", publisher: "pacer", host: ">=1.9.0",
-  contributes: { executor: { backends: ["direct"] } },
-  capabilities: [
-    { name: "process.spawn", scopes: ["bun", "codex", "claude", "cursor-agent", "grok", "agy", "opencode"] },
-    { name: "worktree", scopes: ["task-owned"] },
-    { name: "hosts", scopes: ["owned-remote-pipe"] },
-    { name: "secrets.resolve" },
-    { name: "fs.write", scopes: ["${PACER_HOME}/runs/**"] },
-  ],
-  reentrant: true, tier: "free",
-} satisfies PluginManifest;
+/** Data lives in crates/plugin-ops/bundled (one source for the TS and Rust hosts). */
+export const manifest: PluginManifest = manifestSchema.parse(raw);

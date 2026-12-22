@@ -227,7 +227,7 @@ pub fn load(dir: &Path, id: &str) -> Result<Loaded, String> {
     // checks before it; `parse_manifest` reports it only after everything else passed.
     let manifest = match parse_manifest(raw.clone()) {
         Ok(manifest) => Some(manifest),
-        Err(ManifestError::IncompatibleHost) => None,
+        Err(ManifestError::IncompatibleHost(_)) => None,
         Err(error) => return Err(error.to_string()),
     };
     // A manifest naming another id could shadow a plugin folder it does not live in.

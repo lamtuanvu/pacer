@@ -1,8 +1,5 @@
-import type { PluginManifest } from '@pacer/plugin';
+import { manifestSchema, type PluginManifest } from "@pacer/protocol-schema/plugin/protocol";
+import raw from "../../crates/plugin-ops/bundled/pacer-notify.json";
 
-export const manifest = {
-  id: 'pacer-notify', version: '0.1.0', publisher: 'pacer', host: '^1.6',
-  contributes: { notifier: { kinds: ['os'] } },
-  capabilities: [{ name: 'process.spawn' as const, scopes: ['osascript', 'notify-send'] }, { name: 'config.get' as const }, { name: 'log' as const }],
-  reentrant: false, tier: 'free' as const,
-} satisfies PluginManifest;
+/** Data lives in crates/plugin-ops/bundled (one source for the TS and Rust hosts). */
+export const manifest: PluginManifest = manifestSchema.parse(raw);

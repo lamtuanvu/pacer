@@ -97,6 +97,7 @@ pub struct StagedBundle {
 
 #[derive(Clone, Debug)]
 pub struct SshHost {
+    ctx: Ctx,
     pacer_home: PathBuf,
     env: Vec<(OsString, OsString)>,
 }
@@ -142,9 +143,24 @@ impl SshHost {
                 .map(|(k, v)| (OsString::from(k), OsString::from(v))),
         );
         Self {
+            ctx: ctx.clone(),
             pacer_home: ctx.pacer_home.clone(),
             env,
         }
+    }
+
+    /// The bundled plugin that serves `op` must be on: the remote caller for reachability, identity,
+    /// question and usage reads, the SSH host runner for everything else (`registry.call` refuses a plugin that is off).
+    fn served(&self, op: &Op) -> Result<()> {
+        let refused = match op {
+            // A reachability probe or host check needs both SSH plugins (`pluginAvailabilityReason`).
+            Op::Probe => pacer_plugin_ops::bundled::ssh_unavailable_reason(&self.ctx),
+            Op::SetIdentity { .. } | Op::Question { .. } | Op::CodexUsage { .. } => {
+                pacer_plugin_ops::bundled::unavailable(&self.ctx, "pacer-remote-caller")
+            }
+            _ => pacer_plugin_ops::bundled::unavailable(&self.ctx, "pacer-ssh"),
+        };
+        refused.map_or(Ok(()), |text| Err(SshError::Unavailable(text)))
     }
 
     pub fn env(&self) -> &[(OsString, OsString)] {
@@ -188,6 +204,7 @@ impl SshHost {
         if timeout_ms == 0 || timeout_ms > limit || max_bytes == 0 || max_bytes > MAX_OUTPUT {
             return invalid("timeout or output bound");
         }
+        self.served(op)?;
         let nonce = op.needs_nonce().then(new_nonce);
         let argv = op.argv(target, &self.control_path()?, nonce.as_deref())?;
         let mut spec = self.spec(argv, timeout_ms, (max_bytes + 4096) as u64 + 65_536);
@@ -482,6 +499,7 @@ impl SshHost {
             base: base.into(),
             branch: branch.into(),
         };
+        self.served(&op)?;
         let argv = op.argv(target, &self.control_path()?, None)?;
         fs::DirBuilder::new()
             .recursive(true)
@@ -542,6 +560,7 @@ impl SshHost {
             return invalid("stream timeout");
         }
         let op = Op::SessionPipe { dir: dir.into() };
+        self.served(&op)?;
         let control = self.control_path()?;
         let argv = op.argv(target, &control, None)?;
         let cleanup = control_stop_argv(target, &control)?;

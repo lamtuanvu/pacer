@@ -19,6 +19,8 @@ pub enum SshError {
     Timeout,
     /// A local process or file operation failed.
     Io(String),
+    /// The bundled plugin that serves the operation is off (`plugin <id> is <state>`).
+    Unavailable(String),
 }
 
 impl fmt::Display for SshError {
@@ -32,6 +34,7 @@ impl fmt::Display for SshError {
             SshError::Bundle(why) => write!(f, "bundle refused: {why}"),
             SshError::Timeout => f.write_str("timed out"),
             SshError::Io(why) => write!(f, "io: {why}"),
+            SshError::Unavailable(why) => f.write_str(why),
         }
     }
 }

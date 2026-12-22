@@ -15,7 +15,7 @@ use crate::usage::PluginDoor;
 use chrono::DateTime;
 use pacer_foundation::{
     Ctx,
-    api::{CoreError, OpFuture},
+    api::{Code, CoreError, OpFuture},
 };
 use pacer_plugin_ops::{
     extension::{EntriesFuture, ExtensionCalls},
@@ -484,22 +484,23 @@ struct BuiltinCalls {
     readers: Arc<Vec<Box<dyn UsageReader>>>,
 }
 
-fn usage_entry() -> Entry {
-    Entry {
-        id: BUILTIN_PLUGIN.to_string(),
-        manifest: Some(json!({"contributes": {"usage": {
-            "providers": ["claude-code", "codex", "arkcli", "metered"]
-        }}})),
-        bundled: true,
-        off_by_default: false,
-        grant: json!({}),
-        state: "ready".to_string(),
-        error: None,
-        pid: None,
-        served: vec![],
-        protocol: None,
-        restarts: 0,
-    }
+/// The `pacer-usage` row of the bundled table, with the state the strategy file gives it: a
+/// disabled plugin is not found by `find`, as in TypeScript.
+fn usage_entry(ctx: &Ctx) -> Result<Entry, CoreError> {
+    let row = pacer_plugin_ops::bundled::row(BUILTIN_PLUGIN)
+        .ok_or_else(|| CoreError::new(Code::Internal, "the bundled usage plugin is missing"))?;
+    let config = pacer_plugin_ops::public_config(ctx)?;
+    let state = pacer_plugin_ops::bundled::state_in(ctx, row, &config);
+    let grant = config["installed"]
+        .get(BUILTIN_PLUGIN)
+        .cloned()
+        .unwrap_or(Value::Null);
+    Ok(pacer_plugin_ops::bundled::entry(
+        row,
+        row.manifest.clone(),
+        grant,
+        &state,
+    ))
 }
 
 impl PluginDoor for BuiltinDoor {
@@ -511,8 +512,8 @@ impl PluginDoor for BuiltinDoor {
 }
 
 impl ExtensionCalls for BuiltinCalls {
-    fn entries<'a>(&'a mut self, _: &'a Ctx) -> EntriesFuture<'a> {
-        Box::pin(async { Ok(vec![usage_entry()]) })
+    fn entries<'a>(&'a mut self, ctx: &'a Ctx) -> EntriesFuture<'a> {
+        Box::pin(async move { Ok(vec![usage_entry(ctx)?]) })
     }
 
     fn call<'a>(

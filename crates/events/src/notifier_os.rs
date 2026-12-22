@@ -145,7 +145,16 @@ impl Notifier for OsNotifier {
         }
     }
 
-    fn deliver(&self, _: &Ctx, message: &Message) -> Result<bool, String> {
+    fn deliver(&self, ctx: &Ctx, message: &Message) -> Result<bool, String> {
+        // The OS notifier is the bundled `pacer-notify` plugin: with its row off no notifier is
+        // found (`findAll(ctx, "notifier")` is empty), nothing is delivered, and the item stays pending.
+        // A plugin configuration this process cannot read finds no notifier either ("notifier discovery failed").
+        if !matches!(
+            pacer_plugin_ops::bundled::state(ctx, "pacer-notify"),
+            Ok(Some(state)) if state.is_on()
+        ) {
+            return Ok(false);
+        }
         let Some(argv) = argv(self.platform, &message.title, &message.body) else {
             return Ok(false);
         };

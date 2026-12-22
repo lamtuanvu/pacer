@@ -140,6 +140,12 @@ async fn list_models(ctx: &Ctx, input: ModelsInput) -> Result<Value, CoreError> 
             "Key missing: configure the endpoint key before discovery",
         ));
     }
+    // `discoverEndpointModels` throws while no endpoint plugin is on (the URL is checked after it in TypeScript).
+    pacer_plugin_ops::bundled::require(
+        ctx,
+        "pacer-endpoints",
+        pacer_plugin_ops::bundled::NO_ENDPOINTS,
+    )?;
     let found = tokio::task::spawn_blocking(move || {
         discover_models(&base_url, key.as_ref(), pacer_endpoints::DEFAULT_TIMEOUT)
     })
@@ -448,6 +454,12 @@ pub async fn test_endpoint_for(
     if !connection && account["source"] != "opencode" {
         return Err(invalid("a configured endpoint connection is required"));
     }
+    // `writeEndpointConfig` renders through the endpoint plugin, which throws while none is on.
+    pacer_plugin_ops::bundled::require(
+        ctx,
+        "pacer-endpoints",
+        pacer_plugin_ops::bundled::NO_ENDPOINTS,
+    )?;
     let blocking_ctx = ctx.clone();
     tokio::task::spawn_blocking(move || sync_config(&blocking_ctx))
         .await
