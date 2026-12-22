@@ -23,11 +23,14 @@ fn call(ctx: &Ctx, op: &str, params: Value) -> Result<Value, (String, String)> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap_or_else(|e| panic!("{e}"));
-    let found = ops()
-        .iter()
-        .find(|o| o.name == op)
-        .unwrap_or_else(|| panic!("{op}"));
-    rt.block_on((found.call)(ctx, params))
+    let anyone: ops::Guard = |_| Ok(());
+    let reply = match op {
+        "workflow.validate" => ops::validate(ctx, params, anyone),
+        "workflow.add" => ops::add(ctx, params, anyone),
+        "workflow.list" => ops::list(ctx, params, anyone),
+        other => panic!("{other}"),
+    };
+    rt.block_on(reply)
         .map_err(|e| (format!("{:?}", e.code), e.message))
 }
 

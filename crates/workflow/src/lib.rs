@@ -12,7 +12,7 @@ pub mod condition;
 pub mod defs;
 pub mod generate;
 mod js;
-mod ops;
+pub mod ops;
 pub mod parse;
 pub mod plugin_store;
 pub mod plugins;
@@ -24,5 +24,5 @@ pub mod template;
 pub mod validate;
 
 pub use js::stringify as definition_json;
-pub use ops::{ops, workflow_defs_stay_forwarded};
+pub use ops::workflow_defs_stay_forwarded;
 pub use shape::WorkflowError;

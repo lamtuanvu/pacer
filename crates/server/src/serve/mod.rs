@@ -374,7 +374,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name)
             || crate::native::plugins::is_tool_op(op.name)
             || op.name.starts_with("canvas.")
-            || matches!(op.name, "task.review" | "dispatch.review")
+            || matches!(op.name, "task.review" | "dispatch.review" | "run.start")
             || op.name == "account.signin"
         {
             let human_session = auth == auth::AuthKind::Bearer

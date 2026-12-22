@@ -61,8 +61,7 @@ fn run_op(ctx: &Ctx, source: &str) -> Result<Value, (String, String)> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap_or_else(|e| panic!("{e}"));
-    let call = ops()[0].call;
-    rt.block_on(call(ctx, json!({"source": source})))
+    rt.block_on(ops::validate(ctx, json!({"source": source}), |_| Ok(())))
         .map_err(|e| (format!("{:?}", e.code), e.message))
 }
 
