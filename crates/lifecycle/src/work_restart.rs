@@ -486,7 +486,7 @@ pub fn restart_work(
                     for field in [
                         "settledAt", "result", "review", "resolved", "resolutionCheckedAt", "question",
                         "reviewRequest", "run", "runnerPid", "childPid", "pendingAttempt",
-                        "attemptStartedAt", "progress", "executor", "backend",
+                        "attemptStartedAt", "progress", "executor", "backend", "fallbackPending",
                     ] {
                         object.remove(field);
                     }

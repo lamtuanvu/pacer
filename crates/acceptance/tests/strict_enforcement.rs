@@ -835,6 +835,37 @@ fn a_persons_retry_restarts_the_guarded_root_in_place_and_stays_guarded() {
 }
 
 #[test]
+fn a_persons_retry_after_the_certificate_expired_runs_plain_and_says_so() {
+    let (sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    play(&sb, vec![Act::error("it broke")]);
+    let id = delegate(&sb, &service, "write a note");
+    wait_for(&sb, &id, "failed", |t| t["state"] == "failed");
+    assert_all_guarded(&sb, &id, 1);
+    let sql = "UPDATE enforcement_certificates SET expires=1";
+    let mut state = AdmissionState::open(sb.pacer_home()).unwrap();
+    assert_eq!(
+        state.tasks.connection().unwrap().execute(sql, []).unwrap(),
+        1
+    );
+    play(&sb, vec![Act::text("done"), Act::ok("done")]);
+    let reply = as_person(&sb, &service, "task.retry", json!({"id": id}));
+    assert_eq!(reply["result"]["retry"]["task_id"], json!(id), "{reply}");
+    let done = wait_for(&sb, &id, "finished", |t| t["state"] == "done");
+    assert_eq!(done["managedSkip"]["reason"], "refused");
+    assert_eq!(
+        done["managedSkip"]["detail"],
+        "claude-code: Native subagent control verification expired"
+    );
+    assert!(!work_exists(&sb, &id));
+    let launched = launches(&sb);
+    assert_eq!(launched.len(), 2, "{launched:?}");
+    assert_eq!(launched[1]["enforcement_mode"], Value::Null);
+    assert_eq!(launched[1]["enforcement_token"], false);
+    assert!(!launched[1]["argv"].to_string().contains("--settings"));
+}
+
+#[test]
 fn a_persons_terminal_retry_stays_guarded_and_other_managed_roots_are_refused() {
     let (sb, service) = running(STRATEGY);
     certify(&sb, &service);

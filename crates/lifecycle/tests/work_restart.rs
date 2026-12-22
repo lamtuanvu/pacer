@@ -65,10 +65,14 @@ fn rev(state: &mut AdmissionState) -> i64 {
 
 #[test]
 fn failed_work_requeues_as_a_waiting_retry() {
-    let (_d, mut state) = seed(json!({"delegationEnforcement": "strict"}), |_| {});
+    // It failed on a fallback; the retry is a run of its own, so nothing counts as tried.
+    let (_d, mut state) = seed(json!({"delegationEnforcement": "strict"}), |t| {
+        t["fallbackPending"] = json!(true);
+    });
     let r = rev(&mut state);
     let task = retry(&mut state, "r1", r, &json!({"id": ID})).unwrap();
     assert_eq!(task["state"], "queued");
+    assert!(task.get("fallbackPending").is_none());
     assert_eq!(task["queue"]["reason"], "waiting_retry");
 }
 

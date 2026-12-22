@@ -1629,6 +1629,77 @@ fn a_human_root_behind_a_full_slot_is_not_unmanaged_while_the_machine_is_held() 
 }
 
 #[test]
+fn a_retried_human_root_keeps_its_work_node_while_the_machine_is_held() {
+    use pacer_lifecycle::work_restart::{Restart, RestartRequest, restart_work};
+    let f = Fixture::new();
+    f.create(B, 1.0, |_| {});
+    assert_eq!(f.tick(10.0).launched, [B]);
+    // A ran once, fell back and was stopped before the fallback started.
+    f.create_with(A, 2.0, strict(), |t| {
+        t["origin"] = json!("human");
+        t["attempts"] = json!([{"executor": "codex", "startedAt": 2.0, "endedAt": 3.0}]);
+    });
+    let mut state = f.state();
+    for patch in [
+        json!({"state": "running"}),
+        json!({"state": "stopped", "fallbackPending": true}),
+    ] {
+        let write = |t: &mut Value| {
+            for (key, value) in patch.as_object().unwrap() {
+                t[key] = value.clone();
+            }
+            Ok(())
+        };
+        state.tasks.update_current(A, 11.0, write).unwrap();
+    }
+    let request = RestartRequest {
+        request_id: "retry-1",
+        expect_rev: f.task(A)["rev"].as_i64().unwrap(),
+        grant: None,
+        input: &json!({}),
+        now: 12.0,
+        executor_usable: &|_| true,
+    };
+    let retry = Restart::Retry { feedback: None };
+    restart_work(&mut state.tasks, A, &retry, &request, &|_| false).unwrap();
+    // B holds the one slot, the machine is held and the strict check refuses.
+    f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
+    *f.host.strict.lock().unwrap() = Some(Err("Could not verify codex version".into()));
+    assert!(f.tick(13.0).launched.is_empty());
+    assert!(f.state().work(A).unwrap().is_some(), "still managed work");
+    assert!(f.task(A)["managedSkip"].is_null());
+    // The hold ends and the check passes again: the retry launches as strict work.
+    f.host.signals.lock().unwrap().memory_pressure = None;
+    *f.host.strict.lock().unwrap() = None;
+    let done = |t: &mut Value| {
+        t["state"] = json!("done");
+        Ok(())
+    };
+    f.state().tasks.update_current(B, 14.0, done).unwrap();
+    assert_eq!(f.tick(60.0).launched, [A]);
+    let work = f.state().work(A).unwrap().expect("still managed work");
+    assert_eq!(work["options"]["delegationEnforcement"], "strict");
+    assert!(f.task(A)["managedSkip"].is_null());
+}
+
+#[test]
+fn a_fallback_of_a_human_root_is_not_a_fresh_start_for_the_machine_hold() {
+    let f = Fixture::new();
+    f.create(B, 1.0, |_| {});
+    assert_eq!(f.tick(10.0).launched, [B]);
+    f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
+    *f.host.strict.lock().unwrap() = Some(Err("Executor codex is not installed".into()));
+    f.create_with(A, 2.0, strict(), |t| {
+        t["origin"] = json!("human");
+        t["fallbackPending"] = json!(true);
+        t["attempts"] = json!([{"executor": "opencode", "startedAt": 2.0, "endedAt": 3.0}]);
+    });
+    f.tick(11.0);
+    assert!(f.state().work(A).unwrap().is_none());
+    assert_eq!(f.task(A)["managedSkip"]["reason"], "refused");
+}
+
+#[test]
 fn a_strict_conversation_is_never_certified() {
     let f = Fixture::new();
     f.create_with(A, 1.0, strict(), |t| {
