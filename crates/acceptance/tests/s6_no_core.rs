@@ -230,6 +230,8 @@ fn stored(sb: &Sandbox, id: &str) -> i64 {
         .unwrap()
 }
 
+type Env<'a> = Vec<(&'a str, &'a str)>;
+
 /// The live run, its running step task and that task's work grant, and the run's planner grant.
 struct Callers {
     task: String,
@@ -343,7 +345,7 @@ fn workflow_definition_operations_check_every_caller_with_the_core_off() {
     let dead_work = format!("pwg_{}", "cd".repeat(32));
     let foreign = "t-20261222-120001-abcd";
     // (caller, its environment, whether the reads answer)
-    let table: Vec<(&str, Vec<(&str, &str)>, bool)> = vec![
+    let table: Vec<(&str, Env, bool)> = vec![
         ("ambient task id", vec![("PACER_TASK_ID", task)], true),
         ("unknown task id", vec![("PACER_TASK_ID", foreign)], true),
         (

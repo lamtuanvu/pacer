@@ -1,6 +1,7 @@
 //! The validation corpus: every source was answered by the TypeScript `workflow.validate`
 //! (`tests/oracle/corpus.ts` regenerates it), and the Rust operation must answer the same
 //! errors, in the same order and text, and store the same definition.
+#![allow(clippy::result_large_err)]
 use pacer_foundation::Ctx;
 use pacer_workflow::{
     WorkflowError, definition_json, ops, schema::WorkflowDef, validate::check_source,
