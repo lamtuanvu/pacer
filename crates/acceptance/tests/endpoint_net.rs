@@ -445,3 +445,60 @@ fn available_models_run_opencode_with_a_denylisted_environment_and_cache_the_ans
     assert_eq!(calls, 1, "the second answer comes from the 10 minute cache");
     assert!(home.join("cache/available-models").is_dir());
 }
+
+/// `pacer-endpoints` off: nothing that uses the endpoint starts. The connection test runs no agent
+/// with the key and writes no config, and no model server is asked.
+#[test]
+fn a_connection_test_starts_nothing_while_pacer_endpoints_is_off() {
+    let mut sb = sandbox();
+    let (port, seen) = stub_server();
+    let home = sb.pacer_home();
+    write_key(&home);
+    let on = strategy(&format!("http://127.0.0.1:{port}/v1"));
+    let log = sb.scratch("opencode").join("log");
+    opencode_stub(&sb, &log, "printf ok > hello.txt");
+    sb.set_env("PACER_TEST_LOCAL_SERVER_PORTS", &format!("{port},{port}"));
+    sb.set_env("PACER_TEST_CATALOG_URL", "http://127.0.0.1:9/api.json");
+    let ran = || {
+        fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("argv:run")
+    };
+    let config = home.join("opencode/opencode.json");
+    fs::write(
+        home.join("strategy.yaml"),
+        format!("{on}plugins:\n  disabled: [pacer-endpoints]\n"),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let service = sb.serve();
+    for (op, params) in [
+        ("account.test", json!({"name": "ep"})),
+        (
+            "executor.setup.models",
+            json!({"provider": "ollama", "group": "local", "base_url": format!("http://127.0.0.1:{port}/v1")}),
+        ),
+    ] {
+        let reply = sb.http(&service, op, params);
+        assert_eq!(reply.status, 503, "{op}: {}", reply.body);
+        let error = reply.json()["error"].clone();
+        assert_eq!(error["code"], "plugin_unavailable", "{op}: {error}");
+        assert_eq!(
+            error["message"], "no enabled plugin provides OpenAI-compatible endpoints",
+            "{op}: {error}"
+        );
+    }
+    // The candidates still answer, without the local servers.
+    call(&sb, &service, "executor.setup.candidates", json!({}));
+    assert!(!ran(), "the test task ran");
+    assert!(!config.exists(), "a config was rendered");
+    assert!(test_dirs(&home).is_empty());
+    assert_eq!(seen.lock().map(|v| v.len()).unwrap_or(99), 0);
+    drop(service);
+    // The same request with the plugin on runs the task, so the checks above can fail.
+    fs::write(home.join("strategy.yaml"), on).unwrap_or_else(|e| panic!("{e}"));
+    let service = sb.serve();
+    let state = call(&sb, &service, "account.test", json!({"name": "ep"}));
+    assert_eq!(state["state"], "ready", "{state}");
+    assert!(ran());
+    assert!(config.exists());
+}
