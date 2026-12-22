@@ -607,7 +607,7 @@ fn seed_typescript_home(fx: &Fx) {
 }
 
 #[tokio::test]
-async fn built_ins_start_before_any_sync_and_with_a_failing_registry() {
+async fn built_ins_start_before_any_sync_and_are_listed_but_refused_with_an_unreadable_strategy() {
     for broken in [false, true] {
         let fx = Fx::new();
         seed_typescript_home(&fx);
@@ -631,7 +631,25 @@ async fn built_ins_start_before_any_sync_and_with_a_failing_registry() {
             feature["invalid"], false,
             "an identical text is valid again"
         );
-        plugins::assert_definition_startable(&fx.ctx, &fx.host, "pacer-dev/feature").unwrap();
+        for start in [
+            plugins::assert_definition_startable,
+            plugins::probe_definition_startable,
+        ] {
+            let started = start(&fx.ctx, &fx.host, "pacer-dev/feature");
+            if !broken {
+                started.unwrap();
+                continue;
+            }
+            // `assertPluginAllowsWorkflowStart` lists the plugins, which throws the read error.
+            let refused = started.unwrap_err();
+            let path = fx.ctx.pacer_home.join("strategy.yaml");
+            let text = format!(
+                "invalid strategy {}:\n  - YAML syntax error: ",
+                path.display()
+            );
+            assert_eq!(refused.code, Code::Internal, "{refused:?}");
+            assert!(refused.message.starts_with(&text), "{refused:?}");
+        }
         // An older version the bundled set no longer carries stays put.
         let old = fx.row("pacer-dev/old").unwrap();
         assert_eq!(old["origin"], "plugin:pacer-dev@0.1.0");

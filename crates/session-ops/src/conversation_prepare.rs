@@ -308,13 +308,15 @@ pub(crate) async fn prepare(ctx: &Ctx, params: &Value) -> Result<Value, CoreErro
             Err(error) => (String::new(), "unknown".into(), Some(error.message)),
         };
         // A usable CLI asks `agentSession.capabilities`, which fails while its plugin is off, so `session.prepare` fails.
-        if reason.is_none() {
+        // Its capabilities are the CLI's own: an executor routing excludes is unavailable but keeps them.
+        let usable = reason.is_none();
+        if usable {
             pacer_plugin_ops::bundled::call_gate(ctx, "pacer-agent-session")?;
         }
         let reason = reason.or(excluded);
         let available = reason.is_none();
         let mut entry = json!({"id":id,"agent":agent,"account":pacer_lifecycle::resolve_runner(&strategy,id).map(|r| &r["account"]),"version":version,"available":available,
-            "capabilities":{"interactive":available,"resume":available,"launchImages":available && agent=="codex","liveImages":false,"files":available}});
+            "capabilities":{"interactive":usable,"resume":usable,"launchImages":usable && agent=="codex","liveImages":false,"files":usable}});
         if let Some(reason) = reason {
             entry["reason"] = json!(reason);
         }
