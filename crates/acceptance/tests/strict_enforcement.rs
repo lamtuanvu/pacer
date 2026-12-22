@@ -94,7 +94,7 @@ fn submit_goal(sb: &Sandbox, goal: &str) -> String {
 }
 
 fn task(sb: &Sandbox, id: &str) -> Value {
-    AdmissionState::open(&sb.pacer_home())
+    AdmissionState::open(sb.pacer_home())
         .unwrap()
         .read(id)
         .unwrap()
@@ -102,7 +102,7 @@ fn task(sb: &Sandbox, id: &str) -> Value {
 }
 
 fn work_exists(sb: &Sandbox, id: &str) -> bool {
-    AdmissionState::open(&sb.pacer_home())
+    AdmissionState::open(sb.pacer_home())
         .unwrap()
         .work(id)
         .unwrap()
@@ -110,7 +110,7 @@ fn work_exists(sb: &Sandbox, id: &str) -> bool {
 }
 
 fn rows(sb: &Sandbox, sql: &str, id: &str) -> Vec<Value> {
-    let mut state = AdmissionState::open(&sb.pacer_home()).unwrap();
+    let mut state = AdmissionState::open(sb.pacer_home()).unwrap();
     let db = state.tasks.connection().unwrap();
     let mut statement = db.prepare(sql).unwrap();
     statement
@@ -414,7 +414,7 @@ fn forged_or_unreadable_evidence_is_refused_at_the_launch() {
     let (sb, service) = running(STRATEGY);
     certify(&sb, &service);
     let forge = |sql: &str| {
-        let mut state = AdmissionState::open(&sb.pacer_home()).unwrap();
+        let mut state = AdmissionState::open(sb.pacer_home()).unwrap();
         state.tasks.connection().unwrap().execute(sql, []).unwrap();
     };
     // Evidence the host cannot read: the fingerprint still matches, so the resolve lets the

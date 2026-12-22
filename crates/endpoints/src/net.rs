@@ -51,10 +51,42 @@ impl Transport for UreqTransport {
         timeout: Duration,
         max_body: usize,
     ) -> Result<Response, NetFailure> {
+        get_via(None, url, bearer, timeout, max_body)
+    }
+}
+
+/// A transport that goes through the given proxy URL (`None` goes direct). Used where the
+/// reference's `fetch` honours the proxy environment.
+pub struct ProxiedTransport(pub Option<String>);
+
+impl Transport for ProxiedTransport {
+    fn get(
+        &self,
+        url: &str,
+        bearer: Option<&Secret>,
+        timeout: Duration,
+        max_body: usize,
+    ) -> Result<Response, NetFailure> {
+        let proxy = match &self.0 {
+            Some(p) => Some(ureq::Proxy::new(p).map_err(|_| NetFailure::Unreachable)?),
+            None => None,
+        };
+        get_via(proxy, url, bearer, timeout, max_body)
+    }
+}
+
+fn get_via(
+    proxy: Option<ureq::Proxy>,
+    url: &str,
+    bearer: Option<&Secret>,
+    timeout: Duration,
+    max_body: usize,
+) -> Result<Response, NetFailure> {
+    {
         let agent = ureq::Agent::config_builder()
             .max_redirects(0)
             .http_status_as_error(false)
-            .proxy(None)
+            .proxy(proxy)
             .timeout_global(Some(timeout))
             .build()
             .new_agent();

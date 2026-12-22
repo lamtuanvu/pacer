@@ -10,6 +10,7 @@ mod pty_writer;
 pub mod report_dest;
 pub mod run_dir;
 pub mod socket;
+pub mod type_in;
 
 mod stop_control;
 

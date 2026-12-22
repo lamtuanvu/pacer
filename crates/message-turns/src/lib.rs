@@ -17,9 +17,11 @@
 #![allow(clippy::result_large_err)] // CoreError is part of the public handler API by value.
 mod admit;
 mod bridge;
+mod live;
 mod run_end;
 
 pub use bridge::NativeBridge;
+pub use live::{LiveDeps, live_tick, live_tick_task};
 pub use run_end::{MessageTurns, on_run_ended};
 
 use pacer_foundation::{
@@ -139,6 +141,16 @@ fn replaced_by_retry(store: &mut TaskStore, t: &Value) -> Result<bool, StoreErro
     Ok(started <= retry["createdAt"].as_f64().unwrap_or(0.0))
 }
 
+/// `liveRun`: a local interactive run whose terminal remains under pacer's control.
+fn interactive_run(t: &Value) -> bool {
+    !truthy(t.pointer("/run/host"))
+        && !truthy(t.pointer("/run/takeover"))
+        && t.pointer("/takeover/state").and_then(Value::as_str) != Some("driving")
+        && t.pointer("/run/dir")
+            .and_then(Value::as_str)
+            .is_some_and(|dir| Path::new(dir).join("interactive.json").exists())
+}
+
 /// A running attempt whose tracker can take a turn: the wrapper was launched (not only
 /// reserved) and nobody is driving the session by hand (takeover, S5.9).
 fn live_attempt(t: &Value) -> Option<(std::path::PathBuf, i32)> {
@@ -170,9 +182,14 @@ fn turn_blocked(
     }
     let id = text(t, "id").unwrap_or_default();
     let state = text(t, "state").unwrap_or_default();
+    // A live interactive run, or a running conversation, takes its messages between turns
+    // (`liveTick`); an ended conversation cannot.
+    if state == "running" && interactive_run(t) {
+        return Ok(Some("live"));
+    }
     if text(t, "interactionMode") == Some("conversation") {
-        // Typing into a conversation's PTY belongs to the session host (S5.8).
-        return Ok(Some("live_unavailable"));
+        let running = state == "running" && t.pointer("/run/dir").is_some_and(Value::is_string);
+        return Ok(Some(if running { "live" } else { "live_unavailable" }));
     }
     // A managed work child pulls its messages (`msg.inbox`) while it is queued or running, as
     // in TypeScript; it is never steered.
@@ -203,14 +220,49 @@ fn turn_blocked(
         return Ok(Some("cap"));
     }
     let root = messages::root_of(store, &format!("task:{id}"))?;
-    let max = policy::effective(&mut policy::Store::new(&ctx.pacer_home), Some(&root))?
-        .pointer("/config/tree/max_turns")
-        .and_then(Value::as_i64)
-        .unwrap_or(i64::MAX);
-    if messages::turns_for_root(store, &root)? >= max {
+    if messages::turns_for_root(store, &root)? >= max_turns(ctx, &root)? {
         return Ok(Some("cap"));
     }
     Ok(None)
+}
+
+/// `effectivePolicy({root}).config.tree.max_turns`.
+pub(crate) fn max_turns(ctx: &Ctx, root: &str) -> Result<i64, StoreError> {
+    Ok(
+        policy::effective(&mut policy::Store::new(&ctx.pacer_home), Some(root))?
+            .pointer("/config/tree/max_turns")
+            .and_then(Value::as_i64)
+            .unwrap_or(i64::MAX),
+    )
+}
+
+/// `beginTurn` for a live session: whether the next turn may be typed into it now.
+pub(crate) enum LiveAdmission {
+    Live,
+    Held(admit::Hold),
+    Not,
+}
+
+/// `beginTurn` with `quiet`: the live turn is admitted fresh (`admitTurn` with `live`); a hold is
+/// returned for the caller to report.
+pub(crate) fn begin_live(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    id: &str,
+) -> Result<LiveAdmission, CoreError> {
+    let t = store.read(id).map_err(store_error)?;
+    match turn_blocked(ctx, store, t.as_ref(), Source::default()).map_err(store_error)? {
+        Some("live") => {}
+        Some(_) | None => return Ok(LiveAdmission::Not),
+    }
+    if t.as_ref().is_none_or(|t| session_agent(t).is_none()) {
+        return Ok(LiveAdmission::Not);
+    }
+    Ok(match admit::admit(ctx, store, id, true)? {
+        None => LiveAdmission::Not,
+        Some(Ok(_)) => LiveAdmission::Live,
+        Some(Err(hold)) => LiveAdmission::Held(hold),
+    })
 }
 
 fn work_max_attempts(store: &mut TaskStore, id: &str) -> Result<u64, StoreError> {
@@ -369,10 +421,21 @@ fn live(
     t: &Value,
     message: Option<&Value>,
 ) -> Result<Value, CoreError> {
+    let id = text(t, "id").unwrap_or_default().to_owned();
+    // An interactive session takes its messages between turns (`liveTick`): policy admits the
+    // live turn first, and the messages stay pending until the poll types them in.
+    if text(t, "interactionMode") == Some("conversation") || interactive_run(t) {
+        if session_agent(t).is_none() {
+            return Ok(delivery("live_unavailable"));
+        }
+        return Ok(match admit_or_hold(ctx, store, &id, true)? {
+            Ok(_) => delivery("live"),
+            Err(held) => held,
+        });
+    }
     let Some((dir, pid)) = live_attempt(t) else {
         return Ok(delivery("queued"));
     };
-    let id = text(t, "id").unwrap_or_default().to_owned();
     if let Some(m) = message.filter(|m| text(m, "kind") == Some("answer"))
         && let Some(done) = live_answer(ctx, store, &id, &dir, pid, m)?
     {
@@ -481,3 +544,6 @@ pub fn recover(ctx: &Ctx) -> Vec<(String, Value)> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod live_tests;

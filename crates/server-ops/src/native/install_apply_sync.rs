@@ -14,8 +14,13 @@ pub fn uses_effects(op: &str) -> bool {
 }
 
 /// Work-grant callers, and a task worktree as the process directory, whose executor
-/// check needs Core (`isExecutorSession` confirms the Orca provider from the strategy).
+/// check needs Core (`isExecutorSession` confirms the Orca provider from the strategy). With the
+/// core off nothing forwards: the caller table refuses a grant or a task worktree (both are
+/// upgrade operations) before the request reaches here (SW4-1).
 pub fn stays_forwarded(ctx: &Ctx, op: &str) -> bool {
+    if pacer_foundation::core_off::is_off() {
+        return false;
+    }
     let grant = match op {
         "service.install" => install_ops::stays_forwarded(ctx),
         "update.apply" => apply::stays_forwarded(ctx),

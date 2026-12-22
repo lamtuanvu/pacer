@@ -41,7 +41,11 @@ use pacer_foundation::{
 use serde_json::{Map, Value};
 
 /// `service.status` inputs that only the TypeScript core reproduces. `update.check` is native.
+/// With the core off nothing forwards (SW4-3): the native reply is the answer on every platform.
 pub fn service_update_stays_forwarded(ctx: &Ctx, op: &str) -> bool {
+    if pacer_foundation::core_off::is_off() {
+        return false;
+    }
     if ctx
         .env
         .get("PACER_ENFORCEMENT_TOKEN")

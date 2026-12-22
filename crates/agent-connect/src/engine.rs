@@ -606,6 +606,7 @@ impl Engine {
             CoreError::new(Code::Conflict, "The undo target changed after preview")
                 .hint("Review a fresh repair preview before undoing.")
         };
+        // A missing revision is refused before any record is looked up (`agentUndo`, N4).
         let Some(revision) = revision.filter(|r| !r.is_empty()) else {
             return Err(stale());
         };

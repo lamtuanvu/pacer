@@ -353,3 +353,37 @@ fn a_managed_running_executable_counts_even_when_pacer_bin_is_not() {
         Some("homebrew")
     );
 }
+
+/// A hand-written cache whose `latest` is an array: TypeScript tests `String(array)` with the
+/// version pattern, so a one-element array of a version is a cache hit that echoes the array.
+#[test]
+fn an_array_latest_in_the_cache_is_read_as_its_string() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(
+        dir.path(),
+        &[("PACER_RELEASE_BASE", "file:///nonexistent-feed")],
+    );
+    std::fs::create_dir_all(&ctx.pacer_home).unwrap();
+    let write = |latest: &str| {
+        std::fs::write(
+            ctx.pacer_home.join("update-check.json"),
+            format!("{{\"checkedAt\":1000000.5,\"latest\":{latest},\"channel\":\"stable\"}}"),
+        )
+        .unwrap();
+    };
+    write("[\"99.0.0\"]");
+    let reply = run(&ctx, json!({})).unwrap();
+    assert_eq!(reply["latest"], json!(["99.0.0"]));
+    assert_eq!(reply["available"], true);
+    write("[[\"99.0.0\"]]");
+    assert_eq!(run(&ctx, json!({})).unwrap()["latest"], json!([["99.0.0"]]));
+    // Not a version once joined: the cache is dropped, as for any bad `latest`.
+    for bad in ["[\"99.0.0\",\"1.0.0\"]", "[]", "[null]", "[99]", "{}"] {
+        write(bad);
+        let cache = crate::check::check_for_update(&ctx, false, None);
+        assert!(
+            cache.is_none_or(|c| c.latest_raw.is_none()),
+            "{bad} must not be a cache hit"
+        );
+    }
+}
