@@ -423,6 +423,7 @@ pub fn insert_human_question(
     answer_type: &str,
     options: Option<&[String]>,
     answerer: &str,
+    link_canvas: Option<&str>,
     now: f64,
 ) -> Result<String, CoreError> {
     let id = new_id("q_");
@@ -430,7 +431,7 @@ pub fn insert_human_question(
         .filter(|o| !o.is_empty())
         .map(|o| Value::Array(o.iter().map(|v| json!({"value": v})).collect()).to_string());
     db.execute(
-        "INSERT INTO workflow_questions(id, run_id, step_id, attempt, branch, asker_task_id, asker_kind, text, answer_type, options, recommended, blocks, artifact, answerer, chain, suggested, answer, answered_by, status, rev, created_at, answered_at) VALUES (?, ?, ?, ?, ?, NULL, 'human_step', ?, ?, ?, NULL, 'step', NULL, ?, '[]', NULL, NULL, NULL, 'open', 1, ?, NULL)",
+        "INSERT INTO workflow_questions(id, run_id, step_id, attempt, branch, asker_task_id, asker_kind, text, answer_type, options, recommended, blocks, artifact, answerer, chain, suggested, answer, answered_by, status, rev, created_at, answered_at, link_canvas) VALUES (?, ?, ?, ?, ?, NULL, 'human_step', ?, ?, ?, NULL, 'step', NULL, ?, '[]', NULL, NULL, NULL, 'open', 1, ?, NULL, ?)",
         params![
             id,
             key.run_id,
@@ -441,7 +442,8 @@ pub fn insert_human_question(
             answer_type,
             options,
             answerer,
-            now
+            now,
+            link_canvas
         ],
     )
     .map_err(internal)?;

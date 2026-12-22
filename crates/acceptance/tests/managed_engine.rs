@@ -808,8 +808,9 @@ fn plugin_classified() -> (String, Classifier) {
 
 /// I1 to I4: a plugin that provides the `ollama` classifier adapter is asked, under its grant
 /// and the call's deadline. Answering, it decides the kind (`performance`, so grok). Disabled,
-/// not granted, too slow or dead, it is not the answer: the built-in adapter (nothing listens)
-/// fails, the decision falls back to the rules and codex takes the task.
+/// not granted, too slow or dead, it is not the answer and codex takes the task. The bundled
+/// `pacer-classify` comes first in `find`, so the plugin is asked only with that row off; then
+/// the rules have no provider either, and a failed ask decides (and logs) nothing.
 #[test]
 fn i1_to_i4_a_classifier_plugin_answers_and_a_missing_one_falls_back() {
     for (case, mode, enable, disable) in [
@@ -819,7 +820,11 @@ fn i1_to_i4_a_classifier_plugin_answers_and_a_missing_one_falls_back() {
         ("times out", "slow", true, false),
         ("crashes", "die", true, false),
     ] {
-        let (strategy, _c) = plugin_classified();
+        let (mut strategy, _c) = plugin_classified();
+        let bundle_off = enable && !disable;
+        if bundle_off {
+            strategy.push_str("plugins:\n  disabled: [pacer-classify]\n");
+        }
         let (sb, _engine) = sandbox("", "first");
         fs::write(sb.pacer_home().join("strategy.yaml"), strategy).unwrap();
         let dir = install_classifier(&sb, mode);
@@ -847,7 +852,8 @@ fn i1_to_i4_a_classifier_plugin_answers_and_a_missing_one_falls_back() {
             task(&sb, &service, &id)
         );
         let kind = logged(&sb, "task_kind", &id);
-        assert_eq!(kind.len(), 1, "{case}: {kind:?}");
+        let entries = usize::from(!bundle_off || case == "answers");
+        assert_eq!(kind.len(), entries, "{case}: {kind:?}");
         if case == "answers" {
             assert_eq!(task(&sb, &service, &id)["executor"], "grok", "{case}");
             assert_eq!(kind[0]["adapter"], "ollama", "{case}: {}", kind[0]);
@@ -855,9 +861,11 @@ fn i1_to_i4_a_classifier_plugin_answers_and_a_missing_one_falls_back() {
             assert!(calls(&dir) >= 1, "{case}");
         } else {
             assert_eq!(task(&sb, &service, &id)["executor"], "codex", "{case}");
-            assert_eq!(kind[0]["fallback"], true, "{case}: {}", kind[0]);
-            assert_eq!(kind[0]["fallback_from"], "ollama", "{case}");
-            assert_eq!(kind[0]["adapter"], "rules", "{case}");
+            for entry in &kind {
+                assert_eq!(entry["fallback"], true, "{case}: {entry}");
+                assert_eq!(entry["fallback_from"], "ollama", "{case}");
+                assert_eq!(entry["adapter"], "rules", "{case}");
+            }
             let asked = calls(&dir);
             if matches!(case, "disabled" | "not granted") {
                 assert_eq!(asked, 0, "{case}: the plugin was asked");

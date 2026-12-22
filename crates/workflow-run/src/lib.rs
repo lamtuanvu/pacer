@@ -64,6 +64,10 @@ mod w3_tests;
 #[path = "tests/w4.rs"]
 mod w4_tests;
 
+#[cfg(test)]
+#[path = "tests/n6b.rs"]
+mod n6b_tests;
+
 mod branch_ports;
 mod credentials;
 mod orchestration_ports;

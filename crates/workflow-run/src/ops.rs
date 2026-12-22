@@ -2,7 +2,7 @@
 //! and `step.retry` with the core off (`src/api/ops-workflow.ts`). Run grants and participant
 //! reads use the same stored principal and target checks as the grant module.
 use crate::params::{self, Shape};
-use crate::{deps, service};
+use crate::{db, deps, service};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, NativeOp, OpFuture},
@@ -249,6 +249,7 @@ fn start(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             priority: params::text(&p, "priority").map(str::to_owned),
             publish: params::text(&p, "publish").map(str::to_owned),
             origin: Some("human".into()),
+            ..Default::default()
         };
         blocking(ctx, move |ctx| {
             let tasks = deps::step_tasks()?;
@@ -257,6 +258,22 @@ fn start(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         })
         .await
     })
+}
+
+/// What `run.start` does for an operation that starts a run on the person's behalf (a canvas
+/// kind's workflow or a build): the caller is checked by that operation, the run is the same.
+pub async fn start_for_caller(ctx: &Ctx, input: service::StartInput) -> Result<Value, CoreError> {
+    blocking(ctx, move |ctx| {
+        let tasks = deps::step_tasks()?;
+        let host = deps::plugin_host(&ctx);
+        service::start_run(&ctx, tasks.as_ref(), &host, &input)
+    })
+    .await
+}
+
+/// A run's stored row, as `run.list` shows it.
+pub fn run_row(ctx: &Ctx, id: &str) -> Result<Value, CoreError> {
+    Ok(db::require_run(&db::open(ctx)?, id)?.to_value())
 }
 
 fn get(ctx: &Ctx, params: Value) -> OpFuture<'_> {

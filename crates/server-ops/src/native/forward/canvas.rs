@@ -29,5 +29,11 @@ pub fn stays_forwarded(_ctx: &Ctx, op: &str, _params: &Value) -> bool {
             | "canvas.board.remove"
             | "canvas.board.revisions"
             | "canvas.board.restore"
+            | "canvas.kind.list"
+            | "canvas.kind.enable"
+            | "canvas.kind.disable"
+            | "canvas.kind.start"
+            | "canvas.kind.build"
+            | "canvas.url.report"
     ) && !pacer_foundation::core_off::is_off()
 }

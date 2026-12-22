@@ -146,7 +146,7 @@ fn out_step(step: &Map<String, Y>) -> Y {
             take(&mut out, step, &["approves"]);
             if let Some(Y::Object(q)) = get(step, "question") {
                 let mut question = Map::new();
-                take(&mut question, q, &["text", "kind", "options"]);
+                take(&mut question, q, &["text", "kind", "options", "link"]);
                 out.insert("question".into(), Y::Object(question));
             }
         }

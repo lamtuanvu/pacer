@@ -1215,3 +1215,64 @@ fn live_delivery_crash_retry_adopts_receipt_and_never_answers_the_next_request()
     assert_eq!(mailboxes(), files);
     ok(&sb, &s, "task.stop", json!({"id":task}));
 }
+
+/// N6b: a question's `link.canvas` is resolved when the question is raised and shown by the
+/// question reads (TS `resolveQuestionLink`); a link that is no canvas project id fails the step
+/// start naming the step, and the definition is validated like the TypeScript schema.
+#[test]
+fn a_question_link_names_its_canvas_and_a_bad_link_fails_the_step_start() {
+    let sb = setup();
+    let s = sb.serve();
+    let def = |id: &str, link: Value| json!({"id":id,"version":1,"entry":"q","steps":{"q":{"type":"human","decision":"must","question":{"text":"Continue?","kind":"yes_no","link":link}},"done":{"type":"end"}},"edges":[["q","done"]]});
+    let start = |d: &Value| -> Value {
+        ok(&sb, &s, "workflow.add", json!({"source":d.to_string()}));
+        ok(
+            &sb,
+            &s,
+            "run.start",
+            json!({"workflow":d["id"],"repo":sb.repo(),"brief":"link fixture"}),
+        )
+    };
+    let linked = start(&def("question-link", json!({"canvas":"cnv_abcdefghij"})));
+    let run = linked["id"].as_str().unwrap();
+    let rows = questions(&sb, &s, run);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["link"], json!({"canvas":"cnv_abcdefghij"}));
+    assert_eq!(
+        db(&sb)
+            .query_row(
+                "SELECT link_canvas FROM workflow_questions WHERE run_id=?",
+                [run],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+        "cnv_abcdefghij"
+    );
+    // No link key without a link.
+    let plain = start(
+        &json!({"id":"question-plain","version":1,"entry":"q","steps":{"q":{"type":"human","decision":"must","question":{"text":"Continue?","kind":"yes_no"}},"done":{"type":"end"}},"edges":[["q","done"]]}),
+    );
+    assert!(
+        questions(&sb, &s, plain["id"].as_str().unwrap())[0]
+            .get("link")
+            .is_none()
+    );
+    // The definition is validated like TypeScript: strict keys, a bounded canvas template.
+    for (name, link) in [
+        ("extra", json!({"canvas":"cnv_abcdefghij","x":1})),
+        ("empty", json!({"canvas":""})),
+        ("long", json!({"canvas":"c".repeat(257)})),
+    ] {
+        let d = def(&format!("question-link-{name}"), link);
+        let r = sb.http(&s, "workflow.add", json!({"source":d.to_string()}));
+        assert_ne!(r.status, 200, "{name}: {}", r.body);
+    }
+    // A link that resolves to something that is no canvas project id fails the step start.
+    let bad = start(&def("question-link-bad", json!({"canvas":"not-a-canvas"})));
+    let run = ok(&sb, &s, "run.get", json!({"id":bad["id"]}));
+    assert_eq!(run["run"]["status"], "failed", "{run}");
+    assert_eq!(
+        run["run"]["reason"],
+        "entry start failed: step 'q': question.link.canvas resolves to \"not-a-canvas\", which is not a canvas project id (cnv_...)"
+    );
+}

@@ -63,6 +63,15 @@ pub trait Store {
         now: f64,
         fx: &mut Self::Effects,
     ) -> Result<Self::Advanced, CoreError>;
+    /// A settled fan-out branch row goes through its join (`joinFanout`), never through its own
+    /// edges. Returns false when the row's step is not a fan-out.
+    fn join_fanout_tx(
+        tx: &Transaction<'_>,
+        def: &WorkflowDef,
+        row: &StepRow,
+        now: f64,
+        fx: &mut Self::Effects,
+    ) -> Result<bool, CoreError>;
     fn load_def(db: &Connection, run: &RunRow) -> Result<Option<WorkflowDef>, CoreError>;
     fn settle_task_tx(
         tx: &Transaction<'_>,

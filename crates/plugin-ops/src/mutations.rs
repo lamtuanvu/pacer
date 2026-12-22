@@ -377,6 +377,16 @@ impl MutationOperations {
         let e = find(&runtime.refresh(ctx)?, id)?;
         Ok(with_skill_notes(json!({"id":id,"state":e.state}), &changed))
     }
+    /// `registry.enable` as the person's canvas kind step runs it: turning the kind on is the consent, so a
+    /// plugin that stays off until then (`off_by_default`) is granted and let through.
+    pub async fn enable_for_kind(
+        &self,
+        ctx: &Ctx,
+        runtime: &mut dyn MutationRuntime,
+        id: &str,
+    ) -> Result<Value, CoreError> {
+        self.enable(ctx, runtime, id, true).await
+    }
     pub async fn call(
         &self,
         ctx: &Ctx,
