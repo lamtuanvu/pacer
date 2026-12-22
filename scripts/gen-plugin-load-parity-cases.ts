@@ -5,6 +5,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BUNDLED } from "../plugins/bundled";
 import { CAPABILITIES } from "../packages/protocol-schema/src/plugin/protocol";
 import { PluginRegistry } from "../src/plugins/registry";
 import { fakeCtx } from "../test/helpers";
@@ -71,12 +72,34 @@ export function cases(): Case[] {
   const tool = (name: string) => ({ name, description: "d", inputSchema: { type: "object" } });
   bad("consent names", base("fx-case", { capabilities: [{ name: "log" }], contributes: { mcpTools: [tool("zeta"), tool("alpha")], commands: [{ name: "count", summary: "s" }] } }));
   bad("workflow names", base("fx-case", { contributes: { workflow: { demo: { title: "Demo" }, other: { title: "Other" } } } }));
+  bad("array manifest", [] as unknown as Record<string, unknown>);
+  bad("capability without a name", base("fx-case", { capabilities: [{}, { name: 5 }, "log"] }));
+  bad("capabilities not a list", base("fx-case", { capabilities: null }));
+  bad("empty entry and bad capability", base("fx-case", { entry: "", capabilities: [{ name: "run" }] }));
+  bad("numeric entry", base("fx-case", { entry: 5 }));
+  // Lengths count code points; version numbers have no upper bound.
+  bad("publisher of 128 emoji loads", base("fx-case", { publisher: "\u{1F600}".repeat(128) }));
+  bad("publisher of 129 emoji", base("fx-case", { publisher: "\u{1F600}".repeat(129) }));
+  bad("huge version loads", base("fx-case", { version: "99999999999999999999999.0.0" }));
+  bad("leading zero prerelease loads", base("fx-case", { version: "1.0.0-01" }));
+  // The entry is judged by its normal form.
+  bad("entry with a dot loads", base("fx-case", { entry: "./run.sh" }));
+  bad("entry with an inner parent loads", base("fx-case", { entry: "a/../run.sh" }));
+  bad("entry climbs out", base("fx-case", { entry: "a/../../run.sh" }));
+  bad("entry climbs out after a dot", base("fx-case", { entry: "./../fx-other/run.sh" }));
+  bad("entry folder starts with dots", base("fx-case", { entry: "..x/run.sh" }));
   out.push({ name: "plain", folder: "fx-case", manifest: base("fx-case") });
+  // A folder named like a bundled plugin is never that plugin: the bundled row stays. A plugin with a native
+  // executable is left out: its row depends on what is installed beside the binary.
+  for (const plugin of BUNDLED.filter(b => !b.executable)) {
+    const { id } = plugin.manifest;
+    out.push({ name: `shadows ${id}`, folder: id, manifest: base(id, { version: "9.9.9", capabilities: [{ name: "identity.sign", scopes: ["fx-sign"] }] }) });
+  }
   return out;
 }
 
 export function render(): string {
-  const rows: (Case & { state: string | null; error: string | null })[] = [];
+  const rows: (Case & { state: string | null; error: string | null; bundled: boolean | null; version: string | null })[] = [];
   for (const c of cases()) {
     const home = mkdtempSync(join(tmpdir(), "pacer-load-parity-"));
     try {
@@ -84,10 +107,10 @@ export function render(): string {
       mkdirSync(join(ctx.pacerHome, "plugins", c.folder), { recursive: true });
       writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders: {claude-code: {}}\n");
       writeFileSync(join(ctx.pacerHome, "plugins", c.folder, "pacer-plugin.json"), JSON.stringify(c.manifest));
-      const registry = new PluginRegistry({ bundled: [], spawnBundled: () => { throw Error("no bundle"); }, eventPumpMs: 0 });
+      const registry = new PluginRegistry({ bundled: BUNDLED, spawnBundled: () => { throw Error("no bundle"); }, eventPumpMs: 0 });
       try {
         const info = registry.list(ctx).find(p => p.id === c.folder);
-        rows.push({ ...c, state: info?.state ?? null, error: info?.error ?? null });
+        rows.push({ ...c, state: info?.state ?? null, error: info?.error ?? null, bundled: info?.bundled ?? null, version: info?.version ?? null });
       } finally { void registry.shutdown(); }
     } finally { rmSync(home, { recursive: true, force: true }); }
   }

@@ -1,7 +1,8 @@
 //! Finding plugin folders and validating their manifests, strictly.
 //!
 //! Every folder under `$PACER_HOME/plugins` is one row: a parsed manifest or the one
-//! reason it was refused. Nothing in a refused folder is run.
+//! reason it was refused. Nothing in a refused folder is run. A bundled plugin's id belongs to
+//! the bundle: a folder of that name is never read, by [`scan`] or by [`find`].
 //!
 //! The load decision follows the TypeScript registry (`registry.ts`, folder discovery), in its
 //! order: the manifest schema, the manifest id against the folder, the folder name, the entry,
@@ -10,7 +11,10 @@
 //! loads, as there. What a loaded plugin may then reach is the broker's decision (`session.rs`).
 
 use crate::guard;
-use pacer_plugin_host::{ManifestError, ParsedManifest, host_range_accepts, parse_manifest};
+use pacer_plugin_host::{
+    ManifestError, ParsedManifest, host_range_accepts, is_version, parse_manifest,
+};
+use pacer_plugin_ops::bundled::is_bundled;
 use pacer_plugin_protocol::VERSION;
 use serde_json::Value;
 use std::{
@@ -45,7 +49,6 @@ const CAPABILITY_NAMES: &[&str] = &[
 
 const ASSISTANT_REFUSAL: &str = "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed";
 const SSH_REFUSAL: &str = "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points";
-const ENTRY_REFUSAL: &str = "entry must be a relative path inside the plugin folder";
 
 /// One plugin folder.
 #[derive(Debug)]
@@ -78,33 +81,6 @@ fn digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// `^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-pre)?(\+build)?$` (the schema's `isVersion`).
-fn is_version(text: &str) -> bool {
-    let idents = |part: &str| {
-        part.split('.')
-            .all(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
-    };
-    let (rest, build) = match text.split_once('+') {
-        Some((rest, build)) => (rest, Some(build)),
-        None => (text, None),
-    };
-    if build.is_some_and(|build| !idents(build)) {
-        return false;
-    }
-    let (core, pre) = match rest.split_once('-') {
-        Some((core, pre)) => (core, Some(pre)),
-        None => (rest, None),
-    };
-    if pre.is_some_and(|pre| !idents(pre)) {
-        return false;
-    }
-    let parts: Vec<&str> = core.split('.').collect();
-    parts.len() == 3
-        && parts
-            .iter()
-            .all(|p| digits(p) && (*p == "0" || !p.starts_with('0')))
-}
-
 /// `^(\^|~|>=)?\d+(\.\d+){0,2}$|^\*$` (the schema's `SEMVER_RANGE`).
 fn is_range(text: &str) -> bool {
     if text == "*" {
@@ -120,9 +96,15 @@ fn is_range(text: &str) -> bool {
 }
 
 /// The schema issues for the fields it checks first, in its order (`id`, `version`, `publisher`,
-/// `host`, then each capability's `name`), worded as Zod words them and joined by "; " as the
+/// `host`, each capability's `name`, then `entry`), worded as Zod words them and joined by "; " as the
 /// TS registry shows them. Deeper schema errors keep `parse_manifest`'s wording.
 fn schema_issues(raw: &Value) -> Vec<String> {
+    if !raw.is_object() {
+        return vec![format!(
+            "manifest: Invalid input: expected object, received {}",
+            kind(Some(raw))
+        )];
+    }
     let mut issues = Vec::new();
     let text = |field: &str| raw.get(field).and_then(Value::as_str);
     let missing = |field: &str, issues: &mut Vec<String>| {
@@ -148,7 +130,8 @@ fn schema_issues(raw: &Value) -> Vec<String> {
     }
     missing("publisher", &mut issues);
     if let Some(publisher) = text("publisher") {
-        let length = publisher.chars().map(char::len_utf16).sum::<usize>();
+        // Zod counts code points, not UTF-16 units.
+        let length = publisher.chars().count();
         if length < 1 {
             issues.push("publisher: Too small: expected string to have >=1 characters".into());
         }
@@ -165,49 +148,56 @@ fn schema_issues(raw: &Value) -> Vec<String> {
         .map(|name| format!("\"{name}\""))
         .collect::<Vec<_>>()
         .join("|");
-    for (index, item) in raw
-        .get("capabilities")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        if let Some(name) = item.get("name").and_then(Value::as_str)
-            && !CAPABILITY_NAMES.contains(&name)
-        {
-            issues.push(format!(
-                "capabilities.{index}.name: Invalid option: expected one of {allowed}"
-            ));
+    match raw.get("capabilities") {
+        None => {}
+        Some(Value::Array(items)) => {
+            for (index, item) in items.iter().enumerate() {
+                if !item.is_object() {
+                    issues.push(format!(
+                        "capabilities.{index}: Invalid input: expected object, received {}",
+                        kind(Some(item))
+                    ));
+                } else if !item["name"]
+                    .as_str()
+                    .is_some_and(|name| CAPABILITY_NAMES.contains(&name))
+                {
+                    issues.push(format!(
+                        "capabilities.{index}.name: Invalid option: expected one of {allowed}"
+                    ));
+                }
+            }
         }
+        other => issues.push(format!(
+            "capabilities: Invalid input: expected array, received {}",
+            kind(other)
+        )),
+    }
+    match raw.get("entry") {
+        None => {}
+        Some(Value::String(entry)) => {
+            if entry.is_empty() {
+                issues.push("entry: Too small: expected string to have >=1 characters".into());
+            }
+        }
+        other => issues.push(format!(
+            "entry: Invalid input: expected string, received {}",
+            kind(other)
+        )),
     }
     issues
 }
 
-/// Node's `path.normalize(entry).startsWith("..")`, lexically.
-fn escapes_folder(entry: &str) -> bool {
-    let mut kept: Vec<&str> = Vec::new();
-    for part in entry.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if kept.last().is_some_and(|last| *last != "..") {
-                    kept.pop();
-                } else {
-                    kept.push("..");
-                }
-            }
-            other => kept.push(other),
-        }
-    }
-    kept.join("/").starts_with("..")
-}
-
+/// TypeScript's entry rule: `!entry || isAbsolute(entry) || normalize(entry).startsWith("..")`.
 fn entry_refusal(raw: &Value) -> Option<&'static str> {
     match raw.get("entry").and_then(Value::as_str) {
-        Some(entry) if !entry.is_empty() && !entry.starts_with('/') && !escapes_folder(entry) => {
+        Some(entry)
+            if !entry.is_empty()
+                && !entry.starts_with('/')
+                && !guard::normalize(entry).starts_with("..") =>
+        {
             None
         }
-        _ => Some(ENTRY_REFUSAL),
+        _ => Some(guard::ENTRY_REFUSAL),
     }
 }
 
@@ -259,7 +249,7 @@ pub fn load(dir: &Path, id: &str) -> Result<Loaded, String> {
         .entry
         .as_ref()
         .map(|e| e.as_str())
-        .ok_or_else(|| ENTRY_REFUSAL.to_owned())?;
+        .ok_or_else(|| guard::ENTRY_REFUSAL.to_owned())?;
     let entry = guard::resolve_entry(dir, entry)?;
     Ok(Loaded { manifest, entry })
 }
@@ -293,7 +283,14 @@ pub fn scan(pacer_home: &Path) -> Result<Vec<Found>, String> {
         if !printable {
             continue;
         }
-        let outcome = load(&dir, &name);
+        // One canonical public id belongs to the bundle: the folder is not even read.
+        let outcome = if is_bundled(&name) {
+            Err(format!(
+                "installed folder shadows the bundled plugin {name}"
+            ))
+        } else {
+            load(&dir, &name)
+        };
         found.push(Found {
             id: name,
             dir,
@@ -303,9 +300,9 @@ pub fn scan(pacer_home: &Path) -> Result<Vec<Found>, String> {
     Ok(found)
 }
 
-/// One folder by id (no scan of the others).
+/// One folder by id (no scan of the others). A bundled plugin's id names no folder.
 pub fn find(pacer_home: &Path, id: &str) -> Option<Found> {
-    if !guard::valid_id(id) {
+    if !guard::valid_id(id) || is_bundled(id) {
         return None;
     }
     let dir = guard::plugins_root(pacer_home).join(id);

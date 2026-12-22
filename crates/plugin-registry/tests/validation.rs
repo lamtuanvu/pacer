@@ -54,7 +54,10 @@ fn entry_paths_are_confined() {
     for (id, entry) in [
         ("fx-up", "../run.sh"),
         ("fx-abs", "/bin/sh"),
-        ("fx-dot", "./run.sh"),
+        ("fx-climb", "a/../../run.sh"),
+        ("fx-peer", "./../fx-up/run.sh"),
+        ("fx-dots", "a/../..x/run.sh"),
+        ("fx-self", "./"),
         ("fx-back", "a\\b"),
         ("fx-slash", "run.sh/"),
     ] {
@@ -77,15 +80,95 @@ fn clean_relative_refuses_every_escape_spelling() {
         "../x",
         "a/../../x",
         "/x",
-        "a//b/..",
         "a/",
-        "./a",
+        ".",
+        "a/..",
+        "./../x",
+        "a/./../../x",
+        "..x/a",
+        "a/../..x",
+        "./a/",
         "a\\b",
         "a\0b",
     ] {
         assert!(guard::clean_relative(bad).is_err(), "{bad:?}");
     }
-    assert!(guard::clean_relative("bin/run").is_ok());
+    for (entry, clean) in [
+        ("bin/run", "bin/run"),
+        ("./a", "a"),
+        ("././a", "a"),
+        ("a/../run.sh", "run.sh"),
+        ("bin//./run", "bin/run"),
+        ("a//b/..", "a"),
+        ("a/b/../../run.sh", "run.sh"),
+    ] {
+        assert_eq!(
+            guard::clean_relative(entry).unwrap(),
+            std::path::Path::new(clean),
+            "{entry:?}"
+        );
+    }
+}
+
+/// `./run.sh` and `a/../run.sh` load, as in TypeScript, and name the file `run.sh` names. The
+/// checks on that file are the same: a link out of the folder is refused however it is spelled.
+#[test]
+fn a_dotted_entry_loads_and_keeps_the_file_checks() {
+    let fx = Fx::new();
+    for (id, entry) in [
+        ("fx-dot", "./run.sh"),
+        ("fx-inner", "a/../run.sh"),
+        ("fx-deep", "bin/./../run.sh"),
+    ] {
+        let mut m = manifest(id);
+        m["entry"] = json!(entry);
+        let dir = fx.install_with(id, m);
+        let loaded = discover::load(&dir, id).unwrap_or_else(|e| panic!("{entry}: {e}"));
+        assert_eq!(loaded.entry, dir.canonicalize().unwrap().join("run.sh"));
+        fs::remove_file(dir.join("run.sh")).unwrap();
+        let outside = fx.tmp.path().join("outside.sh");
+        fs::write(&outside, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&outside, dir.join("run.sh")).unwrap();
+        assert!(refusal(&fx, id).contains("symbolic link"), "{entry}");
+    }
+    // A linked folder on the way is refused too.
+    let mut m = manifest("fx-via");
+    m["entry"] = json!("./bin/run.sh");
+    let dir = fx.install_with("fx-via", m);
+    let away = fx.tmp.path().join("away");
+    fs::create_dir(&away).unwrap();
+    fs::copy(dir.join("run.sh"), away.join("run.sh")).unwrap();
+    symlink(&away, dir.join("bin")).unwrap();
+    assert!(
+        refusal(&fx, "fx-via").contains("symbolic link"),
+        "{}",
+        refusal(&fx, "fx-via")
+    );
+}
+
+/// Every id in the bundled table names no plugin folder: neither discovery path reads it.
+#[test]
+fn a_bundled_id_is_never_a_folder_plugin() {
+    let fx = Fx::new();
+    let rows = pacer_plugin_ops::bundled::rows();
+    assert!(!rows.is_empty());
+    for row in rows {
+        fx.install(&row.id);
+        assert!(
+            discover::find(&fx.ctx.pacer_home, &row.id).is_none(),
+            "{}",
+            row.id
+        );
+    }
+    let found = discover::scan(&fx.ctx.pacer_home).unwrap();
+    assert_eq!(found.len(), rows.len());
+    for folder in found {
+        assert_eq!(
+            folder.outcome.unwrap_err(),
+            format!("installed folder shadows the bundled plugin {}", folder.id)
+        );
+    }
 }
 
 #[test]

@@ -13,7 +13,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "point agentSession",
@@ -29,7 +31,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "point observation",
@@ -45,7 +49,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "point decision",
@@ -61,7 +67,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "point assistant",
@@ -77,7 +85,9 @@
       }
     },
     "state": "refused",
-    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed"
+    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "point pairing",
@@ -98,7 +108,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for net.p2p"
+    "error": "needs a grant for net.p2p",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "point usage",
@@ -114,7 +126,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "point classifier",
@@ -130,7 +144,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "point notifier",
@@ -146,7 +162,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "point endpoint",
@@ -162,7 +180,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "point planner",
@@ -178,7 +198,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "point policy",
@@ -194,7 +216,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "point hostRunner",
@@ -214,7 +238,9 @@
       }
     },
     "state": "refused",
-    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points"
+    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "point remoteCaller",
@@ -230,7 +256,9 @@
       }
     },
     "state": "refused",
-    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points"
+    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "point executor",
@@ -250,7 +278,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability tasks.read",
@@ -268,7 +298,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for tasks.read"
+    "error": "needs a grant for tasks.read",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability events.subscribe",
@@ -286,7 +318,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for events.subscribe"
+    "error": "needs a grant for events.subscribe",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability process.spawn",
@@ -304,7 +338,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for process.spawn"
+    "error": "needs a grant for process.spawn",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability fs.read",
@@ -322,7 +358,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for fs.read"
+    "error": "needs a grant for fs.read",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability net.http",
@@ -340,7 +378,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for net.http"
+    "error": "needs a grant for net.http",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability secrets.resolve",
@@ -358,7 +398,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for secrets.resolve"
+    "error": "needs a grant for secrets.resolve",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability config.get",
@@ -376,7 +418,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for config.get"
+    "error": "needs a grant for config.get",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability entitlement.report",
@@ -394,7 +438,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for entitlement.report"
+    "error": "needs a grant for entitlement.report",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability log",
@@ -412,7 +458,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for log"
+    "error": "needs a grant for log",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability identity.sign",
@@ -433,7 +481,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for identity.sign"
+    "error": "needs a grant for identity.sign",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability net.p2p",
@@ -451,7 +501,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for net.p2p"
+    "error": "needs a grant for net.p2p",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability fs.write",
@@ -469,7 +521,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for fs.write"
+    "error": "needs a grant for fs.write",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability worktree",
@@ -487,7 +541,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for worktree"
+    "error": "needs a grant for worktree",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability usage.state",
@@ -505,7 +561,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for usage.state"
+    "error": "needs a grant for usage.state",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability hosts",
@@ -523,7 +581,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for hosts"
+    "error": "needs a grant for hosts",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability orca",
@@ -541,7 +601,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for orca"
+    "error": "needs a grant for orca",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability assistant.tool",
@@ -559,7 +621,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for assistant.tool"
+    "error": "needs a grant for assistant.tool",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability fs.tree",
@@ -577,7 +641,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for fs.tree"
+    "error": "needs a grant for fs.tree",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability canvas.projects",
@@ -598,7 +664,9 @@
       ]
     },
     "state": "needs_grant",
-    "error": "needs a grant for canvas.projects, fs.tree"
+    "error": "needs a grant for canvas.projects, fs.tree",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability run",
@@ -616,7 +684,9 @@
       ]
     },
     "state": "refused",
-    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "capability remote",
@@ -634,7 +704,9 @@
       ]
     },
     "state": "refused",
-    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "capability duplex",
@@ -652,7 +724,9 @@
       ]
     },
     "state": "refused",
-    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "capability bundle",
@@ -670,7 +744,9 @@
       ]
     },
     "state": "refused",
-    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "capability bogus",
@@ -688,7 +764,9 @@
       ]
     },
     "state": "refused",
-    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "id mismatch before assistant",
@@ -704,7 +782,9 @@
       }
     },
     "state": "refused",
-    "error": "manifest id fx-other does not match folder fx-case"
+    "error": "manifest id fx-other does not match folder fx-case",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "entry before assistant (absolute)",
@@ -720,7 +800,9 @@
       }
     },
     "state": "refused",
-    "error": "entry must be a relative path inside the plugin folder"
+    "error": "entry must be a relative path inside the plugin folder",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "entry before assistant (parent)",
@@ -736,7 +818,9 @@
       }
     },
     "state": "refused",
-    "error": "entry must be a relative path inside the plugin folder"
+    "error": "entry must be a relative path inside the plugin folder",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "entry before hostRunner (absolute)",
@@ -756,7 +840,9 @@
       }
     },
     "state": "refused",
-    "error": "entry must be a relative path inside the plugin folder"
+    "error": "entry must be a relative path inside the plugin folder",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "assistant before hostRunner",
@@ -777,7 +863,9 @@
       }
     },
     "state": "refused",
-    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed"
+    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "assistant before remoteCaller",
@@ -794,7 +882,9 @@
       }
     },
     "state": "refused",
-    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed"
+    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "hostRunner and remoteCaller",
@@ -815,7 +905,9 @@
       }
     },
     "state": "refused",
-    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points"
+    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "assistant before host range",
@@ -831,7 +923,9 @@
       }
     },
     "state": "refused",
-    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed"
+    "error": "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "hostRunner before host range",
@@ -851,7 +945,9 @@
       }
     },
     "state": "refused",
-    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points"
+    "error": "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "host range alone",
@@ -864,7 +960,9 @@
       "entry": "run.sh"
     },
     "state": "refused",
-    "error": "needs host >=99.0.0; this pacer serves 1.13.0"
+    "error": "needs host >=99.0.0; this pacer serves 1.13.0",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "executor and agentSession together load",
@@ -885,7 +983,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "capability issues join",
@@ -909,7 +1009,9 @@
       ]
     },
     "state": "refused",
-    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"; capabilities.2.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"; capabilities.2.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "bad version and capability",
@@ -927,7 +1029,9 @@
       ]
     },
     "state": "refused",
-    "error": "version: version is semver (MAJOR.MINOR.PATCH); capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\""
+    "error": "version: version is semver (MAJOR.MINOR.PATCH); capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "bad host and version",
@@ -940,7 +1044,9 @@
       "entry": "run.sh"
     },
     "state": "refused",
-    "error": "version: version is semver (MAJOR.MINOR.PATCH); host: host is a semver range such as ^1 or ^1.2.0"
+    "error": "version: version is semver (MAJOR.MINOR.PATCH); host: host is a semver range such as ^1 or ^1.2.0",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "empty publisher",
@@ -953,7 +1059,9 @@
       "entry": "run.sh"
     },
     "state": "refused",
-    "error": "publisher: Too small: expected string to have >=1 characters"
+    "error": "publisher: Too small: expected string to have >=1 characters",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "long publisher",
@@ -966,7 +1074,9 @@
       "entry": "run.sh"
     },
     "state": "refused",
-    "error": "publisher: Too big: expected string to have <=128 characters"
+    "error": "publisher: Too big: expected string to have <=128 characters",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "missing id",
@@ -978,7 +1088,9 @@
       "entry": "run.sh"
     },
     "state": "refused",
-    "error": "id: Invalid input: expected string, received undefined"
+    "error": "id: Invalid input: expected string, received undefined",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "numeric version",
@@ -991,7 +1103,9 @@
       "entry": "run.sh"
     },
     "state": "refused",
-    "error": "version: Invalid input: expected string, received number"
+    "error": "version: Invalid input: expected string, received number",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "bad id",
@@ -1004,7 +1118,9 @@
       "entry": "run.sh"
     },
     "state": "refused",
-    "error": "id: id is 2-64 lowercase letters, digits and hyphens"
+    "error": "id: id is 2-64 lowercase letters, digits and hyphens",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "reserved id",
@@ -1017,7 +1133,9 @@
       "entry": "run.sh"
     },
     "state": "refused",
-    "error": "id: plugin id pacer is reserved"
+    "error": "id: plugin id pacer is reserved",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "prerelease version loads",
@@ -1030,7 +1148,9 @@
       "entry": "run.sh"
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0-rc.1+b5"
   },
   {
     "name": "leading zero version",
@@ -1043,7 +1163,9 @@
       "entry": "run.sh"
     },
     "state": "refused",
-    "error": "version: version is semver (MAJOR.MINOR.PATCH)"
+    "error": "version: version is semver (MAJOR.MINOR.PATCH)",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "range forms load",
@@ -1056,7 +1178,9 @@
       "entry": "run.sh"
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "consent names",
@@ -1098,7 +1222,9 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for log, tool alpha, tool zeta, command count"
+    "error": "needs a grant for log, tool alpha, tool zeta, command count",
+    "bundled": false,
+    "version": "1.0.0"
   },
   {
     "name": "workflow names",
@@ -1121,7 +1247,226 @@
       }
     },
     "state": "needs_grant",
-    "error": "needs a grant for workflow demo, workflow other"
+    "error": "needs a grant for workflow demo, workflow other",
+    "bundled": false,
+    "version": "1.0.0"
+  },
+  {
+    "name": "array manifest",
+    "folder": "fx-case",
+    "manifest": [],
+    "state": "refused",
+    "error": "manifest: Invalid input: expected object, received array",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "capability without a name",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {},
+        {
+          "name": 5
+        },
+        "log"
+      ]
+    },
+    "state": "refused",
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"; capabilities.1.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"; capabilities.2: Invalid input: expected object, received string",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "capabilities not a list",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": null
+    },
+    "state": "refused",
+    "error": "capabilities: Invalid input: expected array, received null",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "empty entry and bad capability",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "",
+      "capabilities": [
+        {
+          "name": "run"
+        }
+      ]
+    },
+    "state": "refused",
+    "error": "capabilities.0.name: Invalid option: expected one of \"tasks.read\"|\"events.subscribe\"|\"process.spawn\"|\"fs.read\"|\"net.http\"|\"secrets.resolve\"|\"config.get\"|\"entitlement.report\"|\"log\"|\"identity.sign\"|\"net.p2p\"|\"fs.write\"|\"worktree\"|\"usage.state\"|\"hosts\"|\"orca\"|\"assistant.tool\"|\"fs.tree\"|\"canvas.projects\"; entry: Too small: expected string to have >=1 characters",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "numeric entry",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": 5
+    },
+    "state": "refused",
+    "error": "entry: Invalid input: expected string, received number",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "publisher of 128 emoji loads",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
+  },
+  {
+    "name": "publisher of 129 emoji",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "publisher: Too big: expected string to have <=128 characters",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "huge version loads",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "99999999999999999999999.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "99999999999999999999999.0.0"
+  },
+  {
+    "name": "leading zero prerelease loads",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0-01",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0-01"
+  },
+  {
+    "name": "entry with a dot loads",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "./run.sh"
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
+  },
+  {
+    "name": "entry with an inner parent loads",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "a/../run.sh"
+    },
+    "state": "needs_grant",
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
+  },
+  {
+    "name": "entry climbs out",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "a/../../run.sh"
+    },
+    "state": "refused",
+    "error": "entry must be a relative path inside the plugin folder",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "entry climbs out after a dot",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "./../fx-other/run.sh"
+    },
+    "state": "refused",
+    "error": "entry must be a relative path inside the plugin folder",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "entry folder starts with dots",
+    "folder": "fx-case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "..x/run.sh"
+    },
+    "state": "refused",
+    "error": "entry must be a relative path inside the plugin folder",
+    "bundled": false,
+    "version": ""
   },
   {
     "name": "plain",
@@ -1134,6 +1479,307 @@
       "entry": "run.sh"
     },
     "state": "needs_grant",
-    "error": "needs a grant for no capabilities"
+    "error": "needs a grant for no capabilities",
+    "bundled": false,
+    "version": "1.0.0"
+  },
+  {
+    "name": "shadows pacer-planners",
+    "folder": "pacer-planners",
+    "manifest": {
+      "id": "pacer-planners",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "0.1.0"
+  },
+  {
+    "name": "shadows pacer-endpoints",
+    "folder": "pacer-endpoints",
+    "manifest": {
+      "id": "pacer-endpoints",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "0.2.0"
+  },
+  {
+    "name": "shadows pacer-notify",
+    "folder": "pacer-notify",
+    "manifest": {
+      "id": "pacer-notify",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "0.1.0"
+  },
+  {
+    "name": "shadows pacer-classify",
+    "folder": "pacer-classify",
+    "manifest": {
+      "id": "pacer-classify",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "0.2.0"
+  },
+  {
+    "name": "shadows pacer-usage",
+    "folder": "pacer-usage",
+    "manifest": {
+      "id": "pacer-usage",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "0.2.0"
+  },
+  {
+    "name": "shadows pacer-agent-session",
+    "folder": "pacer-agent-session",
+    "manifest": {
+      "id": "pacer-agent-session",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "1.0.0"
+  },
+  {
+    "name": "shadows assistant-executor",
+    "folder": "assistant-executor",
+    "manifest": {
+      "id": "assistant-executor",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "1.0.0"
+  },
+  {
+    "name": "shadows pacer-ssh",
+    "folder": "pacer-ssh",
+    "manifest": {
+      "id": "pacer-ssh",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "0.1.0"
+  },
+  {
+    "name": "shadows pacer-remote-caller",
+    "folder": "pacer-remote-caller",
+    "manifest": {
+      "id": "pacer-remote-caller",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "0.1.0"
+  },
+  {
+    "name": "shadows pacer-exec-direct",
+    "folder": "pacer-exec-direct",
+    "manifest": {
+      "id": "pacer-exec-direct",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "0.1.0"
+  },
+  {
+    "name": "shadows pacer-exec-orca",
+    "folder": "pacer-exec-orca",
+    "manifest": {
+      "id": "pacer-exec-orca",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "0.1.0"
+  },
+  {
+    "name": "shadows pacer-dev",
+    "folder": "pacer-dev",
+    "manifest": {
+      "id": "pacer-dev",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "idle",
+    "error": null,
+    "bundled": true,
+    "version": "1.1.0"
+  },
+  {
+    "name": "shadows pacer-design",
+    "folder": "pacer-design",
+    "manifest": {
+      "id": "pacer-design",
+      "version": "9.9.9",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh",
+      "capabilities": [
+        {
+          "name": "identity.sign",
+          "scopes": [
+            "fx-sign"
+          ]
+        }
+      ]
+    },
+    "state": "disabled",
+    "error": null,
+    "bundled": true,
+    "version": "0.1.0"
   }
 ]

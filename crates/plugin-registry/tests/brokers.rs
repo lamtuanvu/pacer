@@ -1153,6 +1153,52 @@ async fn identity_sign_refuses_on_a_copied_home() {
     host.shutdown().await;
 }
 
+/// A folder named like a bundled plugin is never that plugin (TypeScript `registry.ts`, the shadow
+/// rule): granted `identity.sign` or not, it is not found, not listed, not started, and nothing
+/// is signed under the bundled plugin's id.
+#[tokio::test]
+async fn a_folder_that_shadows_a_bundled_plugin_neither_loads_nor_signs() {
+    pacer_machine_ops::machine_identity::set_identity_platform_for_tests(Some("files"));
+    let fx = Fx::new();
+    let id = "pacer-ssh";
+    let mut m = support::manifest(id);
+    m["version"] = json!("9.9.9");
+    m["capabilities"] = json!([{"name": "identity.sign", "scopes": ["fx-sign"]}]);
+    let dir = fx.install_with(id, m);
+    fs::write(dir.join("run.sh"), DRIVER).unwrap();
+    let grant = json!({"version": "9.9.9", "capabilities": ["identity.sign"], "mcpTools": [], "policy": false});
+    edit_config(&fx.ctx, id, Some(false), Some(Some(grant))).unwrap();
+    let p = Plugin { fx: &fx, id, dir };
+    p.requests(&[request(
+        1,
+        "capability.identity.sign",
+        json!({"purpose": "fx-sign", "payload": "aGVsbG8="}),
+    )]);
+    let host = fx.host();
+    let row = |entries: Vec<pacer_plugin_ops::public::Entry>| {
+        let mut rows: Vec<_> = entries.into_iter().filter(|e| e.id == id).collect();
+        assert_eq!(rows.len(), 1);
+        rows.remove(0)
+    };
+    for _ in 0..2 {
+        assert!(
+            p.run(&host, CallSeal::none(Caller::Operator), T)
+                .await
+                .is_err()
+        );
+        assert!(host.ready_features(&fx.ctx, id, T).await.is_err());
+        let listed = row(host.snapshot(&fx.ctx).unwrap());
+        assert!(listed.bundled && listed.pid.is_none(), "{listed:?}");
+        assert_ne!(listed.manifest.unwrap()["version"], "9.9.9");
+    }
+    assert!(fx.folders(&host).is_empty());
+    assert!(!p.dir.join("pid.txt").exists(), "the folder's entry ran");
+    assert!(p.answers().is_empty());
+    assert!(audit_lines(&fx).is_empty(), "{:?}", audit_lines(&fx));
+    assert!(!fx.ctx.pacer_home.join("identity").exists());
+    host.shutdown().await;
+}
+
 /// A plugin that declares `identity.sign` but whose grant does not list it is not run at all, so
 /// it can sign nothing and the audit log stays empty.
 #[tokio::test]

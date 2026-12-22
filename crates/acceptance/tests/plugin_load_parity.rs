@@ -43,7 +43,7 @@ fn folder_manifests_load_or_are_refused_as_the_typescript_registry_decides() {
     opts.strategy_yaml = Some(STRATEGY.to_owned());
     let sb = Sandbox::new(opts);
     let service = sb.serve_ready();
-    let (mut refused, mut loaded) = (0, 0);
+    let (mut refused, mut loaded, mut shadows) = (0, 0, 0);
     for case in &cases {
         let name = case["name"].as_str().unwrap();
         let folder = case["folder"].as_str().unwrap();
@@ -54,6 +54,10 @@ fn folder_manifests_load_or_are_refused_as_the_typescript_registry_decides() {
         // granted) are the TypeScript registry's.
         assert_eq!(row["state"], case["state"], "{name}: {row}");
         assert_eq!(row["error"], case["error"], "{name}");
+        // Which plugin the row is: a folder that shadows a bundled plugin leaves the bundled row.
+        assert_eq!(row["bundled"], case["bundled"], "{name}: {row}");
+        assert_eq!(row["version"], case["version"], "{name}: {row}");
+        shadows += usize::from(case["bundled"] == true);
         if case["state"] == "refused" {
             refused += 1;
         } else {
@@ -64,6 +68,7 @@ fn folder_manifests_load_or_are_refused_as_the_typescript_registry_decides() {
         refused >= 25 && loaded >= 30,
         "{refused} refused, {loaded} loaded"
     );
+    assert!(shadows >= 10, "{shadows} shadowing folders");
 }
 
 /// Executors and agent sessions load and can be granted (they are never called).
