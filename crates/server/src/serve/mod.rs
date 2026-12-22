@@ -987,7 +987,13 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                     CoreError::new(Code::NotAllowed, "Expired or revoked grant").body(),
                 );
             }
-            Some(Err(error)) if op.starts_with("client.") => return native_error(error),
+            // With the core off the table's refusal is the answer; no core is there to give it.
+            Some(Err(error))
+                if op.starts_with("client.")
+                    || (pacer_foundation::core_off::is_off() && error.code == Code::NotAllowed) =>
+            {
+                return native_error(error);
+            }
             _ => {}
         }
     }
