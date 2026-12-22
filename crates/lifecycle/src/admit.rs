@@ -456,10 +456,10 @@ fn admit_unkeyed(
             let mut task = build_record(host, &request, input, source.as_deref(), now);
             let mut work = work.clone();
             if work.is_none()
-                && user_started(host, state, &request, input, &task)
-                && let Ok(strategy) = host.strategy()
+                && user_started(host, state, &request, input, &task)?
             {
-                let projects = host.projects().unwrap_or(Value::Null);
+                let strategy = host.strategy()?;
+                let projects = host.projects()?;
                 let repo = request.repo_ref.clone().unwrap_or(Value::Null);
                 match host.strict_candidate_skip(&strategy, input, &projects, &repo, now) {
                     Some(skip) => task["managedSkip"] = skip,
@@ -528,37 +528,36 @@ fn admit_unkeyed(
 /// `userStartedWork`: a person's own root registers as strict managed work so its native
 /// subagents are guarded. Not a child, not configured managed dispatch, a human origin, not a
 /// conversation, grants to user-started tasks on, and no `grant: false` (a retry inherits
-/// whether the task it retries had a work node). An unreadable strategy or store is no.
+/// whether the task it retries had a work node). An unreadable strategy or store refuses the
+/// task, as in TypeScript, so it never runs unguarded without saying so.
 fn user_started(
     host: &dyn AdmitHost,
     state: &mut AdmissionState,
     request: &DelegateRequest<'_>,
     input: &Value,
     task: &Value,
-) -> bool {
+) -> Result<bool, AdmissionError> {
     if request.work_parent.is_some()
         || request.origin.as_deref() != Some("human")
         || task["interactionMode"] == "conversation"
     {
-        return false;
+        return Ok(false);
     }
-    let Ok(strategy) = host.strategy() else {
-        return false;
-    };
+    let strategy = host.strategy()?;
     let on = strategy["messaging"]["grants"]["user_started_tasks"]
         .as_str()
         .unwrap_or("on")
         == "on";
     if !on {
-        return false;
+        return Ok(false);
     }
-    match input.get("grant").and_then(Value::as_bool) {
+    Ok(match input.get("grant").and_then(Value::as_bool) {
         Some(grant) => grant,
         None => match request.retry_of.as_deref() {
-            Some(of) => matches!(state.work(of), Ok(Some(_))),
+            Some(of) => state.work(of)?.is_some(),
             None => true,
         },
-    }
+    })
 }
 
 fn build_record(

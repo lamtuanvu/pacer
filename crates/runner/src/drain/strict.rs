@@ -10,6 +10,10 @@ use super::{
 };
 use pacer_foundation::Ctx;
 use pacer_lifecycle::AdmissionState;
+use pacer_routing::{
+    capacity::{Block, local_machine_guard},
+    enforcement::EVIDENCE_UNREADABLE,
+};
 use rusqlite::{Connection, TransactionBehavior};
 use serde_json::{Value, json};
 
@@ -34,13 +38,17 @@ const TABLES: [&str; 6] = [
 ];
 
 fn has_children(db: &Connection, id: &str) -> Result<bool, DrainError> {
-    Ok(db
-        .query_row(
-            "SELECT 1 FROM work_nodes WHERE parent_id=? LIMIT 1",
-            [id],
-            |_| Ok(()),
-        )
-        .is_ok())
+    let children = db.query_row(
+        "SELECT 1 FROM work_nodes WHERE parent_id=? LIMIT 1",
+        [id],
+        |_| Ok(()),
+    );
+    match children {
+        Ok(()) => Ok(true),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+        // An unreadable table is not "no children": the caller deletes the node on that.
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// A table this build never created has nothing to delete.
@@ -52,9 +60,22 @@ fn delete(db: &Connection, sql: &str, id: &str) -> Result<(), DrainError> {
     }
 }
 
+/// What [`unmanage_unreachable_root`] did.
+#[derive(Debug, PartialEq)]
+pub(super) enum Root {
+    /// The work node is gone: the task runs as plain work and records why (`managedSkip`).
+    Unmanaged,
+    /// Not a root this applies to, or a runner can run it strictly.
+    Kept,
+    /// The machine guard holds a runner it could use, so a check that fails now proves nothing.
+    Held(String),
+}
+
 /// `unmanageUnreachableRoot`: a human-managed root with no children and no strict-ready
 /// route among `routable` loses its work node, so it runs unmanaged before any child
-/// exists. `true` when it was removed; the task records why (`managedSkip`).
+/// exists. This is the only place a work node is deleted, and never during a machine hold
+/// (stricter than TypeScript): the pressure itself can make a check fail, and the root would
+/// stay unguarded after the hold. The guard is read before the checks and again after them.
 pub(super) fn unmanage_unreachable_root(
     host: &dyn DrainHost,
     ctx: &Ctx,
@@ -62,10 +83,10 @@ pub(super) fn unmanage_unreachable_root(
     task: &Value,
     strategy: &Value,
     routable: &[String],
-) -> Result<bool, DrainError> {
+) -> Result<Root, DrainError> {
     let id = task["id"].as_str().unwrap_or_default();
     let Some(work) = state.work(id)? else {
-        return Ok(false);
+        return Ok(Root::Kept);
     };
     if !work["parentId"].is_null()
         || work["options"]["delegationEnforcement"] != "strict"
@@ -74,7 +95,16 @@ pub(super) fn unmanage_unreachable_root(
         || routable.is_empty()
         || has_children(state.tasks.connection()?, id)?
     {
-        return Ok(false);
+        return Ok(Root::Kept);
+    }
+    let held = || {
+        let signals = host.machine_signals();
+        let guard = |runner| local_machine_guard(strategy, runner, &signals);
+        let guard = routable.iter().find_map(|runner| guard(runner))?;
+        Some(Root::Held(Block::Machine(guard).text()))
+    };
+    if let Some(held) = held() {
+        return Ok(held);
     }
     let repo = repo_of(task);
     let mut reasons: Vec<String> = Vec::new();
@@ -85,14 +115,20 @@ pub(super) fn unmanage_unreachable_root(
         }
         seen.push(runner);
         match host.strict_check(ctx, strategy, runner, repo, false) {
-            Ok(_) => return Ok(false),
+            Ok(_) => return Ok(Root::Kept),
+            // The runner is certified and only its evidence cannot be read: the launch waits,
+            // as in TypeScript, where `enforcementExclusion` passes such a runner.
+            Err(reason) if reason == EVIDENCE_UNREADABLE => return Ok(Root::Kept),
             Err(reason) => reasons.push(format!("{runner}: {reason}")),
         }
+    }
+    if let Some(held) = held() {
+        return Ok(held);
     }
     let db = state.tasks.connection()?;
     let tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
     if has_children(&tx, id)? {
-        return Ok(false);
+        return Ok(Root::Kept);
     }
     for table in TABLES {
         delete(&tx, &format!("DELETE FROM {table} WHERE task_id=?"), id)?;
@@ -104,7 +140,7 @@ pub(super) fn unmanage_unreachable_root(
         t["managedSkip"] = json!({"reason": "refused", "detail": detail, "at": ctx.now});
         Ok(())
     });
-    Ok(true)
+    Ok(Root::Unmanaged)
 }
 
 impl Drain {
@@ -132,16 +168,21 @@ impl Drain {
             repo_of(task),
             task["interactionMode"] == "conversation",
         );
-        let reason = match checked {
+        let mut reason = match checked {
             // The evidence and the `enforcement.checked` event are written by the attempt's own
             // check (`attempt::strict::prepare`), so a launch that never starts leaves none.
             Ok(_) => return Ok(None),
             Err(reason) => reason,
         };
-        if unmanage_unreachable_root(self.host.as_ref(), ctx, state, task, strategy, routable)? {
-            release(state, id)?;
-            hold::requeue(state, id, ctx.now, queue)?;
-            return Ok(Some(Step::Retry));
+        let host = self.host.as_ref();
+        match unmanage_unreachable_root(host, ctx, state, task, strategy, routable)? {
+            Root::Unmanaged => {
+                release(state, id)?;
+                hold::requeue(state, id, ctx.now, queue)?;
+                return Ok(Some(Step::Retry));
+            }
+            Root::Held(why) => reason = format!("{reason}; {why}"),
+            Root::Kept => {}
         }
         self.wait(ctx, state, id, executor, &reason, queue, report)
     }

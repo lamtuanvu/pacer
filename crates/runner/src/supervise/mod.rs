@@ -9,7 +9,7 @@
 //! tick, which also keeps the control-socket directories free of what killed wrappers leave.
 mod legacy;
 mod plan;
-mod recover;
+pub(crate) mod recover;
 
 use crate::attempt::AttemptRunner;
 use pacer_foundation::Ctx;

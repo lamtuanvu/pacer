@@ -470,3 +470,30 @@ fn a_before_create_refusal_under_the_lock_creates_nothing_and_keeps_its_class() 
             .is_empty()
     );
 }
+
+#[test]
+fn a_persons_retry_is_refused_when_the_work_node_of_the_retried_task_cannot_be_read() {
+    let mut f = fixture();
+    let host = Host::new();
+    let first = run(&mut f, &host, json!({"goal": "one", "repo": "$R"})).unwrap();
+    let mut of = first.task.clone();
+    of["id"] = json!("t-20261210-120000-aaaa");
+    of["brief"]["goal"] = json!("two");
+    let strict = json!({"delegationEnforcement": "strict"});
+    f.state.create(&of, Some(&strict), None, 1.0).unwrap();
+    let retry = |f: &mut Fixture, goal: &str| {
+        let params = bind(f, json!({"goal": goal, "repo": "$R"}));
+        let mut request = DelegateRequest::new(params, f.repo.clone());
+        request.origin = Some("human".into());
+        request.retry_of = Some("t-20261210-120000-aaaa".into());
+        admit(&f.ctx, &mut f.state, &host, request)
+    };
+    // Readable: judged, and this host can judge no runner, so the record says it is plain.
+    let plain = retry(&mut f, "three").unwrap();
+    assert_eq!(plain.task["managedSkip"]["reason"], "unavailable");
+    // Unreadable: refused, not run as plain work without a word.
+    let db = f.state.tasks.connection().unwrap();
+    db.execute("UPDATE work_nodes SET options='not json'", [])
+        .unwrap();
+    assert!(retry(&mut f, "four").is_err());
+}

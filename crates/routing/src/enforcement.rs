@@ -329,6 +329,9 @@ pub enum Certificate {
 /// shares this crate's layer.
 pub type StoredCertificate<'a> = &'a dyn Fn(&str) -> Option<(String, f64)>;
 
+/// The refusal of a certified runner whose stored evidence cannot be read.
+pub const EVIDENCE_UNREADABLE: &str = "Native subagent control evidence is unreadable";
+
 /// `certificateStatus`, read-only.
 pub fn certificate(
     ctx: &Ctx,

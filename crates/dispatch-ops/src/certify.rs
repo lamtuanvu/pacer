@@ -237,7 +237,7 @@ pub fn certificate_evidence(
         .map_err(|e| e.to_string())?;
     // The stored evidence is part of the check (`JSON.parse(row.evidence)` throws in TypeScript):
     // a certificate whose evidence is missing or unreadable certifies nothing.
-    let unreadable = || "Native subagent control evidence is unreadable".to_owned();
+    let unreadable = || pacer_routing::enforcement::EVIDENCE_UNREADABLE.to_owned();
     let evidence: Value =
         serde_json::from_str(&evidence.ok_or_else(unreadable)?).map_err(|_| unreadable())?;
     if !evidence.is_object() {

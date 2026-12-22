@@ -428,6 +428,63 @@ fn a_persons_root_whose_runner_fails_the_launch_check_runs_unmanaged() {
     assert!(!launched[0]["argv"].to_string().contains("--settings"));
 }
 
+/// What the drain reads as the machine's memory pressure (a test seam).
+fn pressure(sb: &Sandbox, level: u8) {
+    let signals = json!({"pressure": level}).to_string();
+    fs::write(sb.pacer_home().join(".test-machine.json"), signals).unwrap();
+}
+
+#[test]
+fn a_persons_root_refused_in_a_machine_hold_waits_can_be_stopped_and_launches_guarded_after() {
+    let (sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    pause(&sb);
+    let id = delegate(&sb, &service, "write a note");
+    let other = delegate(&sb, &service, "write another note");
+    // The check refuses the runner while the machine is held, so the engine leaves it out.
+    let claude = sb.stubs_dir().join("claude");
+    let certified = sb.stubs_dir().join("claude.certified");
+    fs::rename(&claude, &certified).unwrap();
+    fs::copy(&certified, &claude).unwrap();
+    let script = fs::read_to_string(&claude).unwrap() + "# a different build\n";
+    fs::write(&claude, script).unwrap();
+    pressure(&sb, 4);
+    resume(&sb);
+    for id in [&id, &other] {
+        let held = wait_for(&sb, id, "held", |t| {
+            t["queue"]["detail"]
+                .as_str()
+                .is_some_and(|d| d.starts_with("this machine waits: "))
+        });
+        assert_eq!(held["state"], "queued");
+        assert_eq!(held["managedSkip"], Value::Null);
+        assert!(work_exists(&sb, id), "still managed work");
+    }
+    as_person(&sb, &service, "task.stop", json!({"id": other}));
+    wait_for(&sb, &other, "stopped", |t| t["state"] == "stopped");
+    assert!(launches(&sb).is_empty());
+    // The runner is the certified one again (the same file: its time is in the fingerprint),
+    // and the hold ends.
+    fs::rename(&certified, &claude).unwrap();
+    pressure(&sb, 1);
+    wait_for(&sb, &id, "finished", |t| t["state"] == "done");
+    assert_all_guarded(&sb, &id, 1);
+}
+
+#[test]
+fn a_persons_delegate_is_registered_when_the_stored_certificate_cannot_be_read() {
+    let (sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    pause(&sb);
+    let mut state = AdmissionState::open(sb.pacer_home()).unwrap();
+    let db = state.tasks.connection().unwrap();
+    db.execute("UPDATE enforcement_certificates SET expires='x'", [])
+        .unwrap();
+    let id = delegate(&sb, &service, "write a note");
+    assert!(work_exists(&sb, &id), "{}", task(&sb, &id));
+    assert_eq!(task(&sb, &id)["managedSkip"], Value::Null);
+}
+
 #[test]
 fn an_uncertified_runner_queues_other_strict_work_with_the_reason_and_launches_nothing() {
     let (sb, _service) = running(STRATEGY);

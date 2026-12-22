@@ -8,7 +8,7 @@ use std::path::Path;
 
 /// `None` when some runner the task could be routed to is ready; else the `managedSkip` record
 /// `{reason, detail, at}` with every miss named (`unverified` first). A store that cannot be
-/// read counts every runner as unverified.
+/// read says nothing about a runner, so the task is registered and the launch's check decides.
 pub fn strict_candidate_skip(
     ctx: &Ctx,
     strategy: &Value,
@@ -55,15 +55,28 @@ pub fn strict_candidate_skip(
         .unwrap_or(given);
     let store =
         std::cell::RefCell::new(pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).ok());
+    let unreadable = std::cell::Cell::new(store.borrow().is_none());
     let stored = |key: &str| -> Option<(String, f64)> {
         let mut guard = store.borrow_mut();
-        let db = guard.as_mut()?.tasks.connection().ok()?;
-        db.query_row(
+        let Ok(db) = guard.as_mut()?.tasks.connection() else {
+            unreadable.set(true);
+            return None;
+        };
+        let read = db.query_row(
             "SELECT fingerprint, expires FROM enforcement_certificates WHERE target=?",
             [key],
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?)),
-        )
-        .ok()
+        );
+        match read {
+            Ok(row) => Some(row),
+            // No probe ever ran, or none for this runner.
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(e) if e.to_string().contains("no such table") => None,
+            Err(_) => {
+                unreadable.set(true);
+                None
+            }
+        }
     };
     let mut misses: Vec<(&'static str, String)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -76,6 +89,9 @@ pub fn strict_candidate_skip(
             Readiness::Ready => return None,
             Readiness::Missed { code, detail } => misses.push((code, format!("{id}: {detail}"))),
         }
+    }
+    if unreadable.get() {
+        return None;
     }
     const ORDER: [&str; 4] = ["unverified", "interactive", "unsupported", "unavailable"];
     misses.sort_by_key(|(code, _)| ORDER.iter().position(|c| c == code));

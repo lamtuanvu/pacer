@@ -1682,21 +1682,133 @@ fn a_retried_human_root_keeps_its_work_node_while_the_machine_is_held() {
     assert!(f.task(A)["managedSkip"].is_null());
 }
 
-#[test]
-fn a_fallback_of_a_human_root_is_not_a_fresh_start_for_the_machine_hold() {
-    let f = Fixture::new();
-    f.create(B, 1.0, |_| {});
-    assert_eq!(f.tick(10.0).launched, [B]);
+/// The machine is held and every strict check refuses.
+fn hold_and_refuse(f: &Fixture) {
     f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
-    *f.host.strict.lock().unwrap() = Some(Err("Executor codex is not installed".into()));
+    *f.host.strict.lock().unwrap() = Some(Err("Could not verify codex version".into()));
+}
+
+/// A fallback of A, a person's strict root.
+fn human_fallback(f: &Fixture) {
     f.create_with(A, 2.0, strict(), |t| {
         t["origin"] = json!("human");
         t["fallbackPending"] = json!(true);
         t["attempts"] = json!([{"executor": "opencode", "startedAt": 2.0, "endedAt": 3.0}]);
     });
-    f.tick(11.0);
-    assert!(f.state().work(A).unwrap().is_none());
-    assert_eq!(f.task(A)["managedSkip"]["reason"], "refused");
+}
+
+fn finish(f: &Fixture, id: &str, now: f64) {
+    let done = |t: &mut Value| {
+        t["state"] = json!("done");
+        Ok(())
+    };
+    f.state().tasks.update_current(id, now, done).unwrap();
+}
+
+/// A is looked at in the hold (its wait is over), keeps its node and says why it waits; it
+/// launches strict after the hold.
+fn waits_out_the_hold(f: &Fixture, now: f64) {
+    assert!(
+        f.task(A)["queue"]["nextAt"]
+            .as_f64()
+            .is_none_or(|at| at <= now)
+    );
+    let looks = f.host.resolves.lock().unwrap().len();
+    assert!(f.tick(now).launched.is_empty());
+    assert!(
+        f.host.resolves.lock().unwrap().len() > looks,
+        "A was judged"
+    );
+    assert!(f.state().work(A).unwrap().is_some(), "still managed work");
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert!(task["managedSkip"].is_null());
+    let detail = task["queue"]["detail"].as_str().unwrap();
+    assert!(detail.starts_with("this machine waits: "), "{detail}");
+    f.host.signals.lock().unwrap().memory_pressure = None;
+    *f.host.strict.lock().unwrap() = None;
+    finish(f, B, now + 1.0);
+    assert_eq!(f.tick(now + 60.0).launched, [A]);
+    let work = f.state().work(A).unwrap().expect("still managed work");
+    assert_eq!(work["options"]["delegationEnforcement"], "strict");
+}
+
+#[test]
+fn a_queued_fallback_of_a_human_root_waits_out_a_later_machine_hold() {
+    let f = Fixture::new();
+    f.create(B, 1.0, |_| {});
+    assert_eq!(f.tick(10.0).launched, [B]);
+    // The fallback waits for B's slot while it is still certified.
+    human_fallback(&f);
+    assert!(f.tick(11.0).launched.is_empty());
+    assert_eq!(f.task(A)["queue"]["reason"], "waiting_retry");
+    assert_eq!(f.task(A)["fallbackPending"], true);
+    hold_and_refuse(&f);
+    waits_out_the_hold(&f, 50.0);
+}
+
+#[test]
+fn a_fallback_requeued_by_recovery_waits_out_a_machine_hold() {
+    let f = Fixture::new();
+    human_fallback(&f);
+    assert_eq!(f.tick(10.0).launched, [A]);
+    crate::supervise::recover::requeue(&f.ctx(11.0).pacer_home, A, 11.0).unwrap();
+    assert_eq!(f.task(A)["fallbackPending"], true);
+    f.create(B, 1.0, |_| {});
+    assert_eq!(f.tick(12.0).launched, [B]);
+    hold_and_refuse(&f);
+    waits_out_the_hold(&f, 50.0);
+}
+
+#[test]
+fn a_human_root_the_engine_excluded_waits_out_a_machine_hold() {
+    // The real engine leaves a runner whose check fails out of its candidates, so the decision
+    // has nothing to hold on and may even say to fail.
+    for action in ["wait", "fail"] {
+        let f = Fixture::new();
+        *f.host.engine.lock().unwrap() = Some(Box::new(move |_, _| Ok(preview(&[], &[], action))));
+        f.create_with(A, 2.0, strict(), |t| t["origin"] = json!("human"));
+        hold_and_refuse(&f);
+        assert!(f.tick(10.0).launched.is_empty());
+        assert!(f.state().work(A).unwrap().is_some(), "{action}");
+        let task = f.task(A);
+        assert_eq!(task["queue"]["reason"], "waiting_retry", "{task}");
+        let detail = task["queue"]["detail"].as_str().unwrap();
+        assert!(detail.starts_with("this machine waits: "), "{detail}");
+        // The hold ends, the check still refuses: now the root is judged, as before.
+        f.host.signals.lock().unwrap().memory_pressure = None;
+        f.tick(60.0);
+        assert!(f.state().work(A).unwrap().is_none(), "{action}");
+    }
+}
+
+#[test]
+fn a_human_root_whose_launch_check_fails_in_a_machine_hold_keeps_its_work_node() {
+    let f = Fixture::new();
+    f.create_with(A, 1.0, strict(), |t| t["origin"] = json!("human"));
+    let mut state = f.state();
+    let task = f.task(A);
+    let judge = |state: &mut AdmissionState| {
+        super::strict::unmanage_unreachable_root(
+            f.host.as_ref(),
+            &f.ctx(10.0),
+            state,
+            &task,
+            &f.host.strategy().unwrap(),
+            &["codex".to_owned()],
+        )
+        .unwrap()
+    };
+    // Certified with unreadable evidence: the launch waits, the node stays.
+    *f.host.strict.lock().unwrap() =
+        Some(Err(pacer_routing::enforcement::EVIDENCE_UNREADABLE.into()));
+    assert_eq!(judge(&mut state), super::strict::Root::Kept);
+    hold_and_refuse(&f);
+    assert!(matches!(judge(&mut state), super::strict::Root::Held(_)));
+    assert!(state.work(A).unwrap().is_some());
+    f.host.signals.lock().unwrap().memory_pressure = None;
+    assert_eq!(judge(&mut state), super::strict::Root::Unmanaged);
+    assert!(state.work(A).unwrap().is_none());
 }
 
 #[test]
