@@ -2247,6 +2247,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-js-json",
  "pacer-lifecycle",
+ "pacer-plugin-ops",
  "pacer-repos",
  "pacer-routing",
  "pacer-sessions",

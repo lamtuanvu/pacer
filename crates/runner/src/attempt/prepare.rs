@@ -161,13 +161,21 @@ fn account_env(ctx: &Ctx, strategy: &Value, runner: &Value) -> Result<Account, S
         // `runnerEnv`: re-render `opencode.json`, point OPENCODE_CONFIG at it and read the key
         // now, at launch, so every attempt (a retry included) gets a fresh fd-3 frame. An absent
         // key fails the launch rather than starting an agent without it.
+        let keys = pacer_endpoints::KeyStore::from_ctx(ctx);
+        // TS reads the key before it asks the endpoint plugin for launch settings, so a missing or
+        // unreadable key is what a launch reports first. Only its presence is checked here: the
+        // value is read once, by `launch_env`, and never while the plugin is off.
+        if let Some(source) = account["connection"]["key"].as_str()
+            && !keys.has(&name, source).map_err(|e| e.to_string())?
+        {
+            return Err(format!("Key missing for endpoint {name}"));
+        }
         pacer_plugin_ops::bundled::require(
             ctx,
             "pacer-endpoints",
             pacer_plugin_ops::bundled::NO_ENDPOINTS,
         )
         .map_err(|e| e.message)?;
-        let keys = pacer_endpoints::KeyStore::from_ctx(ctx);
         let launch = pacer_endpoints::launch_env(ctx, &keys, Some(&name)).map_err(|e| match e {
             pacer_endpoints::EndpointError::KeyMissing(_) => {
                 format!("Key missing for endpoint {name}")

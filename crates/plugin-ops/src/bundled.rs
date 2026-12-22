@@ -260,25 +260,33 @@ pub fn state(ctx: &Ctx, id: &str) -> Result<Option<State>, CoreError> {
 }
 
 /// Whether bundled plugin `id` is on: the one switch every consumer of a built-in asks. An
-/// unreadable strategy file leaves a plugin that is not off by default on, as it was when each
-/// consumer read `plugins.disabled` itself.
+/// unreadable strategy file means off, as in TS: `pluginsConfig` throws, so no consumer finds a plugin.
 pub fn is_on(ctx: &Ctx, id: &str) -> bool {
-    match state(ctx, id) {
-        Ok(state) => state.is_some_and(|s| s.is_on()),
-        Err(_) => row(id).is_some_and(|row| !row.off_by_default),
-    }
+    matches!(state(ctx, id), Ok(Some(s)) if s.is_on())
 }
 
 /// Whether the person switched bundled plugin `id` off (`plugins.disabled`, or never turned on).
 /// A consumer that runs compiled-in code in place of a sibling process that cannot start (`refused`) asks this.
+/// An unreadable strategy file counts as disabled.
 pub fn is_disabled(ctx: &Ctx, id: &str) -> bool {
-    matches!(state(ctx, id), Ok(Some(s)) if s.state == "disabled")
+    match state(ctx, id) {
+        Ok(state) => state.is_some_and(|s| s.state == "disabled"),
+        Err(_) => true,
+    }
 }
 
 /// Why a call to bundled plugin `id` cannot be made: the text `PluginRegistry.call` throws while the
 /// row is not on (`plugin <id> is <state>[: <why>]`). `None` while it is on.
+/// An unreadable strategy file gives the read error's text.
 pub fn unavailable(ctx: &Ctx, id: &str) -> Option<String> {
-    let state = state(ctx, id).ok().flatten()?;
+    match state(ctx, id) {
+        Ok(state) => refusal(id, state?),
+        Err(e) => Some(e.message),
+    }
+}
+
+/// `plugin <id> is <state>[: <why>]` while the row is not on.
+fn refusal(id: &str, state: State) -> Option<String> {
     (!state.is_on()).then(|| {
         format!(
             "plugin {id} is {}{}",
@@ -292,8 +300,9 @@ pub fn unavailable(ctx: &Ctx, id: &str) -> Option<String> {
 pub const NO_ENDPOINTS: &str = "no enabled plugin provides OpenAI-compatible endpoints";
 
 /// `PluginRegistry.call` on bundled plugin `id`: `plugin_unavailable` with the registry's text while it is not on.
+/// An unreadable strategy file propagates its read error, as `pluginsConfig` throws.
 pub fn call_gate(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
-    match unavailable(ctx, id) {
+    match state(ctx, id)?.and_then(|state| refusal(id, state)) {
         None => Ok(()),
         Some(text) => Err(CoreError::new(
             pacer_foundation::api::Code::PluginUnavailable,
@@ -303,7 +312,8 @@ pub fn call_gate(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
 }
 
 /// `pluginAvailabilityReason` (`src/remote/eligibility.ts`): why remote hosts cannot be used because
-/// the SSH remote caller or host runner plugin is not on. `None` while both are.
+/// the SSH remote caller or host runner plugin is not on. `None` while both are. A strategy file that
+/// cannot be read is a reason too, worded as the check's `catch` words it.
 pub fn ssh_unavailable_reason(ctx: &Ctx) -> Option<String> {
     [
         ("pacer-remote-caller", "SSH remote caller"),
@@ -311,7 +321,21 @@ pub fn ssh_unavailable_reason(ctx: &Ctx) -> Option<String> {
     ]
     .into_iter()
     .find_map(|(id, label)| {
-        let state = state(ctx, id).ok().flatten()?;
+        let state = match state(ctx, id) {
+            Ok(state) => state?,
+            Err(e) => {
+                // `String(error)` starts with the error's class name.
+                let class = if e.message.starts_with("invalid strategy ") {
+                    "StrategyError"
+                } else {
+                    "Error"
+                };
+                return Some(format!(
+                    "SSH plugin availability check failed: {class}: {}",
+                    e.message
+                ));
+            }
+        };
         (!state.is_on()).then(|| {
             format!(
                 "{label} plugin {id} is {}{}",
@@ -323,8 +347,9 @@ pub fn ssh_unavailable_reason(ctx: &Ctx) -> Option<String> {
 }
 
 /// The none-branch of a consumer's `registry.find`: `plugin_unavailable` with `none` while `id` is not on.
+/// An unreadable strategy file propagates its read error, as `pluginsConfig` throws.
 pub fn require(ctx: &Ctx, id: &str, none: &str) -> Result<(), CoreError> {
-    if is_on(ctx, id) {
+    if state(ctx, id)?.is_some_and(|s| s.is_on()) {
         Ok(())
     } else {
         Err(CoreError::new(

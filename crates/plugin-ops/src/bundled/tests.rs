@@ -185,3 +185,49 @@ fn is_on_reads_the_strategy_file() {
     assert!(!is_on(&ctx, "not-bundled"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A strategy file that does not parse and that lists the plugins as disabled.
+fn unreadable() -> (tempfile::TempDir, Ctx) {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(
+        dir.path().join("strategy.yaml"),
+        "plugins:\n  disabled: [pacer-ssh, pacer-endpoints\nplanner: {{{\n",
+    )
+    .expect("strategy");
+    let ctx = Ctx::with(
+        dir.path().into(),
+        dir.path().into(),
+        Default::default(),
+        0.0,
+    );
+    (dir, ctx)
+}
+
+#[test]
+fn an_unreadable_strategy_switches_every_bundled_plugin_off() {
+    let (_dir, ctx) = unreadable();
+    for row in rows() {
+        let id = row.id.as_str();
+        let read = state(&ctx, id).expect_err(id);
+        assert!(!is_on(&ctx, id), "{id}");
+        assert!(is_disabled(&ctx, id), "{id}");
+        assert_eq!(unavailable(&ctx, id), Some(read.message.clone()), "{id}");
+        // The read error itself, not `plugin_unavailable`: `pluginsConfig` throws it.
+        for got in [call_gate(&ctx, id), require(&ctx, id, NO_ENDPOINTS)] {
+            let got = got.expect_err(id);
+            assert_eq!(got.code, read.code, "{id}");
+            assert_eq!(got.message, read.message, "{id}");
+        }
+    }
+}
+
+#[test]
+fn an_unreadable_strategy_makes_remote_hosts_unavailable() {
+    let (_dir, ctx) = unreadable();
+    let reason = ssh_unavailable_reason(&ctx).expect("a reason");
+    assert!(
+        reason
+            .starts_with("SSH plugin availability check failed: StrategyError: invalid strategy "),
+        "{reason}"
+    );
+}
