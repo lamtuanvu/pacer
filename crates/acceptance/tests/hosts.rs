@@ -906,3 +906,123 @@ done
         }
     }
 }
+
+/// A mapped host whose local checkout matches it, with bundled plugin `plugin` switched off.
+fn with_plugin_off(plugin: &str) -> (HostSandbox, Service) {
+    let sb = off();
+    sb.stub_script("ssh", SSH);
+    git(
+        &sb,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.invalid/acme/app.git",
+        ],
+    );
+    git(&sb, &["config", "--local", "user.name", "Acceptance"]);
+    git(
+        &sb,
+        &[
+            "config",
+            "--local",
+            "user.email",
+            "acceptance@example.invalid",
+        ],
+    );
+    let service = sb.serve();
+    ok(
+        &sb,
+        &service,
+        "host.add",
+        json!({"alias":"box","ssh":"box"}),
+    );
+    ok(
+        &sb,
+        &service,
+        "host.repo.map",
+        json!({"alias":"box","key":"example.invalid/acme/app","path":"~/app"}),
+    );
+    ok(&sb, &service, "plugin.disable", json!({"id": plugin}));
+    (sb, service)
+}
+
+/// The settled setup job with `plugin` off, and how many times `ssh` ran.
+fn setup_with_plugin_off(plugin: &str, extra: Value) -> (Value, usize) {
+    let (sb, service) = with_plugin_off(plugin);
+    let mut params = json!({"alias":"box","key":"example.invalid/acme/app","consent":true});
+    params
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let job = ok(&sb, &service, "host.repo.setup", params);
+    let job = settled(&sb, &service, &job);
+    (job, calls(&sb).len())
+}
+
+/// `setup` (`src/remote/hosts.ts`): the checkout read goes through the host runner alone, the
+/// identity step through the remote caller, which opens its session on the host runner.
+#[test]
+fn setup_runs_no_ssh_through_a_plugin_that_is_off() {
+    for (plugin, extra, message, ssh) in [
+        ("pacer-ssh", json!({}), "host box unreachable", 0),
+        (
+            "pacer-ssh",
+            json!({"clone": false}),
+            "one distinct SSH host runner provider is required",
+            0,
+        ),
+        // The checkout read is the host runner's, which is on; nothing is changed on the host.
+        (
+            "pacer-remote-caller",
+            json!({}),
+            "bundled remote caller plugin is unavailable",
+            1,
+        ),
+        (
+            "pacer-remote-caller",
+            json!({"clone": false}),
+            "bundled remote caller plugin is unavailable",
+            0,
+        ),
+    ] {
+        let (job, count) = setup_with_plugin_off(plugin, extra.clone());
+        assert_eq!(job["state"], "failed", "{plugin} {extra}: {job}");
+        assert!(job.to_string().contains(message), "{plugin} {extra}: {job}");
+        assert_eq!(count, ssh, "{plugin} {extra}: {job}");
+    }
+}
+
+#[test]
+fn clean_runs_no_ssh_and_keeps_the_task_while_pacer_ssh_is_off() {
+    let (sb, service) = with_plugin_off("pacer-ssh");
+    let head = git(&sb, &["rev-parse", "HEAD"]);
+    let id = "t-20261214-010101-aaaa";
+    git(&sb, &["branch", &format!("pacer/{id}")]);
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    store
+        .insert(
+            &json!({"id":id,"rev":1,"state":"done","createdAt":100,"attempts":[],
+                "brief":{"repo":sb.repo()},"review":{"accepted":true},
+                "run":{"host":"box","mode":"new","attempt":1,"transferredHead":head,
+                    "remoteWorktree":format!("/tmp/home/.pacer-remote/worktrees/repo/{id}-1"),
+                    "remoteDir":format!("/tmp/home/.pacer-remote/runs/{id}/1")}}),
+            100.0,
+        )
+        .unwrap();
+    drop(store);
+    let job = ok(&sb, &service, "host.clean", json!({"alias":"box"}));
+    let job = settled(&sb, &service, &job);
+    assert_eq!(job["state"], "failed", "{job}");
+    assert!(
+        job.to_string()
+            .contains(&format!("{id}: remote cleanup failed")),
+        "{job}"
+    );
+    assert_eq!(calls(&sb).len(), 0, "{job}");
+    // Back on, the same clean reaches the host.
+    ok(&sb, &service, "plugin.enable", json!({"id": "pacer-ssh"}));
+    let job = ok(&sb, &service, "host.clean", json!({"alias":"box"}));
+    settled(&sb, &service, &job);
+    assert!(!calls(&sb).is_empty());
+}

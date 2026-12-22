@@ -1934,6 +1934,7 @@ dependencies = [
  "pacer-lifecycle",
  "pacer-messaging-ops",
  "pacer-planner-host",
+ "pacer-plugin-ops",
  "pacer-routing",
  "pacer-server",
  "pacer-session-host",

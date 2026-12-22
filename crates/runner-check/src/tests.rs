@@ -47,6 +47,16 @@ fn fixture(env: &[(&str, &str)]) -> Fixture {
     }
 }
 
+/// No installed planner plugin, as the service answers it.
+fn no_planner(_: Ctx) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, CoreError>> + Send>> {
+    Box::pin(async {
+        Err(CoreError::new(
+            Code::PluginUnavailable,
+            "planner detection plugin unavailable",
+        ))
+    })
+}
+
 fn sign_in_codex(f: &Fixture) {
     let folder = f.ctx.home.join(".codex");
     std::fs::create_dir_all(&folder).unwrap();
@@ -55,7 +65,7 @@ fn sign_in_codex(f: &Fixture) {
 
 async fn check(f: &Fixture, runner: &str) -> Value {
     let engine = pacer_jobs::engine(&f.ctx);
-    engine.register(Arc::new(RunnerCheckJob(f.rt.clone())));
+    engine.register(Arc::new(RunnerCheckJob(f.rt.clone(), no_planner)));
     engine
         .start(&f.ctx, "runner.check", runner, json!({}))
         .await
@@ -183,7 +193,7 @@ async fn a_task_that_writes_the_wrong_file_fails() {
 async fn an_unknown_runner_is_refused_before_any_job_exists() {
     let f = fixture(&[]);
     let engine = pacer_jobs::engine(&f.ctx);
-    engine.register(Arc::new(RunnerCheckJob(f.rt.clone())));
+    engine.register(Arc::new(RunnerCheckJob(f.rt.clone(), no_planner)));
     let error = engine
         .start(&f.ctx, "runner.check", "cursor", json!({}))
         .await

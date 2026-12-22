@@ -210,3 +210,64 @@ fn the_pacer_dev_workflows_are_listed_but_do_not_start_while_the_strategy_cannot
     );
     assert_eq!(ok(&sb, &service, "run.list", json!({})), json!([]));
 }
+
+/// `detectKind` (`src/core/dispatch-explain.ts`) asks the plugin that provides `rules`.
+#[test]
+fn an_explanation_leaves_the_kind_unknown_while_pacer_classify_is_off() {
+    let explain = |ids: &[&str]| {
+        let (sb, service) = off(ids);
+        ok(
+            &sb,
+            &service,
+            "dispatch.explain",
+            json!({"repo": sb.repo(), "goal": "write unit tests for the parser"}),
+        )
+    };
+    let unavailable = |v: &Value| {
+        v["uncertainty"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["code"] == "classifier_unavailable")
+            .cloned()
+    };
+    let on = explain(&[]);
+    assert_eq!(
+        on["kind"],
+        json!({"value": "tests", "source": "detected"}),
+        "{on}"
+    );
+    assert_eq!(unavailable(&on), None, "{on}");
+    let off = explain(&["pacer-classify"]);
+    assert_eq!(
+        off["kind"],
+        json!({"value": null, "source": "unknown"}),
+        "{off}"
+    );
+    let issue = unavailable(&off).unwrap_or_else(|| panic!("{off}"));
+    assert!(issue.to_string().contains("plugin_unavailable"), "{issue}");
+}
+
+/// The check's "CLI found" step is `detectAgents`, which asks the planner plugin.
+#[test]
+fn the_runner_check_finds_no_cli_while_pacer_planners_is_off() {
+    let (sb, service) = off(&["pacer-planners"]);
+    let job = ok(&sb, &service, "runner.check", json!({"id": "codex"}));
+    let id = job["id"].as_str().or(job["job"]["id"].as_str()).unwrap();
+    let mut last = Value::Null;
+    assert!(
+        sb.wait_until(std::time::Duration::from_secs(30), || {
+            last = ok(&sb, &service, "job.get", json!({"id": id}));
+            last["state"] != "running"
+        }),
+        "{last}"
+    );
+    assert_eq!(last["state"], "failed", "{last}");
+    assert_eq!(last["steps"][0]["name"], "CLI found", "{last}");
+    assert_eq!(last["steps"][0]["state"], "failed", "{last}");
+    assert!(
+        last.to_string()
+            .contains("planner detection plugin unavailable"),
+        "{last}"
+    );
+}

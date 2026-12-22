@@ -766,6 +766,20 @@ pub fn bundled_workflow_plugin_off(
         .map(|state| (namespace.to_owned(), state.state.to_owned())))
 }
 
+/// Shows the compiled-in `pacer-dev` workflows of `rows` (`list_definitions`) as disabled while
+/// their plugin is off, as the plugin's rows are in TypeScript. `listDefinitions` reads no plugin
+/// configuration, so a strategy file that cannot be read leaves the stored flag as it is and never
+/// fails the caller.
+pub fn show_bundled_off(ctx: &Ctx, rows: &mut [Value]) {
+    for row in rows {
+        if let Ok(Some(_)) =
+            bundled_workflow_plugin_off(ctx, row["origin"].as_str(), row["id"].as_str())
+        {
+            row["disabled"] = Value::Bool(true);
+        }
+    }
+}
+
 fn definition_startable(
     ctx: &Ctx,
     host: &Host,

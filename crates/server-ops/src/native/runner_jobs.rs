@@ -23,7 +23,15 @@ fn core_owns_jobs(op: &str) -> CoreError {
 /// Starts (or joins the running) check job of one runner and returns the job record.
 async fn start_check(ctx: &Ctx, runner: &str) -> Result<Value, CoreError> {
     let engine = pacer_jobs::engine(ctx);
-    engine.register(Arc::new(RunnerCheckJob(super::usage_jobs::status()?)));
+    engine.register(Arc::new(RunnerCheckJob(
+        super::usage_jobs::status()?,
+        |ctx| {
+            Box::pin(async move {
+                let lane = super::plugin_skills::lane(&ctx);
+                pacer_planner_host::detect::agent_detect(&ctx, json!({}), false, lane).await
+            })
+        },
+    )));
     engine.start(ctx, "runner.check", runner, json!({})).await
 }
 

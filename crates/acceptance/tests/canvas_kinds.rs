@@ -641,6 +641,24 @@ fn build_seeds_the_run_branch_and_leaves_the_checkout_alone() {
     );
     assert_eq!(again["run"]["id"], run["id"]);
 
+    // The default workflow is `pacer-dev`'s: with that plugin off it is not one to start.
+    person_ok(&sb, &s, "plugin.disable", json!({"id": "pacer-dev"}));
+    let gone = person(
+        &sb,
+        &s,
+        "canvas.kind.build",
+        json!({"id": id, "boards": ["one"]}),
+    );
+    assert_eq!(gone.status, 404, "{}", gone.body);
+    let gone = &gone.json()["error"];
+    assert_eq!(gone["code"], "not_found", "{gone}");
+    assert_eq!(
+        gone["message"],
+        "the default build workflow pacer-dev/feature is not installed. Installed workflows: fx-design/flow, fx-design/flow-single"
+    );
+    assert_eq!(gone["hint"], "Name one with --workflow <id>.");
+    person_ok(&sb, &s, "plugin.enable", json!({"id": "pacer-dev"}));
+
     // A file added to the project after the commit is a design the run would not build from; a
     // changed board is first refused as no longer approved.
     fs::write(repo.join("design/ui/extra.txt"), "second").unwrap();

@@ -300,7 +300,8 @@ impl Adapters {
         self.others.insert(adapter.id().to_owned(), adapter);
     }
 
-    fn get(&self, id: &str) -> Option<&dyn Classifier> {
+    /// The adapter that answers for `id`.
+    pub fn get(&self, id: &str) -> Option<&dyn Classifier> {
         match id {
             // A plugin that provides `rules` answers in its place.
             "rules" => self

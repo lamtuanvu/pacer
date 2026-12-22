@@ -63,12 +63,14 @@ struct Plan {
 
 /// The installed workflow ids a build may start (not invalid, not disabled).
 fn startable(ctx: &Ctx) -> Result<Vec<String>, CoreError> {
-    let mut ids: Vec<String> =
-        pacer_workflow::defs::with_store(ctx, |db| pacer_workflow::defs::list_definitions(db))?
-            .iter()
-            .filter(|d| d["invalid"] != true && d["disabled"] != true)
-            .filter_map(|d| d["id"].as_str().map(str::to_owned))
-            .collect();
+    let mut rows =
+        pacer_workflow::defs::with_store(ctx, |db| pacer_workflow::defs::list_definitions(db))?;
+    pacer_workflow::plugins::show_bundled_off(ctx, &mut rows);
+    let mut ids: Vec<String> = rows
+        .iter()
+        .filter(|d| d["invalid"] != true && d["disabled"] != true)
+        .filter_map(|d| d["id"].as_str().map(str::to_owned))
+        .collect();
     ids.sort();
     ids.dedup();
     Ok(ids)

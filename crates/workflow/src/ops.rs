@@ -168,18 +168,7 @@ fn list<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
     Box::pin(async move {
         empty_param(&params)?;
         let mut rows = defs::with_store(ctx, |db| defs::list_definitions(db))?;
-        // The compiled-in `pacer-dev` workflows are disabled with their plugin, as the plugin's rows are in TypeScript.
-        // `listDefinitions` reads no plugin configuration, so a strategy file that cannot be read leaves the
-        // stored flag as it is and never fails the list.
-        for row in &mut rows {
-            if let Ok(Some(_)) = crate::plugins::bundled_workflow_plugin_off(
-                ctx,
-                row["origin"].as_str(),
-                row["id"].as_str(),
-            ) {
-                row["disabled"] = Value::Bool(true);
-            }
-        }
+        crate::plugins::show_bundled_off(ctx, &mut rows);
         Ok(Value::Array(rows))
     })
 }

@@ -11,7 +11,7 @@ use pacer_foundation::{
 };
 use pacer_lifecycle::hosts;
 use pacer_ssh::{
-    HostTarget, Op,
+    HostTarget, Op, SshError,
     management::{HostRunner, ManagementHost},
 };
 use pacer_store::{TaskFilter, TaskStore};
@@ -50,6 +50,14 @@ fn facts(r: pacer_ssh::RunResult) -> Value {
         }
     }
     json!({"ok":r.ok(),"facts":facts})
+}
+/// Whether a mutation completed. An SSH plugin that is off is its own error, as in `setup`
+/// (`src/remote/hosts.ts`); every other failure is the caller's to word.
+fn completed(run: Result<pacer_ssh::RunResult, SshError>) -> Result<bool, CoreError> {
+    match run {
+        Err(SshError::Unavailable(why)) => Err(CoreError::new(Code::PluginUnavailable, why)),
+        run => Ok(run.is_ok_and(|r| r.ok())),
+    }
 }
 fn probe(runner: &dyn HostRunner, target: &HostTarget, op: &Op) -> Value {
     runner
@@ -275,7 +283,7 @@ pub(crate) fn setup_progress(
                     url: plan["local"]["origin"].as_str().unwrap_or("").into(),
                 },
             );
-            if !r.is_ok_and(|r| r.ok()) {
+            if !completed(r)? {
                 return Err(invalid(format!("clone failed on {alias}")));
             }
             step(progress, "pass", "Clone", None);
@@ -297,7 +305,7 @@ pub(crate) fn setup_progress(
                 email: plan["local"]["email"].as_str().unwrap_or("").into(),
             },
         );
-        if !r.is_ok_and(|r| r.ok()) {
+        if !completed(r)? {
             return Err(invalid(format!("identity setup failed on {alias}")));
         }
         step(progress, "pass", "Set identity", None);

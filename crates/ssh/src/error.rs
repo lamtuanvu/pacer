@@ -19,7 +19,7 @@ pub enum SshError {
     Timeout,
     /// A local process or file operation failed.
     Io(String),
-    /// The bundled plugin that serves the operation is off (`plugin <id> is <state>`).
+    /// A bundled plugin that serves the operation is off, or the strategy file cannot be read.
     Unavailable(String),
 }
 
