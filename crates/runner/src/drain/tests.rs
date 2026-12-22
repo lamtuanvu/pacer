@@ -1611,6 +1611,24 @@ fn a_human_root_with_no_strict_route_runs_unmanaged_and_a_delegated_child_waits(
 }
 
 #[test]
+fn a_human_root_behind_a_full_slot_is_not_unmanaged_while_the_machine_is_held() {
+    let f = Fixture::new();
+    f.create(B, 1.0, |_| {});
+    assert_eq!(f.tick(10.0).launched, [B]);
+    // B holds the one slot, so every candidate is full for the slot, not for the guard.
+    f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
+    *f.host.strict.lock().unwrap() = Some(Err("Executor codex is not installed".into()));
+    f.create_with(A, 2.0, strict(), |t| t["origin"] = json!("human"));
+    assert!(f.tick(11.0).launched.is_empty());
+    assert!(f.state().work(A).unwrap().is_some(), "still managed work");
+    assert!(f.task(A)["managedSkip"].is_null());
+    // The guard clears: the same root is judged, and nothing can run it strictly.
+    f.host.signals.lock().unwrap().memory_pressure = None;
+    f.tick(12.0);
+    assert!(f.state().work(A).unwrap().is_none());
+}
+
+#[test]
 fn a_strict_conversation_is_never_certified() {
     let f = Fixture::new();
     f.create_with(A, 1.0, strict(), |t| {

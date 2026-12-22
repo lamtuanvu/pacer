@@ -140,7 +140,7 @@ fn submit_agent(sb: &Sandbox) -> String {
 fn submit_agent_goal(sb: &Sandbox, goal: &str) -> String {
     pause(sb);
     let id = submit_goal(sb, goal);
-    AdmissionState::open(&sb.pacer_home())
+    AdmissionState::open(sb.pacer_home())
         .unwrap()
         .tasks
         .update_current(&id, 2_000_000_000.0, |t| {
@@ -166,9 +166,9 @@ fn resume(sb: &Sandbox) {
     fs::remove_file(sb.pacer_home().join("state/pause.json")).unwrap();
 }
 
-/// A person's own delegate, the way the app makes it: over the door with a signed-in session
-/// (`X-Pacer-Session`), so the task's origin is `human` and no managed dispatch is asked for.
-fn delegate(sb: &Sandbox, service: &Service, goal: &str) -> String {
+/// A call the way the app's person makes it: over the door with a signed-in session
+/// (`X-Pacer-Session`).
+fn as_person(sb: &Sandbox, service: &Service, op: &str, params: Value) -> Value {
     let token = "ab".repeat(32);
     fs::create_dir_all(sb.pacer_home().join("app")).unwrap();
     fs::write(
@@ -177,24 +177,64 @@ fn delegate(sb: &Sandbox, service: &Service, goal: &str) -> String {
             .to_string(),
     )
     .unwrap();
-    let body = json!({"goal": goal, "repo": sb.repo().to_string_lossy()}).to_string();
-    let reply = sb.http_request(
+    sb.http_request(
         service,
         "POST",
-        "/v3/ops/task.delegate",
+        &format!("/v3/ops/{op}"),
         &[
             ("content-type", "application/json"),
             ("x-pacer-session", &token),
         ],
-        Some(body.as_bytes()),
-    );
-    let reply = reply.json();
+        Some(params.to_string().as_bytes()),
+    )
+    .json()
+}
+
+/// A person's own delegate from the app: the task's origin is `human` and no managed dispatch is
+/// asked for.
+fn delegate(sb: &Sandbox, service: &Service, goal: &str) -> String {
+    let params = json!({"goal": goal, "repo": sb.repo().to_string_lossy()});
+    let reply = as_person(sb, service, "task.delegate", params);
     let id = reply["result"]["task_id"]
         .as_str()
         .unwrap_or_else(|| panic!("{reply}"))
         .to_owned();
     assert_eq!(task(sb, &id)["origin"], "human");
     id
+}
+
+/// What the stub Claude plays from its next launch on.
+fn play(sb: &Sandbox, turn: Vec<Act>) {
+    let scenario = Scenario {
+        turns: vec![turn],
+        ..Scenario::default()
+    };
+    fs::write(
+        sb.scratch("claude-scenario").join("scenario.json"),
+        scenario.to_json().to_string(),
+    )
+    .unwrap();
+}
+
+/// Every launch so far ran strict, `count` of them, each on evidence of its own.
+fn assert_all_guarded(sb: &Sandbox, id: &str, count: usize) {
+    let launched = launches(sb);
+    assert_eq!(launched.len(), count, "{launched:?}");
+    for launch in &launched {
+        assert_eq!(launch["enforcement_mode"], "strict", "{launch}");
+        assert_eq!(launch["enforcement_token"], true, "{launch}");
+        assert!(launch["argv"].to_string().contains("--settings"));
+    }
+    let checked = events(sb, id, "enforcement.checked");
+    let attempts: Vec<_> = checked.iter().map(|e| e["attempt"].as_u64()).collect();
+    let want: Vec<_> = (1..=count as u64).map(Some).collect();
+    assert_eq!(attempts, want, "{checked:?}");
+    let node = AdmissionState::open(sb.pacer_home())
+        .unwrap()
+        .work(id)
+        .unwrap()
+        .expect("still managed work");
+    assert_eq!(node["options"]["delegationEnforcement"], "strict");
 }
 
 fn wait_for(sb: &Sandbox, id: &str, what: &str, done: impl Fn(&Value) -> bool) -> Value {
@@ -312,7 +352,7 @@ fn a_persons_delegate_with_a_certified_runner_launches_guarded() {
     pause(&sb);
     let id = delegate(&sb, &service, "write a note");
     // The task was registered as strict work at creation, before anything launched.
-    let node = AdmissionState::open(&sb.pacer_home())
+    let node = AdmissionState::open(sb.pacer_home())
         .unwrap()
         .work(&id)
         .unwrap()
@@ -738,18 +778,222 @@ fn the_door_gives_the_human_only_to_a_valid_session_on_delegate() {
         json!({"goal": "grant bearer", "repo": repo}),
     );
     assert_ne!(granted.status, 200, "{}", granted.body);
-    // `task.retry_all` takes no origin from the caller: it is never the human either.
-    let retry = sb.http_request(
-        &service,
-        "POST",
-        "/v3/ops/task.retry_all",
-        &[("content-type", "application/json")],
-        Some(b"{}"),
-    );
-    assert!(
-        !retry.body.contains("\"origin\":\"human\""),
-        "{}",
-        retry.body
-    );
+    // `task.retry_all` takes no origin from the caller: a script's settled task is still the
+    // script's when a person's session retries it.
+    let settle = |id: &str| {
+        AdmissionState::open(sb.pacer_home())
+            .unwrap()
+            .tasks
+            .update_current(id, 2_000_000_000.0, |t| {
+                t["state"] = json!("failed");
+                Ok(())
+            })
+            .unwrap();
+    };
+    settle(&bare);
+    let retry = as_person(&sb, &service, "task.retry_all", json!({"ids": [bare]}));
+    let next = retry["result"]["retried"][0]["retry"]["task_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{retry}"));
+    assert_ne!(next, bare);
+    assert_eq!(task(&sb, next)["origin"], "external:local");
+    assert!(!work_exists(&sb, next));
     resume(&sb);
+}
+
+// ---- what a person does next with their guarded task ------------------------------------
+
+#[test]
+fn a_persons_retry_restarts_the_guarded_root_in_place_and_stays_guarded() {
+    let (sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    play(&sb, vec![Act::error("it broke")]);
+    let id = delegate(&sb, &service, "write a note");
+    let failed = wait_for(&sb, &id, "failed", |t| t["state"] == "failed");
+    assert_all_guarded(&sb, &id, 1);
+    // `task.retry`, as the app sends it.
+    let params = json!({"id": id, "expect_rev": failed["rev"], "from_panel": true});
+    let reply = as_person(&sb, &service, "task.retry", params);
+    assert_eq!(reply["result"]["retry"]["task_id"], json!(id), "{reply}");
+    assert_eq!(reply["result"]["of"]["task_id"], json!(id), "{reply}");
+    wait_for(&sb, &id, "failed again", |t| {
+        t["state"] == "failed" && t["attempts"].as_array().is_some_and(|a| a.len() == 2)
+    });
+    assert_all_guarded(&sb, &id, 2);
+    // `task.retry_all`, which finishes it.
+    play(&sb, vec![Act::text("done"), Act::ok("done")]);
+    let reply = as_person(&sb, &service, "task.retry_all", json!({"ids": [id]}));
+    assert_eq!(
+        reply["result"]["retried"][0]["retry"]["task_id"],
+        json!(id),
+        "{reply}"
+    );
+    let done = wait_for(&sb, &id, "finished", |t| t["state"] == "done");
+    assert_eq!(done["origin"], "human");
+    assert_eq!(done["managedSkip"], Value::Null);
+    assert_all_guarded(&sb, &id, 3);
+}
+
+#[test]
+fn a_persons_terminal_retry_stays_guarded_and_other_managed_roots_are_refused() {
+    let (sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    play(&sb, vec![Act::error("it broke")]);
+    let repo = sb.repo().to_string_lossy().into_owned();
+    let id = first_word(&sb.cli_tty(&delegate_args(&repo, "write a note"), ""));
+    wait_for(&sb, &id, "failed", |t| t["state"] == "failed");
+    play(&sb, vec![Act::text("done"), Act::ok("done")]);
+    let out = sb.cli(&["retry", &id]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(out.stdout.trim(), format!("{id} queued (managed retry)"));
+    wait_for(&sb, &id, "finished", |t| t["state"] == "done");
+    assert_all_guarded(&sb, &id, 2);
+    // Another participant's managed root is restarted through `dispatch.retry` only.
+    let other = submit(&sb);
+    wait_for(&sb, &other, "finished", |t| t["state"] == "done");
+    let reply = as_person(&sb, &service, "task.retry", json!({"id": other}));
+    assert_eq!(reply["error"]["code"], "not_allowed", "{reply}");
+    assert_eq!(
+        reply["error"]["message"],
+        "Use dispatch.retry with a requestId and revision for managed work"
+    );
+}
+
+#[test]
+fn a_persons_answer_continues_the_guarded_session_or_names_dispatch_answer() {
+    let (sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    let id = delegate(&sb, &service, "write a note");
+    let done = wait_for(&sb, &id, "finished", |t| t["state"] == "done");
+    let session = done["harnessSession"]
+        .as_str()
+        .expect("a session")
+        .to_owned();
+    // Settled on a question, with the session or without one. Claude asks over its own live tool
+    // (below), so this state, which an older record or another agent leaves, is written by hand.
+    let asked = |session: Option<&str>| {
+        let mut record = task(&sb, &id);
+        record["state"] = json!("needs_input");
+        record["question"] = json!({"text": "which file?", "at": 1.0});
+        record["harnessSession"] = json!(session);
+        let mut state = AdmissionState::open(sb.pacer_home()).unwrap();
+        let db = state.tasks.connection().unwrap();
+        let sql = "UPDATE tasks SET state='needs_input', record=?1 WHERE id=?2";
+        assert_eq!(db.execute(sql, [&record.to_string(), &id]).unwrap(), 1);
+        record
+    };
+    asked(Some(&session));
+    let params = json!({"id": id, "text": "the readme"});
+    let reply = as_person(&sb, &service, "task.answer", params.clone());
+    assert_eq!(reply["result"]["retry"]["task_id"], json!(id), "{reply}");
+    let done = wait_for(&sb, &id, "finished again", |t| {
+        t["state"] == "done" && t["attempts"].as_array().is_some_and(|a| a.len() == 2)
+    });
+    assert_eq!(done["brief"]["qa"][0]["a"], "the readme");
+    assert_all_guarded(&sb, &id, 2);
+    let resumed = launches(&sb)[1]["argv"].to_string();
+    assert!(
+        resumed.contains("--resume") && resumed.contains(&session),
+        "{resumed}"
+    );
+    // Without a session the refusal names `dispatch.answer`, and the app's next step works.
+    let rev = asked(None)["rev"].clone();
+    let reply = as_person(&sb, &service, "task.answer", params);
+    assert_eq!(reply["error"]["code"], "not_allowed", "{reply}");
+    assert_eq!(
+        reply["error"]["message"],
+        "Use dispatch.answer with a requestId and revision for managed work"
+    );
+    let step = json!({"id": id, "expect_rev": rev, "requestId": format!("answer-{id}-{rev}"),
+        "text": "the readme"});
+    let reply = as_person(&sb, &service, "dispatch.answer", step);
+    assert_eq!(reply["result"]["task_id"], json!(id), "{reply}");
+    wait_for(&sb, &id, "finished", |t| {
+        t["state"] == "done" && t["attempts"].as_array().is_some_and(|a| a.len() == 3)
+    });
+    assert_all_guarded(&sb, &id, 3);
+}
+
+#[test]
+fn a_persons_answer_reaches_the_guarded_agent_that_is_waiting_on_it() {
+    let (sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    let ask = json!({"questions": [{"question": "which file?"}]});
+    play(
+        &sb,
+        vec![
+            Act::tool("AskUserQuestion", ask),
+            Act::text("done"),
+            Act::ok("done"),
+        ],
+    );
+    let id = delegate(&sb, &service, "write a note");
+    wait_for(&sb, &id, "asked", |t| t["question"].is_object());
+    let params = json!({"id": id, "text": "the readme"});
+    let reply = as_person(&sb, &service, "task.answer", params);
+    assert_eq!(reply["result"]["task"]["task_id"], json!(id), "{reply}");
+    wait_for(&sb, &id, "finished", |t| t["state"] == "done");
+    // The same attempt went on: nothing was started again.
+    assert_all_guarded(&sb, &id, 1);
+}
+
+#[test]
+fn a_persons_diagnostics_fix_is_judged_as_theirs_and_a_bare_bearers_is_not() {
+    let (sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    pause(&sb);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    fs::create_dir_all(sb.pacer_home().join("diagnostics")).unwrap();
+    fs::write(
+        sb.pacer_home().join("diagnostics/doctor-latest.json"),
+        json!({"checkedAt": now, "checks": [
+            {"name": "CLI codex", "level": "fail", "detail": "codex --help exited 1"}]})
+        .to_string(),
+    )
+    .unwrap();
+    let params = json!({"check": "CLI codex", "scope": "fix"});
+    let id_of = |reply: &Value| {
+        reply["result"]["task"]["task_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{reply}"))
+            .to_owned()
+    };
+    let bare = id_of(
+        &sb.http(&service, "doctor.fix.delegate", params.clone())
+            .json(),
+    );
+    assert_eq!(task(&sb, &bare)["origin"], "external:local");
+    assert!(!work_exists(&sb, &bare));
+    let mine = id_of(&as_person(&sb, &service, "doctor.fix.delegate", params));
+    assert_eq!(task(&sb, &mine)["origin"], "human");
+    // Judged as user-started work. The certificate covers one repository's control files, and the
+    // fix runs in a fresh scratch repository, so it is not certified there, as in TypeScript: the
+    // task says so and is never claimed as guarded.
+    let skip = task(&sb, &mine)["managedSkip"].clone();
+    assert_eq!(skip["reason"], "unverified", "{skip}");
+    assert_eq!(task(&sb, &bare)["managedSkip"], Value::Null);
+    assert!(!work_exists(&sb, &mine));
+    resume(&sb);
+}
+
+#[test]
+fn a_strict_launch_that_fails_before_it_starts_leaves_no_certified_event() {
+    let (sb, service) = running(STRATEGY);
+    certify(&sb, &service);
+    // The guard failure folder cannot be made, after the certificate was read and accepted.
+    let folder = sb.pacer_home().join("guard-failures");
+    let _ = fs::remove_dir_all(&folder);
+    fs::write(&folder, "not a folder").unwrap();
+    let id = delegate(&sb, &service, "write a note");
+    let failed = wait_for(&sb, &id, "failed", |t| t["state"] == "failed");
+    assert!(
+        failed.to_string().contains("guard failure folder"),
+        "{failed}"
+    );
+    assert!(launches(&sb).is_empty());
+    assert!(events(&sb, &id, "enforcement.checked").is_empty());
+    assert!(work_exists(&sb, &id), "never run as plain work instead");
 }

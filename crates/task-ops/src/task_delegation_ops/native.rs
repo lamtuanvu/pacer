@@ -6,6 +6,7 @@
 //! What stays outside until a later piece: the drain that starts a queued task (S1.9a), a
 //! live-worker answer and `task.send` (S1.11), worktree restore for a retry whose checkout was
 //! cleaned (S1.7), managed-dispatch roots (S1.14).
+use crate::dispatch_work_ops::{executor_usable, restart};
 use crate::lifecycle_ops::project_api_task as project;
 use pacer_config::strategy::load_strategy;
 use pacer_dispatch_ops::policy::{policy_error, policy_repo};
@@ -18,7 +19,7 @@ use pacer_lifecycle::{
     AdmissionError, AdmissionState,
     admit::{AdmitError, AdmitHost, Admitted, DelegateRequest, admit, difficulty_warning},
     policy::PolicyGate,
-    read_project_strategies,
+    read_project_strategies, work_restart,
 };
 use pacer_store::TaskStore;
 use serde_json::{Map, Value, json};
@@ -542,7 +543,7 @@ fn retry_inner(
     {
         return Err(CoreError::new(
             Code::Unavailable,
-            "retrying or answering an interactive or managed task is not available in this build yet",
+            "retrying an interactive task, or managed work as a new task, is not available",
         ));
     }
     let Retried { mut request } =
@@ -620,10 +621,58 @@ fn retry_inner(
 }
 
 fn pair(retry: &Value, of: &Value) -> Value {
-    json!({"retry": summary(retry), "of": summary(of)})
+    json!({"retry": retry, "of": of})
+}
+
+/// The task and its work node, `None` for a task that is not managed work.
+fn managed(ctx: &Ctx, id: &str) -> Result<Option<(Value, Value)>, CoreError> {
+    let mut store = state(ctx)?;
+    let Some(work) = store.work(id).map_err(|e| store_error(e.0))? else {
+        return Ok(None);
+    };
+    let task = store.read(id).map_err(|e| store_error(e.0))?;
+    Ok(task.map(|task| (task, work)))
+}
+
+/// `userStartedRetry`: a person's own managed root restarts in place through the `dispatch.retry`
+/// path. `None` for a task that is not managed work.
+fn managed_retry(
+    ctx: &Ctx,
+    id: &str,
+    p: &Object,
+    refusal: &str,
+) -> Result<Option<Value>, CoreError> {
+    let Some((task, work)) = managed(ctx, id)? else {
+        return Ok(None);
+    };
+    let rev = p.get("expect_rev").and_then(Value::as_f64);
+    let params = work_restart::task_retry_params(
+        &task,
+        &work,
+        rev.map(|rev| rev as i64),
+        p.get("executor").and_then(Value::as_str),
+        refusal,
+    )?;
+    restart(ctx, "dispatch.retry", &params, false).map(Some)
+}
+
+/// The refusal of `task.answer` on managed work that comes before every other check.
+pub(super) fn answer_refusal(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
+    match managed(ctx, id)? {
+        Some((task, _)) => work_restart::task_answer_continues(&task, live_question(&task)),
+        None => Ok(()),
+    }
 }
 
 pub(super) fn retry(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
+    if let Some(retry) = managed_retry(
+        ctx,
+        p["id"].as_str().unwrap_or_default(),
+        p,
+        "Use dispatch.retry with a requestId and revision for managed work",
+    )? {
+        return Ok(pair(&retry, &retry));
+    }
     let (retry, of) = retry_one(
         ctx,
         p["id"].as_str().unwrap_or_default(),
@@ -632,7 +681,7 @@ pub(super) fn retry(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
         p.get("from_panel") == Some(&json!(true)),
         None,
     )?;
-    Ok(pair(&retry, &of))
+    Ok(pair(&summary(&retry), &summary(&of)))
 }
 
 pub(super) fn retry_all(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
@@ -647,20 +696,27 @@ pub(super) fn retry_all(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
         if !seen.insert(id) {
             continue;
         }
-        match retry_one(
+        let result = managed_retry(
             ctx,
             id,
-            None,
-            p.get("executor").and_then(Value::as_str),
-            p.get("from_panel") == Some(&json!(true)),
-            None,
-        ) {
-            Ok((retry, of)) => retried.push(json!({"of": summary(&of), "retry": summary(&retry)})),
-            Err(error)
-                if error.code == Code::Conflict
-                    && error.message.contains("already has an active retry")
-                    || error.message == "retry already running" =>
-            {
+            p,
+            "Use dispatch.submit for a new work root; task.retry does not preserve delegation policy",
+        )
+        .and_then(|managed| match managed {
+            Some(retry) => Ok(pair(&retry, &retry)),
+            None => retry_one(
+                ctx,
+                id,
+                None,
+                p.get("executor").and_then(Value::as_str),
+                p.get("from_panel") == Some(&json!(true)),
+                None,
+            )
+            .map(|(retry, of)| pair(&summary(&retry), &summary(&of))),
+        });
+        match result {
+            Ok(pair) => retried.push(pair),
+            Err(error) if error.code == Code::Conflict => {
                 skipped.push(json!({"id": id, "reason": "retry already running"}));
             }
             Err(error) if matches!(error.code, Code::Internal) => return Err(error),
@@ -680,17 +736,22 @@ pub(super) fn answer(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
     if expect_rev.is_some_and(|rev| task["rev"].as_f64() != Some(rev)) {
         return Err(changed(ctx, &task));
     }
-    if task["interactionMode"] == "conversation"
-        || pacer_lifecycle::work_node_exists(&mut store, id) != Some(false)
-    {
+    let managed = pacer_lifecycle::work_node_exists(&mut store, id);
+    if task["interactionMode"] == "conversation" || managed.is_none() {
         return Err(CoreError::new(
             Code::Unavailable,
-            "retrying or answering an interactive or managed task is not available in this build yet",
+            "answering an interactive task is not available in this build yet",
         ));
     }
     if live_question(&task) {
         let task = answer_live_question(ctx, &mut store, &task, text)?;
         return Ok(json!({"task": summary(&task), "retry": summary(&task)}));
+    }
+    if managed == Some(true) {
+        // Never the plain retry below: it would drop the work's delegation policy.
+        let params = work_restart::task_answer_params(&task, text, &|e| executor_usable(ctx, e))?;
+        let queued = restart(ctx, "dispatch.answer", &params, true)?;
+        return Ok(json!({"task": queued, "retry": queued}));
     }
     let waiting = task["state"] == "needs_input"
         && task["question"].is_object()

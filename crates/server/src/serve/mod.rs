@@ -378,7 +378,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 op.name,
                 "task.review" | "dispatch.review" | "task.delegate" | "task.retry_all"
             )
-            || op.name == "account.signin"
+            || matches!(op.name, "account.signin" | "doctor.fix.delegate")
         {
             let human_session = auth == auth::AuthKind::Bearer
                 && header_value(req.headers(), "x-pacer-session").is_some_and(|session| {

@@ -114,6 +114,77 @@ fn lower(error: StoreError) -> CoreError {
     }
 }
 
+/// `userStartedRetry` (`src/api/ops.ts`): the `dispatch.retry` params of a `task.retry` on a root
+/// a person started, which restarts in place and keeps its work node, so its policy. The request
+/// id is stable per revision, so a repeated click retries once. `refusal` answers for any other
+/// managed work: a child or a planner's root is restarted through `dispatch.*` only.
+pub fn task_retry_params(
+    task: &Value,
+    work: &Value,
+    expect_rev: Option<i64>,
+    executor: Option<&str>,
+    refusal: &str,
+) -> Result<Value, CoreError> {
+    if !work["parentId"].is_null() || task["origin"] != "human" {
+        return Err(err(Code::NotAllowed, refusal));
+    }
+    if executor.is_some_and(|e| !e.is_empty()) {
+        return Err(err(
+            Code::InvalidInput,
+            "Executor overrides are not yet supported for managed retry",
+        ));
+    }
+    let id = task["id"].as_str().unwrap_or_default();
+    let rev = expect_rev.or(task["rev"].as_i64()).unwrap_or_default();
+    Ok(json!({"id": id, "expect_rev": rev, "requestId": format!("retry-{id}-{rev}")}))
+}
+
+/// Whether `task.answer` can continue managed work (`canContinue`): its attempt is waiting on the
+/// question now, or it recorded a session. The refusal names `dispatch.answer`, which clients
+/// look for (`dispatchRefusal`, `packages/view-model/src/managed-root.ts`).
+pub fn task_answer_continues(task: &Value, live: bool) -> Result<(), CoreError> {
+    let session = task["harnessSession"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty());
+    if task["interactionMode"] != "conversation" && (live || session) {
+        return Ok(());
+    }
+    Err(err(
+        Code::NotAllowed,
+        "Use dispatch.answer with a requestId and revision for managed work",
+    ))
+}
+
+/// The `dispatch.answer` params that continue settled managed work on its session, pinned to the
+/// executor that owns it. Without that executor the client answers through `dispatch.answer`,
+/// which starts the work again from its brief.
+pub fn task_answer_params(
+    task: &Value,
+    text: &str,
+    executor_usable: &dyn Fn(&str) -> bool,
+) -> Result<Value, CoreError> {
+    if task["state"] != "needs_input"
+        || !task["question"].is_object()
+        || !task["question"]["answer"].is_null()
+        || !task["retriedBy"].is_null()
+    {
+        return Err(err(Code::Conflict, "task is not waiting for an answer"));
+    }
+    if resumable_session(task).is_none()
+        || !last_executor(task).is_some_and(|e| executor_usable(&e))
+    {
+        return Err(err(
+            Code::Conflict,
+            "The work could not continue its session; use dispatch.answer with a requestId and revision",
+        ));
+    }
+    let id = task["id"].as_str().unwrap_or_default();
+    let rev = task["rev"].as_i64().unwrap_or_default();
+    Ok(
+        json!({"id": id, "expect_rev": rev, "requestId": format!("answer-{id}-{rev}"), "text": text}),
+    )
+}
+
 fn attempts(task: &Value) -> usize {
     task["attempts"].as_array().map_or(0, Vec::len)
 }
