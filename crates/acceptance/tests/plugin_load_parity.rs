@@ -29,10 +29,17 @@ fn install(sb: &Sandbox, folder: &str, manifest: &Value) {
 fn listed(sb: &Sandbox, service: &pacer_acceptance::Service, id: &str) -> Value {
     let reply = sb.http(service, "plugin.list", json!({}));
     assert_eq!(reply.status, 200, "{}", reply.body);
-    reply.json()["result"]["plugins"]
+    let mut rows: Vec<Value> = reply.json()["result"]["plugins"]
         .as_array()
-        .and_then(|rows| rows.iter().find(|r| r["id"] == id).cloned())
-        .unwrap_or(Value::Null)
+        .unwrap()
+        .iter()
+        .filter(|r| r["id"] == id)
+        .cloned()
+        .collect();
+    // The TypeScript registry keeps one entry per id. A folder that is not hidden by the bundled
+    // plugin it is named after shows here as a second row, after the bundled one.
+    assert!(rows.len() <= 1, "{id} is listed {} times", rows.len());
+    rows.pop().unwrap_or(Value::Null)
 }
 
 #[test]
@@ -69,6 +76,82 @@ fn folder_manifests_load_or_are_refused_as_the_typescript_registry_decides() {
         "{refused} refused, {loaded} loaded"
     );
     assert!(shadows >= 10, "{shadows} shadowing folders");
+}
+
+/// Answers the handshake; on `diagnostic.ping` asks the host for one signature first and keeps
+/// the reply in `answer.txt`. `ran.txt` shows that the entry was started at all.
+const SIGNER: &str = r#"#!/bin/sh
+: > ran.txt
+reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | grep -o '"id":[0-9][0-9]*' | head -1 | cut -d: -f2)
+  case "$line" in
+    *'"method":"plugin.hello"'*)
+      reply "$id" "{\"id\":\"$PACER_PLUGIN_ID\",\"version\":\"9.9.9\",\"protocol\":\"$PACER_PLUGIN_PROTOCOL\",\"contributes\":[]}";;
+    *'"method":"diagnostic.ping"'*)
+      printf '{"jsonrpc":"2.0","id":9001,"method":"capability.identity.sign","params":{"purpose":"fx-sign","payload":"aGVsbG8="}}\n'
+      IFS= read -r answer
+      printf '%s\n' "$answer" > answer.txt
+      reply "$id" '{}';;
+    *) reply "$id" '{}';;
+  esac
+done
+"#;
+
+/// Two folders with the same manifest, program and stored grant: the one with its own name (and a
+/// `./` entry) starts and signs; the one named like a bundled plugin is never started, signs
+/// nothing and leaves the bundled plugin's row and answer in place.
+#[test]
+fn a_granted_folder_signs_and_one_that_shadows_a_bundled_plugin_does_not() {
+    const SHADOW: &str = "pacer-ssh";
+    let grant = "{version: 9.9.9, capabilities: [identity.sign], mcpTools: [], policy: false}";
+    let mut opts = Opts::core_off();
+    opts.strategy_yaml = Some(format!(
+        "{STRATEGY}plugins:\n  installed:\n    fx-signer: {grant}\n    {SHADOW}: {grant}\n"
+    ));
+    let sb = Sandbox::new(opts);
+    let folder = |id: &str| sb.pacer_home().join("plugins").join(id);
+    for id in ["fx-signer", SHADOW] {
+        let manifest = json!({
+            "id": id, "version": "9.9.9", "publisher": "fixture", "host": "^1.13",
+            "entry": "./run.sh", "contributes": {"diagnostic": {}},
+            "capabilities": [{"name": "identity.sign", "scopes": ["fx-sign"]}]
+        });
+        install(&sb, id, &manifest);
+        fs::write(folder(id).join("run.sh"), SIGNER).unwrap();
+    }
+    let service = sb.serve_ready();
+    let doctor = |id: &str| {
+        let reply = sb.http(&service, "plugin.doctor", json!({"id": id}));
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        reply.json()["result"]["reports"][0].clone()
+    };
+
+    // The shadow first, so nothing the other folder does can hide what it did.
+    let report = doctor(SHADOW);
+    let signed = fs::read_to_string(folder(SHADOW).join("answer.txt"));
+    assert!(signed.is_err(), "signed for the shadow: {signed:?}");
+    let ran = folder(SHADOW).join("ran.txt").exists();
+    assert!(!ran, "the shadowing folder was started: {report}");
+    assert_eq!(report["pid"], Value::Null, "{report}");
+    let row = listed(&sb, &service, SHADOW);
+    assert_eq!(row["bundled"], true, "{row}");
+    assert_ne!(row["version"], "9.9.9", "{row}");
+
+    let report = doctor("fx-signer");
+    assert_eq!(report["ok"], true, "{report}");
+    let answer = fs::read_to_string(folder("fx-signer").join("answer.txt")).unwrap();
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    assert!(answer["result"]["signature"].is_string(), "{answer}");
+
+    let audit = fs::read_to_string(sb.pacer_home().join("logs/identity-audit.jsonl")).unwrap();
+    let audit: Vec<Value> = audit
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(audit.len(), 1, "{audit:?}");
+    assert_eq!(audit[0]["pluginId"], "fx-signer");
+    assert_eq!(audit[0]["outcome"], "signed");
 }
 
 /// Executors and agent sessions load and can be granted (they are never called).
