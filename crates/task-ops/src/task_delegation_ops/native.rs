@@ -14,11 +14,14 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
+use pacer_interactive::answer::{Refused::NotWaiting, input_available};
 use pacer_lifecycle::{
     AdmissionError, AdmissionState,
     admit::{AdmitError, AdmitHost, Admitted, DelegateRequest, admit, difficulty_warning},
     policy::PolicyGate,
-    read_project_strategies, work_restart,
+    read_project_strategies,
+    unnamed::{Refused, moved, same_question, write_unnamed},
+    work_restart,
 };
 use pacer_store::TaskStore;
 use serde_json::{Map, Value, json};
@@ -489,7 +492,15 @@ pub(super) fn retry_one(
         answer,
         ..Default::default()
     };
-    retry_inner(ctx, id, ask)
+    let (mut store, task) = open_task(ctx, id)?;
+    let named = expect_rev.is_some();
+    write_unnamed(
+        &mut store,
+        task,
+        named,
+        |_| true,
+        |_, _| retry_inner(ctx, id, ask).map_err(moved),
+    )
 }
 
 /// `send_back` and `retry` of a review: another task with the reviewer's note in its brief.
@@ -618,6 +629,8 @@ fn retry_locked(
             Ok(())
         },
     ));
+    #[cfg(test)]
+    super::tests::before_save();
     ask.cancel.map_or(Ok(()), |c| c.check())?;
     let mut admission = state(ctx)?;
     let retry = admit(ctx, &mut admission, &Host { ctx }, request)
@@ -656,14 +669,27 @@ fn managed_retry(
         return Ok(None);
     };
     let rev = p.get("expect_rev").and_then(Value::as_f64);
-    let params = work_restart::task_retry_params(
-        &task,
-        &work,
-        rev.map(|rev| rev as i64),
-        p.get("executor").and_then(Value::as_str),
-        refusal,
-    )?;
-    restart(ctx, "dispatch.retry", &params, false).map(Some)
+    let mut store = TaskStore::open(&ctx.pacer_home).map_err(store_error)?;
+    write_unnamed(
+        &mut store,
+        task,
+        rev.is_some(),
+        |_| true,
+        |_, task| {
+            #[cfg(test)]
+            super::tests::before_save();
+            let params = work_restart::task_retry_params(
+                task,
+                &work,
+                rev.map(|rev| rev as i64),
+                p.get("executor").and_then(Value::as_str),
+                refusal,
+            )?;
+            restart(ctx, "dispatch.retry", &params, false)
+                .map(Some)
+                .map_err(moved)
+        },
+    )
 }
 
 /// The refusal of `task.answer` on managed work that comes before every other check.
@@ -753,63 +779,75 @@ pub(super) fn answer(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
             format!("the work record of task {id} could not be read"),
         ));
     }
-    if pacer_interactive::answer::input_available(&task) {
-        let rev = task["rev"].as_i64().unwrap_or_default();
-        let task = pacer_interactive::answer::answer(ctx, &mut store, id, rev, text)
-            .map_err(live_refusal)?;
-        return Ok(json!({"task": summary(&task), "retry": summary(&task)}));
-    }
-    if live_question(&task) {
+    if !input_available(&task) && live_question(&task) {
         let task = answer_live_question(ctx, &mut store, &task, text)?;
-        return Ok(json!({"task": summary(&task), "retry": summary(&task)}));
+        return Ok(continued(&summary(&task)));
     }
-    if managed == Some(true) {
+    let (asked, named) = (task.clone(), expect_rev.is_some());
+    let stands = |now: &Value| same_question(&asked, now);
+    write_unnamed(&mut store, task, named, stands, |store, task| {
+        #[cfg(test)]
+        super::tests::before_save();
+        answer_read(ctx, store, task, managed == Some(true), expect_rev, text)
+    })
+}
+
+/// The reply when the task itself goes on.
+fn continued(task: &Value) -> Value {
+    json!({"task": task, "retry": task})
+}
+
+/// The answer to the question `task` shows, as it was just read.
+fn answer_read(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    task: &Value,
+    managed: bool,
+    expect_rev: Option<f64>,
+    text: &str,
+) -> Result<Value, Refused<CoreError>> {
+    let id = task["id"].as_str().unwrap_or_default();
+    if input_available(task) {
+        let task = pacer_interactive::answer::answer(ctx, store, task, expect_rev, text).map_err(
+            |refused| match refused {
+                NotWaiting => Refused::Moved(refused.into_core()),
+                _ => Refused::Final(refused.into_core()),
+            },
+        )?;
+        return Ok(continued(&summary(&task)));
+    }
+    if managed {
         // Never the plain retry below: it would drop the work's delegation policy.
-        let params = work_restart::task_answer_params(&task, text, &|e| executor_usable(ctx, e))?;
-        let queued = restart(ctx, "dispatch.answer", &params, true)?;
-        return Ok(json!({"task": queued, "retry": queued}));
+        let params = work_restart::task_answer_params(task, text, &|e| executor_usable(ctx, e))?;
+        let queued = restart(ctx, "dispatch.answer", &params, true).map_err(moved)?;
+        return Ok(continued(&queued));
     }
-    let waiting = task["state"] == "needs_input"
-        && task["question"].is_object()
-        && task["question"].get("answer").is_none()
-        && task["retriedBy"].is_null();
-    if waiting && pacer_lifecycle::resumable_session(&task).is_some() {
+    let waiting = task["state"] == "needs_input" && same_question(task, task);
+    if waiting && pacer_lifecycle::resumable_session(task).is_some() {
         let rev = task["rev"].as_i64().unwrap_or_default();
-        let locked = pacer_cleanup::with_clean_locks(ctx, &[id.to_owned()], || {
-            pacer_lifecycle::resume_turn(
-                &mut store,
-                id,
-                rev,
-                &pacer_lifecycle::Turn::Answer(text.to_owned()),
-                ctx.now,
-            )
+        let turn = pacer_lifecycle::Turn::Answer(text.to_owned());
+        let queued = pacer_cleanup::with_clean_locks(ctx, &[id.to_owned()], || {
+            pacer_lifecycle::resume_turn(store, id, rev, &turn, ctx.now)
         })
         .map_err(|e| {
             CoreError::new(
                 Code::Unavailable,
                 format!("could not lock {id} to resume: {e}"),
             )
-        })?;
-        let queued = locked.map_err(|error| match error {
-            pacer_lifecycle::ResumeError::Conflict { .. } => changed(ctx, &task),
+        })?
+        .map_err(|error| match error {
+            pacer_lifecycle::ResumeError::Conflict { .. } => Refused::Moved(changed(ctx, task)),
             pacer_lifecycle::ResumeError::UnknownTask(id) => {
-                CoreError::new(Code::UnknownTask, format!("unknown task {id}"))
+                CoreError::new(Code::UnknownTask, format!("unknown task {id}")).into()
             }
-            pacer_lifecycle::ResumeError::Store(e) => store_error(e),
+            pacer_lifecycle::ResumeError::Store(e) => store_error(e).into(),
         })?;
-        return Ok(json!({"task": summary(&queued), "retry": summary(&queued)}));
+        return Ok(continued(&summary(&queued)));
     }
-    let (retry, of) = retry_one(ctx, id, expect_rev, None, false, Some(text))?;
+    // By this revision: the answer never lands on a question asked since.
+    let rev = task["rev"].as_f64();
+    let (retry, of) = retry_one(ctx, id, rev, None, false, Some(text)).map_err(moved)?;
     Ok(json!({"task": summary(&of), "retry": summary(&retry)}))
-}
-
-fn live_refusal(refused: pacer_interactive::answer::Refused) -> CoreError {
-    use pacer_interactive::answer::Refused;
-    match refused {
-        Refused::Conflict(message) => CoreError::new(Code::Conflict, message),
-        Refused::Unavailable { message, .. } => CoreError::new(Code::Unavailable, message),
-        Refused::Store(error) => store_error(error),
-    }
 }
 
 /// A running attempt that has asked and not been answered.

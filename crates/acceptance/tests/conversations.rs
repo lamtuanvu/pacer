@@ -284,6 +284,9 @@ fn s5_s7_file_boundaries_refuse_escape_and_symlinks() {
         json!({"id":id,"attachmentId":"123e4567-e89b-12d3-a456-426614174000"}),
     );
     assert_ne!(missing.status, 200);
+    // Another write lands while the session is being stopped: the end is still answered and recorded.
+    let other = sb.pacer_home().join(".test-session-end-other-write");
+    fs::write(&other, "").unwrap();
     let current = task(&sb, id);
     let stopped = result(
         &sb,
@@ -291,8 +294,10 @@ fn s5_s7_file_boundaries_refuse_escape_and_symlinks() {
         "session.end",
         json!({"id":id,"expect_rev":current["rev"]}),
     );
+    assert!(!other.exists());
     assert_eq!(stopped["state"], "stopped");
     assert_eq!(stopped["conversation"]["endReason"], "user");
+    assert_eq!(stopped["conversation"]["activity"], "ended");
     assert!(sb.wait_until(Duration::from_secs(10), || dir.join("exit").exists()));
 }
 #[test]

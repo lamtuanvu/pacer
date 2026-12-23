@@ -2,7 +2,10 @@
 //! (`answerLiveTask`, `src/core/tasks.ts`): it is typed into the agent's own terminal. The answer
 //! is reserved on the record first, since the agent may ask again right after it was typed, and
 //! it is taken back only when nothing can have reached the agent.
-use pacer_foundation::Ctx;
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+};
 use pacer_session_host::type_in::{TypeResult, TypeTiming, type_into_session};
 use pacer_sessions::{dirs::session_socket, reports::clear_held_report, run::read_run};
 use pacer_store::{StoreError, TaskStore};
@@ -11,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub enum Refused {
+    /// The run or the question the caller saw is over, or takes no answer. Nothing was saved or typed.
+    NotWaiting,
     /// Nothing was typed.
     Conflict(String),
     /// The session failed; the text may have reached the agent when `uncertain`.
@@ -19,6 +24,22 @@ pub enum Refused {
         uncertain: bool,
     },
     Store(StoreError),
+}
+
+impl Refused {
+    /// The operation's error; [`Refused::NotWaiting`] also when the run ended just now.
+    pub fn into_core(self) -> CoreError {
+        let (code, message) = match self {
+            Self::NotWaiting => (
+                Code::Conflict,
+                "task is not waiting for a live answer".to_owned(),
+            ),
+            Self::Conflict(message) => (Code::Conflict, message),
+            Self::Unavailable { message, .. } => (Code::Unavailable, message),
+            Self::Store(error) => (Code::Internal, error.to_string()),
+        };
+        CoreError::new(code, message)
+    }
 }
 
 /// `directInputAvailable`: a local run whose terminal takes input now.
@@ -42,35 +63,62 @@ fn open_question(task: &Value) -> bool {
     task["question"].is_object() && task["question"].get("answer").is_none_or(Value::is_null)
 }
 
-/// Types `text` as the answer to the open question of `id` at revision `rev`.
-pub fn answer(
-    ctx: &Ctx,
+/// Reserves `text` as the answer to the question `seen` shows, under the task lock: other writes since
+/// `seen` was read do not matter, unless the caller named a revision (`checkRev`). Another question or
+/// another run is never answered.
+fn reserve(
     store: &mut TaskStore,
-    id: &str,
-    rev: i64,
+    seen: &Value,
+    expect_rev: Option<f64>,
     text: &str,
+    now: f64,
+    available: impl Fn(&Value) -> bool,
 ) -> Result<Value, Refused> {
-    let reserved = store
+    let id = seen["id"].as_str().unwrap_or_default();
+    store
         .with_task_lock(id, |locked| -> Result<Value, StoreError> {
             let task = locked.read()?;
-            if task["rev"].as_i64() != Some(rev) {
+            if expect_rev.is_some_and(|rev| task["rev"].as_f64() != Some(rev)) {
                 return Err(StoreError::Conflict);
             }
-            if !input_available(&task) || !open_question(&task) {
+            if task["run"]["dir"] != seen["run"]["dir"]
+                || task["question"] != seen["question"]
+                || !available(&task)
+                || !open_question(&task)
+            {
                 return Err(StoreError::Unchanged);
             }
-            locked.update(rev, ctx.now, |t| {
+            let rev = task["rev"].as_i64().ok_or(StoreError::InvalidRecord)?;
+            locked.update(rev, now, |t| {
                 t["question"]["answer"] = json!(text);
-                t["question"]["answeredAt"] = json!(ctx.now);
+                t["question"]["answeredAt"] = json!(now);
             })
         })
         .map_err(|e| match e {
-            StoreError::Unchanged => {
-                Refused::Conflict("task is not waiting for a live answer".into())
-            }
+            StoreError::Unchanged => Refused::NotWaiting,
             StoreError::Conflict => Refused::Conflict("task changed".into()),
             other => Refused::Store(other),
-        })?;
+        })
+}
+
+/// Types `text` as the answer to the open question of the task the caller read as `seen`.
+pub fn answer(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    seen: &Value,
+    expect_rev: Option<f64>,
+    text: &str,
+) -> Result<Value, Refused> {
+    let id = seen["id"].as_str().unwrap_or_default();
+    // What the tracker does at any moment: a write between the caller's read and the reservation.
+    #[cfg(feature = "test-seams")]
+    if std::fs::remove_file(ctx.pacer_home.join(".test-answer-tracker-write")).is_ok() {
+        let _ = store.update_current(id, ctx.now, |t| {
+            t["progress"]["lastOutputAt"] = json!(ctx.now + 0.5);
+            Ok(())
+        });
+    }
+    let reserved = reserve(store, seen, expect_rev, text, ctx.now, input_available)?;
     let dir = PathBuf::from(reserved["run"]["dir"].as_str().unwrap_or_default());
     let same = |t: &Value| {
         t["run"]["dir"] == reserved["run"]["dir"] && t["question"] == reserved["question"]
@@ -138,3 +186,7 @@ pub fn answer(
     }
     Err(refused)
 }
+
+#[cfg(test)]
+#[path = "answer/tests.rs"]
+mod tests;
