@@ -597,15 +597,14 @@ fn task_clean_keeps_a_remote_worktree_with_the_core_off() {
     quiet(&sb);
 }
 
-/// API-5 at the service: a work or run grant never gets `task.clean` answered. The scoped door
-/// answers only its own native ops, so with the core off the request is `unavailable` and the
-/// sweep never runs (the caller-role table refuses it by name: `caller_role` unit tests).
+/// API-5 at the service: a work or run grant never gets `task.clean` answered, and nothing is cleaned.
+/// The caller table refuses a live grant (403) and the door a revoked or forged one (401), both without
+/// trying the core (SW6-3).
 #[test]
 fn task_clean_is_never_answered_to_work_and_run_grants_over_http() {
     use sha2::{Digest, Sha256};
-    let mut sb = home();
-    sb.allow_core_reach("task.clean");
-    let service = sb.serve_ready();
+    // One settled task whose worktree a person's clean removes.
+    let (sb, service, cleanable, wt) = service_with_worktree(false);
     let (work, run) = (
         format!("pwg_{}", "ab".repeat(32)),
         format!("prg_{}", "cd".repeat(32)),
@@ -651,19 +650,37 @@ fn task_clean_is_never_answered_to_work_and_run_grants_over_http() {
         rusqlite::params![hex::encode(Sha256::digest(run.as_bytes())), run_id],
     )
     .unwrap();
-    for (token, what) in [(&work, "work grant"), (&run, "run grant")] {
-        let reply = sb.http_with_token(&service, token, "task.clean", json!({"dry_run": true}));
-        assert!(reply.status >= 400, "{what}: {}", reply.body);
-        assert!(
-            ["not_allowed", "unavailable"]
-                .contains(&reply.json()["error"]["code"].as_str().unwrap_or_default()),
-            "{what}: {}",
-            reply.body
-        );
-        assert!(
-            reply.json().get("result").is_none(),
-            "{what}: {}",
-            reply.body
-        );
-    }
+    let refused = |token: &str, status: u16, what: &str| {
+        for params in [json!({}), json!({"force": true}), json!({"dry_run": true})] {
+            let reply = sb.http_with_token(&service, token, "task.clean", params.clone());
+            assert_eq!(reply.status, status, "{what} {params}: {}", reply.body);
+            assert!(wt.exists(), "{what} {params}: the worktree was removed");
+            assert!(!reply.body.contains(&cleanable), "{what}: {}", reply.body);
+            if status == 403 {
+                assert_eq!(
+                    reply.json()["error"]["code"],
+                    "not_allowed",
+                    "{what} {params}: {}",
+                    reply.body
+                );
+            }
+        }
+    };
+    refused(&work, 403, "live work grant");
+    refused(&run, 403, "live run grant");
+    let revoked = db
+        .execute("UPDATE work_grants SET revoked = 1", [])
+        .unwrap();
+    assert_eq!(revoked, 2);
+    refused(&work, 401, "revoked work grant");
+    refused(&run, 401, "revoked run grant");
+    refused(&format!("pwg_{}", "0".repeat(64)), 401, "forged work grant");
+    refused(&format!("prg_{}", "0".repeat(64)), 401, "forged run grant");
+    // The same request from the person cleans it, so the refusals above kept it.
+    let cleaned = sb.http(&service, "task.clean", json!({}));
+    assert_eq!(cleaned.status, 200, "{}", cleaned.body);
+    assert_eq!(cleaned.json()["result"]["removed"], json!([cleanable]));
+    assert!(!wt.exists());
+    drop(service);
+    quiet(&sb);
 }
