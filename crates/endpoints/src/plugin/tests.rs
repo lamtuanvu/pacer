@@ -588,3 +588,45 @@ fn an_account_added_during_the_test_is_no_refusal() {
     assert_eq!((found.state.state, found.notice), (StateKind::Ready, None));
     assert!(on_disk(&ctx).contains("new.example.org"));
 }
+
+/// The agent showed a failure on its checked settings; a file refused for a second run, or a plugin that
+/// then crashes, does not hide it.
+#[test]
+fn what_happens_after_the_agent_failed_does_not_hide_the_failure() {
+    struct Again(Result<Value, CoreError>);
+    impl EndpointPlugins for Again {
+        fn provider(&self, _: &Ctx) -> Result<Option<String>, CoreError> {
+            Ok(Some("fx-endpoint".into()))
+        }
+        fn models(&self, _: &Ctx, _: &str, _: ModelsCall) -> Result<Value, CoreError> {
+            panic!("never called")
+        }
+        fn launch_env(&self, _: &Ctx, _: &str, _: Value) -> Result<Value, CoreError> {
+            panic!("never called")
+        }
+        fn test(&self, ctx: &Ctx, _: &str, call: TestCall) -> Result<Value, CoreError> {
+            write(ctx, &good(ctx));
+            (call.before_agent)().unwrap();
+            write(ctx, &good(ctx).replace("api.example.com", "evil.test"));
+            (call.before_agent)().unwrap_err();
+            self.0.clone()
+        }
+    }
+    let (_dir, ctx) = home();
+    let failed = json!({"state": "not_working", "detail": "test task failed: 401 Unauthorized"});
+    let crash = CoreError::new(Code::PluginUnavailable, "plugin crashed");
+    for (reply, detail) in [
+        (Ok(failed), "test task failed: 401 Unauthorized"),
+        (Err(crash), "test task failed: plugin crashed"),
+        (
+            Ok(json!(1)),
+            "test task failed: endpoint plugin returned an invalid test state",
+        ),
+    ] {
+        let _guard = set_provider(&ctx.pacer_home, Arc::new(Again(reply)));
+        let plugin = standing_in(&ctx, off()).ok().unwrap();
+        let found = plugin.test(&ctx, &KeyStore::from_ctx(&ctx), input(&ctx, leaked(), "ep"));
+        assert_eq!(found.state.state, StateKind::NotWorking);
+        assert_eq!(found.state.detail.as_deref(), Some(detail));
+    }
+}
