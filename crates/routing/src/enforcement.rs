@@ -199,7 +199,7 @@ fn run_version(ctx: &Ctx, binary: &Path) -> Option<String> {
     let mut child = Command::new(binary)
         .arg("--version")
         .env_clear()
-        .envs(ctx.env.iter())
+        .envs(pacer_exec::env::for_probe(&ctx.env))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

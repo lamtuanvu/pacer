@@ -85,6 +85,8 @@ pub fn extractor_of(driver: &str) -> &'static str {
     match driver {
         pacer_agents::claude::DRIVER_ID => pacer_agents::claude::USAGE_EXTRACTOR,
         pacer_agents::codex::DRIVER_ID => pacer_agents::codex::USAGE_EXTRACTOR,
+        // A terminal reports no usage.
+        super::interactive::DRIVER => "none",
         _ => pacer_agents::acp::USAGE_EXTRACTOR,
     }
 }

@@ -63,6 +63,7 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `crates/plugin-capabilities` | `pacer-plugin-capabilities`: native capability brokers for plugin calls (broker, transfers, native read/process/HTTP/bundle/duplex/hosts/worktree/run/remote/Orca effects) over `pacer-plugin-host`'s call authority; layer 5, budget ≤ 7,500 LOC ([ADR 0026](../docs/decisions/0026-native-plugin-capability-crate.md)) |
 | `crates/sessions` | `pacer-sessions`: session framing, protocol negotiation, viewer/delivery controller, recording reader/writer, run reads, reports, secrets and terminal launchers; layer 3, budget ≤ 5,000 LOC, no heavy deps |
 | `crates/session-host` | `pacer-session-host`: PTY child process spawning (`portable-pty`), async viewer socket hub (`ViewerHub` parity), socket paths, `pipe_session`, and supervised run directory lifecycle (`start_run`, `stop_run`); layer 5, budget ≤ 2,500 LOC |
+| `crates/interactive` | `pacer-interactive`: how an agent runs in a terminal (arguments, probe and session identity, reporting hooks, folder trust, run end, live answers); library for `pacer-runner` and `pacer-task-ops`; layer 6, budget ≤ 2,000 LOC |
 | `crates/plugin-sdk` | `pacer-plugin`: Rust plugin SDK |
 | `crates/fixtures` | `pacer-fixtures`: Rust conformance fixture plugins |
 | `crates/plugin-policy-protocol` | `pacer-plugin-policy-protocol`: generated policy/task-read/event contracts, CRATE-3 area split; standalone and unpublished until SDK adoption |

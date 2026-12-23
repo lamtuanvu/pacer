@@ -21,6 +21,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - `pacer serve` replaces a token file that is a symlink, not a regular file or owned by another user with a fresh private file, and logs it, instead of failing to start.
 - `agent.disconnect` removes every record of an agent: for `codex` it also removes the `codex#work` record of a strategy account, which it used to leave connected. `pacer uninstall <planner>` is unchanged.
 - `pacer integrations refresh`, `pacer install` and `pacer uninstall` with `PACER_ROLE=executor` or from a task worktree are refused (`integrations refresh` was not).
+- A task's acceptance command no longer receives endpoint keys (`PACER_KEY_<NAME>`) or pacer's own credentials such as `PACER_AUTH_TOKEN`: it runs what the agent wrote. If a command needs a key, keep it under a variable name of its own.
 - `pacer status --line` and the bundled desktop, dashboard, setup and doctor checks read `/v3/snapshot`. The status line output does not change.
 
 ### Fixed

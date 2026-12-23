@@ -237,6 +237,10 @@ heavy = ["portable-pty"]
 layer = 6
 generated = true
 
+[crates.pacer-interactive]
+layer = 6
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
 [crates.pacer-session-ops]
 layer = 7
 

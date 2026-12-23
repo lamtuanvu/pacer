@@ -517,9 +517,20 @@ fn v6_a_turn_with_no_output_for_the_window_is_marked_stalled() {
 
 #[test]
 fn b2_a_stop_during_the_handshake_sends_no_turn_and_means_no_executor_ran() {
+    stop_during_the_handshake("");
+}
+
+/// The same when the tracker could not confirm the end and supervision settles it.
+#[test]
+fn b2_a_stop_during_the_handshake_that_supervision_settles_means_no_executor_ran() {
+    stop_during_the_handshake("unconfirmed");
+}
+
+fn stop_during_the_handshake(fault: &str) {
     let sb = setup(&[
         ("PACER_TEST_PAUSE_AT", "spawned"),
         ("PACER_TEST_PAUSE_MS", "4000"),
+        ("PACER_TEST_TRACK_FAULT", fault),
     ]);
     let log = claude(&sb, &long_turn(30_000));
     let service = sb.serve();

@@ -171,6 +171,14 @@ impl AttemptRunner {
         {
             return;
         }
+        // A terminal run of this version: its host is followed again. One that never got an agent
+        // is started again like any other attempt.
+        if task["run"]["session"] == "interactive" && task["run"]["state"] == "spawned" {
+            if !crate::attempt::interactive::recover(self, ctx, task, &dir, report) {
+                recover::task(self, ctx, task, report);
+            }
+            return;
+        }
         if legacy::is_legacy(&dir) {
             legacy::task(self, ctx, task, report);
             return;
