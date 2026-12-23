@@ -15,6 +15,7 @@ use pacer_foundation::{
     api::{Code, CoreError},
 };
 use pacer_lifecycle::policy::{PolicyPoint, PolicyRefusal};
+use pacer_lifecycle::unnamed::{moved, write_unnamed};
 use pacer_lifecycle::{
     RecordReviewError, TASK_KINDS, Turn, last_executor, record_review_verdict, resumable_session,
 };
@@ -508,8 +509,29 @@ fn send_back_or_retry(
         cancel,
     )?;
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
-    let rev = of["rev"].as_f64().unwrap_or_default();
-    let reviewed = record(ctx, &mut store, request, executor.as_deref(), rev)?;
+    // The new task runs: a write in between does not refuse the verdict that made it, and another
+    // person's verdict stays.
+    let given = of["review"].clone();
+    let saved = write_unnamed(
+        &mut store,
+        of,
+        false,
+        |_| true,
+        |store, of| {
+            #[cfg(test)]
+            crate::task_delegation_ops::tests::before_save();
+            let rev = of["rev"].as_f64().unwrap_or_default();
+            record(ctx, store, request, executor.as_deref(), rev).map_err(moved)
+        },
+    );
+    let reviewed = match saved {
+        Err(error) if error.code == Code::Conflict => store
+            .read(id)
+            .map_err(internal)?
+            .filter(|now| now["review"] != given)
+            .ok_or(error)?,
+        saved => saved?,
+    };
     let retry = store
         .read(retry["id"].as_str().unwrap_or_default())
         .map_err(internal)?

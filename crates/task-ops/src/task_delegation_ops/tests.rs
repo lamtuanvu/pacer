@@ -1001,3 +1001,43 @@ fn a_retry_that_names_no_revision_outlives_another_write() {
         assert_eq!(tasks(&ctx), 1);
     }
 }
+
+/// The new task of a `retry` verdict runs before the verdict is saved: neither a clean-up's write nor
+/// another person's verdict in between turns that into an error.
+#[test]
+fn a_verdict_that_retries_outlives_another_write_once_the_retry_runs() {
+    for other_verdict in [false, true] {
+        let task = Stopped::new(json!({}));
+        let ctx = task.ctx.clone();
+        let hook = move || {
+            // Only once the retry exists.
+            let of = store_task(&ctx, MISSING);
+            if of["retriedBy"].is_null() || !of["resolutionCheckedAt"].is_null() {
+                return;
+            }
+            let write = |t: &mut Value| {
+                t["resolutionCheckedAt"] = json!(9.0);
+                if other_verdict {
+                    t["review"] = json!({"accepted": true, "note": "mine", "at": 9.0});
+                }
+                Ok(())
+            };
+            let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+            store.update_current(MISSING, 9.0, write).unwrap();
+        };
+        BEFORE_SAVE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        let params =
+            json!({"id": MISSING, "verdict": "retry", "executor": "codex", "note": "again"});
+        let reply = crate::task_review_native::review(&task.ctx, &params).unwrap();
+        let of = store_task(&task.ctx, MISSING);
+        assert_eq!(
+            of["resolutionCheckedAt"], 9.0,
+            "nothing was written in between"
+        );
+        let note = if other_verdict { "mine" } else { "again" };
+        assert_eq!(of["review"]["note"], note, "{of}");
+        assert_eq!(of["review"]["accepted"], other_verdict);
+        task.linked(&reply["retry"]);
+        assert_eq!(tasks(&task.ctx), 2);
+    }
+}
