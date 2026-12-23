@@ -103,6 +103,9 @@ pub struct RunSpec {
     pub interaction_mode: Option<String>,
     pub task_id: Option<String>,
     pub takeover: Option<bool>,
+    /// A conversation the runner delegated (`pacer delegate --interactive`): unlike a chat it is a
+    /// task's executor, so it keeps its credentials and may use `pacer report`.
+    pub delegated: bool,
     /// Override for the session host launcher argv prefix (`_session <dir>` is appended).
     /// Defaults to `[current_exe()]`.
     pub session_command: Option<Vec<String>>,
@@ -185,13 +188,14 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
         let (strategy_session, strategy_log_mb) = read_strategy_execution(&pacer_home);
         let interactive = spec.session == Some(SessionMode::Interactive);
         let report_token = if interactive {
-            // Conversations report through session-status.json only. They have
+            // Chats report through session-status.json only. They have
             // no delegated report credential or hook authority (DROP13).
-            let token = if spec.interaction_mode.as_deref() == Some("conversation") {
-                None
-            } else {
-                Some(random_hex_32().map_err(|e| e.to_string())?)
-            };
+            let token =
+                if spec.interaction_mode.as_deref() == Some("conversation") && !spec.delegated {
+                    None
+                } else {
+                    Some(random_hex_32().map_err(|e| e.to_string())?)
+                };
             let mut body = json!({});
             if let Some(token) = &token {
                 body["reportToken"] = json!(token);
@@ -239,6 +243,9 @@ pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
             }
             if let Some(takeover) = spec.takeover {
                 session_json["takeover"] = json!(takeover);
+            }
+            if spec.delegated {
+                session_json["delegated"] = json!(true);
             }
             if spec.terminal {
                 session_json["terminal"] = json!(true);

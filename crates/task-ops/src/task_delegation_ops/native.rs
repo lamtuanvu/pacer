@@ -411,12 +411,7 @@ fn retry_request(
         }
     }
     input["brief"] = brief;
-    input["title"] = json!(
-        task["title"]
-            .as_str()
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-    );
+    input["title"] = json!(pacer_read_model::tasks::task_title(task));
     for (key, value) in [
         ("difficulty", &task["difficulty"]),
         ("difficultySource", &task["difficultySource"]),
@@ -438,8 +433,8 @@ fn retry_request(
     if let Some(executor) = executor_id {
         input["executor"] = json!(executor);
     }
-    if task["interactive"] == json!(false) {
-        input["interactive"] = json!(false);
+    if task["interactive"].is_boolean() {
+        input["interactive"] = task["interactive"].clone();
     }
     let mut request = DelegateRequest::new(input, repo_dir);
     request.repo_ref = Some(repo);
@@ -554,13 +549,14 @@ fn retry_locked(
             ),
         ));
     }
-    if task["interactionMode"] == "conversation"
-        || pacer_lifecycle::work_node_exists(&mut store, id) != Some(false)
-    {
+    if pacer_lifecycle::work_node_exists(&mut store, id) != Some(false) {
         return Err(CoreError::new(
             Code::Unavailable,
-            "retrying an interactive task, or managed work as a new task, is not available",
+            "retrying managed work as a new task is not available",
         ));
+    }
+    if let Some(why) = pacer_interactive::survivor::unconfirmed(ctx, &task) {
+        return Err(CoreError::new(Code::Conflict, why));
     }
     let mut request = retry_request(ctx, &task, ask, locks)?;
     let rev = task["rev"].clone();
@@ -751,11 +747,17 @@ pub(super) fn answer(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
         return Err(changed(ctx, &task));
     }
     let managed = pacer_lifecycle::work_node_exists(&mut store, id);
-    if task["interactionMode"] == "conversation" || managed.is_none() {
+    if managed.is_none() {
         return Err(CoreError::new(
-            Code::Unavailable,
-            "answering an interactive task is not available in this build yet",
+            Code::Internal,
+            format!("the work record of task {id} could not be read"),
         ));
+    }
+    if pacer_interactive::answer::input_available(&task) {
+        let rev = task["rev"].as_i64().unwrap_or_default();
+        let task = pacer_interactive::answer::answer(ctx, &mut store, id, rev, text)
+            .map_err(live_refusal)?;
+        return Ok(json!({"task": summary(&task), "retry": summary(&task)}));
     }
     if live_question(&task) {
         let task = answer_live_question(ctx, &mut store, &task, text)?;
@@ -799,6 +801,15 @@ pub(super) fn answer(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
     }
     let (retry, of) = retry_one(ctx, id, expect_rev, None, false, Some(text))?;
     Ok(json!({"task": summary(&of), "retry": summary(&retry)}))
+}
+
+fn live_refusal(refused: pacer_interactive::answer::Refused) -> CoreError {
+    use pacer_interactive::answer::Refused;
+    match refused {
+        Refused::Conflict(message) => CoreError::new(Code::Conflict, message),
+        Refused::Unavailable { message, .. } => CoreError::new(Code::Unavailable, message),
+        Refused::Store(error) => store_error(error),
+    }
 }
 
 /// A running attempt that has asked and not been answered.

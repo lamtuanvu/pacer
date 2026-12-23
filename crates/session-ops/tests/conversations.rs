@@ -51,6 +51,50 @@ async fn fractions_and_oversized_attachment_lists_fail_natively() {
 }
 
 #[test]
+fn a_chat_left_queued_by_a_dead_service_ends_and_one_being_opened_does_not() {
+    use pacer_foundation::lock::{LockOptions, with_lock};
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        tmp.path().join("home"),
+        tmp.path().join("pacer"),
+        Default::default(),
+        1800000000.0,
+    );
+    let chat = "t-20261211-211547-0001";
+    let delegated = "t-20261211-211547-0002";
+    let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).unwrap();
+    for (id, interactive) in [(chat, false), (delegated, true)] {
+        let mut record = json!({"id":id,"rev":1,"state":"queued","createdAt":ctx.now,"attempts":[],
+            "requestedExecutor":"claude-code","interactionMode":"conversation",
+            "conversation":{"activity":"starting","agentSessionId":"s-1"},
+            "brief":{"goal":"probe","repo":tmp.path()}});
+        if interactive {
+            record["interactive"] = json!(true);
+        }
+        store.insert(&record, ctx.now).unwrap();
+    }
+    // `session.create` holds the first lock while it opens a chat, `session.resume` the second.
+    for lock in ["session-create".to_owned(), format!("conversation-{chat}")] {
+        with_lock(&ctx, &lock, LockOptions::default(), || {
+            conversation::reconcile(&ctx).unwrap();
+        })
+        .unwrap();
+        assert_eq!(store.read(chat).unwrap().unwrap()["state"], "queued");
+    }
+    conversation::reconcile(&ctx).unwrap();
+    let ended = store.read(chat).unwrap().unwrap();
+    assert_eq!(ended["state"], "failed");
+    assert_eq!(ended["conversation"]["activity"], "ended");
+    assert_eq!(ended["conversation"]["agentSessionId"], "s-1");
+    assert_eq!(
+        ended["result"]["report"],
+        "pacer stopped before this session opened. Start it again."
+    );
+    // A delegated conversation waits for the drain, which starts it.
+    assert_eq!(store.read(delegated).unwrap().unwrap()["state"], "queued");
+}
+
+#[test]
 fn reconcile_requires_two_successful_dead_probes_even_without_a_pid() {
     use std::{fs, os::unix::fs::PermissionsExt};
     let tmp = tempfile::tempdir().unwrap();

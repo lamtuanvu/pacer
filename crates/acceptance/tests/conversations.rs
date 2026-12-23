@@ -21,6 +21,8 @@ fn sandbox() -> Sandbox {
     fs::create_dir_all(&tmp).unwrap();
     sb.set_env("TMPDIR", &tmp.display().to_string());
     sb.set_env("PACER_LOGIN_ENV", "off");
+    // Another account's key: `authority leak` below covers it for a chat's agent.
+    sb.set_env("PACER_KEY_OTHER", "sk-another-accounts-key-000");
     for name in [
         "osascript",
         "notify-send",
@@ -229,9 +231,10 @@ fn s1_s3_s4_s6_native_pty_stale_end_large_prompt_and_restart_resume() {
     let dir2 = PathBuf::from(record["run"]["dir"].as_str().unwrap());
     let _guard2 = HostGuard(dir2.clone());
     assert_ne!(dir, dir2);
-    assert!(sb.wait_until(Duration::from_secs(10), || dir2.join("stub.argv").exists()));
-    let argv = fs::read_to_string(dir2.join("stub.argv")).unwrap();
-    assert!(argv.contains("--resume"));
+    // The shell makes the file before the stub writes into it.
+    let argv = || fs::read_to_string(dir2.join("stub.argv")).unwrap_or_default();
+    assert!(sb.wait_until(Duration::from_secs(10), || argv().contains("--resume")));
+    let argv = argv();
     assert!(argv.contains(identity.as_str().unwrap()));
     fs::write(dir2.join("go"), "").unwrap();
     assert!(sb.wait_until(Duration::from_secs(10), || dir2.join("exit").exists()));

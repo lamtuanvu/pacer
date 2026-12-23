@@ -17,10 +17,15 @@ pacer-admission = { path = "../admission" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-routing = { path = "../routing" }
 pacer-exec = { path = "../exec" }
+pacer-interactive = { path = "../interactive" }
+pacer-session-host = { path = "../session-host" }
+pacer-sessions = { path = "../sessions" }
 pacer-agents = { path = "../agents" }
 pacer-endpoints = { path = "../endpoints" }
 pacer-plugin-ops = { path = "../plugin-ops" }
 rand = "0.9"
+sha2 = "0.10"
+tokio.workspace = true
 pacer-repos = { path = "../repos" }
 pacer-hooks = { path = "../hooks" }
 serde.workspace = true

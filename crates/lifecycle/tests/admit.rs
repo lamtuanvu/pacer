@@ -613,3 +613,49 @@ fn a_child_is_registered_under_its_parent_whatever_the_strategy_configures() {
         assert_eq!(node["options"]["difficulty"], "simple", "{yaml}");
     }
 }
+
+#[test]
+fn an_interactive_delegate_is_a_conversation_and_a_child_never_is() {
+    let mut f = fixture();
+    let host = Host::new();
+    let ask = json!({"goal": "sit", "repo": "$R", "interactive": true});
+    let task = run(&mut f, &host, ask.clone()).unwrap().task;
+    assert_eq!(task["state"], "queued");
+    assert_eq!(task["interactive"], true);
+    assert_eq!(task["interactionMode"], "conversation");
+    assert_eq!(task["conversation"], json!({"activity": "starting"}));
+    let plain = json!({"goal": "alone", "repo": "$R", "interactive": false});
+    let plain = run(&mut f, &host, plain).unwrap().task;
+    assert_eq!(plain["interactive"], false);
+    assert!(plain.get("interactionMode").is_none());
+    // A person's own terminal is not strict work (`userStartedWork`).
+    let mine = json!({"goal": "mine", "repo": "$R", "interactive": true});
+    let mut request = DelegateRequest::new(bind(&f, mine), f.repo.clone());
+    request.origin = Some("human".into());
+    let mine = admit(&f.ctx, &mut f.state, &host, request).unwrap().task;
+    assert!(mine.get("managedSkip").is_none());
+    assert!(
+        f.state
+            .work(mine["id"].as_str().unwrap())
+            .unwrap()
+            .is_none()
+    );
+    // Work under a grant runs headless, whatever its request says.
+    let root = json!({"goal": "root", "repo": "$R", "dispatch": {"allowDelegation": true}});
+    let root = run(&mut f, &host, root).unwrap().task;
+    let mut request = DelegateRequest::new(bind(&f, ask), f.repo.clone());
+    request.work_parent = root["id"].as_str().map(str::to_owned);
+    let refused = admit(&f.ctx, &mut f.state, &host, request).unwrap_err();
+    assert!(
+        matches!(refused, AdmitError::NotAllowed { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(
+        f.state
+            .tasks
+            .list(&pacer_store::TaskFilter::default())
+            .unwrap()
+            .len(),
+        4
+    );
+}

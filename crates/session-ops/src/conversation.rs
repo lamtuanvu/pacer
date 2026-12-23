@@ -10,7 +10,7 @@ use pacer_agent_sessions::Work;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
-    lock::{LockOptions, with_lock_async},
+    lock::{LockError, LockOptions, with_lock, with_lock_async},
 };
 use pacer_sessions::{dirs::session_directory, run::read_run};
 use pacer_store::{StoreError, TaskStore, attachments, conversations};
@@ -500,6 +500,22 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     }
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     let added = pacer_agent_sessions::held(ctx, id)?;
+    // A delegated conversation is the runner's: it is stopped as a task (`taskStop`), its added
+    // agents with it, and its tracker confirms the end and settles it.
+    if record["interactive"] == true && record["state"] == "running" {
+        let stopping = pacer_lifecycle::record_task_stop_native(
+            &mut store,
+            id,
+            params["expect_rev"].as_f64(),
+            ctx.now,
+        )
+        .map_err(|error| match error {
+            pacer_lifecycle::RecordStopError::Conflict { .. } => changed(),
+            other => internal(other),
+        })?;
+        let ended = pacer_agent_sessions::after_stop(ctx, id, added).await?;
+        return Ok(ended.unwrap_or(stopping));
+    }
     // Commit the revision check and stop intent before signalling any process.
     // A stale caller cannot stop a session whose revision changed after read.
     let stopping = store
@@ -576,6 +592,9 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             Code::Conflict,
             "Session is active or changed; refresh and try again",
         ));
+    }
+    if let Some(why) = pacer_interactive::survivor::unconfirmed(ctx, &record) {
+        return Err(CoreError::new(Code::Conflict, why));
     }
     if let Some(dir) = session_directory(ctx, id)? {
         use pacer_agent_sessions::liveness::{Liveness, observe};
@@ -726,6 +745,8 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
                         if let Some(t) = t.as_object_mut() {
                             t.remove("result");
                             t.remove("runnerPid");
+                            // The stop that ended the last run is over.
+                            t.remove("stopPending");
                         }
                     },
                 );
@@ -736,6 +757,10 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             },
         )
         .map_err(admission_error)?;
+    if record["interactive"] == true {
+        // The runner continues the session under the task's own rules.
+        return Ok(json!({"task_id": id, "state": "queued"}));
+    }
     launch_record(ctx, &mut store, queued, executor, Some(identity)).await
 }
 
@@ -760,9 +785,57 @@ fn attachment_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     )
 }
 
+/// A chat is `queued` only while `session.create` or `session.resume` opens it, under a lock it
+/// holds to the end, and nothing else starts one. A queued chat whose locks are free was left by
+/// a service that died in between: it ends with that reason, and can be resumed or retried.
+fn fail_unopened(ctx: &Ctx, store: &mut TaskStore) -> Result<(), CoreError> {
+    let queued = store
+        .list(&pacer_store::TaskFilter {
+            states: Some(&["queued"]),
+            ..Default::default()
+        })
+        .map_err(internal)?;
+    let chat = |t: &Value| t["interactionMode"] == "conversation" && t["interactive"] != true;
+    for record in queued.iter().filter(|t| chat(t)) {
+        let id = text(record, "id");
+        // Long enough to take a free lock, or one whose holder is gone.
+        let options = || LockOptions {
+            timeout: std::time::Duration::from_millis(200),
+            ..Default::default()
+        };
+        let fail = || {
+            store.update_current(id, ctx.now, |t| {
+                if t["state"] != "queued" || !chat(t) {
+                    return Err(StoreError::Unchanged);
+                }
+                t["state"] = json!("failed");
+                t["conversation"]["activity"] = json!("ended");
+                t["conversation"]["endReason"] = json!("failure");
+                t["result"] = json!({"status":"failed","report":"pacer stopped before this session opened. Start it again.","executor":t["requestedExecutor"],"model":null,"files":"","backend":"direct"});
+                if let Some(t) = t.as_object_mut() {
+                    t.remove("queue");
+                }
+                Ok(())
+            })
+        };
+        let outcome = with_lock(ctx, "session-create", options(), || {
+            with_lock(ctx, &format!("conversation-{id}"), options(), fail)
+        });
+        match outcome {
+            Ok(Ok(Ok(_) | Err(StoreError::Unchanged))) => {}
+            // Being opened right now.
+            Ok(Err(LockError::Timeout(_))) | Err(LockError::Timeout(_)) => {}
+            Ok(Ok(Err(error))) => return Err(internal(error)),
+            Ok(Err(error)) | Err(error) => return Err(internal(error)),
+        }
+    }
+    Ok(())
+}
+
 /// Reconcile durable host evidence on the existing two-second liveness pass.
 pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    fail_unopened(ctx, &mut store)?;
     for record in store
         .list(&pacer_store::TaskFilter {
             states: Some(&["running", "stopped", "failed"]),
@@ -770,7 +843,11 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
         })
         .map_err(internal)?
     {
-        if record["interactionMode"] != "conversation" {
+        // The runner follows and settles a delegated conversation; only the cleanup of a host that
+        // failed to start is shared.
+        if record["interactionMode"] != "conversation"
+            || (record["interactive"] == true && record["state"] != "failed")
+        {
             continue;
         }
         let Some(dir) = record.pointer("/run/dir").and_then(Value::as_str) else {

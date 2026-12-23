@@ -440,6 +440,8 @@ fn run_canary(ctx: &Ctx, strategy: &Value, target: &Target, root: &Path, entry: 
     ] {
         env.remove(name);
     }
+    // The canary runs a real agent: no endpoint account's key is for it.
+    env.retain(|name, _| !name.starts_with("PACER_KEY_"));
     env.insert("PACER_ROLE".into(), "executor".into());
     env.insert("PACER_ENFORCEMENT_MODE".into(), "strict".into());
     env.insert(

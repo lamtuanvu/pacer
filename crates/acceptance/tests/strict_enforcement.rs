@@ -21,7 +21,9 @@ const UNVERIFIED: &str = "Native subagent control has not been verified";
 /// A sandbox with the stub Claude on `PATH` (its launches are logged) and a service that
 /// really launches. Nothing is certified yet.
 fn prepare(strategy: &str) -> Sandbox {
-    let sb = Sandbox::new(Opts::core_off());
+    let mut sb = Sandbox::new(Opts::core_off());
+    // An endpoint account's key: the stub ends at once if the canary or an attempt gets it.
+    sb.set_env("PACER_KEY_OTHER", "sk-another-accounts-key-000");
     fs::create_dir_all(sb.pacer_home()).unwrap();
     fs::write(sb.pacer_home().join("strategy.yaml"), strategy).unwrap();
     fs::write(sb.pacer_home().join(".test-launch-real"), "").unwrap();
@@ -46,7 +48,7 @@ fn prepare(strategy: &str) -> Sandbox {
     sb.stub_script(
         "claude",
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*|*--version*) PACER_STUB_LOG='{}' PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
+            "#!/bin/sh\ncase \"$*\" in *--version*) ;; *) [ -z \"$PACER_KEY_OTHER\" ] || exit 97 ;; esac\ncase \"$*\" in\n  *stream-json*|*--version*) PACER_STUB_LOG='{}' PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
             sb.scratch("claude-log").join("log.jsonl").display(),
             file.display(),
             env!("CARGO_BIN_EXE_pacer-stub-claude")
@@ -1133,4 +1135,39 @@ fn a_planners_delegate_with_only_tier_targets_runs_plain() {
         }
         assert_eq!(task(&sb, &id)["managedSkip"], Value::Null, "{dispatch}");
     }
+}
+
+/// M3 A6c1: a certificate covers headless launches. The same managed delegate that launches
+/// guarded without a terminal waits when it asks for one, and nothing ever starts for it.
+#[test]
+fn a_certified_runner_never_opens_a_terminal_for_strict_work() {
+    let (sb, service) = running(&format!("{STRATEGY}dispatch: {{reservePct: 5}}\n"));
+    certify(&sb, &service);
+    let ask = |goal: &str, interactive: bool| {
+        let params = json!({"goal": goal, "repo": sb.repo(), "interactive": interactive});
+        let reply = sb.http(&service, "task.delegate", params).json();
+        reply["result"]["task_id"].as_str().unwrap().to_owned()
+    };
+    let headless = ask("write a note", false);
+    wait_for(&sb, &headless, "finished", |t| t["state"] == "done");
+    assert_all_guarded(&sb, &headless, 1);
+    let terminal = ask("sit with me", true);
+    let waits = wait_for(&sb, &terminal, "was held", |t| {
+        t["queue"]["nextAt"].is_number()
+    });
+    let detail = waits["queue"]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("Native child blocking for conversation launches has not been verified"),
+        "{detail}"
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(launches(&sb).len(), 1);
+    assert!(!sb.pacer_home().join("runs").join(&terminal).exists());
+    assert!(work_exists(&sb, &terminal));
+    // A person's own is not strict work (`userStartedWork`): it is a plain conversation.
+    fs::write(sb.pacer_home().join("strategy.yaml"), STRATEGY).unwrap();
+    let params = json!({"goal": "mine", "repo": sb.repo(), "interactive": true});
+    let reply = as_person(&sb, &service, "task.delegate", params);
+    let mine = reply["result"]["task_id"].as_str().unwrap();
+    assert!(!work_exists(&sb, mine));
 }

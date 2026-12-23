@@ -74,6 +74,7 @@ pub(super) fn refuse(
             map.remove("queue");
         }
         t["result"] = result;
+        crate::attempt::settle::end_conversation(t, "failure");
         extra(t);
         Ok(())
     };

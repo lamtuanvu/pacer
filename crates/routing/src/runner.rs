@@ -30,6 +30,15 @@ pub fn truthy(value: &Value) -> bool {
     }
 }
 
+/// Why `id` cannot take a plain task pinned to `model`: it declares its models, without that one
+/// (the slots filter of `src/tasks/runner.ts`). A runner that declares none takes any model.
+pub fn undeclared_model(strategy: &Value, id: &str, model: &Value) -> Option<String> {
+    let model = model.as_str()?;
+    let declared = resolve_runner(strategy, id)?["models"].as_array()?;
+    (!declared.is_empty() && !declared.iter().any(|m| m["id"] == model))
+        .then(|| format!("pinned model {model} is not declared by {id}"))
+}
+
 /// The configured runner an id, alias, endpoint shorthand or default-account spelling names.
 pub fn resolve_runner<'a>(s: &'a Value, id: &str) -> Option<&'a Value> {
     let runners = s["runners"].as_object()?;

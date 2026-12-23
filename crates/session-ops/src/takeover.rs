@@ -160,6 +160,7 @@ fn executor_env(base: BTreeMap<String, String>, task_id: &str) -> BTreeMap<Strin
     ] {
         env.remove(key);
     }
+    env.retain(|name, _| !name.starts_with("PACER_KEY_"));
     if env
         .get("PACER_ROLE")
         .is_some_and(|role| role == "orchestrator")
