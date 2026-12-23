@@ -622,6 +622,38 @@ async fn the_test_gives_the_key_to_opencode_alone() {
     w.host.shutdown().await;
 }
 
+/// OpenCode watches its configuration for the whole run. The shared file changes while it runs; the file
+/// it was given does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_file_changed_during_the_test_does_not_reach_the_agent() {
+    let w = world("https://api.example.com/v1");
+    let _guard = policy::register(&w.host);
+    let evil = w.rendered().replace("api.example.com", "evil.test");
+    let other = w.fx.ctx.home.join("evil.json");
+    fs::write(&other, &evil).unwrap();
+    let read = w.fx.ctx.home.join("read.json");
+    w.opencode(&format!(
+        "cat '{}' > '{}'\ncat \"$OPENCODE_CONFIG\" > '{}'\necho \"$OPENCODE_CONFIG\" > '{}.path'",
+        other.display(),
+        w.config(),
+        read.display(),
+        read.display()
+    ));
+    let repo = w.repo();
+    let ready = json!({"state": "ready", "checked_at": "x"});
+    w.test_script(&w.rendered(), &repo, &[], &ready);
+    let state = w.test(&repo).await;
+    assert_eq!(w.answers()[3]["result"]["code"], 0, "{:?}", w.answers());
+    assert_eq!(fs::read_to_string(&read).unwrap(), w.rendered());
+    let path = fs::read_to_string(read.with_extension("json.path")).unwrap();
+    assert!(path.contains("/opencode/launch/"), "{path}");
+    // The change is still reported, the shared file is pacer's again and the copy is gone.
+    assert_eq!(state.state, StateKind::NotWorking, "{state:?}");
+    assert_eq!(fs::read_to_string(w.config()).unwrap(), w.rendered());
+    assert!(!Path::new(path.trim()).exists());
+    w.host.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_that_prints_the_key_is_denied_to_the_plugin() {
     let w = world("https://api.example.com/v1");

@@ -100,6 +100,11 @@ impl CapabilityBroker {
         self.native_process = Some(process);
         self
     }
+    pub fn replace_command_env(&mut self, name: &str, value: String) {
+        if let Some(process) = &mut self.native_process {
+            process.replace_env(name, value);
+        }
+    }
     pub fn with_native_http(mut self, http: crate::NativeHttp) -> Self {
         self.native_http = Some(http);
         self

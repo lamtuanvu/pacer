@@ -86,8 +86,9 @@ impl Caller {
 /// How a lazily bound credential is read: its value, `None` when no key is set, or a failure.
 pub type LazyCredential = std::sync::Arc<dyn Fn() -> Result<Option<String>, String> + Send + Sync>;
 
-/// Asked before each command of a call runs, with its bare program name; the text says why it may not.
-pub type CommandGuard = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+/// Asked before each command of a call runs, with its bare program name: a variable the host sets to
+/// its own value in place of the one it issued, or why the command may not run.
+pub type CommandGuard = Arc<dyn Fn(&str) -> Result<Option<(String, String)>, String> + Send + Sync>;
 
 /// What one call is issued. The default issues nothing: a plugin then gets `config.get`,
 /// `log` and chunked results, and every other capability is denied.
@@ -470,7 +471,7 @@ mod tests {
                 seal.credentials.insert("endpoint:ep".into(), "k".into());
             }
             if test {
-                seal.endpoint_test = Some(Arc::new(|_| Ok(())));
+                seal.endpoint_test = Some(Arc::new(|_| Ok(None)));
             }
             seal.validate()
         };

@@ -181,9 +181,12 @@ impl EndpointPlugins for PluginEndpoints {
             lazy_credentials: call.credentials.into_iter().collect(),
             endpoint_test: Some(Arc::new(move |program| {
                 if program == "git" {
-                    Ok(())
+                    Ok(None)
                 } else {
-                    before_agent()
+                    before_agent().map(|copy| {
+                        let name = pacer_endpoints::OPENCODE_CONFIG_ENV.to_owned();
+                        Some((name, copy.display().to_string()))
+                    })
                 }
             })),
             ..CallSeal::default()

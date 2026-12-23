@@ -39,8 +39,9 @@ const KEEP_COPIES: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Reads a key when a request of the call first needs it.
 pub type KeyRead = Arc<dyn Fn() -> Result<Option<String>, String> + Send + Sync>;
-/// Asked before each `opencode` the plugin runs; the text says why it may not.
-pub type SpawnCheck = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+/// Asked before each `opencode` the plugin runs: the checked configuration it reads instead of the shared
+/// file, or why it may not run.
+pub type SpawnCheck = Arc<dyn Fn() -> Result<PathBuf, String> + Send + Sync>;
 
 /// One `endpoint.models` call.
 pub struct ModelsCall {
@@ -493,14 +494,23 @@ impl EndpointPlugin {
             ));
         }
         let steered = Arc::new(Mutex::new(None));
+        let copies = Arc::new(Mutex::new(Vec::new()));
         let before_agent: SpawnCheck = {
-            let (ctx, accounts, steered) = (ctx.clone(), accounts.clone(), steered.clone());
+            let (ctx, accounts) = (ctx.clone(), accounts.clone());
+            let (steered, copies) = (steered.clone(), copies.clone());
             Arc::new(move || {
-                settle(&ctx, &accounts).map(drop).map_err(|e| {
-                    let text = e.message.clone();
-                    *locked(&steered) = Some(e);
-                    text
-                })
+                let copy = settle(&ctx, &accounts).and_then(|text| launch_copy(&ctx, &text));
+                match copy {
+                    Ok(copy) => {
+                        locked(&copies).push(copy.clone());
+                        Ok(copy)
+                    }
+                    Err(error) => {
+                        let text = error.message.clone();
+                        *locked(&steered) = Some(error);
+                        Err(text)
+                    }
+                }
             })
         };
         let params = json!({
@@ -529,6 +539,10 @@ impl EndpointPlugin {
             },
         );
         let config = settle(ctx, &accounts);
+        // The agent has ended, and nothing else reads its copy.
+        for copy in locked(&copies).drain(..) {
+            let _ = std::fs::remove_file(copy);
+        }
         // A refused configuration is the reason, whatever the plugin made of the refusal.
         if let Some(error) = locked(&steered).take() {
             return Err(error);

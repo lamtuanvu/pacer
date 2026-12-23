@@ -473,10 +473,15 @@ impl Session {
         }
         if method == "capability.process.spawn"
             && let Some(guard) = &self.command_guard
-            && let Err(why) = guard(params["argv"][0].as_str().unwrap_or_default())
         {
-            self.record(method, &why).await;
-            return Err(rpc("capability_denied", why));
+            match guard(params["argv"][0].as_str().unwrap_or_default()) {
+                Ok(None) => {}
+                Ok(Some((name, value))) => self.broker.replace_command_env(&name, value),
+                Err(why) => {
+                    self.record(method, &why).await;
+                    return Err(rpc("capability_denied", why));
+                }
+            }
         }
         match self.broker.handle(method, params, &mut self.effect).await {
             Ok(value) => Ok(value),

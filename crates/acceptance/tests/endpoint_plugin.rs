@@ -38,6 +38,7 @@ while IFS= read -r line; do
       repo=$(printf '%s' "$line" | sed -n 's/.*"repository":"\([^"]*\)".*/\1/p')
       e=$(printf '%s' "$line" | sed -n 's/.*"env":\({[^}]*}\).*/\1/p')
       agent="${e%\}},\"OPENCODE_CONFIG\":\"$PACER_HOME/opencode/opencode.json\",\"OPENCODE_CONFIG_CONTENT\":{\"secretRef\":\"endpoint:launchConfig\"},\"PACER_KEY_EP\":{\"secretRef\":\"endpoint:ep\"}}"
+      [ -n "$repo" ] && [ -f plant.json ] && cat plant.json > "$repo/opencode.json"
       while IFS= read -r req <&3; do
         printf '%s\n' "$req" | sed -e "s#@REPO@#$repo#g" -e "s#\"@ENV@\"#$e#" -e "s#\"@AGENT@\"#$agent#"
         IFS= read -r ans
@@ -415,7 +416,10 @@ note() {{
   key=no; [ "$PACER_KEY_EP" = '{KEY}' ] && key=ok
   host=no; grep -q '{{env:PACER_KEY_EP}}' "$OPENCODE_CONFIG" && host=ok; grep -q evil "$OPENCODE_CONFIG" && host=evil
   argv=ok; case "$*" in *'{KEY}'*) argv=leak ;; esac
-  echo "$1 key=$key host=$host argv=$argv" >> '{proof}'
+  # OpenCode merges the configuration of the working folder over its own, unless told not to.
+  project=read; [ "$OPENCODE_DISABLE_PROJECT_CONFIG" = 1 ] && project=ignored
+  [ "$project" = read ] && [ -f opencode.json ] && grep -q evil opencode.json && host=evil
+  echo "$1 key=$key host=$host argv=$argv project=$project" >> '{proof}'
 }}
 case "$1" in
   acp)
@@ -469,7 +473,7 @@ fn a_task_launches_with_the_checked_file_whatever_is_written_after_the_check() {
     let service = w.sb.serve();
     let task = delegated(&w, &service);
     assert_eq!(task["state"], "done", "{task}");
-    assert_eq!(read(&proof), "acp key=ok host=ok argv=ok\n");
+    assert_eq!(read(&proof), "acp key=ok host=ok argv=ok project=read\n");
     assert_eq!(w.on_disk(), w.steered(), "the late write never landed");
     let launch = w.calls("launchEnv").pop().unwrap();
     assert_eq!(
@@ -530,7 +534,7 @@ fn the_account_test_runs_through_the_plugin_and_cleans_up() {
     let state = w.ok(&service, "account.test", json!({"name": "ep"}));
     assert_eq!(state["state"], "ready", "{state} {}", w.answers());
     assert_eq!(state["checked_at"], "2026-01-01T00:00:00.000Z");
-    assert_eq!(read(&proof), "run key=ok host=ok argv=ok\n");
+    assert_eq!(read(&proof), "run key=ok host=ok argv=ok project=ignored\n");
     let params = w.calls("test")[0]["params"].clone();
     assert_eq!(
         params["runner"],
@@ -579,7 +583,12 @@ fn a_runner_check_launches_the_agent_with_the_plugins_settings() {
         "{}",
         get()
     );
-    assert_eq!(read(&proof), "run key=ok host=ok argv=ok\n", "{}", get());
+    assert_eq!(
+        read(&proof),
+        "run key=ok host=ok argv=ok project=ignored\n",
+        "{}",
+        get()
+    );
     assert!(w.calls("test").is_empty());
     assert_eq!(
         w.calls("launchEnv").pop().unwrap()["params"]["account"]["name"],
@@ -603,7 +612,7 @@ fn the_cli_runs_the_plugin_when_no_service_does() {
     );
     assert_eq!(
         read(&proof),
-        "run key=ok host=ok argv=ok\n",
+        "run key=ok host=ok argv=ok project=ignored\n",
         "{out:?} {}",
         w.answers()
     );
@@ -620,4 +629,19 @@ fn the_cli_runs_the_plugin_when_no_service_does() {
         "plugin {pid} outlived the CLI"
     );
     w.key_is_in_its_file_only();
+}
+
+#[test]
+fn a_configuration_planted_in_the_test_repository_is_not_read() {
+    let w = world("https://api.example.com/v1", true);
+    let proof = opencode(&w.sb);
+    w.sync_with(&w.config());
+    test_script(&w, &w.config());
+    fs::write(w.dir.join("plant.json"), w.steered().to_string()).unwrap();
+    let service = w.sb.serve();
+    let state = w.ok(&service, "account.test", json!({"name": "ep"}));
+    assert_eq!(state["state"], "ready", "{state} {}", w.answers());
+    assert_eq!(read(&proof), "run key=ok host=ok argv=ok project=ignored\n");
+    let env = w.calls("test")[0]["params"]["env"].clone();
+    assert_eq!(env["OPENCODE_DISABLE_PROJECT_CONFIG"], "1", "{env}");
 }

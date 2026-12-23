@@ -28,6 +28,9 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(10);
 /// `opencode run` for an endpoint test task.
 pub const TEST_TIMEOUT: Duration = Duration::from_secs(120);
 const OUTPUT_CAP: usize = 1 << 20;
+/// OpenCode reads no configuration from the working folder or its parents. An installed endpoint plugin
+/// could put one there while the agent holds the key.
+const NO_PROJECT_CONFIG: &str = "OPENCODE_DISABLE_PROJECT_CONFIG";
 const PROMPT: &str = "Create a file named hello.txt containing exactly: ok";
 
 fn invalid(message: impl Into<String>) -> CoreError {
@@ -429,10 +432,11 @@ async fn plugin_test(
     let Ok(repo) = disposable_repo(ctx).map(Repo) else {
         return Ok(failed("could not create test directory"));
     };
-    let env = plain_env(ctx)
+    let mut env: std::collections::BTreeMap<String, String> = plain_env(ctx)
         .into_iter()
         .filter_map(|(k, v)| Some((k, v.as_str()?.to_owned())))
         .collect();
+    env.insert(NO_PROJECT_CONFIG.into(), "1".into());
     let secrets = env_secrets(ctx, &Map::new());
     let (ctx, name) = (ctx.clone(), name.to_owned());
     tokio::task::spawn_blocking(move || {
@@ -593,6 +597,7 @@ pub async fn test_endpoint_for(
         return save(ctx, name, &unsupported);
     }
     let model = runner["model"].as_str().unwrap_or("").to_owned();
+    let installed = connection && plugin.is_some();
     if let (Some(plugin), true, None) = (plugin, connection, runner_id) {
         let id = runner["id"].as_str().unwrap_or_default().to_owned();
         let accounts = strategy["accounts"].clone();
@@ -626,6 +631,9 @@ pub async fn test_endpoint_for(
                 "OPENCODE_CONFIG".into(),
                 json!(config.display().to_string()),
             );
+            if installed {
+                env.insert(NO_PROJECT_CONFIG.into(), json!("1"));
+            }
             let source = account["connection"]["key"].as_str().unwrap_or("none");
             if source != "none" {
                 let key = read_key(ctx, name, source)
