@@ -285,6 +285,12 @@ fn without_a_registered_desktop_the_update_ops_answer_what_typescript_does() {
     // ADR 0034 and ADR 0036: the desktop app updates itself and adoption is retired. A service
     // without the harness's seam, which is every service a person runs, starts no update runtime:
     // `status` is idle and app-managed and every other op refuses.
+    // This test build can't open the release channel, so the switch for it is checked by its text.
+    assert!(
+        include_str!("../../server/src/serve/native_channel.rs")
+            .contains("pub const NATIVE_DESKTOP_UPDATES_IN_RELEASE: bool = false;"),
+        "a release service would start the retired update runtime"
+    );
     let sb = sandbox();
     let service = sb.serve();
     let call = |op: &str, params: Value| {
