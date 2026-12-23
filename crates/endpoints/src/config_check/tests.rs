@@ -277,7 +277,15 @@ fn a_refusal_names_the_key_and_repeats_nothing_else() {
         refused(&|c| c["provider"]["pacer-ep"]["models"]["m"]["variants"] = json!({})),
         "the model field `variants` is not allowed"
     );
-    for odd in ["a b", "x\u{1b}[31m", "", "sk/secret", &"k".repeat(41)] {
+    for odd in [
+        "a b",
+        "x\u{1b}[31m",
+        "",
+        "sk/secret",
+        "sk-endpoint-SECRET",
+        "sk0123456789",
+        &"k".repeat(41),
+    ] {
         assert_eq!(
             refused(&|c| c[odd] = json!(1)),
             "the setting with an unusual name is not allowed"

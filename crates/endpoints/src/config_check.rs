@@ -51,12 +51,13 @@ fn object<'a>(value: &'a Value, what: &str) -> Check<&'a Map<String, Value>> {
         .ok_or_else(|| format!("{what} is not an object"))
 }
 
-/// A key the plugin wrote, safe to show: a short plain name, or no name at all.
+/// A key the plugin wrote, safe to show: letters, `_` and `$`, as every OpenCode setting is named, or no
+/// name at all. A key or a token has digits or hyphens.
 fn shown(key: &str) -> String {
     let plain = (1..=40).contains(&key.len())
         && key
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_$-".contains(&b));
+            .all(|b| b.is_ascii_alphabetic() || b"_$".contains(&b));
     if plain {
         format!("`{key}`")
     } else {
