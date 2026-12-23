@@ -64,7 +64,12 @@ async fn task_workspace(ctx: &Ctx, task: &Value) -> Result<PathBuf, CoreError> {
             "Additional agents require a local built-in workspace",
         ));
     }
-    if backend("/backend").or_else(|| backend("/result/backend")) != Some("direct") {
+    // The native runner names the backend only in the result; while it runs, the attempt it spawned
+    // confirms it.
+    let spawned = task["state"] == "running"
+        && task["executorProvider"] == "pacer-exec-direct"
+        && task["run"]["state"] == "spawned";
+    if !spawned && backend("/backend").or_else(|| backend("/result/backend")) != Some("direct") {
         return Err(conflict(
             "Wait for a confirmed local task backend before adding a session",
         ));
