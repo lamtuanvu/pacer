@@ -52,8 +52,12 @@ pub trait Notifier: Send + Sync {
     fn available(&self, _: &Ctx) -> bool {
         true
     }
-    /// A pass over the waiting notifications begins.
-    fn begin_pass(&self) {}
+    /// A pass over the waiting notifications, named by their keys, begins.
+    fn begin_pass(&self, _waiting: &[&str]) {}
+    /// Where the notification `key` stands in a pass: the smallest first, and in their own order when equal.
+    fn turn(&self, _key: &str) -> u64 {
+        0
+    }
     /// The longest one delivery may take. A notifier must end within it by itself.
     fn bound(&self, _: &Ctx) -> Duration {
         DELIVER_BOUND
@@ -268,10 +272,12 @@ pub fn dispatch_with_diagnostic(
         Ok::<_, io::Error>((sent, pending, failed))
     })
     .map_err(io::Error::other)?;
-    let (sent, pending, mut failed) = decided?;
+    let (sent, mut pending, mut failed) = decided?;
     // No lock is held here: a slow or hung notifier cannot stall other writers of the ledger.
     let asked = pending.len();
-    notifier.begin_pass();
+    let keys: Vec<&str> = pending.iter().map(|p| p.message.key.as_str()).collect();
+    notifier.begin_pass(&keys);
+    pending.sort_by_key(|p| notifier.turn(&p.message.key));
     let delivered: Vec<Candidate> = pending
         .into_iter()
         .filter_map(|p| {
