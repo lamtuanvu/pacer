@@ -836,6 +836,25 @@ impl TaskStore {
             self.update_admitted_locked(id, expected_rev, now, mutate, no_after)
         })?
     }
+    /// `update_admitted` for the transition the caller names (`None`: inferred).
+    pub fn update_admitted_as(
+        &mut self,
+        id: &str,
+        expected_rev: i64,
+        now: f64,
+        named: Option<Transition>,
+        mutate: impl FnOnce(&Connection, &mut Value) -> Result<()>,
+    ) -> Result<Value> {
+        let ctx = Ctx::with(
+            self.home.clone(),
+            self.home.clone(),
+            Default::default(),
+            now,
+        );
+        with_lock(&ctx, &format!("task-{id}"), LockOptions::default(), || {
+            self.update_admitted_locked_inner(id, expected_rev, now, mutate, no_after, false, named)
+        })?
+    }
     /// `update_admitted`, then `after` sees the written record in the same
     /// transaction, after the `tasks` row triggers have run.
     pub fn update_admitted_then(

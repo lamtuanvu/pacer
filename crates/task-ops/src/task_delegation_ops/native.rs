@@ -567,6 +567,10 @@ fn retry_locked(
     let owned = id.to_owned();
     let answer_text = ask.answer.map(str::to_owned);
     let before_cancel = ask.cancel.cloned();
+    let reused = request.raw["reuseWorktree"]
+        .as_str()
+        .map(std::path::PathBuf::from);
+    let busy_ctx = ctx.clone();
     request.before_create = Some(Box::new(move |state: &mut AdmissionState| {
         if let Some(cancel) = &before_cancel {
             cancel
@@ -577,6 +581,16 @@ fn retry_locked(
         if current.as_ref().is_none_or(|t| t["rev"] != rev) {
             return Err(AdmissionError::conflict(
                 "Task changed during retry admission",
+            ));
+        }
+        // `commitDelegate`: a live added agent, a check or another active task keeps the checkout.
+        // Asked here, under the clean locks and `session-create`, which every start in it takes.
+        if let Some(path) = &reused
+            && pacer_sessions::agents::workspace_busy(&busy_ctx, path, None)
+                .map_err(|e| AdmissionError::conflict(e.message))?
+        {
+            return Err(AdmissionError::conflict(
+                "Another task owns the retained checkout",
             ));
         }
         Ok(())

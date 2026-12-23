@@ -12,6 +12,7 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
+use pacer_lifecycle::policy::{POLICY_UNASKED, POLICY_UNASKED_HINT};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -103,13 +104,8 @@ fn consults(op: &str, params: &Value) -> bool {
 /// The refusal for a request a policy plugin could veto when nothing in this process can ask it.
 /// The same text for the MCP door and the in-process CLI.
 pub fn refuse_unasked(ctx: &Ctx, op: &str, params: &Value) -> Option<CoreError> {
-    (consults(op, params) && pacer_task_ops::core_on::policy_plugins(ctx)).then(|| {
-        CoreError::new(
-            Code::Unavailable,
-            "A policy plugin is enabled and no service answers: this process does not run policy plugins itself, so the request is refused rather than admitted unasked.",
-        )
-        .hint("Start pacer serve (the service asks the plugin), or disable the policy plugin.")
-    })
+    (consults(op, params) && pacer_task_ops::core_on::policy_plugins(ctx))
+        .then(|| CoreError::new(Code::Unavailable, POLICY_UNASKED).hint(POLICY_UNASKED_HINT))
 }
 
 // A delegate is sent as given. The caller's own `request_id` is the only idempotency key: a

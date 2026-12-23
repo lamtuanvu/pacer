@@ -15,9 +15,10 @@
     },
     {
       "name": "task.attach",
-      "status": "selective",
-      "reason": "`pacer-session-ops::lifecycle` admits all four as `Admission::Native`. `task.session` answers through `session_info` (B5-7). `task.takeover` / `task.hand_back` run in `pacer-session-ops::takeover` (takeover.json `wx` 0600, stop_run, socket poll, hand-back report); `task.hand_back` gets the caller identity via `AdmitExtras.hand_back_by` (HTTP/stdio). `task.attach` / `open_session` use `pacer_sessions::targets` and `TerminalOpener`. Attach client library: `pacer-session-host::attach` (live socket + replay). TypeScript Core handlers throw `unavailable`; `src/session/takeover.ts` / `attach.ts` remain as reference + B10-5 CLI until that slice owns the commands. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly, stay forwarded. Parity: `test/fixtures/sessions/takeover-parity.json`, `crates/session-ops/tests/takeover*.rs`, `crates/session-host/tests/attach.rs`, `test/native-session-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::lifecycle` admits all four as `Admission::Native`. `task.session` answers through `session_info` (B5-7). `task.takeover` / `task.hand_back` run in `pacer-session-ops::takeover` (takeover.json `wx` 0600, stop_run, socket poll, hand-back report); `task.hand_back` gets the caller identity via `AdmitExtras.hand_back_by` (HTTP/stdio). `task.attach` / `open_session` use `pacer_sessions::targets` and `TerminalOpener`. Attach client library: `pacer-session-host::attach` (live socket + replay). TypeScript Core handlers throw `unavailable`; `src/session/takeover.ts` / `attach.ts` remain as reference + B10-5 CLI until that slice owns the commands. Parity: `test/fixtures/sessions/takeover-parity.json`, `crates/session-ops/tests/takeover*.rs`, `crates/session-host/tests/attach.rs`, `test/native-session-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`).",
+      "route": "Native (SW5)",
+      "exception": "while the core is on, a request with an assistant grant, a `__proto__` key, several unknown keys or a number past the safe integers, and an HTTP body that is not JSON to serde, forward, because the core words its own answer. A deletion step (D5) closes it."
     },
     {
       "name": "task.clean",
@@ -52,9 +53,10 @@
     },
     {
       "name": "task.hand_back",
-      "status": "selective",
-      "reason": "`pacer-session-ops::lifecycle` admits all four as `Admission::Native`. `task.session` answers through `session_info` (B5-7). `task.takeover` / `task.hand_back` run in `pacer-session-ops::takeover` (takeover.json `wx` 0600, stop_run, socket poll, hand-back report); `task.hand_back` gets the caller identity via `AdmitExtras.hand_back_by` (HTTP/stdio). `task.attach` / `open_session` use `pacer_sessions::targets` and `TerminalOpener`. Attach client library: `pacer-session-host::attach` (live socket + replay). TypeScript Core handlers throw `unavailable`; `src/session/takeover.ts` / `attach.ts` remain as reference + B10-5 CLI until that slice owns the commands. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly, stay forwarded. Parity: `test/fixtures/sessions/takeover-parity.json`, `crates/session-ops/tests/takeover*.rs`, `crates/session-host/tests/attach.rs`, `test/native-session-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::lifecycle` admits all four as `Admission::Native`. `task.session` answers through `session_info` (B5-7). `task.takeover` / `task.hand_back` run in `pacer-session-ops::takeover` (takeover.json `wx` 0600, stop_run, socket poll, hand-back report); `task.hand_back` gets the caller identity via `AdmitExtras.hand_back_by` (HTTP/stdio). `task.attach` / `open_session` use `pacer_sessions::targets` and `TerminalOpener`. Attach client library: `pacer-session-host::attach` (live socket + replay). TypeScript Core handlers throw `unavailable`; `src/session/takeover.ts` / `attach.ts` remain as reference + B10-5 CLI until that slice owns the commands. Parity: `test/fixtures/sessions/takeover-parity.json`, `crates/session-ops/tests/takeover*.rs`, `crates/session-host/tests/attach.rs`, `test/native-session-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`).",
+      "route": "Native (SW5)",
+      "exception": "while the core is on, a request with an assistant grant, a `__proto__` key, several unknown keys or a number past the safe integers, and an HTTP body that is not JSON to serde, forward, because the core words its own answer. A deletion step (D5) closes it."
     },
     {
       "name": "task.list",
@@ -119,9 +121,10 @@
     },
     {
       "name": "task.session",
-      "status": "selective",
-      "reason": "`pacer-session-ops::lifecycle` admits all four as `Admission::Native`. `task.session` answers through `session_info` (B5-7). `task.takeover` / `task.hand_back` run in `pacer-session-ops::takeover` (takeover.json `wx` 0600, stop_run, socket poll, hand-back report); `task.hand_back` gets the caller identity via `AdmitExtras.hand_back_by` (HTTP/stdio). `task.attach` / `open_session` use `pacer_sessions::targets` and `TerminalOpener`. Attach client library: `pacer-session-host::attach` (live socket + replay). TypeScript Core handlers throw `unavailable`; `src/session/takeover.ts` / `attach.ts` remain as reference + B10-5 CLI until that slice owns the commands. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly, stay forwarded. Parity: `test/fixtures/sessions/takeover-parity.json`, `crates/session-ops/tests/takeover*.rs`, `crates/session-host/tests/attach.rs`, `test/native-session-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::lifecycle` admits all four as `Admission::Native`. `task.session` answers through `session_info` (B5-7). `task.takeover` / `task.hand_back` run in `pacer-session-ops::takeover` (takeover.json `wx` 0600, stop_run, socket poll, hand-back report); `task.hand_back` gets the caller identity via `AdmitExtras.hand_back_by` (HTTP/stdio). `task.attach` / `open_session` use `pacer_sessions::targets` and `TerminalOpener`. Attach client library: `pacer-session-host::attach` (live socket + replay). TypeScript Core handlers throw `unavailable`; `src/session/takeover.ts` / `attach.ts` remain as reference + B10-5 CLI until that slice owns the commands. Parity: `test/fixtures/sessions/takeover-parity.json`, `crates/session-ops/tests/takeover*.rs`, `crates/session-host/tests/attach.rs`, `test/native-session-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`).",
+      "route": "Native (SW5)",
+      "exception": "while the core is on, a request with an assistant grant, a `__proto__` key, several unknown keys or a number past the safe integers, and an HTTP body that is not JSON to serde, forward, because the core words its own answer. A deletion step (D5) closes it."
     },
     {
       "name": "task.stop",
@@ -132,9 +135,10 @@
     },
     {
       "name": "task.takeover",
-      "status": "selective",
-      "reason": "`pacer-session-ops::lifecycle` admits all four as `Admission::Native`. `task.session` answers through `session_info` (B5-7). `task.takeover` / `task.hand_back` run in `pacer-session-ops::takeover` (takeover.json `wx` 0600, stop_run, socket poll, hand-back report); `task.hand_back` gets the caller identity via `AdmitExtras.hand_back_by` (HTTP/stdio). `task.attach` / `open_session` use `pacer_sessions::targets` and `TerminalOpener`. Attach client library: `pacer-session-host::attach` (live socket + replay). TypeScript Core handlers throw `unavailable`; `src/session/takeover.ts` / `attach.ts` remain as reference + B10-5 CLI until that slice owns the commands. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly, stay forwarded. Parity: `test/fixtures/sessions/takeover-parity.json`, `crates/session-ops/tests/takeover*.rs`, `crates/session-host/tests/attach.rs`, `test/native-session-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::lifecycle` admits all four as `Admission::Native`. `task.session` answers through `session_info` (B5-7). `task.takeover` / `task.hand_back` run in `pacer-session-ops::takeover` (takeover.json `wx` 0600, stop_run, socket poll, hand-back report); `task.hand_back` gets the caller identity via `AdmitExtras.hand_back_by` (HTTP/stdio). `task.attach` / `open_session` use `pacer_sessions::targets` and `TerminalOpener`. Attach client library: `pacer-session-host::attach` (live socket + replay). TypeScript Core handlers throw `unavailable`; `src/session/takeover.ts` / `attach.ts` remain as reference + B10-5 CLI until that slice owns the commands. Parity: `test/fixtures/sessions/takeover-parity.json`, `crates/session-ops/tests/takeover*.rs`, `crates/session-host/tests/attach.rs`, `test/native-session-lifecycle-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`).",
+      "route": "Native (SW5)",
+      "exception": "while the core is on, a request with an assistant grant, a `__proto__` key, several unknown keys or a number past the safe integers, and an HTTP body that is not JSON to serde, forward, because the core words its own answer. A deletion step (D5) closes it."
     },
     {
       "name": "task.wait",

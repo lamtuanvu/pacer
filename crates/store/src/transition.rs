@@ -151,8 +151,8 @@ pub const TABLE: &[Row] = &[
     row(Transition::StepAsk, "step_ask", F(&["queued", "running"]), T(&["needs_input"]), "S6", true),
     // core/tasks.ts:294: a review accepts a `wfconflict:` record.
     row(Transition::StepConflictAccept, "step_conflict_accept", F(&["needs_input"]), T(&["done"]), "S6", true),
-    // session/agents-checks.ts:106: a failed agent-session acceptance.
-    row(Transition::AgentCheckFail, "agent_check_fail", F(&["done"]), T(&["partial"]), "S5", false),
+    // session/agents-checks.ts:106: a failed acceptance after a settled task's added agent sessions.
+    row(Transition::AgentCheckFail, "agent_check_fail", F(&["done", "failed", "limit", "needs_input"]), T(&["partial"]), "S5", true),
     // plugins/orca-attempt.ts:162-168 (Orca excluded in S1, delivery-plan decision 4)
     row(Transition::OrcaSettle, "orca_settle", F(&["needs_input"]), T(&["partial"]), "Orca", false),
     // Field changes only: review, dismissed, resolved, archived, queue.
@@ -211,9 +211,13 @@ impl Transition {
             .ok_or_else(|| refused(None, from, to))
     }
     /// Rows a generic write never reaches: requeueing settled work is a decision the owner of
-    /// the operation names (`resume_turn`: an answer, send-back or restart; `owner_restart`).
+    /// the operation names (`resume_turn`: an answer, send-back or restart; `owner_restart`;
+    /// `agent_check_fail`).
     pub fn named_only(self) -> bool {
-        matches!(self, Transition::OwnerRestart | Transition::ResumeTurn)
+        matches!(
+            self,
+            Transition::OwnerRestart | Transition::ResumeTurn | Transition::AgentCheckFail
+        )
     }
     /// Create and every state change commit with `synchronous=FULL`.
     pub fn durable(self) -> bool {

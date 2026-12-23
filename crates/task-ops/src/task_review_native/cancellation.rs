@@ -54,8 +54,12 @@ pub(super) fn record_cancellable(
     cancel: &Cancellation,
 ) -> Result<Value, CoreError> {
     cancel.check()?;
-    let result = store.update_admitted_then(&request.id, rev as i64, ctx.now, |_, task| {
+    let result = store.update_admitted_then(&request.id, rev as i64, ctx.now, |db, task| {
         cancel.check_store()?;
+        // An agent added since the first look raised the task's checks before it started.
+        if pacer_store::owner::agent_checks_pending(db, &request.id) {
+            return Err(pacer_store::StoreError::Admission(super::ADDED_AGENTS.into()));
+        }
         if !SETTLED.contains(&task["state"].as_str().unwrap_or_default()) {
             return Err(pacer_store::StoreError::Conflict);
         }

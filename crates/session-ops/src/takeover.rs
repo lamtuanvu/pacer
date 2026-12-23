@@ -565,7 +565,12 @@ async fn native_takeover(
         .ok_or_else(|| conflict("Task has no worktree"))?;
     let session = task["harnessSession"].as_str().unwrap_or("");
     // Resolve the same account and sanitized environment as S5.8 before stopping anything.
-    let mut prepared = crate::conversation_prepare::executor(ctx, executor, Path::new(cwd))?;
+    let mut prepared = crate::conversation_prepare::executor(
+        ctx,
+        executor,
+        Path::new(cwd),
+        crate::conversation_prepare::Need::Launch,
+    )?;
     let mut argv = vec![prepared.binary];
     match prepared.agent.as_str() {
         "claude-code" => argv.extend(["--resume".into(), session.into()]),

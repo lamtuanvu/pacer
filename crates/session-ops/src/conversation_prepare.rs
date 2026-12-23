@@ -1,6 +1,9 @@
 //! Repository and configured account preparation for attended conversations.
 #![allow(clippy::result_large_err)]
-use crate::conversation::{internal, invalid, refused, text};
+use crate::{
+    conversation::{internal, invalid, refused, text},
+    conversation_launch,
+};
 use pacer_config::strategy::load_strategy;
 use pacer_exec::{
     env::executor_env,
@@ -52,6 +55,10 @@ pub(crate) async fn git(ctx: &Ctx, repo: &Path, args: &[&str]) -> Result<String,
     .await
 }
 
+/// The fixed refusal for an account whose folder Orca owned.
+pub(crate) const ORCA_RETIRED: &str =
+    "Orca accounts are retired; choose an executor with a local account or an endpoint";
+
 pub(crate) struct Executor {
     pub agent: String,
     pub binary: String,
@@ -77,25 +84,47 @@ pub(crate) fn check_resume_account(record: &Value, executor: &Executor) -> Resul
     Ok(())
 }
 
-pub(crate) fn executor(ctx: &Ctx, id: &str, workspace: &Path) -> Result<Executor, CoreError> {
+/// What [`executor`] is asked for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Need {
+    /// Whether the executor can be used: no endpoint key is read (`providerEnv(.., {probe})`).
+    Probe,
+    /// The environment of a process about to start.
+    Launch,
+}
+
+/// `runnerEnv` of an endpoint account: its rendered `opencode.json` and its key, which the
+/// terminal host hands to the agent's process alone (SEC-2). The key is read first, so a missing one is what a launch reports.
+fn endpoint_env(ctx: &Ctx, name: &str, key: &Value) -> Result<BTreeMap<String, String>, CoreError> {
+    let keys = pacer_endpoints::KeyStore::from_ctx(ctx);
+    let missing = || refused(format!("Key missing for endpoint {name}"));
+    if let Some(source) = key.as_str()
+        && !keys.has(name, source).map_err(internal)?
+    {
+        return Err(missing());
+    }
+    pacer_plugin_ops::bundled::require(
+        ctx,
+        "pacer-endpoints",
+        pacer_plugin_ops::bundled::NO_ENDPOINTS,
+    )?;
+    let launch = pacer_endpoints::launch_env(ctx, &keys, Some(name)).map_err(|e| match e {
+        pacer_endpoints::EndpointError::KeyMissing(_) => missing(),
+        other => refused(other.to_string()),
+    })?;
+    let mut env = launch.secrets_for_frame();
+    env.extend(launch.env);
+    Ok(env)
+}
+
+pub(crate) fn executor(
+    ctx: &Ctx,
+    id: &str,
+    workspace: &Path,
+    need: Need,
+) -> Result<Executor, CoreError> {
     use sha2::{Digest, Sha256};
     let strategy = load_strategy(&ctx.pacer_home).map_err(internal)?;
-    if strategy["plugins"]["policy"]["mode"] == "closed"
-        || strategy["plugins"]["installed"]
-            .as_object()
-            .into_iter()
-            .flat_map(|m| m.iter())
-            .any(|(id, grant)| {
-                grant["policy"] == true
-                    && !strategy["plugins"]["disabled"]
-                        .as_array()
-                        .is_some_and(|disabled| disabled.iter().any(|v| v == id))
-            })
-    {
-        return Err(refused(
-            "Native conversation policy adapters are unavailable; the configured policy cannot be bypassed",
-        ));
-    }
     let runner = pacer_lifecycle::resolve_runner(&strategy, id)
         .ok_or_else(|| refused("Choose a configured interactive executor"))?;
     if runner
@@ -119,15 +148,13 @@ pub(crate) fn executor(ctx: &Ctx, id: &str, workspace: &Path) -> Result<Executor
     if account.is_null() {
         return Err(refused("Session account is not configured"));
     }
-    // These accounts need their capability provider; never fall back to the
-    // default native account when an endpoint or Orca account was selected.
-    if account.get("connection").is_some_and(|v| !v.is_null()) || account["source"] == "orca" {
-        return Err(refused(
-            "This account requires an account environment adapter",
-        ));
+    // Orca accounts are retired: never fall back to the default native account instead.
+    if account["source"] == "orca" {
+        return Err(refused(ORCA_RETIRED));
     }
+    let connection = account["connection"].is_object();
     let mut account_env = BTreeMap::new();
-    if let Some(home) = account["home"].as_str() {
+    if let Some(home) = account["home"].as_str().filter(|_| !connection) {
         let home = if home == "~" {
             ctx.home.display().to_string()
         } else if let Some(rest) = home.strip_prefix("~/") {
@@ -176,6 +203,13 @@ pub(crate) fn executor(ctx: &Ctx, id: &str, workspace: &Path) -> Result<Executor
     let mut env = built.env;
     env.retain(|key, _| !key.starts_with("PACER_"));
     env.insert("HOME".into(), ctx.home.display().to_string());
+    if connection && need == Need::Launch {
+        env.extend(endpoint_env(
+            ctx,
+            text(runner, "account"),
+            &account["connection"]["key"],
+        )?);
+    }
     let binary =
         pacer_exec::login_env::on_path(env.get("PATH").map(String::as_str).unwrap_or(""), bin)
             .ok_or_else(|| refused(format!("{bin} is not available on PATH")))?
@@ -191,6 +225,26 @@ pub(crate) fn executor(ctx: &Ctx, id: &str, workspace: &Path) -> Result<Executor
         keep_color,
         account_key,
     })
+}
+
+/// Another model than the runner's: OpenCode's terminal takes it from its configuration.
+pub(crate) fn use_model(e: &mut Executor, model: Option<String>) -> Result<(), CoreError> {
+    if e.agent == "opencode"
+        && let Some(raw) = e.env.get("OPENCODE_CONFIG_CONTENT")
+    {
+        let mut inline: Value = serde_json::from_str(raw).map_err(internal)?;
+        match (&model, inline.as_object_mut()) {
+            (Some(model), _) => inline["model"] = json!(model),
+            (None, Some(map)) => {
+                map.remove("model");
+            }
+            (None, None) => {}
+        }
+        e.env
+            .insert("OPENCODE_CONFIG_CONTENT".into(), inline.to_string());
+    }
+    e.model = model;
+    Ok(())
 }
 
 pub(crate) async fn prepare(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
@@ -278,7 +332,7 @@ pub(crate) async fn prepare(ctx: &Ctx, params: &Value) -> Result<Value, CoreErro
         )
         .err()
         .map(|e| refused(e.to_string()).message);
-        let selected = executor(ctx, id, path);
+        let selected = executor(ctx, id, path, Need::Probe);
         let (agent, version, reason) = match selected {
             Ok(e) => {
                 let version = command(&[e.binary.clone(), "--version".into()], path, &e.env).await;
@@ -286,11 +340,7 @@ pub(crate) async fn prepare(ctx: &Ctx, params: &Value) -> Result<Value, CoreErro
                 let reason = match help {
                     Ok(ref help) => required(&e.agent)
                         .iter()
-                        .find(|option| {
-                            !help
-                                .split_whitespace()
-                                .any(|word| word.trim_matches([',', '[', ']']) == **option)
-                        })
+                        .find(|option| !conversation_launch::has_option(help, option))
                         .map(|option| {
                             format!("{} is missing interactive CLI option {option}", e.agent)
                         }),

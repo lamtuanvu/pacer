@@ -1755,6 +1755,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-agent-sessions"
+version = "0.0.0"
+dependencies = [
+ "pacer-admission",
+ "pacer-exec",
+ "pacer-foundation",
+ "pacer-session-host",
+ "pacer-sessions",
+ "pacer-store",
+ "pacer-task-files",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "pacer-agents"
 version = "0.0.0"
 dependencies = [
@@ -3056,6 +3073,7 @@ dependencies = [
  "nix 0.31.4",
  "pacer-account-ops",
  "pacer-agent-connect",
+ "pacer-agent-sessions",
  "pacer-agents",
  "pacer-assistant-ops",
  "pacer-canvas",
@@ -3217,7 +3235,9 @@ dependencies = [
  "chrono",
  "nix 0.31.4",
  "pacer-admission",
+ "pacer-agent-sessions",
  "pacer-config",
+ "pacer-endpoints",
  "pacer-engine",
  "pacer-exec",
  "pacer-foundation",
@@ -3225,6 +3245,7 @@ dependencies = [
  "pacer-lifecycle",
  "pacer-plugin-ops",
  "pacer-repos",
+ "pacer-routing",
  "pacer-session-host",
  "pacer-sessions",
  "pacer-status",
@@ -3381,6 +3402,7 @@ dependencies = [
  "chrono-tz",
  "nix 0.31.4",
  "pacer-admission",
+ "pacer-agent-sessions",
  "pacer-agents",
  "pacer-cleanup",
  "pacer-config",
