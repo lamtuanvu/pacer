@@ -248,7 +248,16 @@ fn a_launch_gets_a_checked_copy_and_the_key_is_read_last() {
         .unwrap()
         .set_modified(past)
         .unwrap();
+    // A session of some weeks still has its file.
+    let weeks = copy.with_file_name("weeks.json");
+    std::fs::write(&weeks, "{}").unwrap();
+    let past = SystemTime::now() - Duration::from_secs(29 * 24 * 60 * 60);
+    std::fs::File::open(&weeks)
+        .unwrap()
+        .set_modified(past)
+        .unwrap();
     let again = plugin.launch_config(&ctx, &accounts(), "ep").unwrap();
+    assert!(weeks.exists());
     assert!(again != copy && copy.exists() && !old.exists());
 }
 

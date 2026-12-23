@@ -34,8 +34,9 @@ use std::time::{Duration, SystemTime};
 pub const PENDING_REF: &str = "endpoint:pending";
 pub const CONFIG_REF: &str = "endpoint:launchConfig";
 const MAX_CONFIG: u64 = 1024 * 1024;
-/// Launch copies older than this are removed; an agent reads its copy when it starts.
-const KEEP_COPIES: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// Launch copies older than this are removed. OpenCode 2.x watches the file for as long as it runs and
+/// loses its provider with it, so this outlasts a session.
+const KEEP_COPIES: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Reads a key when a request of the call first needs it.
 pub type KeyRead = Arc<dyn Fn() -> Result<Option<String>, String> + Send + Sync>;
