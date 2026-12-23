@@ -2178,3 +2178,73 @@ fn a_conversation_may_use_the_planners_account_and_a_runner_no_rule_names() {
     assert_eq!(f.tick(10.0).launched, [A]);
     assert_eq!(f.task(A)["executor"], "codex");
 }
+
+fn declare(f: &Fixture, id: &str, models: &[&str]) {
+    let models: Vec<Value> = models.iter().map(|m| json!({"id": m})).collect();
+    f.host.strategy.lock().unwrap()["runners"][id]["models"] = json!(models);
+}
+
+fn pinned(f: &Fixture, id: &str, requested: Option<&str>, model: &str) {
+    f.create(id, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["requestedExecutor"] = json!(requested);
+        t["model"] = json!(model);
+    });
+}
+
+#[test]
+fn a_pinned_model_never_reaches_a_runner_that_does_not_declare_it() {
+    let not_installed = |f: &Fixture| {
+        *f.host.providers.lock().unwrap() = Some(Box::new(|| {
+            let mut codex = provider("codex", "codex");
+            codex["installed"] = json!(false);
+            vec![provider("opencode", "oc"), codex]
+        }));
+    };
+    // Nobody can stand in with that model: the task ends and names each reason it can.
+    let f = Fixture::new();
+    not_installed(&f);
+    declare(&f, "opencode", &["glm/glm-5"]);
+    pinned(&f, A, Some("codex"), "gpt-5.5");
+    assert_eq!(f.tick(10.0).refused, [A]);
+    assert!(f.recorder.launched.lock().unwrap().is_empty());
+    let report = f.task(A)["result"]["report"].clone();
+    assert_eq!(
+        report,
+        "requested executor \"codex\" is unavailable (not installed)"
+    );
+    // The same without a request.
+    let f = Fixture::new();
+    not_installed(&f);
+    declare(&f, "opencode", &["glm/glm-5"]);
+    pinned(&f, A, None, "gpt-5.5");
+    f.tick(10.0);
+    let report = f.task(A)["result"]["report"].as_str().unwrap().to_owned();
+    assert!(
+        report.contains("opencode: pinned model gpt-5.5 is not declared by opencode"),
+        "{report}"
+    );
+    // A runner that declares it, or declares nothing, stands in.
+    for models in [&["glm/glm-5", "gpt-5.5"][..], &[]] {
+        let f = Fixture::new();
+        not_installed(&f);
+        declare(&f, "opencode", models);
+        pinned(&f, A, Some("codex"), "gpt-5.5");
+        assert_eq!(f.tick(10.0).launched, [A], "{models:?}");
+        assert_eq!(f.task(A)["executor"], "opencode");
+    }
+}
+
+#[test]
+fn a_requested_runner_without_the_pinned_model_is_swapped_and_says_why() {
+    let f = Fixture::new();
+    declare(&f, "codex", &["gpt-5.5"]);
+    pinned(&f, A, Some("codex"), "glm/glm-5");
+    assert_eq!(f.tick(10.0).launched, [A]);
+    let task = f.task(A);
+    assert_eq!(task["executor"], "opencode");
+    assert_eq!(
+        task["executorFallback"]["reason"],
+        "pinned model glm/glm-5 is not declared by codex"
+    );
+}

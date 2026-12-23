@@ -19,6 +19,7 @@ use pacer_lifecycle::AdmissionState;
 use pacer_routing::{
     capacity::{Block, SLOT_STATES, SlotUse, local_machine_guard, slot_block},
     project::{Selection, require_policy_identity},
+    runner::undeclared_model,
 };
 use pacer_store::{StoreError, Transition};
 use serde_json::{Value, json};
@@ -91,10 +92,17 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
     };
     let id = epoch.id.as_str();
     let requested = task["requestedExecutor"].as_str().filter(|r| !r.is_empty());
+    // The model a plain task is pinned to; a managed one runs the model its decision chose.
+    let undeclared = |runner: &str| {
+        dispatched
+            .is_none()
+            .then(|| undeclared_model(strategy, runner, &task["model"]))
+            .flatten()
+    };
     // A preferred runner that may take the task is the only choice: it is waited for when full.
     let preferred: Vec<String>;
     let permitted = match requested {
-        Some(r) if routed.prefers && allowed.iter().any(|p| p == r) => {
+        Some(r) if routed.prefers && allowed.iter().any(|p| p == r) && undeclared(r).is_none() => {
             preferred = vec![r.to_owned()];
             preferred.as_slice()
         }
@@ -151,7 +159,7 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
         if tried.iter().any(|t| t == runner) {
             return Some("already tried".to_owned());
         }
-        host.executor_exclusion(ctx, strategy, runner)
+        undeclared(runner).or_else(|| host.executor_exclusion(ctx, strategy, runner))
     };
     // An explicit interactive runner can never be certified for strict work: refuse at once.
     if let Some(d) = dispatched
