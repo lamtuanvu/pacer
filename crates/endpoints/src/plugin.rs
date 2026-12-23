@@ -223,11 +223,25 @@ fn settle(ctx: &Ctx, accounts: &[EndpointAccount]) -> Result<String, CoreError> 
     }
 }
 
+fn copies_dir(ctx: &Ctx) -> PathBuf {
+    ctx.pacer_home.join("opencode").join("launch")
+}
+
+/// The configuration a launch reads, by the name every launch shares: a private copy stands for
+/// `opencode.json`. For what must stay the same from one launch to the next, such as an account's key.
+pub fn shared_config(ctx: &Ctx, config: &str) -> String {
+    if Path::new(config).starts_with(copies_dir(ctx)) {
+        config_path(ctx).display().to_string()
+    } else {
+        config.to_owned()
+    }
+}
+
 /// The checked configuration in a file of this launch alone, so nothing written to the shared
 /// `opencode.json` afterwards reaches an agent that holds the key.
 fn launch_copy(ctx: &Ctx, text: &str) -> Result<PathBuf, CoreError> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = ctx.pacer_home.join("opencode").join("launch");
+    let dir = copies_dir(ctx);
     for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
         let old = entry
             .metadata()
