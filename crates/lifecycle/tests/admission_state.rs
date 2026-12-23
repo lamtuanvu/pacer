@@ -319,33 +319,39 @@ fn receipt_context_tracks_js_serialization_order_and_number_equivalence() {
         .unwrap();
 }
 
+/// A strategy that configures dispatch registers the root with the task; an empty block does not
+/// configure it (`managedDispatchConfigured`).
 #[test]
-fn strategy_dispatch_default_registers_the_root_in_the_creation_transaction() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join("repo");
-    std::fs::create_dir(&repo).unwrap();
-    let snapshot = json!({"strategy":{"providers":{},"runners":{},"planner":{},"dispatch":{}},"projects":{"version":1,"projects":{}},"repo":null,"exclusions":{}});
-    let mut receipt = PreparedAdmission::prepare_delegate(
-        json!({"brief":{"repo":repo,"goal":"work"}}),
-        &[],
-        None,
-        || Ok(snapshot.clone()),
-        |i| Ok(i.clone()),
-    )
-    .unwrap();
-    let mut state = AdmissionState::open(dir.path().join("home")).unwrap();
-    let id = "t-20261102-000000-0001";
-    state
-        .create_prepared(
-            &mut receipt,
-            1.0,
+fn a_strategy_that_configures_dispatch_registers_the_root_in_the_creation_transaction() {
+    for (dispatch, registered) in [(json!({"reservePct": 5}), true), (json!({}), false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let snapshot = json!({"strategy":{"providers":{},"runners":{},"planner":{},"dispatch":dispatch},"projects":{"version":1,"projects":{}},"repo":null,"exclusions":{}});
+        let mut receipt = PreparedAdmission::prepare_delegate(
+            json!({"brief":{"repo":repo,"goal":"work"}}),
+            &[],
+            None,
             || Ok(snapshot.clone()),
-            |input| {
-                let mut t = task(id);
-                t["brief"] = input["brief"].clone();
-                Ok(t)
-            },
+            |i| Ok(i.clone()),
         )
         .unwrap();
-    assert_eq!(state.work(id).unwrap().unwrap()["rootId"], id);
+        let mut state = AdmissionState::open(dir.path().join("home")).unwrap();
+        let id = "t-20261102-000000-0001";
+        state
+            .create_prepared(
+                &mut receipt,
+                1.0,
+                || Ok(snapshot.clone()),
+                |input| {
+                    let mut t = task(id);
+                    t["brief"] = input["brief"].clone();
+                    Ok(t)
+                },
+            )
+            .unwrap();
+        let work = state.work(id).unwrap();
+        assert_eq!(work.is_some(), registered, "{dispatch}");
+        assert!(work.is_none_or(|w| w["rootId"] == id));
+    }
 }

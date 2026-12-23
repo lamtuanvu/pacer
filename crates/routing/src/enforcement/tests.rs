@@ -196,3 +196,50 @@ fn a_stored_certificate_counts_only_while_unexpired_and_unchanged() {
         Some("Project-level native control overrides need an exact-environment canary")
     );
 }
+
+#[test]
+fn readiness_is_read_from_stored_state_and_never_spawns_a_probe() {
+    let dir = tempfile::tempdir().expect("dir");
+    let ctx = setup(dir.path(), "4.0.0");
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).expect("repo");
+    let s = strategy();
+    let none = |_: &str| None;
+    let miss = |code, detail: &str| Readiness::Missed {
+        code,
+        detail: detail.to_owned(),
+    };
+    // No stored row and no cached version: not verified. Codex cannot be certified at all.
+    assert_eq!(
+        readiness(&ctx, &s, "claude-code", &repo, &none),
+        miss(
+            "unverified",
+            "Native subagent control has not been verified"
+        )
+    );
+    assert!(matches!(
+        readiness(&ctx, &s, "codex", &repo, &none),
+        Readiness::Missed {
+            code: "unsupported",
+            ..
+        }
+    ));
+    assert!(matches!(
+        readiness(&ctx, &s, "nope", &repo, &none),
+        Readiness::Missed {
+            code: "unavailable",
+            ..
+        }
+    ));
+    // A stored row counts while it has not expired, and an expired one does not.
+    let live = |_: &str| Some(("fp".to_owned(), 200.0));
+    assert_eq!(
+        readiness(&ctx, &s, "claude-code", &repo, &live),
+        Readiness::Ready
+    );
+    let old = |_: &str| Some(("fp".to_owned(), 50.0));
+    assert_eq!(
+        readiness(&ctx, &s, "claude-code", &repo, &old),
+        miss("unverified", "Native subagent control verification expired")
+    );
+}

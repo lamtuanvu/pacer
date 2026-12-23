@@ -70,6 +70,10 @@ struct Host {
     /// What the strict check answers (certified when unset), and the runners it was asked about.
     strict: Mutex<Option<Result<Value, String>>>,
     checks: Mutex<Vec<String>>,
+    /// Runners the strict check refuses whatever `strict` says.
+    refused: Mutex<HashSet<String>>,
+    /// What the `filterExecutors` hook keeps (all of them when unset).
+    kept: Mutex<Option<Vec<String>>>,
 }
 
 type Engine = Box<dyn Fn(&Resolve<'_>, usize) -> Result<Value, CoreError> + Send>;
@@ -98,6 +102,8 @@ impl Host {
             evidence_current: AtomicBool::new(true),
             strict: Mutex::new(None),
             checks: Mutex::new(Vec::new()),
+            refused: Mutex::default(),
+            kept: Mutex::new(None),
         })
     }
 }
@@ -163,11 +169,18 @@ impl DrainHost for Host {
         _: bool,
     ) -> Result<Value, String> {
         self.checks.lock().unwrap().push(runner.to_owned());
+        if self.refused.lock().unwrap().contains(runner) {
+            return Err(format!("Executor {runner} is not installed"));
+        }
         self.strict
             .lock()
             .unwrap()
             .clone()
             .unwrap_or_else(|| Ok(json!({"policy": "strict", "adapter": "claude-code"})))
+    }
+    fn filter_executors(&self, _: &Ctx, _: &Value, _: &Value, ranked: &[String]) -> Vec<String> {
+        let kept = self.kept.lock().unwrap().clone();
+        kept.unwrap_or_else(|| ranked.to_vec())
     }
     fn dispatch(&self, _: &Ctx, request: &Resolve<'_>) -> Result<Value, CoreError> {
         let mut resolves = self.resolves.lock().unwrap();
@@ -1548,18 +1561,13 @@ fn reservations(f: &Fixture, id: &str) -> i64 {
 }
 
 #[test]
-fn a_certified_strict_launch_keeps_its_evidence_and_says_so_in_an_event() {
+fn a_certified_strict_launch_leaves_the_evidence_to_the_attempt_that_starts() {
     let f = Fixture::new();
     f.create_with(A, 1.0, strict(), |_| {});
     assert_eq!(f.tick(10.0).launched, [A]);
-    let checked = events(&f, A, "enforcement.checked");
-    assert_eq!(checked.len(), 1, "{checked:?}");
-    assert_eq!(checked[0]["attempt"], 1);
-    assert_eq!(checked[0]["runner"], "codex");
-    assert_eq!(checked[0]["state"], "certified");
-    assert_eq!(checked[0]["certificate"]["policy"], "strict");
-    let decision = rows(&f, "SELECT data FROM work_decisions WHERE task_id=?", A);
-    assert_eq!(decision[0]["enforcement"]["policy"], "strict");
+    // The attempt's own check writes the evidence and the `enforcement.checked` event, so a
+    // launch it refuses (or a relaunch it makes) is never left with a stale `certified`.
+    assert!(events(&f, A, "enforcement.checked").is_empty());
     // The check is made for the runner that was picked.
     assert_eq!(*f.host.checks.lock().unwrap(), ["codex"]);
 }
@@ -1613,6 +1621,207 @@ fn a_human_root_with_no_strict_route_runs_unmanaged_and_a_delegated_child_waits(
     assert!(f.tick(10.0).launched.is_empty());
     assert!(f.state().work(A).unwrap().is_some());
     assert_eq!(f.task(A)["state"], "queued");
+}
+
+#[test]
+fn a_human_root_behind_a_full_slot_is_not_unmanaged_while_the_machine_is_held() {
+    let f = Fixture::new();
+    f.create(B, 1.0, |_| {});
+    assert_eq!(f.tick(10.0).launched, [B]);
+    // B holds the one slot, so every candidate is full for the slot, not for the guard.
+    f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
+    *f.host.strict.lock().unwrap() = Some(Err("Executor codex is not installed".into()));
+    f.create_with(A, 2.0, strict(), |t| t["origin"] = json!("human"));
+    assert!(f.tick(11.0).launched.is_empty());
+    assert!(f.state().work(A).unwrap().is_some(), "still managed work");
+    assert!(f.task(A)["managedSkip"].is_null());
+    // The guard clears: the same root is judged, and nothing can run it strictly.
+    f.host.signals.lock().unwrap().memory_pressure = None;
+    f.tick(12.0);
+    assert!(f.state().work(A).unwrap().is_none());
+}
+
+#[test]
+fn a_retried_human_root_keeps_its_work_node_while_the_machine_is_held() {
+    use pacer_lifecycle::work_restart::{Restart, RestartRequest, restart_work};
+    let f = Fixture::new();
+    f.create(B, 1.0, |_| {});
+    assert_eq!(f.tick(10.0).launched, [B]);
+    // A ran once, fell back and was stopped before the fallback started.
+    f.create_with(A, 2.0, strict(), |t| {
+        t["origin"] = json!("human");
+        t["attempts"] = json!([{"executor": "codex", "startedAt": 2.0, "endedAt": 3.0}]);
+    });
+    let mut state = f.state();
+    for patch in [
+        json!({"state": "running"}),
+        json!({"state": "stopped", "fallbackPending": true}),
+    ] {
+        let write = |t: &mut Value| {
+            for (key, value) in patch.as_object().unwrap() {
+                t[key] = value.clone();
+            }
+            Ok(())
+        };
+        state.tasks.update_current(A, 11.0, write).unwrap();
+    }
+    let request = RestartRequest {
+        request_id: "retry-1",
+        expect_rev: f.task(A)["rev"].as_i64().unwrap(),
+        grant: None,
+        input: &json!({}),
+        now: 12.0,
+        executor_usable: &|_| true,
+    };
+    let retry = Restart::Retry { feedback: None };
+    restart_work(&mut state.tasks, A, &retry, &request, &|_| false).unwrap();
+    // B holds the one slot, the machine is held and the strict check refuses.
+    f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
+    *f.host.strict.lock().unwrap() = Some(Err("Could not verify codex version".into()));
+    assert!(f.tick(13.0).launched.is_empty());
+    assert!(f.state().work(A).unwrap().is_some(), "still managed work");
+    assert!(f.task(A)["managedSkip"].is_null());
+    // The hold ends and the check passes again: the retry launches as strict work.
+    f.host.signals.lock().unwrap().memory_pressure = None;
+    *f.host.strict.lock().unwrap() = None;
+    let done = |t: &mut Value| {
+        t["state"] = json!("done");
+        Ok(())
+    };
+    f.state().tasks.update_current(B, 14.0, done).unwrap();
+    assert_eq!(f.tick(60.0).launched, [A]);
+    let work = f.state().work(A).unwrap().expect("still managed work");
+    assert_eq!(work["options"]["delegationEnforcement"], "strict");
+    assert!(f.task(A)["managedSkip"].is_null());
+}
+
+/// The machine is held and every strict check refuses.
+fn hold_and_refuse(f: &Fixture) {
+    f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
+    *f.host.strict.lock().unwrap() = Some(Err("Could not verify codex version".into()));
+}
+
+/// A fallback of A, a person's strict root.
+fn human_fallback(f: &Fixture) {
+    f.create_with(A, 2.0, strict(), |t| {
+        t["origin"] = json!("human");
+        t["fallbackPending"] = json!(true);
+        t["attempts"] = json!([{"executor": "opencode", "startedAt": 2.0, "endedAt": 3.0}]);
+    });
+}
+
+fn finish(f: &Fixture, id: &str, now: f64) {
+    let done = |t: &mut Value| {
+        t["state"] = json!("done");
+        Ok(())
+    };
+    f.state().tasks.update_current(id, now, done).unwrap();
+}
+
+/// A is looked at in the hold (its wait is over), keeps its node and says why it waits; it
+/// launches strict after the hold.
+fn waits_out_the_hold(f: &Fixture, now: f64) {
+    assert!(
+        f.task(A)["queue"]["nextAt"]
+            .as_f64()
+            .is_none_or(|at| at <= now)
+    );
+    let looks = f.host.resolves.lock().unwrap().len();
+    assert!(f.tick(now).launched.is_empty());
+    assert!(
+        f.host.resolves.lock().unwrap().len() > looks,
+        "A was judged"
+    );
+    assert!(f.state().work(A).unwrap().is_some(), "still managed work");
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert!(task["managedSkip"].is_null());
+    let detail = task["queue"]["detail"].as_str().unwrap();
+    assert!(detail.starts_with("this machine waits: "), "{detail}");
+    f.host.signals.lock().unwrap().memory_pressure = None;
+    *f.host.strict.lock().unwrap() = None;
+    finish(f, B, now + 1.0);
+    assert_eq!(f.tick(now + 60.0).launched, [A]);
+    let work = f.state().work(A).unwrap().expect("still managed work");
+    assert_eq!(work["options"]["delegationEnforcement"], "strict");
+}
+
+#[test]
+fn a_queued_fallback_of_a_human_root_waits_out_a_later_machine_hold() {
+    let f = Fixture::new();
+    f.create(B, 1.0, |_| {});
+    assert_eq!(f.tick(10.0).launched, [B]);
+    // The fallback waits for B's slot while it is still certified.
+    human_fallback(&f);
+    assert!(f.tick(11.0).launched.is_empty());
+    assert_eq!(f.task(A)["queue"]["reason"], "waiting_retry");
+    assert_eq!(f.task(A)["fallbackPending"], true);
+    hold_and_refuse(&f);
+    waits_out_the_hold(&f, 50.0);
+}
+
+#[test]
+fn a_fallback_requeued_by_recovery_waits_out_a_machine_hold() {
+    let f = Fixture::new();
+    human_fallback(&f);
+    assert_eq!(f.tick(10.0).launched, [A]);
+    crate::supervise::recover::requeue(&f.ctx(11.0).pacer_home, A, 11.0).unwrap();
+    assert_eq!(f.task(A)["fallbackPending"], true);
+    f.create(B, 1.0, |_| {});
+    assert_eq!(f.tick(12.0).launched, [B]);
+    hold_and_refuse(&f);
+    waits_out_the_hold(&f, 50.0);
+}
+
+#[test]
+fn a_human_root_the_engine_excluded_waits_out_a_machine_hold() {
+    // The real engine leaves a runner whose check fails out of its candidates, so the decision
+    // has nothing to hold on and may even say to fail.
+    for action in ["wait", "fail"] {
+        let f = Fixture::new();
+        *f.host.engine.lock().unwrap() = Some(Box::new(move |_, _| Ok(preview(&[], &[], action))));
+        f.create_with(A, 2.0, strict(), |t| t["origin"] = json!("human"));
+        hold_and_refuse(&f);
+        assert!(f.tick(10.0).launched.is_empty());
+        assert!(f.state().work(A).unwrap().is_some(), "{action}");
+        let task = f.task(A);
+        assert_eq!(task["queue"]["reason"], "waiting_retry", "{task}");
+        let detail = task["queue"]["detail"].as_str().unwrap();
+        assert!(detail.starts_with("this machine waits: "), "{detail}");
+        // The hold ends, the check still refuses: now the root is judged, as before.
+        f.host.signals.lock().unwrap().memory_pressure = None;
+        f.tick(60.0);
+        assert!(f.state().work(A).unwrap().is_none(), "{action}");
+    }
+}
+
+#[test]
+fn a_human_root_whose_launch_check_fails_in_a_machine_hold_keeps_its_work_node() {
+    let f = Fixture::new();
+    f.create_with(A, 1.0, strict(), |t| t["origin"] = json!("human"));
+    let mut state = f.state();
+    let task = f.task(A);
+    let judge = |state: &mut AdmissionState| {
+        super::strict::unmanage_unreachable_root(
+            f.host.as_ref(),
+            &f.ctx(10.0),
+            state,
+            &task,
+            &f.host.strategy().unwrap(),
+            &["codex".to_owned()],
+        )
+        .unwrap()
+    };
+    // Certified with unreadable evidence: the launch waits, the node stays.
+    *f.host.strict.lock().unwrap() =
+        Some(Err(pacer_routing::enforcement::EVIDENCE_UNREADABLE.into()));
+    assert_eq!(judge(&mut state), super::strict::Root::Kept);
+    hold_and_refuse(&f);
+    assert!(matches!(judge(&mut state), super::strict::Root::Held(_)));
+    assert!(state.work(A).unwrap().is_some());
+    f.host.signals.lock().unwrap().memory_pressure = None;
+    assert_eq!(judge(&mut state), super::strict::Root::Unmanaged);
+    assert!(state.work(A).unwrap().is_none());
 }
 
 #[test]
@@ -1679,4 +1888,106 @@ fn the_launch_time_resolve_fails_the_task_on_an_error_that_is_not_transient() {
         "pacer runner error: database is locked. Retry."
     );
     assert_eq!(reservations(&f, A), 0);
+}
+
+/// B holds the one local slot on codex. A, a person's strict root, can only be launched on a
+/// runner whose check fails (opencode), while codex is certified and busy.
+fn certified_but_busy(edit: impl FnOnce(&mut Value)) -> Fixture {
+    let f = Fixture::new();
+    f.create(B, 1.0, |t| t["requestedExecutor"] = json!("codex"));
+    assert_eq!(f.tick(10.0).launched, [B]);
+    f.host.refused.lock().unwrap().insert("opencode".to_owned());
+    // The real engine leaves the refused runner out and ranks the certified one.
+    *f.host.engine.lock().unwrap() = Some(Box::new(|_, _| {
+        Ok(preview(&[("c1", "codex")], &["c1"], "select"))
+    }));
+    f.create_with(A, 2.0, strict(), |t| {
+        t["origin"] = json!("human");
+        edit(t);
+    });
+    f
+}
+
+/// TypeScript judges a person's root on the whole ranking (`routableCandidates`).
+#[test]
+fn a_persons_root_keeps_its_node_while_any_ranked_runner_is_certified() {
+    for narrowed in ["request", "filter"] {
+        let f = certified_but_busy(|t| {
+            if narrowed == "request" {
+                t["requestedExecutor"] = json!("opencode");
+            }
+        });
+        if narrowed == "filter" {
+            *f.host.kept.lock().unwrap() = Some(vec!["opencode".to_owned()]);
+        }
+        assert!(f.tick(11.0).launched.is_empty(), "{narrowed}");
+        assert!(f.state().work(A).unwrap().is_some(), "{narrowed}");
+        assert_eq!(f.task(A)["state"], "queued");
+        assert!(f.task(A)["managedSkip"].is_null());
+        // Once no ranked runner is certified, the root is judged and runs plain, naming them all.
+        f.host.refused.lock().unwrap().insert("codex".to_owned());
+        f.tick(60.0);
+        assert!(f.state().work(A).unwrap().is_none(), "{narrowed}");
+        let detail = f.task(A)["managedSkip"]["detail"].to_string();
+        assert!(
+            detail.contains("codex: ") && detail.contains("opencode: "),
+            "{detail}"
+        );
+    }
+}
+
+/// The same at the launch check: the runner it asked for passed the engine and fails now.
+#[test]
+fn a_persons_root_keeps_its_node_when_the_launch_check_fails_and_another_runner_is_certified() {
+    let f = Fixture::new();
+    f.host.refused.lock().unwrap().insert("opencode".to_owned());
+    f.create_with(A, 1.0, strict(), |t| {
+        t["origin"] = json!("human");
+        t["requestedExecutor"] = json!("opencode");
+    });
+    assert!(f.tick(10.0).launched.is_empty());
+    assert!(f.state().work(A).unwrap().is_some());
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert!(task["managedSkip"].is_null());
+    let detail = task["queue"]["detail"].as_str().unwrap();
+    assert!(detail.contains("unverified for opencode"), "{detail}");
+}
+
+/// The write of `managedSkip` fails: the root keeps its node and waits, from both places that
+/// unmanage one, and runs plain with its record once the store takes the write.
+#[test]
+fn a_root_whose_unguarded_run_cannot_be_recorded_keeps_waiting() {
+    for launch_check in [false, true] {
+        let f = Fixture::new();
+        if !launch_check {
+            let none = |_: &Resolve<'_>, _| Ok(preview(&[], &[], "fail"));
+            *f.host.engine.lock().unwrap() = Some(Box::new(none));
+        }
+        f.create_with(A, 2.0, strict(), |t| t["origin"] = json!("human"));
+        *f.host.strict.lock().unwrap() = Some(Err("Executor codex is not installed".into()));
+        let sql = "CREATE TRIGGER broken BEFORE UPDATE ON tasks \
+            WHEN new.record LIKE '%managedSkip%' BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END";
+        let db = |sql: &str| {
+            let mut state = f.state();
+            state.tasks.connection().unwrap().execute_batch(sql)
+        };
+        db(sql).unwrap();
+        assert!(f.tick(10.0).launched.is_empty());
+        assert!(f.recorder.launched.lock().unwrap().is_empty());
+        assert!(f.state().work(A).unwrap().is_some(), "still managed work");
+        let task = f.task(A);
+        assert_eq!(task["state"], "queued", "{task}");
+        let detail = task["queue"]["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("could not record that it runs unguarded"),
+            "{detail}"
+        );
+        assert_eq!(reservations(&f, A), 0);
+        db("DROP TRIGGER broken").unwrap();
+        *f.host.engine.lock().unwrap() = None;
+        assert_eq!(f.tick(60.0).launched, [A]);
+        assert!(f.state().work(A).unwrap().is_none());
+        assert_eq!(f.task(A)["managedSkip"]["reason"], "refused");
+    }
 }

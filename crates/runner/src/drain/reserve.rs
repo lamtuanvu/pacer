@@ -8,6 +8,7 @@ use super::{
     hold::{self, Written},
     host::{DrainError, DrainHost},
     managed::{Dispatched, release, reserve_dispatch, strict_interactive_refusal},
+    strict::Root,
 };
 use pacer_engine::pause::read_pause;
 use pacer_foundation::{
@@ -16,7 +17,7 @@ use pacer_foundation::{
 };
 use pacer_lifecycle::AdmissionState;
 use pacer_routing::{
-    capacity::{SLOT_STATES, SlotUse},
+    capacity::{Block, SLOT_STATES, SlotUse, local_machine_guard, slot_block},
     project::{Selection, require_policy_identity},
 };
 use pacer_store::{StoreError, Transition};
@@ -175,8 +176,20 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
     let executor = match choice {
         Pick::Executor(executor) => executor,
         Pick::Wait(block) => {
+            // `machineHeld` (`runner.ts` `:590`): any full candidate with a local machine guard keeps
+            // the task waiting. TypeScript skips this on the pass right after a failed attempt.
+            let candidates = dispatched.map_or(permitted, |d| d.permitted.as_slice());
+            let machine_held = candidates.iter().find_map(|p| {
+                // Any candidate that is full (a slot or the guard) and has a local machine
+                // guard, as `localMachineGuard` on `full` does.
+                exclusion(p)
+                    .is_none()
+                    .then(|| slot_block(strategy, p, &use_, Some(&signals)))
+                    .flatten()
+                    .and_then(|_| local_machine_guard(strategy, p, &signals))
+            });
             if let Some(d) = dispatched
-                && !matches!(block, Some(pacer_routing::capacity::Block::Machine(_)))
+                && machine_held.is_none()
             {
                 return no_candidate(state, input, d, task["requestedExecutor"].as_str());
             }
@@ -225,6 +238,16 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
                 });
             }
             hold::refresh_capacity_wait(state, id, ctx.now, block.as_ref())?;
+            // A managed task whose earlier wait is over (a fallback, a retry) keeps that wait's
+            // reason through the refresh: it says here that the machine holds it now.
+            if dispatched.is_some()
+                && let Some(guard) = machine_held
+                && state
+                    .read(id)?
+                    .is_some_and(|t| t["queue"]["reason"] == "waiting_retry")
+            {
+                hold::hold(state, id, ctx.now, &Block::Machine(guard).text())?;
+            }
             return Ok(Reserved::Waiting);
         }
     };
@@ -326,20 +349,26 @@ fn no_candidate(
             .as_f64()
             .is_some_and(|at| at <= ctx.now)
     });
-    if !expired
-        && let Some(task) = state.read(id)?
-        && super::strict::unmanage_unreachable_root(
+    let mut held = None;
+    if !expired && let Some(task) = state.read(id)? {
+        match super::strict::unmanage_unreachable_root(
             input.host,
             ctx,
             state,
             &task,
             input.strategy,
-            &input.routed.candidates,
-        )?
-    {
-        return Ok(Reserved::Retry);
+            &input.routed.routable,
+        )? {
+            Root::Unmanaged => return Ok(Reserved::Retry),
+            // The engine left the runner out because its check failed while the machine is held:
+            // the root waits, even where the decision says to fail.
+            Root::Held(why) => held = Some(why),
+            Root::Kept => {}
+        }
     }
-    let written = if d.preview["recommendedAction"] == "fail" {
+    let written = if let Some(why) = held {
+        hold::hold(state, id, ctx.now, &why)?
+    } else if d.preview["recommendedAction"] == "fail" {
         let result = hold::failed_result(None, "No dispatch candidate satisfies policy", None);
         hold::refuse(state, id, Some(input.epoch.rev), ctx.now, result, |_| {})?
     } else {

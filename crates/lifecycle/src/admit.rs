@@ -48,6 +48,19 @@ pub trait AdmitHost {
     fn machine_id(&self) -> Option<String>;
     /// `goalTitle(goal)`.
     fn default_title(&self, goal: &str) -> String;
+    /// `strictCandidateSkip`: `None` when a candidate runner can run strict work, else the
+    /// `managedSkip` record (`{reason, detail, at}`) that keeps the task unmanaged. The default
+    /// refuses: a host that cannot judge readiness registers no strict work.
+    fn strict_candidate_skip(
+        &self,
+        _strategy: &Value,
+        _input: &Value,
+        _projects: &Value,
+        _repo: &Value,
+        now: f64,
+    ) -> Option<Value> {
+        Some(json!({"reason": "unavailable", "detail": "No executor is available", "at": now}))
+    }
 }
 
 /// Why admission refused, in the API's error vocabulary.
@@ -434,13 +447,35 @@ fn admit_unkeyed(
     let validate = |input: &Value| -> Result<(), AdmissionError> {
         snapshot(host, &mut state_cell.borrow_mut(), &request, &repo)?.validate_input(input)
     };
-    let work = prepared.work_options();
+    let work = prepared.work_options(request.work_parent.is_some());
     let source = request.source.clone();
     let creation = |input: &Value| -> Result<Value, AdmissionError> {
         with_lock(ctx, "session-create", LockOptions::default(), || {
             let mut guard = state_cell.borrow_mut();
             let state: &mut AdmissionState = &mut guard;
             let mut task = build_record(host, &request, input, source.as_deref(), now);
+            let mut work = work.clone();
+            if work.is_none()
+                && user_started(host, state, &request, input, &task)?
+            {
+                let strategy = host.strategy()?;
+                let projects = host.projects()?;
+                let repo = request.repo_ref.clone().unwrap_or(Value::Null);
+                match host.strict_candidate_skip(&strategy, input, &projects, &repo, now) {
+                    Some(skip) => task["managedSkip"] = skip,
+                    None => {
+                        let mut options = json!({
+                            "allowDelegation": true,
+                            "delegationEnforcement": "strict",
+                            "difficulty": input["difficulty"].as_str().unwrap_or("standard"),
+                        });
+                        if let Some(model) = input.get("model").filter(|m| !m.is_null()) {
+                            options["model"] = model.clone();
+                        }
+                        work = Some(options);
+                    }
+                }
+            }
             if !request.force
                 && let Some(other) = duplicate_of(state, &input["brief"])?
             {
@@ -487,6 +522,41 @@ fn admit_unkeyed(
         warnings,
         policy_warnings: policy_notes.take(),
         replay: false,
+    })
+}
+
+/// `userStartedWork`: a person's own root registers as strict managed work so its native
+/// subagents are guarded. Not a child, not configured managed dispatch, a human origin, not a
+/// conversation, grants to user-started tasks on, and no `grant: false` (a retry inherits
+/// whether the task it retries had a work node). An unreadable strategy or store refuses the
+/// task, as in TypeScript, so it never runs unguarded without saying so.
+fn user_started(
+    host: &dyn AdmitHost,
+    state: &mut AdmissionState,
+    request: &DelegateRequest<'_>,
+    input: &Value,
+    task: &Value,
+) -> Result<bool, AdmissionError> {
+    if request.work_parent.is_some()
+        || request.origin.as_deref() != Some("human")
+        || task["interactionMode"] == "conversation"
+    {
+        return Ok(false);
+    }
+    let strategy = host.strategy()?;
+    let on = strategy["messaging"]["grants"]["user_started_tasks"]
+        .as_str()
+        .unwrap_or("on")
+        == "on";
+    if !on {
+        return Ok(false);
+    }
+    Ok(match input.get("grant").and_then(Value::as_bool) {
+        Some(grant) => grant,
+        None => match request.retry_of.as_deref() {
+            Some(of) => state.work(of)?.is_some(),
+            None => true,
+        },
     })
 }
 

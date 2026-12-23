@@ -6,7 +6,9 @@
 use super::Inner;
 use pacer_foundation::Ctx;
 use pacer_lifecycle::AdmissionState;
-use serde_json::Value;
+use pacer_lifecycle::work_grants::append_work_event;
+use rusqlite::params;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 /// `STRICT_SERVICE_ENV` (`src/exec/login-env.ts`).
@@ -65,7 +67,7 @@ pub(super) fn prepare(
         .as_str()
         .or(task["brief"]["repo"].as_str())
         .unwrap_or_default();
-    inner
+    let evidence = inner
         .host
         .strict_check(
             ctx,
@@ -87,7 +89,53 @@ pub(super) fn prepare(
     private_dir(dir)
         .map_err(|e| Refused::Failed(format!("the guard failure folder could not be made: {e}")))?;
     let _ = std::fs::remove_file(&marker);
+    // The certificate read now is the one the attempt launches on: it goes on the decision and
+    // into `enforcement.checked`, for a first launch and a recovery relaunch alike. It is the
+    // last step, so a launch that fails before this leaves no `certified` event.
+    let mut state = AdmissionState::open(&inner.home).map_err(|e| Refused::Unverified(e.0))?;
+    record(&mut state, ctx, id, attempt as u64, executor, &evidence)
+        .map_err(Refused::Unverified)?;
     Ok(Some(Strict { marker, settings }))
+}
+
+/// `updateWorkDecision` with the evidence, and the `enforcement.checked` event.
+pub(super) fn record(
+    state: &mut AdmissionState,
+    ctx: &Ctx,
+    id: &str,
+    attempt: u64,
+    executor: &str,
+    evidence: &Value,
+) -> Result<(), String> {
+    let db = state.tasks.connection().map_err(|e| e.to_string())?;
+    let data: String = db
+        .query_row(
+            "SELECT data FROM work_decisions WHERE task_id=? AND attempt=?",
+            params![id, attempt as i64],
+            |r| r.get(0),
+        )
+        .map_err(|_| "Dispatch decision is missing for this attempt".to_owned())?;
+    let mut data: Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+    data["enforcement"] = evidence.clone();
+    let text = data.to_string();
+    if text.len() > 256 * 1024 {
+        return Err("Work record exceeds 256 KiB".into());
+    }
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE work_decisions SET data=? WHERE task_id=? AND attempt=?",
+        params![text, id, attempt as i64],
+    )
+    .map_err(|e| e.to_string())?;
+    append_work_event(
+        &tx,
+        id,
+        ctx.now,
+        "enforcement.checked",
+        &json!({"attempt": attempt, "runner": executor, "state": "certified", "certificate": evidence}),
+    )
+    .map_err(|e| e.message)?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 fn private_dir(dir: &Path) -> std::io::Result<()> {

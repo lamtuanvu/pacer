@@ -110,6 +110,7 @@ pub fn queue_message_turn(
                 "progress",
                 "executor",
                 "backend",
+                "fallbackPending",
                 "stopPending",
             ] {
                 m.remove(field);
@@ -332,7 +333,7 @@ mod tests {
 
     #[test]
     fn a_turn_queues_on_the_session_and_claims_at_launch() {
-        let (_d, mut store) = seeded(json!({}));
+        let (_d, mut store) = seeded(json!({"fallbackPending": true}));
         send(&mut store, "please add tests", 2.0);
         let turn = queue_message_turn(&mut store, ID, 1, "codex", false, 3.0).unwrap();
         assert_eq!(turn, format!("{ID}#1.1"));
@@ -341,6 +342,7 @@ mod tests {
         assert_eq!(t["harnessResume"], "sess-1");
         assert_eq!(t["pendingTurn"]["session"], "sess-1");
         assert_eq!(t["worktree"], "/w");
+        assert!(t.get("fallbackPending").is_none());
         assert!(t["result"].is_null());
         let claimed = claim_turn(&mut store, &t, 4.0).unwrap().unwrap();
         assert_eq!(claimed.turn, turn);

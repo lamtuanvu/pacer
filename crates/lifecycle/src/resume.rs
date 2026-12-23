@@ -170,6 +170,7 @@ pub fn resume_turn(
                     "progress",
                     "executor",
                     "backend",
+                    "fallbackPending",
                     "stopPending",
                 ] {
                     m.remove(field);
@@ -214,9 +215,11 @@ mod tests {
 
     #[test]
     fn an_answer_queues_the_same_task_on_its_session() {
-        let (_dir, mut store) = seeded("needs_input", json!({}));
+        // The question came from a fallback; the turn is a run of its own.
+        let (_dir, mut store) = seeded("needs_input", json!({"fallbackPending": true}));
         let queued = resume_turn(&mut store, ID, 1, &Turn::Answer("left".into()), 5.0).unwrap();
         assert_eq!(queued["state"], "queued");
+        assert!(queued.get("fallbackPending").is_none());
         assert_eq!(queued["harnessResume"], "sess-1");
         assert_eq!(queued["resumeTurn"]["text"], "left");
         assert_eq!(queued["requestedExecutor"], "claude-code");

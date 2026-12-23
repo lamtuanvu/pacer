@@ -329,6 +329,9 @@ pub enum Certificate {
 /// shares this crate's layer.
 pub type StoredCertificate<'a> = &'a dyn Fn(&str) -> Option<(String, f64)>;
 
+/// The refusal of a certified runner whose stored evidence cannot be read.
+pub const EVIDENCE_UNREADABLE: &str = "Native subagent control evidence is unreadable";
+
 /// `certificateStatus`, read-only.
 pub fn certificate(
     ctx: &Ctx,
@@ -376,6 +379,66 @@ pub fn exclusion(
     match certificate(ctx, &target, &version, stored) {
         Certificate::Certified => (None, None),
         Certificate::Refused(reason) => (Some(reason.to_owned()), None),
+    }
+}
+
+/// Whether a runner can plausibly run strict managed work (`StrictReadiness`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Readiness {
+    Ready,
+    /// `code` is `unverified`, `unsupported` or `unavailable` (`interactive` cannot arise: every
+    /// native attempt is a headless launch).
+    Missed {
+        code: &'static str,
+        detail: String,
+    },
+}
+
+/// `strictReadiness`: from stored state only. It spawns no `--version` and runs no probe. A
+/// stored, unexpired certificate counts; its fingerprint is checked only when this process
+/// already knows the CLI version. The launch's own check stays authoritative.
+pub fn readiness(
+    ctx: &Ctx,
+    strategy: &Value,
+    runner_id: &str,
+    repo: &Path,
+    stored: StoredCertificate<'_>,
+) -> Readiness {
+    let target = match local_target(ctx, strategy, runner_id, repo) {
+        Ok(target) => target,
+        Err(detail) => {
+            return Readiness::Missed {
+                code: "unavailable",
+                detail,
+            };
+        }
+    };
+    if let Some(detail) = support_reason(&target, repo) {
+        return Readiness::Missed {
+            code: "unsupported",
+            detail,
+        };
+    }
+    let known = checked_versions()
+        .lock()
+        .ok()
+        .and_then(|c| c.get(&version_key(&target.binary)).cloned());
+    let unverified = |detail: &str| Readiness::Missed {
+        code: "unverified",
+        detail: detail.to_owned(),
+    };
+    if let Some(version) = known {
+        return match certificate(ctx, &target, &version, stored) {
+            Certificate::Certified => Readiness::Ready,
+            Certificate::Refused(reason) => unverified(reason),
+        };
+    }
+    match stored(&certificate_key(&target)) {
+        None => unverified("Native subagent control has not been verified"),
+        Some((_, expires)) if expires <= ctx.now => {
+            unverified("Native subagent control verification expired")
+        }
+        Some(_) => Readiness::Ready,
     }
 }
 

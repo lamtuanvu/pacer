@@ -474,7 +474,7 @@ impl Drain {
                         state,
                         &task,
                         &strategy,
-                        &routed.candidates,
+                        &routed.routable,
                         &queue,
                         report,
                     )?

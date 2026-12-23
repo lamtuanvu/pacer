@@ -470,3 +470,146 @@ fn a_before_create_refusal_under_the_lock_creates_nothing_and_keeps_its_class() 
             .is_empty()
     );
 }
+
+#[test]
+fn a_persons_retry_is_refused_when_the_work_node_of_the_retried_task_cannot_be_read() {
+    let mut f = fixture();
+    let host = Host::new();
+    let first = run(&mut f, &host, json!({"goal": "one", "repo": "$R"})).unwrap();
+    let mut of = first.task.clone();
+    of["id"] = json!("t-20261210-120000-aaaa");
+    of["brief"]["goal"] = json!("two");
+    let strict = json!({"delegationEnforcement": "strict"});
+    f.state.create(&of, Some(&strict), None, 1.0).unwrap();
+    let retry = |f: &mut Fixture, goal: &str| {
+        let params = bind(f, json!({"goal": goal, "repo": "$R"}));
+        let mut request = DelegateRequest::new(params, f.repo.clone());
+        request.origin = Some("human".into());
+        request.retry_of = Some("t-20261210-120000-aaaa".into());
+        admit(&f.ctx, &mut f.state, &host, request)
+    };
+    // Readable: judged, and this host can judge no runner, so the record says it is plain.
+    let plain = retry(&mut f, "three").unwrap();
+    assert_eq!(plain.task["managedSkip"]["reason"], "unavailable");
+    // Unreadable: refused, not run as plain work without a word.
+    let db = f.state.tasks.connection().unwrap();
+    db.execute("UPDATE work_nodes SET options='not json'", [])
+        .unwrap();
+    assert!(retry(&mut f, "four").is_err());
+}
+
+/// Each kind of `dispatch` block, parsed as the service parses it, and whether it makes a plain
+/// delegate managed work (`managedDispatchConfigured`).
+const DISPATCH_BLOCKS: [(&str, bool); 20] = [
+    ("", false),
+    ("dispatch: {}", false),
+    ("dispatch: {tierTargets: {}}", false),
+    (
+        "dispatch: {tierTargets: {simple: small, standard: medium, complex: frontier}}",
+        false,
+    ),
+    ("dispatch: {tierTargets: {simple: medium}}", false),
+    (
+        "dispatch: {engine: ladder, engineFallback: queue, timeoutMs: 1000, onNoMatch: queue, reservePct: 0, comfortablePct: 20.0}",
+        false,
+    ),
+    (
+        "dispatch: {learning: {enabled: false, minSamples: 20, maxAgeDays: 90}, discovery: {enabled: false, runners: [], models: []}}",
+        false,
+    ),
+    ("dispatch: {learning: {}, discovery: {}}", false),
+    (
+        "dispatch: {steps: [{id: capable-with-headroom}, {id: usable-fallback, capacity: usable}]}",
+        false,
+    ),
+    ("dispatch: {engine: 'plugin:abc'}", true),
+    ("dispatch: {engineFallback: ladder}", true),
+    ("dispatch: {timeoutMs: 999}", true),
+    ("dispatch: {learning: {enabled: true}}", true),
+    ("dispatch: {discovery: {runners: [codex]}}", true),
+    ("dispatch: {reservePct: 5}", true),
+    ("dispatch: {comfortablePct: 30}", true),
+    ("dispatch: {onNoMatch: fail}", true),
+    ("dispatch: {steps: [{id: only}]}", true),
+    (
+        "dispatch: {steps: [{id: usable-fallback, capacity: usable}, {id: capable-with-headroom}]}",
+        true,
+    ),
+    (
+        "dispatch: {tierTargets: {simple: medium}, reservePct: 5}",
+        true,
+    ),
+];
+
+fn dispatch_block(yaml: &str) -> Value {
+    let text = format!(
+        "planner: codex\naccounts:\n  codex: {{kind: codex, usage: unmetered, usage_source: unmetered}}\nrunners:\n  codex: {{}}\nrouting:\n  - default: [codex]\n{yaml}\n"
+    );
+    let path = std::path::Path::new("strategy.yaml");
+    pacer_config::strategy::parse_strategy(&text, path, "default").unwrap()["dispatch"].clone()
+}
+
+fn admitted_node(yaml: &str, origin: &str, params: Value) -> (Value, Option<Value>) {
+    let mut f = fixture();
+    let mut host = Host::new();
+    host.strategy["dispatch"] = dispatch_block(yaml);
+    let mut request = DelegateRequest::new(bind(&f, params), f.repo.clone());
+    request.origin = Some(origin.into());
+    let task = admit(&f.ctx, &mut f.state, &host, request).unwrap().task;
+    let work = f.state.work(task["id"].as_str().unwrap()).unwrap();
+    (task, work.map(|w| w["options"].clone()))
+}
+
+#[test]
+fn only_a_dispatch_block_that_configures_dispatch_makes_a_plain_delegate_managed() {
+    for (yaml, configured) in DISPATCH_BLOCKS {
+        for origin in ["human", "external:local", "claude-code:abc123"] {
+            let brief =
+                json!({"goal": "one", "repo": "$R", "difficulty": "complex", "model": "m1"});
+            let (task, options) = admitted_node(yaml, origin, brief);
+            let at = format!("{yaml} {origin}");
+            assert_eq!(options.is_some(), configured, "{at}");
+            // Not configured: a person's task is judged as user-started work, and this host can
+            // certify no runner, so its record says it is plain. Nobody else's is judged.
+            let judged = !configured && origin == "human";
+            assert_eq!(task["managedSkip"].is_object(), judged, "{at}");
+            if let Some(options) = options {
+                assert_eq!(options["delegationEnforcement"], "strict", "{at}");
+                assert_eq!(options["allowDelegation"], false, "{at}");
+                assert_eq!(options["difficulty"], "complex", "{at}");
+                assert_eq!(options["model"], "m1", "{at}");
+            }
+        }
+    }
+    // Neither given: the defaults of the work options.
+    let brief = json!({"goal": "one", "repo": "$R"});
+    let (_, options) = admitted_node("dispatch: {reservePct: 5}", "external:local", brief);
+    let options = options.unwrap();
+    assert_eq!(options["difficulty"], "standard");
+    assert!(options.get("model").is_none_or(Value::is_null));
+}
+
+#[test]
+fn a_child_is_registered_under_its_parent_whatever_the_strategy_configures() {
+    for yaml in ["", "dispatch: {tierTargets: {simple: medium}}"] {
+        let mut f = fixture();
+        let mut host = Host::new();
+        host.strategy["dispatch"] = dispatch_block(yaml);
+        let brief = json!({"goal": "root", "repo": "$R", "dispatch": {"allowDelegation": true}});
+        let root = run(&mut f, &host, brief).unwrap().task;
+        let root = root["id"].as_str().unwrap().to_owned();
+        let running = |t: &mut Value| {
+            t["state"] = json!("running");
+            Ok(())
+        };
+        f.state.tasks.update_current(&root, 1.0, running).unwrap();
+        let brief = json!({"goal": "child", "repo": "$R", "difficulty": "simple"});
+        let mut request = DelegateRequest::new(bind(&f, brief), f.repo.clone());
+        request.work_parent = Some(root.clone());
+        let child = admit(&f.ctx, &mut f.state, &host, request).unwrap().task;
+        let node = f.state.work(child["id"].as_str().unwrap()).unwrap();
+        let node = node.unwrap();
+        assert_eq!(node["parentId"], root.as_str(), "{yaml}");
+        assert_eq!(node["options"]["difficulty"], "simple", "{yaml}");
+    }
+}
