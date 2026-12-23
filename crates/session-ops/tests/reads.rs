@@ -221,6 +221,7 @@ fn seed_row(row: &Value, dir: &tempfile::TempDir) {
 }
 
 /// The handler the front doors run for `op`: the conversation operations have their own.
+#[allow(clippy::result_large_err)]
 fn admit(
     ctx: &Ctx,
     op: &str,
