@@ -8,6 +8,7 @@
 //! It must retain the per-connection driving lease and caller identity for its lifetime.
 pub mod canvas;
 mod json;
+mod plugin_tools;
 mod requests;
 mod run_ops;
 pub use run_ops::{question_operation, run_operation};
@@ -27,6 +28,16 @@ pub use wire::{
 
 pub type BackendFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
 
+pub type PluginToolsFuture<'a> = Pin<Box<dyn Future<Output = Vec<Value>> + Send + 'a>>;
+pub type PluginCallFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Value, PluginRefusal>> + Send + 'a>>;
+
+/// Why a plugin tool was not called.
+pub struct PluginRefusal {
+    pub message: String,
+    pub hint: Option<String>,
+}
+
 /// Domain seam: return the structured tool value, or its user-facing error message.
 /// Values/strings use the lossless JS encoding from `parse_json`. Serialize with
 /// `stringify_json`; use `from_value` to encode native Rust-produced values.
@@ -38,6 +49,23 @@ pub trait Backend: Send + Sync + 'static {
     fn sanitize_output(&self, _value: &mut Value) {}
 
     fn call(&self, name: &str, arguments: Value) -> BackendFuture<'_>;
+
+    /// The plugin tools this session may call, as `{name, description, inputSchema}`. A backend that
+    /// cannot say in time answers none: they must not hold up pacer's own.
+    fn plugin_tools(&self) -> PluginToolsFuture<'_> {
+        Box::pin(async { Vec::new() })
+    }
+
+    /// Call one plugin tool: its `{content, isError}`, or why it was not called.
+    fn call_plugin_tool(&self, plugin: &str, tool: &str, _input: Value) -> PluginCallFuture<'_> {
+        let name = format!("plugin__{plugin}__{tool}");
+        Box::pin(async move {
+            Err(PluginRefusal {
+                message: format!("{name} is unavailable in this build"),
+                hint: None,
+            })
+        })
+    }
 
     /// Shared with the transport: cancellation is signalled before aborting the
     /// async task, so blocking workers observe it even before that task is dropped.
@@ -175,7 +203,13 @@ impl<B: Backend> McpServer<B> {
                 json!({"protocolVersion":protocol,"capabilities":{"tools":{"listChanged":!matches!(self.mode,Mode::Assistant|Mode::AssistantUnavailable)}},"serverInfo":{"name":"pacer","version":self.version}})
             }
             "ping" => json!({}),
-            "tools/list" => json!({"tools":self.tools}),
+            "tools/list" => {
+                let mut tools = self.tools.clone();
+                if self.has_plugin_tools() {
+                    tools.extend(self.backend.plugin_tools().await);
+                }
+                json!({"tools":tools})
+            }
             "tools/call" => {
                 let Some(name) = params["name"].as_str() else {
                     return Some(rpc_error(id, -32602, "Invalid tools/call params"));
@@ -194,6 +228,11 @@ impl<B: Backend> McpServer<B> {
             _ => return Some(rpc_error(id, -32601, "Method not found")),
         };
         Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+    }
+
+    /// A planner's or an executor's session (`addPluginTools`); never an orchestrator's or the assistant's.
+    fn has_plugin_tools(&self) -> bool {
+        matches!(self.mode, Mode::Planner | Mode::Grant)
     }
 
     async fn call_tool(&self, name: &str, arguments: Value, cancelled: Arc<AtomicBool>) -> Value {
@@ -217,6 +256,12 @@ impl<B: Backend> McpServer<B> {
                 Ok(value) => structured(value, false),
                 Err(error) => structured(json!({"error":error}), true),
             };
+        }
+        if self.has_plugin_tools()
+            && let Some((plugin, tool)) = plugin_tools::split(name)
+        {
+            let answer = self.backend.call_plugin_tool(plugin, tool, arguments).await;
+            return plugin_tools::result(plugin, answer);
         }
         if self.unavailable.iter().any(|tool| tool == name) {
             return structured(

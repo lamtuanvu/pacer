@@ -704,12 +704,12 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             // Flag-on ProcessOwner (when present) starts children; Core supplies specs.
             let state = Arc::clone(&state);
             let name = op.name;
-            match tokio::spawn(async move {
+            let call = tokio::spawn(async move {
                 let core = pacer_core_stdio::http_link(&state.core);
                 state.plugins.call(&ctx, core, name, params).await
-            })
-            .await
-            {
+            });
+            let _ends = crate::native::plugins::ends_with_caller(name, &call);
+            match call.await {
                 Ok(result) => result,
                 Err(e) => Err(CoreError::new(Code::Internal, e.to_string())),
             }
