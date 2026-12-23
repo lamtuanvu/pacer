@@ -92,6 +92,23 @@ fn ok(sb: &Sandbox, s: &Service, op: &str, params: Value) -> Value {
     reply.json()["result"].clone()
 }
 
+/// Waits until the task's checks after its added agents are done. They run beside the operations and
+/// change the task, which refuses a start decided about the task as it was (`conflict`).
+fn checked(sb: &Sandbox) {
+    let done = || {
+        let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+        let open: i64 = db
+            .query_row(
+                "SELECT count(*) FROM agent_session_checks WHERE generation > verified",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        open == 0
+    };
+    assert!(sb.wait_until(WAIT, done), "the checks never ended");
+}
+
 /// The code and message of a refusal.
 fn refused(sb: &Sandbox, s: &Service, op: &str, params: Value) -> (String, String) {
     let reply = sb.http(s, op, params);
@@ -208,11 +225,13 @@ fn an_added_agent_starts_ends_retries_and_resumes_in_its_own_terminal() {
         (&ended["state"], &ended["live"]),
         (&json!("ended"), &json!(false))
     );
+    checked(&sb);
     let resumed = ok(&sb, &service, "session.agent.resume", change(&ended));
     assert_eq!(resumed["attempt"], 2);
     let (_, argv) = started(&sb, &agent_dir(&sb, &resumed));
     assert!(argv.contains(&format!("--resume\n{native}\n")), "{argv}");
     let ended = ok(&sb, &service, "session.agent.end", change(&resumed));
+    checked(&sb);
     let retried = ok(&sb, &service, "session.agent.retry", change(&ended));
     assert_eq!(retried["attempt"], 3);
     assert_ne!(retried["nativeId"], json!(native));
@@ -249,6 +268,7 @@ fn a_task_is_checked_again_after_its_added_agents_end() {
     };
     assert!(settled(true), "{}", task(&sb, TASK));
     assert_eq!(task(&sb, TASK)["state"], "done");
+    checked(&sb);
     let again = ok(&sb, &service, "session.agent.retry", change(&ended));
     started(&sb, &agent_dir(&sb, &again));
     fs::write(sb.repo().join("broken"), "").unwrap();
@@ -311,6 +331,7 @@ fn an_added_agent_is_refused_where_it_would_collide() {
     let elsewhere = ok(&sb, &service, create, agent("elsewhere"));
     started(&sb, &agent_dir(&sb, &elsewhere));
     let ended = ok(&sb, &service, "session.agent.end", change(&elsewhere));
+    checked(&sb);
     let at = task(&sb, other)["rev"].as_i64().unwrap();
     store
         .update(other, at, 2.0, |t| t["worktree"] = json!(sb.repo()))
@@ -346,6 +367,7 @@ fn an_added_agent_is_refused_where_it_would_collide() {
             ok(&sb, &service, "session.agent.end", change(&s));
         }
     }
+    checked(&sb);
     // A session resumes in the account it started with only.
     let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
     let account = |key: &str| {

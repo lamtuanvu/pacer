@@ -63,7 +63,17 @@ async fn locked<T, F: Future<Output = Result<T, CoreError>>>(
         .map_err(internal)?
 }
 
+/// Creates what is missing. A complete schema is only read: an operation that has nothing to write
+/// yet must not wait for the database's one writer.
 fn schema(db: &Connection) -> rusqlite::Result<()> {
+    let complete: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='agent_session_revision_delete')",
+        [],
+        |r| r.get(0),
+    )?;
+    if complete {
+        return Ok(());
+    }
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS agent_sessions (id TEXT PRIMARY KEY, task TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, record TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_session_revision(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL);
@@ -222,7 +232,8 @@ fn folder(path: &Path) -> Option<(u64, u64)> {
 
 fn context(ctx: &Ctx, task: &str) -> Result<Value, CoreError> {
     let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home).map_err(internal)?;
-    Ok(json!([owner(&mut open(ctx)?, task)?, strategy]))
+    let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    Ok(json!([owner(&mut store, task)?, strategy]))
 }
 
 impl Admission {
