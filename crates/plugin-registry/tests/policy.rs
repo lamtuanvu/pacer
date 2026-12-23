@@ -446,6 +446,54 @@ async fn a_missing_folder_counts_only_for_a_grant_that_may_be_a_policy() {
     w.host.shutdown().await;
 }
 
+/// A stored grant under a bundled plugin's id is no policy, whatever its `policy` key says and
+/// whether or not a folder of that name exists (TS `policyUnavailable` skips bundled rows). A real
+/// policy plugin beside it still decides.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_for_a_bundled_id_never_closes_the_policy() {
+    let w = world(&[], &[], "closed");
+    let _guard = policy::register(&w.host);
+    let plain = json!({"version": "1.0.0", "capabilities": ["log"], "mcpTools": []});
+    let marked =
+        json!({"version": "1.0.0", "capabilities": ["log"], "mcpTools": [], "policy": true});
+    for (id, grant) in [("pacer-notify", &plain), ("pacer-endpoints", &marked)] {
+        edit_config(&w.fx.ctx, id, Some(false), Some(Some(grant.clone()))).unwrap();
+    }
+    let mut m = support::manifest("pacer-endpoints");
+    m["contributes"] = json!({"policy": {}});
+    w.fx.install_with("pacer-endpoints", m);
+    let ctx = w.fx.ctx.clone();
+    let apply = move || {
+        let gate = pacer_lifecycle::policy::gate(&ctx);
+        gate.apply(PolicyPoint::Delegate, &delegate_input(), Instant::now() + T)
+    };
+    let allowed = tokio::task::spawn_blocking(apply.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(allowed.policies, 1, "only fx-policy is asked");
+    // The real policy plugin still closes it: by its veto, and when it cannot be verified.
+    w.verdict(&json!({"verdict": "veto", "reason": "no"}));
+    let error = tokio::task::spawn_blocking(apply.clone())
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        matches!(&error, PolicyRefusal::NotAllowed { plugin, .. } if plugin == ID),
+        "{error:?}"
+    );
+    fs::remove_dir_all(&w.dir).unwrap();
+    let error = tokio::task::spawn_blocking(apply)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        matches!(&error, PolicyRefusal::NotAllowed { plugin, .. } if plugin == ID),
+        "{error:?}"
+    );
+    w.host.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_that_does_not_declare_policy_is_not_asked() {
     let w = world(&[], &[], "closed");

@@ -108,6 +108,11 @@ impl PluginPolicy {
 
 impl PolicyProvider for PluginPolicy {
     fn resolve(&self, ctx: &Ctx, id: &str) -> PolicyRole {
+        // No bundled plugin is a policy, and its row always has a readable manifest: a grant stored
+        // under its id is ignored, whatever its `policy` key says (TS `policyUnavailable`).
+        if pacer_plugin_ops::bundled::is_bundled(id) {
+            return PolicyRole::NotPolicy;
+        }
         if !self.host.is_serving() {
             return PolicyRole::Unavailable("plugins run only inside pacer serve".into());
         }
