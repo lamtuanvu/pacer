@@ -30,6 +30,10 @@ pub fn hello_body(core_build: Option<&Value>) -> io::Result<Value> {
     Ok(Value::Object(ordered))
 }
 
+/// The caller's scope. The core refuses every verb but a few under these, the descriptor flag
+/// included; the descriptor says nothing about the caller, so that one call goes without them.
+const CALLER_SCOPE: [&str; 3] = ["PACER_WORK_GRANT", "PACER_RUN_GRANT", "PACER_ROLE"];
+
 /// The core's build descriptor, read with `--pacer-component-descriptor` on first use.
 pub struct CoreBuild<'a> {
     /// False in core-off mode: there is no core to ask, so the descriptor is absent.
@@ -49,19 +53,20 @@ impl CoreBuild<'_> {
                     return None;
                 }
                 // A hung core must not hold hello and every request behind it.
-                let output = tokio::time::timeout(
-                    std::time::Duration::from_secs(2),
-                    tokio::process::Command::new(self.program)
-                        .args(self.prefix)
-                        .arg("--pacer-component-descriptor")
-                        .envs(self.env)
-                        .env_remove(core_secrets::ANNOUNCE_ENV)
-                        .stdin(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::inherit())
-                        .kill_on_drop(true)
-                        .output(),
-                )
-                .await;
+                let mut command = tokio::process::Command::new(self.program);
+                command
+                    .args(self.prefix)
+                    .arg("--pacer-component-descriptor")
+                    .envs(self.env)
+                    .env_remove(core_secrets::ANNOUNCE_ENV)
+                    .stdin(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::inherit())
+                    .kill_on_drop(true);
+                for name in CALLER_SCOPE {
+                    command.env_remove(name);
+                }
+                let output =
+                    tokio::time::timeout(std::time::Duration::from_secs(2), command.output()).await;
                 match output {
                     Ok(Ok(output)) if output.status.success() => {
                         serde_json::from_slice::<Value>(&output.stdout).ok()

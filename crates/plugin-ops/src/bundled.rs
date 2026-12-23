@@ -19,7 +19,7 @@
 use crate::public::Entry;
 use pacer_foundation::{Ctx, api::CoreError};
 use serde_json::{Value, json};
-use std::{collections::HashMap, future::Future, pin::Pin, sync::OnceLock};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::OnceLock, time::Duration};
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -471,9 +471,15 @@ fn current_version() -> &'static str {
     })
 }
 
-/// `pacer <version>` from a sibling's `--version`, cached by file identity.
+/// How long a sibling's `--version` may take, as in TypeScript.
+const SIBLING_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// `pacer <version>` from a sibling's `--version`, cached by file identity. A sibling that does not
+/// answer in time is killed and cached as unusable, so it delays one caller once; one that could not
+/// be started is asked again next time, as in TypeScript. The cache stays locked during the check:
+/// callers that arrive meanwhile share its answer and start no process.
 fn sibling_version(path: &std::path::Path) -> Option<String> {
-    use std::sync::Mutex;
+    use std::sync::{Mutex, PoisonError};
     use std::time::UNIX_EPOCH;
     type Cache = Mutex<HashMap<std::path::PathBuf, (u128, u64, Option<String>)>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
@@ -483,30 +489,72 @@ fn sibling_version(path: &std::path::Path) -> Option<String> {
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos());
-    let cache = CACHE.get_or_init(Default::default);
-    if let Ok(cache) = cache.lock()
-        && let Some((at, size, reported)) = cache.get(path)
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some((at, size, reported)) = cache.get(path)
         && *at == stamp
         && *size == meta.len()
     {
         return reported.clone();
     }
-    let output = std::process::Command::new(path)
-        .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success());
-    let text = output
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    let text = version_output(path, SIBLING_TIMEOUT)
+        .ok()?
         .unwrap_or_default();
     let words: Vec<&str> = text.split_whitespace().collect();
     let reported = (words.len() == 2 && words[0] == "pacer").then(|| words[1].to_owned());
-    if let Ok(mut cache) = cache.lock() {
-        cache.insert(path.to_path_buf(), (stamp, meta.len(), reported.clone()));
-    }
+    cache.insert(path.to_path_buf(), (stamp, meta.len(), reported.clone()));
     reported
+}
+
+/// The output of `<path> --version`, or `None` when it fails or takes longer than `timeout`; it is
+/// killed then. `Err` when it could not be started. It shares the service's process group, so a
+/// signal to the group ends it too. Only the sibling itself is killed here: a process it started may
+/// run on, also after the service stopped, as in TypeScript.
+fn version_output(path: &std::path::Path, timeout: Duration) -> std::io::Result<Option<String>> {
+    use std::{io::Read, process::Stdio, sync::mpsc, thread, time::Instant};
+    let deadline = Instant::now() + timeout;
+    let mut child = std::process::Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let stdout = child.stdout.take();
+    let (send, output) = mpsc::channel();
+    // A reader of its own: a process the sibling left behind may hold the pipe open for ever.
+    let reading = thread::Builder::new()
+        .name("pacer-sibling-version".into())
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            // A version line is short; more than this is not one.
+            if let Some(stdout) = stdout {
+                let _ = stdout.take(4096).read_to_end(&mut bytes);
+            }
+            let _ = send.send(bytes);
+        })
+        .is_ok();
+    let mut pause = Duration::from_millis(1);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if reading && Instant::now() < deadline => {}
+            _ => {
+                let _ = child.kill();
+                // Reaped elsewhere: a process stuck in the kernel must not hold the caller.
+                let _ = thread::Builder::new().spawn(move || child.wait());
+                return Ok(None);
+            }
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(20));
+    };
+    let bytes = output.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    Ok(bytes
+        .ok()
+        .filter(|_| status.success())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 /// What a built-in's `capability.*` requests reach: the registry answers each exactly as it

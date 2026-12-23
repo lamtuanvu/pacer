@@ -53,8 +53,29 @@ fn oracle(ctx: &Ctx, arg: Value) -> String {
     );
     String::from_utf8(output.stdout).unwrap().trim_end().into()
 }
+/// The oracle and the recorded texts are in UTC. The process reads its zone once, so a test that
+/// compares times runs itself again in a child with `TZ=UTC`; true in the parent, which is done.
+pub(super) fn ran_in_utc(test: &str) -> bool {
+    if std::env::var_os("PACER_TEST_UTC_CHILD").is_some() {
+        return false;
+    }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("commands::hooks::{test}")])
+        .env("PACER_TEST_UTC_CHILD", "1")
+        .env("TZ", "UTC")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    // A renamed test must not pass by running nothing.
+    assert!(text.contains("1 passed"), "{text}");
+    true
+}
 #[test]
 fn cold_and_invalid_activity_profiles_match_typescript() {
+    if ran_in_utc("tests::cold_and_invalid_activity_profiles_match_typescript") {
+        return;
+    }
     let (_dir, ctx) = ctx();
     std::fs::write(ctx.pacer_home.join("strategy.yaml"), "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n").unwrap();
     let logs = ctx.home.join(".claude/projects/fixture");
@@ -89,6 +110,9 @@ fn cold_and_invalid_activity_profiles_match_typescript() {
 }
 #[test]
 fn full_healthy_statusline_matches_typescript() {
+    if ran_in_utc("tests::full_healthy_statusline_matches_typescript") {
+        return;
+    }
     let (_dir, mut ctx) = ctx();
     std::fs::write(ctx.pacer_home.join("strategy.yaml"), "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  work: {kind: claude, home: ~/work-claude}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n").unwrap();
     for (folder, percent, age, mode) in [

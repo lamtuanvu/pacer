@@ -113,6 +113,43 @@ pub fn retry_lock_ids(ctx: &Ctx, task_id: &str) -> Vec<String> {
     ids.into_iter().collect()
 }
 
+/// Where a retry of `task` works (`restoreTaskWorktree` in TypeScript's `retryTask`): the checkout
+/// it continues in, else why it starts afresh (nothing for a task that recorded no checkout).
+/// `recorded` is the absolute path its record names. A checkout a clean-up removed is restored from
+/// the branch that keeps its commits. The caller holds the clean locks of `locked`
+/// ([`retry_lock_ids`]), so no clean-up can remove it again before the retry is linked.
+pub fn retry_checkout(
+    ctx: &Ctx,
+    task: &Value,
+    recorded: Option<&str>,
+    locked: &[String],
+) -> Result<(Option<String>, Option<&'static str>), String> {
+    const GONE: &str = "previous worktree and branch are gone; creating a new worktree";
+    let Some(path) = recorded.filter(|_| !truthy(task.pointer("/run/host"))) else {
+        let named = [task.pointer("/result/worktree"), task.get("worktree")];
+        let named = named.into_iter().flatten().any(Value::is_string);
+        return Ok((None, named.then_some(GONE)));
+    };
+    if std::path::Path::new(path).exists() {
+        return Ok((Some(path.to_owned()), None));
+    }
+    // The checkout may be an ancestor's: its folder and branch carry that task's id.
+    let owner = locked
+        .iter()
+        .find(|owner| path.contains(&format!("/{owner}")))
+        .map_or(id(task), String::as_str);
+    let repo = task
+        .pointer("/brief/repo")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    Ok(
+        match pacer_repos::restore_task_worktree(&ctx.pacer_home, repo, path, owner)? {
+            pacer_repos::Restored::Ready(path) => (Some(path.to_string_lossy().into_owned()), None),
+            pacer_repos::Restored::MissingBranch => (None, Some(GONE)),
+        },
+    )
+}
+
 /// Runs `f` holding the `clean-<id>` lock of every id, taken in sorted order (R37: a retry or a
 /// resumed turn reuses a worktree a sweep could otherwise delete). `Err` when a lock times out.
 pub fn with_clean_locks<T>(ctx: &Ctx, ids: &[String], f: impl FnOnce() -> T) -> Result<T, String> {

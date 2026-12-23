@@ -19,7 +19,7 @@ const SCRIPT: &str = r#"#!/bin/sh
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
 field() { printf '%s' "$line" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | head -1; }
 num() { printf '%s' "$line" | sed -n "s/.*\"$1\":\([0-9][0-9]*\).*/\1/p" | head -1; }
-mcp() { v=$(printf '%s' "$line" | sed -n 's/.*"mcp":\(true\|false\).*/\1/p' | head -1); [ -n "$v" ] && printf ',"mcp":%s' "$v"; }
+mcp() { v=$(printf '%s' "$line" | sed -nE 's/.*"mcp":(true|false).*/\1/p' | head -1); [ -n "$v" ] && printf ',"mcp":%s' "$v"; }
 acct() { v=$(field plannerAccount); [ -n "$v" ] && printf ',"account":"%s"' "$v"; }
 sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
 ask() {
