@@ -191,3 +191,57 @@ fn a_bare_repository_has_no_root_to_answer_for() {
     assert_eq!(source.root, None);
     assert_eq!(Checkout::of(&home), Checkout::default());
 }
+
+#[test]
+fn a_linked_config_stays_a_link_and_grants_at_the_same_time_all_land() {
+    let (dir, file, _) = setup(r#"{"keep":1}"#);
+    let link = dir.path().join("link.json");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let folders: Vec<PathBuf> = (0..6).map(|n| dir.path().join(format!("w{n}"))).collect();
+    std::thread::scope(|scope| {
+        for folder in &folders {
+            fs::create_dir(folder).unwrap();
+            let link = &link;
+            scope.spawn(move || grant(link, folder, None).unwrap());
+        }
+    });
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    let config = read(&file);
+    assert_eq!(config["keep"], 1);
+    for folder in &folders {
+        let key = fs::canonicalize(folder).unwrap().display().to_string();
+        assert_eq!(config["projects"][key]["hasTrustDialogAccepted"], true);
+    }
+}
+
+#[test]
+fn an_old_copy_of_the_account_state_is_swept_and_a_fresh_one_is_left() {
+    let (dir, file, folder) = setup("{}");
+    let old = dir.path().join(".claude.json.pacer-trust-old.tmp");
+    let new = dir.path().join(".claude.json.pacer-trust-new.tmp");
+    let other = dir.path().join("mine.tmp");
+    for path in [&old, &new, &other] {
+        fs::write(path, "{}").unwrap();
+    }
+    let past = std::time::SystemTime::now() - Duration::from_secs(120);
+    for path in [&old, &other] {
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(past).unwrap();
+    }
+    grant(&file, &folder, None).unwrap();
+    assert!(!old.exists() && new.exists() && other.exists());
+}
+
+#[test]
+fn a_decomposed_folder_name_is_keyed_as_claude_keys_it() {
+    let (dir, file, _) = setup("{}");
+    let folder = dir.path().join("cafe\u{301}");
+    fs::create_dir(&folder).unwrap();
+    grant(&file, &folder, None).unwrap();
+    let config = read(&file);
+    let keys: Vec<&String> = config["projects"].as_object().unwrap().keys().collect();
+    assert!(!keys.is_empty());
+    for key in keys {
+        assert!(key.ends_with("caf\u{e9}"), "{key:?}");
+    }
+}

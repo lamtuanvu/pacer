@@ -13,6 +13,7 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
+use unicode_normalization::UnicodeNormalization;
 
 /// proper-lockfile's retry schedule, as Claude's own writers use it.
 const LOCK_WAITS: [u64; 4] = [50, 100, 200, 250];
@@ -66,9 +67,10 @@ fn lexical(path: &Path) -> PathBuf {
 
 /// The lexical and the real path: Claude may use either as the key.
 fn folder_keys(dir: &Path) -> Vec<String> {
-    let mut keys = vec![lexical(dir).display().to_string()];
+    let nfc = |path: &Path| path.to_string_lossy().nfc().collect::<String>();
+    let mut keys = vec![nfc(&lexical(dir))];
     if let Ok(real) = fs::canonicalize(dir) {
-        let real = real.display().to_string();
+        let real = nfc(&real);
         if !keys.contains(&real) {
             keys.push(real);
         }
