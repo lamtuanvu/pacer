@@ -447,7 +447,7 @@ fn admit_unkeyed(
     let validate = |input: &Value| -> Result<(), AdmissionError> {
         snapshot(host, &mut state_cell.borrow_mut(), &request, &repo)?.validate_input(input)
     };
-    let work = prepared.work_options();
+    let work = prepared.work_options(request.work_parent.is_some());
     let source = request.source.clone();
     let creation = |input: &Value| -> Result<Value, AdmissionError> {
         with_lock(ctx, "session-create", LockOptions::default(), || {

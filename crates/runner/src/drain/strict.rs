@@ -14,7 +14,8 @@ use pacer_routing::{
     capacity::{Block, local_machine_guard},
     enforcement::EVIDENCE_UNREADABLE,
 };
-use rusqlite::{Connection, TransactionBehavior};
+use pacer_store::StoreError;
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 /// How long the wait of an unverified runner lasts before the drain asks again.
@@ -37,7 +38,7 @@ const TABLES: [&str; 6] = [
     "work_nodes",
 ];
 
-fn has_children(db: &Connection, id: &str) -> Result<bool, DrainError> {
+fn has_children(db: &Connection, id: &str) -> rusqlite::Result<bool> {
     let children = db.query_row(
         "SELECT 1 FROM work_nodes WHERE parent_id=? LIMIT 1",
         [id],
@@ -47,16 +48,16 @@ fn has_children(db: &Connection, id: &str) -> Result<bool, DrainError> {
         Ok(()) => Ok(true),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
         // An unreadable table is not "no children": the caller deletes the node on that.
-        Err(e) => Err(e.into()),
+        Err(e) => Err(e),
     }
 }
 
 /// A table this build never created has nothing to delete.
-fn delete(db: &Connection, sql: &str, id: &str) -> Result<(), DrainError> {
+fn delete(db: &Connection, sql: &str, id: &str) -> rusqlite::Result<()> {
     match db.execute(sql, [id]) {
         Ok(_) => Ok(()),
         Err(e) if e.to_string().contains("no such table") => Ok(()),
-        Err(e) => Err(e.into()),
+        Err(e) => Err(e),
     }
 }
 
@@ -67,12 +68,13 @@ pub(super) enum Root {
     Unmanaged,
     /// Not a root this applies to, or a runner can run it strictly.
     Kept,
-    /// The machine guard holds a runner it could use, so a check that fails now proves nothing.
+    /// It must wait, and says why: the machine guard holds a runner it could use, so a check that
+    /// fails now proves nothing, or the store could not record that it runs unguarded.
     Held(String),
 }
 
 /// `unmanageUnreachableRoot`: a human-managed root with no children and no strict-ready
-/// route among `routable` loses its work node, so it runs unmanaged before any child
+/// route among `routable` (the whole ranking, not only a runner it asked for) loses its work node, so it runs unmanaged before any child
 /// exists. This is the only place a work node is deleted, and never during a machine hold
 /// (stricter than TypeScript): the pressure itself can make a check fail, and the root would
 /// stay unguarded after the hold. The guard is read before the checks and again after them.
@@ -125,22 +127,30 @@ pub(super) fn unmanage_unreachable_root(
     if let Some(held) = held() {
         return Ok(held);
     }
-    let db = state.tasks.connection()?;
-    let tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-    if has_children(&tx, id)? {
+    let Some(rev) = state.read(id)?.and_then(|t| t["rev"].as_i64()) else {
         return Ok(Root::Kept);
-    }
-    for table in TABLES {
-        delete(&tx, &format!("DELETE FROM {table} WHERE task_id=?"), id)?;
-    }
-    delete(&tx, "DELETE FROM work_events WHERE root_id=?", id)?;
-    tx.commit()?;
+    };
+    // One transaction: the node never goes without the record that says the task is unguarded.
     let detail = reasons.join("; ");
-    let _ = state.tasks.update_current(id, ctx.now, |t| {
+    let written = state.tasks.update_admitted(id, rev, ctx.now, |db, t| {
+        if has_children(db, id)? {
+            return Err(StoreError::Unchanged);
+        }
+        for table in TABLES {
+            delete(db, &format!("DELETE FROM {table} WHERE task_id=?"), id)?;
+        }
+        delete(db, "DELETE FROM work_events WHERE root_id=?", id)?;
         t["managedSkip"] = json!({"reason": "refused", "detail": detail, "at": ctx.now});
         Ok(())
     });
-    Ok(Root::Unmanaged)
+    Ok(match written {
+        Ok(_) => Root::Unmanaged,
+        // It has a child now, or the task changed: judged again on a later look.
+        Err(StoreError::Unchanged | StoreError::Conflict | StoreError::UnknownTask(_)) => {
+            Root::Kept
+        }
+        Err(error) => Root::Held(format!("could not record that it runs unguarded: {error}")),
+    })
 }
 
 impl Drain {

@@ -160,15 +160,28 @@ impl PreparedAdmission {
         receipt.delegate = true;
         Ok(receipt)
     }
-    pub(crate) fn work_options(&self) -> Option<Value> {
-        self.input
-            .get("dispatch")
-            .filter(|value| crate::strategy::truthy(value))
-            .cloned()
-            .or_else(|| {
-                crate::strategy::truthy(&self.context["strategy"]["dispatch"])
-                    .then(|| serde_json::json!({}))
-            })
+    /// The options `commitDelegate` registers a task with, before user-started work is judged: a
+    /// child, a brief with a `dispatch` block, or a strategy that configures managed dispatch. The
+    /// brief's difficulty and model always travel with them.
+    pub(crate) fn work_options(&self, child: bool) -> Option<Value> {
+        let given = |key: &str| {
+            let value = self.input.get(key);
+            value.filter(|v| crate::strategy::truthy(v)).cloned()
+        };
+        let managed = || {
+            pacer_decisions::dispatch::managed_dispatch_configured(
+                &self.context["strategy"]["dispatch"],
+                &pacer_config::strategy::default_dispatch_config(),
+            )
+        };
+        let mut options =
+            given("dispatch").or_else(|| (child || managed()).then(|| serde_json::json!({})))?;
+        for key in ["difficulty", "model"] {
+            if let Some(value) = given(key) {
+                options[key] = value;
+            }
+        }
+        Some(options)
     }
     pub fn input(&self) -> Value {
         self.input.clone()

@@ -1085,3 +1085,52 @@ fn a_strict_launch_that_fails_before_it_starts_leaves_no_certified_event() {
     assert!(events(&sb, &id, "enforcement.checked").is_empty());
     assert!(work_exists(&sb, &id), "never run as plain work instead");
 }
+
+/// What saving the tier choices in Settings writes.
+const TIER_TARGETS: &str =
+    "dispatch:\n  tierTargets: {simple: medium, standard: medium, complex: frontier}\n";
+
+/// Tier targets alone do not configure managed dispatch (`managedDispatchConfigured`): a
+/// person's delegate is user-started work as without them.
+#[test]
+fn a_persons_delegate_with_only_tier_targets_is_user_started_work() {
+    let (sb, service) = running(&format!("{STRATEGY}{TIER_TARGETS}"));
+    certify(&sb, &service);
+    let id = delegate(&sb, &service, "write a note");
+    wait_for(&sb, &id, "finished", |t| t["state"] == "done");
+    assert_all_guarded(&sb, &id, 1);
+    let node = AdmissionState::open(sb.pacer_home())
+        .unwrap()
+        .work(&id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(node["options"]["allowDelegation"], true);
+}
+
+/// A script's or planner's delegate is plain work and runs with nothing certified. Only a
+/// strategy that really configures dispatch makes it managed, and then it waits.
+#[test]
+fn a_planners_delegate_with_only_tier_targets_runs_plain() {
+    for (dispatch, managed) in [
+        ("", false),
+        ("dispatch: {}\n", false),
+        (TIER_TARGETS, false),
+        ("dispatch: {reservePct: 5}\n", true),
+    ] {
+        let (mut sb, _service) = running(&format!("{STRATEGY}{dispatch}"));
+        sb.set_env("PACER_PLANNER_SESSION", "claude-code:abc123");
+        let repo = sb.repo().to_string_lossy().into_owned();
+        let id = first_word(&sb.cli(&delegate_args(&repo, "write a note")));
+        assert_ne!(task(&sb, &id)["origin"], "human");
+        if managed {
+            let waiting = |t: &Value| t["queue"]["reason"] == "waiting_retry";
+            wait_for(&sb, &id, "waited", waiting);
+            assert!(work_exists(&sb, &id) && launches(&sb).is_empty());
+        } else {
+            wait_for(&sb, &id, "finished", |t| t["state"] == "done");
+            assert!(!work_exists(&sb, &id), "{dispatch}");
+            assert_eq!(launches(&sb)[0]["enforcement_mode"], Value::Null);
+        }
+        assert_eq!(task(&sb, &id)["managedSkip"], Value::Null, "{dispatch}");
+    }
+}

@@ -70,6 +70,10 @@ struct Host {
     /// What the strict check answers (certified when unset), and the runners it was asked about.
     strict: Mutex<Option<Result<Value, String>>>,
     checks: Mutex<Vec<String>>,
+    /// Runners the strict check refuses whatever `strict` says.
+    refused: Mutex<HashSet<String>>,
+    /// What the `filterExecutors` hook keeps (all of them when unset).
+    kept: Mutex<Option<Vec<String>>>,
 }
 
 type Engine = Box<dyn Fn(&Resolve<'_>, usize) -> Result<Value, CoreError> + Send>;
@@ -98,6 +102,8 @@ impl Host {
             evidence_current: AtomicBool::new(true),
             strict: Mutex::new(None),
             checks: Mutex::new(Vec::new()),
+            refused: Mutex::default(),
+            kept: Mutex::new(None),
         })
     }
 }
@@ -163,11 +169,18 @@ impl DrainHost for Host {
         _: bool,
     ) -> Result<Value, String> {
         self.checks.lock().unwrap().push(runner.to_owned());
+        if self.refused.lock().unwrap().contains(runner) {
+            return Err(format!("Executor {runner} is not installed"));
+        }
         self.strict
             .lock()
             .unwrap()
             .clone()
             .unwrap_or_else(|| Ok(json!({"policy": "strict", "adapter": "claude-code"})))
+    }
+    fn filter_executors(&self, _: &Ctx, _: &Value, _: &Value, ranked: &[String]) -> Vec<String> {
+        let kept = self.kept.lock().unwrap().clone();
+        kept.unwrap_or_else(|| ranked.to_vec())
     }
     fn dispatch(&self, _: &Ctx, request: &Resolve<'_>) -> Result<Value, CoreError> {
         let mut resolves = self.resolves.lock().unwrap();
@@ -1875,4 +1888,106 @@ fn the_launch_time_resolve_fails_the_task_on_an_error_that_is_not_transient() {
         "pacer runner error: database is locked. Retry."
     );
     assert_eq!(reservations(&f, A), 0);
+}
+
+/// B holds the one local slot on codex. A, a person's strict root, can only be launched on a
+/// runner whose check fails (opencode), while codex is certified and busy.
+fn certified_but_busy(edit: impl FnOnce(&mut Value)) -> Fixture {
+    let f = Fixture::new();
+    f.create(B, 1.0, |t| t["requestedExecutor"] = json!("codex"));
+    assert_eq!(f.tick(10.0).launched, [B]);
+    f.host.refused.lock().unwrap().insert("opencode".to_owned());
+    // The real engine leaves the refused runner out and ranks the certified one.
+    *f.host.engine.lock().unwrap() = Some(Box::new(|_, _| {
+        Ok(preview(&[("c1", "codex")], &["c1"], "select"))
+    }));
+    f.create_with(A, 2.0, strict(), |t| {
+        t["origin"] = json!("human");
+        edit(t);
+    });
+    f
+}
+
+/// TypeScript judges a person's root on the whole ranking (`routableCandidates`).
+#[test]
+fn a_persons_root_keeps_its_node_while_any_ranked_runner_is_certified() {
+    for narrowed in ["request", "filter"] {
+        let f = certified_but_busy(|t| {
+            if narrowed == "request" {
+                t["requestedExecutor"] = json!("opencode");
+            }
+        });
+        if narrowed == "filter" {
+            *f.host.kept.lock().unwrap() = Some(vec!["opencode".to_owned()]);
+        }
+        assert!(f.tick(11.0).launched.is_empty(), "{narrowed}");
+        assert!(f.state().work(A).unwrap().is_some(), "{narrowed}");
+        assert_eq!(f.task(A)["state"], "queued");
+        assert!(f.task(A)["managedSkip"].is_null());
+        // Once no ranked runner is certified, the root is judged and runs plain, naming them all.
+        f.host.refused.lock().unwrap().insert("codex".to_owned());
+        f.tick(60.0);
+        assert!(f.state().work(A).unwrap().is_none(), "{narrowed}");
+        let detail = f.task(A)["managedSkip"]["detail"].to_string();
+        assert!(
+            detail.contains("codex: ") && detail.contains("opencode: "),
+            "{detail}"
+        );
+    }
+}
+
+/// The same at the launch check: the runner it asked for passed the engine and fails now.
+#[test]
+fn a_persons_root_keeps_its_node_when_the_launch_check_fails_and_another_runner_is_certified() {
+    let f = Fixture::new();
+    f.host.refused.lock().unwrap().insert("opencode".to_owned());
+    f.create_with(A, 1.0, strict(), |t| {
+        t["origin"] = json!("human");
+        t["requestedExecutor"] = json!("opencode");
+    });
+    assert!(f.tick(10.0).launched.is_empty());
+    assert!(f.state().work(A).unwrap().is_some());
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert!(task["managedSkip"].is_null());
+    let detail = task["queue"]["detail"].as_str().unwrap();
+    assert!(detail.contains("unverified for opencode"), "{detail}");
+}
+
+/// The write of `managedSkip` fails: the root keeps its node and waits, from both places that
+/// unmanage one, and runs plain with its record once the store takes the write.
+#[test]
+fn a_root_whose_unguarded_run_cannot_be_recorded_keeps_waiting() {
+    for launch_check in [false, true] {
+        let f = Fixture::new();
+        if !launch_check {
+            let none = |_: &Resolve<'_>, _| Ok(preview(&[], &[], "fail"));
+            *f.host.engine.lock().unwrap() = Some(Box::new(none));
+        }
+        f.create_with(A, 2.0, strict(), |t| t["origin"] = json!("human"));
+        *f.host.strict.lock().unwrap() = Some(Err("Executor codex is not installed".into()));
+        let sql = "CREATE TRIGGER broken BEFORE UPDATE ON tasks \
+            WHEN new.record LIKE '%managedSkip%' BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END";
+        let db = |sql: &str| {
+            let mut state = f.state();
+            state.tasks.connection().unwrap().execute_batch(sql)
+        };
+        db(sql).unwrap();
+        assert!(f.tick(10.0).launched.is_empty());
+        assert!(f.recorder.launched.lock().unwrap().is_empty());
+        assert!(f.state().work(A).unwrap().is_some(), "still managed work");
+        let task = f.task(A);
+        assert_eq!(task["state"], "queued", "{task}");
+        let detail = task["queue"]["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("could not record that it runs unguarded"),
+            "{detail}"
+        );
+        assert_eq!(reservations(&f, A), 0);
+        db("DROP TRIGGER broken").unwrap();
+        *f.host.engine.lock().unwrap() = None;
+        assert_eq!(f.tick(60.0).launched, [A]);
+        assert!(f.state().work(A).unwrap().is_none());
+        assert_eq!(f.task(A)["managedSkip"]["reason"], "refused");
+    }
 }

@@ -357,7 +357,7 @@ fn no_candidate(
             state,
             &task,
             input.strategy,
-            &input.routed.candidates,
+            &input.routed.routable,
         )? {
             Root::Unmanaged => return Ok(Reserved::Retry),
             // The engine left the runner out because its check failed while the machine is held:

@@ -1,9 +1,10 @@
-//! Pure task decisions (attention, clients, hosts, jobs, notifications, runner
+//! Pure task decisions (attention, clients, configured dispatch, hosts, jobs, notifications, runner
 //! checks) split out of `pacer-lifecycle`. They take snapshots and effect
 //! results and perform no filesystem, process or plugin work.
 pub mod attention;
 pub mod clients;
 mod diagnostics;
+pub mod dispatch;
 pub mod hosts;
 pub mod jobs;
 pub mod js;
