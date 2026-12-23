@@ -2,6 +2,7 @@
 //! (wave 3); [`ipc`] is the private Core channel both doors share.
 pub mod bundled;
 pub mod config;
+pub mod consumers;
 pub mod extension;
 pub mod ipc;
 pub use pacer_js_json::quoted as json;

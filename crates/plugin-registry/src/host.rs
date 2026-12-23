@@ -722,6 +722,12 @@ impl Host {
         let left = until.saturating_duration_since(Instant::now());
         let session = self.open_session(ctx, (id, method), &lane, &loaded, seal, left)?;
         let name = method.to_owned();
+        // As in TypeScript, the calls of a reentrant plugin run together, each with its own token.
+        let token = loaded
+            .manifest
+            .wire
+            .reentrant
+            .then(|| json!({"capabilityCall": uuid::Uuid::new_v4().to_string()}));
         let (stop, cancel) = tokio::sync::watch::channel(false);
         // The request runs in its own task so that a dropped caller still sends `$/cancel`.
         let task = tokio::spawn({
@@ -729,15 +735,22 @@ impl Host {
             let session = Arc::new(tokio::sync::Mutex::new(session));
             async move {
                 // One call at a time per child (the lane's exclusive turn), within the deadline.
-                let Ok(_turn) = lane.exclusive(until).await else {
-                    return None;
+                let (_shared, _exclusive) = if token.is_some() {
+                    (
+                        Some(timeout_at(until, lane.gate().read()).await.ok()?),
+                        None,
+                    )
+                } else {
+                    (None, Some(lane.exclusive(until).await.ok()?))
                 };
+                let left = until.saturating_duration_since(Instant::now());
                 let answering = session.clone();
                 let reply = lane
                     .process()
-                    .request_with_handler(
+                    .request_with_metadata(
                         &name,
                         params,
+                        token,
                         left,
                         Some(&cancel),
                         move |cap, body, _| {

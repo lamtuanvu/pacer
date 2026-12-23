@@ -138,6 +138,8 @@ pub struct Session {
     observation: Option<Admission>,
     delegate: Option<Arc<dyn CallDelegate>>,
     command_guard: Option<CommandGuard>,
+    /// This call was issued a folder of logs, so it may list it.
+    lists: bool,
 }
 
 /// What lets this call observe: the source and the checks made once, at opening.
@@ -319,13 +321,24 @@ impl Session {
         }
         if !resources.commands.is_empty() {
             // Commands without an environment of their own get only these two names.
-            let env = HashMap::from([
-                ("PATH".to_owned(), cfg.path.clone()),
-                ("HOME".to_owned(), cfg.home.display().to_string()),
-            ]);
-            let process = NativeProcess::prepare(&resources.commands, &selected, &env)
-                .map_err(deny)?
-                .with_credentials(bindings(&seal).map_err(deny)?);
+            let env = if seal.feature.is_some() {
+                // The broker keeps only the names TypeScript passes to that program.
+                ctx.env.clone()
+            } else {
+                HashMap::from([
+                    ("PATH".to_owned(), cfg.path.clone()),
+                    ("HOME".to_owned(), cfg.home.display().to_string()),
+                ])
+            };
+            let account = seal.account_home.as_ref().map(|p| p.display().to_string());
+            let process = NativeProcess::prepare_account(
+                &resources.commands,
+                &selected,
+                &env,
+                account.as_deref(),
+            )
+            .map_err(deny)?
+            .with_credentials(bindings(&seal).map_err(deny)?);
             broker = broker.with_native_process(process);
         }
         // A credential bound for a command's environment must also answer `secrets.check`;
@@ -358,6 +371,7 @@ impl Session {
             state,
             delegate: seal.delegate.clone(),
             command_guard: seal.endpoint_test.clone(),
+            lists: resources.reads.iter().any(|r| r.kind == "codex-logs"),
         })
     }
 
@@ -463,7 +477,8 @@ impl Session {
         {
             return self.delegated(&delegate, method, capability, params).await;
         }
-        if !BROKERED.contains(&method) {
+        let listed = self.lists && method == "capability.fs.list";
+        if !listed && !BROKERED.contains(&method) {
             self.record(method, "not available to outside plugins")
                 .await;
             return Err(rpc(

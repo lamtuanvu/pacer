@@ -5,7 +5,8 @@
 //!
 //! The broker in [`crate::usage`] keeps its memo, last-good merge and store; it reaches a
 //! reader through [`BuiltinDoor`], a [`PluginDoor`] that serves one synthetic bundled `usage`
-//! entry and answers `usage.read` calls natively.
+//! entry and answers its `usage.read` calls natively. An installed reader comes after it in
+//! `find`, and is asked through the service's plugin host.
 //!
 //! Differences from the plugin: the Codex reader reads the tail of each of the 15 newest
 //! rollout logs on every read instead of resuming from persisted cursors (the cursor file
@@ -18,6 +19,7 @@ use pacer_foundation::{
     api::{Code, CoreError, OpFuture},
 };
 use pacer_plugin_ops::{
+    consumers,
     extension::{EntriesFuture, ExtensionCalls},
     public::Entry,
 };
@@ -467,7 +469,8 @@ pub fn builtin_readers() -> Vec<Box<dyn UsageReader>> {
     ]
 }
 
-/// A [`PluginDoor`] with no plugin behind it: one bundled `usage` entry, answered natively.
+/// The [`PluginDoor`] of a service with no core: the bundled `usage` entry, answered natively, and the
+/// installed plugins of the host that serves this home, if one does.
 pub struct BuiltinDoor {
     readers: Arc<Vec<Box<dyn UsageReader>>>,
 }
@@ -513,13 +516,17 @@ impl PluginDoor for BuiltinDoor {
 
 impl ExtensionCalls for BuiltinCalls {
     fn entries<'a>(&'a mut self, ctx: &'a Ctx) -> EntriesFuture<'a> {
-        Box::pin(async move { Ok(vec![usage_entry(ctx)?]) })
+        Box::pin(async move {
+            let mut entries = vec![usage_entry(ctx)?];
+            entries.extend(consumers::installed(ctx)?);
+            Ok(entries)
+        })
     }
 
     fn call<'a>(
         &'a mut self,
         ctx: &'a Ctx,
-        _id: &'a str,
+        id: &'a str,
         method: &'a str,
         params: Value,
     ) -> OpFuture<'a> {
@@ -532,6 +539,9 @@ impl ExtensionCalls for BuiltinCalls {
                     pacer_foundation::api::Code::UnknownOp,
                     format!("{method} is not a built-in usage method"),
                 ));
+            }
+            if id != BUILTIN_PLUGIN {
+                return consumers::usage_reply(&ctx, id, &params["spec"]).await;
             }
             // The blocking reads run off the request path.
             tokio::task::spawn_blocking(move || {

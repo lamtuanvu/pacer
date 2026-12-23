@@ -20,6 +20,7 @@
 mod builtin;
 pub mod caller;
 mod classifier;
+mod consumers;
 pub mod discover;
 pub mod endpoint;
 mod engine;
@@ -45,7 +46,9 @@ pub use host::{DEFAULT_CALL, HELLO_DEADLINE, Host, HostConfig, serving_host, ser
 pub use runtime::NativeRuntime;
 #[cfg(feature = "test-seams")]
 pub use seal::FileSealer;
-pub use seal::{CallDelegate, CallSeal, Caller, DELEGATED, NoSeal, Refusal, Sealer, denied_env};
+pub use seal::{
+    CallDelegate, CallSeal, Caller, DELEGATED, FeatureCall, NoSeal, Refusal, Sealer, denied_env,
+};
 pub use seams::{Lifecycle, LifecycleObserver, Observations, Silent};
 pub use session::BROKERED;
 pub use tools::Tools;
