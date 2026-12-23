@@ -256,7 +256,11 @@ mod tests {
         std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut buf = [0u8; 2048];
-            let n = stream.read(&mut buf).unwrap();
+            // The request may arrive in pieces.
+            let mut n = 0;
+            while !buf[..n].ends_with(b"\r\n\r\n") {
+                n += stream.read(&mut buf[n..]).unwrap();
+            }
             assert!(buf[..n].starts_with(b"CONNECT ollama.invalid:11434"));
             stream
                 .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
