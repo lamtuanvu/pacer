@@ -1,7 +1,11 @@
 //! Native, human-attended conversation tasks. The detached PTY host owns
 //! process lifetime, so a service restart does not interrupt the agent.
 #![allow(clippy::result_large_err)]
-use crate::{conversation_launch, conversation_prepare as preparation};
+use crate::{
+    conversation_launch,
+    conversation_prepare::{self as preparation, Need},
+    session_policy::{self, Amend, Asked},
+};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
@@ -28,7 +32,7 @@ fn changed() -> CoreError {
 pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
-fn store_error(error: StoreError) -> CoreError {
+pub(crate) fn store_error(error: StoreError) -> CoreError {
     match error {
         StoreError::Conflict => changed(),
         StoreError::Admission(message) => CoreError::new(Code::Conflict, message),
@@ -164,6 +168,20 @@ fn previous(
     Ok(Some(json!({"task_id":id,"state":task["state"]})))
 }
 
+/// What a policy decided from besides the session itself.
+fn policy_context(ctx: &Ctx) -> Result<Value, CoreError> {
+    let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home).map_err(internal)?;
+    let projects = pacer_lifecycle::read_project_strategies(&ctx.pacer_home).map_err(internal)?;
+    Ok(json!([strategy, projects]))
+}
+
+fn policy_unchanged(ctx: &Ctx, before: &Value) -> Result<(), CoreError> {
+    if policy_context(ctx).is_ok_and(|now| now == *before) {
+        return Ok(());
+    }
+    Err(CoreError::new(Code::Conflict, "Policy context changed"))
+}
+
 async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     if text(params, "request").trim().is_empty() {
         return Err(invalid("A request is required"));
@@ -225,9 +243,35 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         .format("%Y%m%d-%H%M%S");
     let id = format!("t-{timestamp}-{:04x}", rand::random::<u16>());
     let repo = Path::new(text(&prepared["repo"], "path"));
+    let requested = text(&params["workspace"], "mode");
+    let before = policy_context(ctx)?;
+    let mode = session_policy::admit(
+        ctx,
+        Asked {
+            task: &id,
+            goal: &params["request"],
+            repo: if requested == "current" {
+                text(&params["workspace"], "path")
+            } else {
+                text(&prepared["repo"], "path")
+            },
+            kind: Value::Null,
+            executor: text(params, "executor"),
+            placement: requested,
+        },
+        Amend::Placement,
+    )
+    .await?;
+    policy_unchanged(ctx, &before)?;
+    // A policy that moved the session to its own worktree starts it from the repository's base.
+    let branch = if requested == "new" {
+        text(&params["workspace"], "base")
+    } else {
+        text(&prepared, "base")
+    };
     let mut base = None;
     let mut created_tree = None;
-    let cwd = if params["workspace"]["mode"] == "current" {
+    let cwd = if mode == "current" {
         let chosen = std::fs::canonicalize(text(&params["workspace"], "path"))
             .map_err(|_| invalid("Choose an existing checkout of this repository"))?;
         if !prepared["checkouts"]
@@ -257,7 +301,6 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         }
         chosen
     } else {
-        let branch = text(&params["workspace"], "base");
         if branch.is_empty()
             || !branch.as_bytes()[0].is_ascii_alphanumeric()
             || branch.contains("..")
@@ -304,7 +347,12 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         std::fs::create_dir_all(tree.parent().ok_or_else(|| invalid("Invalid worktree"))?)
             .map_err(internal)?;
         // Resolve the account before creating any worktree.
-        preparation::executor(ctx, text(params, "executor"), source.as_path())?;
+        preparation::executor(
+            ctx,
+            text(params, "executor"),
+            source.as_path(),
+            Need::Launch,
+        )?;
         preparation::git(
             ctx,
             &top,
@@ -340,7 +388,7 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             .map_err(internal)?;
             return Err(refused("Injected failure after worktree creation"));
         }
-        let executor = preparation::executor(ctx, text(params, "executor"), &cwd)?;
+        let executor = preparation::executor(ctx, text(params, "executor"), &cwd, Need::Launch)?;
         let source_repo = if Path::new(text(params, "repo")).is_absolute() {
             text(params, "repo")
         } else {
@@ -349,12 +397,13 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         let mut record = json!({"id":id,"rev":1,"state":"queued","createdAt":ctx.now,"updatedAt":ctx.now,"attempts":[],
         "brief":{"goal":params["request"],"repo":source_repo},"kind":null,"requestedExecutor":params["executor"],"timeoutS":3600,
         "interactionMode":"conversation","conversation":{"activity":"starting"},"sessionDraftId":draft,"requestId":params["request_id"],
-        "source":"ui","repo":prepared["repo"],"placement":{"requested":params["workspace"]["mode"],"mode":params["workspace"]["mode"]},"worktree":cwd,"backend":"direct"});
+        "source":"ui","repo":prepared["repo"],"placement":{"requested":mode,"mode":mode},"worktree":cwd,"backend":"direct"});
         if let Some(base) = base {
             record["brief"]["base"] = json!(base);
             record["baseSha"] = json!(base);
-            record["baseBranch"] = params["workspace"]["base"].clone();
+            record["baseBranch"] = json!(branch);
         }
+        policy_unchanged(ctx, &before)?;
         conversations::create(&mut store, &record, &hash, &ids, ctx.now).map_err(store_error)?;
         Ok((record, executor))
     })();
@@ -607,6 +656,7 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             ctx,
             text(&record, "requestedExecutor"),
             Path::new(text(&record, "worktree")),
+            Need::Probe,
         )
         .map_err(|e| pacer_lifecycle::AdmissionError(e.message))?;
         preparation::check_resume_account(&record, &executor)
@@ -622,6 +672,23 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             refused(e.0)
         }
     };
+    let before = snapshot().map_err(admission_error)?;
+    session_policy::admit(
+        ctx,
+        Asked {
+            task: id,
+            goal: &record["brief"]["goal"],
+            repo: text(&record["brief"], "repo"),
+            kind: Value::Null,
+            executor: text(&record, "requestedExecutor"),
+            placement: mode,
+        },
+        Amend::None,
+    )
+    .await?;
+    if snapshot().map_err(admission_error)? != before {
+        return Err(CoreError::new(Code::Conflict, "Policy context changed"));
+    }
     let mut admission =
         pacer_lifecycle::PreparedAdmission::prepare_delegate(input, &[], None, snapshot, |input| {
             Ok(input.clone())
@@ -631,6 +698,7 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         ctx,
         text(&record, "requestedExecutor"),
         Path::new(text(&record, "worktree")),
+        Need::Launch,
     )?;
     preparation::check_resume_account(&record, &executor)?;
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;

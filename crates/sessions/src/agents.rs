@@ -189,19 +189,20 @@ pub fn agent_sessions_revision(ctx: &Ctx) -> String {
     .unwrap_or_else(|_| format!("{:x}", Sha256::digest("[]")))
 }
 
-fn task_paths_overlap(task: &Value, path: &Path) -> bool {
-    for key in ["worktree", "run/workdir", "result/worktree", "brief/repo"] {
-        if let Some(p) = task
-            .pointer(&format!("/{key}"))
+/// The checkout a task holds, when it has one of its own or was told to work in place.
+fn task_checkout(task: &Value) -> Option<&str> {
+    let text = |pointer: &str| {
+        task.pointer(pointer)
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            && paths_overlap(Path::new(p), path)
-        {
-            return true;
-        }
-    }
-    task.pointer("/placement/mode").and_then(Value::as_str) == Some("current")
-        || task.pointer("/placement/requested").and_then(Value::as_str) == Some("current")
+    };
+    let own = text("/worktree")
+        .or_else(|| text("/run/workdir"))
+        .or_else(|| text("/result/worktree"));
+    let in_place = ["/placement/mode", "/placement/requested"]
+        .iter()
+        .any(|pointer| text(pointer) == Some("current"));
+    own.or_else(|| in_place.then(|| text("/brief/repo")).flatten())
 }
 
 pub fn agent_workspace_busy(ctx: &Ctx, path: &Path, except_task: Option<&str>) -> bool {
@@ -222,11 +223,12 @@ pub fn agent_workspace_busy(ctx: &Ctx, path: &Path, except_task: Option<&str>) -
         let Ok(mut store) = TaskStore::open(&ctx.pacer_home) else {
             return false;
         };
-        store
-            .read(&check.task)
-            .ok()
-            .flatten()
-            .is_some_and(|task| task_paths_overlap(&task, path))
+        store.read(&check.task).ok().flatten().is_some_and(|task| {
+            let own = ["/worktree", "/run/workdir", "/brief/repo"]
+                .iter()
+                .find_map(|pointer| task.pointer(pointer).and_then(Value::as_str));
+            own.is_some_and(|own| paths_overlap(Path::new(own), path))
+        })
     })
 }
 
@@ -254,7 +256,7 @@ pub fn workspace_busy(ctx: &Ctx, path: &Path, except_task: Option<&str>) -> bool
         {
             return false;
         }
-        task_paths_overlap(task, path)
+        task_checkout(task).is_some_and(|own| paths_overlap(Path::new(own), path))
     })
 }
 

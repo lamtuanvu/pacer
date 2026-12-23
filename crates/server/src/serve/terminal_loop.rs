@@ -24,6 +24,8 @@ impl Loop for TerminalLivenessLoop {
         pacer_session_ops::liveness::terminal_liveness_events(&self.0.at_now());
         // Messages for a live interactive session are typed in between turns.
         pacer_message_turns::live_tick(&self.0.at_now());
+        // A task whose added agent sessions have all ended is checked again.
+        pacer_session_ops::agent_checks::supervise(&self.0.at_now());
         Ok(TickReport::done())
     }
 }

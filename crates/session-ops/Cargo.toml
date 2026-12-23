@@ -33,6 +33,10 @@ pacer-store = { path = "../store" }
 pacer-status = { path = "../status" }
 pacer-engine = { path = "../engine" }
 pacer-exec = { path = "../exec" }
+pacer-endpoints = { path = "../endpoints" }
+pacer-routing = { path = "../routing" }
+pacer-task-files = { path = "../task-files" }
+rusqlite = { version = "0.41", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["fs", "user"] }
@@ -40,7 +44,6 @@ nix = { version = "0.31", features = ["fs", "user"] }
 [dev-dependencies]
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-rusqlite = { version = "0.41", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 pacer-store = { path = "../store" }
 

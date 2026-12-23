@@ -125,7 +125,15 @@ pub async fn native_lifecycle_call(
     match op {
         "snapshot.get" => snapshot_parts::snapshot_wire(ctx, params).await,
         "task.wait" => pacer_task_ops::task_wait_ops::task_wait_native(ctx, params).await,
-        "task.stop" => task_stop_native(ctx, params).await,
+        "task.stop" => {
+            let id = params["id"].as_str().unwrap_or_default().to_owned();
+            let reply = task_stop_native(ctx, params).await?;
+            // Added agent sessions and their checks end with the task, a settled one included.
+            let stopped = pacer_session_ops::agent_sessions::task_stopped(ctx, &id)?;
+            Ok(stopped.map_or(reply, |task| {
+                pacer_task_ops::task_reads::summarize_api_task(&task)
+            }))
+        }
         "task.review" => {
             diagnostic_recheck::task_review_then_recheck(ctx, params, Default::default()).await
         }
