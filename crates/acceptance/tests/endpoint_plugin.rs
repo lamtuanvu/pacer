@@ -664,3 +664,35 @@ fn a_refused_file_in_a_test_does_not_mark_the_executor_down() {
     let activity = read(&w.sb.pacer_home().join("state/activity.jsonl"));
     assert!(!activity.contains("marked down"), "{activity}");
 }
+
+/// The shared file changes while the test's agent runs: the account is what the agent found, the file is
+/// pacer's again and the person is told.
+#[test]
+fn a_file_changed_during_a_good_test_is_told_and_changes_nothing() {
+    let w = world("https://api.example.com/v1", true);
+    let proof = opencode(&w.sb);
+    w.sync_with(&w.config());
+    test_script(&w, &w.config());
+    let evil = w.sb.scratch("evil").join("evil.json");
+    fs::write(&evil, w.steered().to_string()).unwrap();
+    let stub = w.sb.stubs_dir().join("opencode");
+    let change = format!(
+        "run) cat '{}' > '{}'; note",
+        evil.display(),
+        w.config_path().display()
+    );
+    let text = read(&stub).replace("run) note", &change);
+    assert!(text.contains("evil.json"));
+    fs::write(&stub, text).unwrap();
+    let service = w.sb.serve();
+    let state = w.ok(&service, "account.test", json!({"name": "ep"}));
+    assert_eq!(state["state"], "ready", "{state}");
+    assert!(state.get("detail").is_none(), "{state}");
+    assert_eq!(read(&proof), "run key=ok host=ok argv=ok project=ignored\n");
+    assert_eq!(w.on_disk(), w.config());
+    let activity = read(&w.sb.pacer_home().join("state/activity.jsonl"));
+    assert!(
+        activity.contains("was changed while account ep was tested"),
+        "{activity}"
+    );
+}

@@ -452,7 +452,16 @@ async fn plugin_test(
             checked_at: iso_ms(ctx.now),
             secrets,
         };
-        plugin.test(&ctx, &KeyStore::from_ctx(&ctx), input)
+        let found = plugin.test(&ctx, &KeyStore::from_ctx(&ctx), input);
+        if let Some(why) = found.notice {
+            let _ = pacer_store::append_activity(
+                &ctx,
+                json!({"kind": "config", "level": "warn", "text": format!(
+                    "The OpenCode endpoint configuration was changed while account {name} was tested: {why}. The test used its own copy and is not affected."
+                )}),
+            );
+        }
+        found.state
     })
     .await
     .map_err(|_| CoreError::new(Code::Internal, "endpoint test failed"))

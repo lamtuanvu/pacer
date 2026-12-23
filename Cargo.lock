@@ -1711,6 +1711,7 @@ dependencies = [
  "pacer-foundation",
  "pacer-models",
  "pacer-plugin-ops",
+ "pacer-store",
  "pacer-usage-ledger",
  "rand 0.9.5",
  "regex",

@@ -303,14 +303,31 @@ fn endpoint_state(value: &Value) -> Option<EndpointState> {
     })
 }
 
-/// A test whose settings file was refused says nothing about the endpoint, so it is `not_tested`, which
-/// leaves the executor usable; `not_working` would mark it down. Another error stays a failed test.
-fn untested(what: &str, error: CoreError) -> Result<EndpointState, CoreError> {
+/// What a test found, and what the person is told beside it.
+pub struct TestOutcome {
+    pub state: EndpointState,
+    /// Why the shared settings file did not hold after an agent ran, or could not be put back.
+    pub notice: Option<String>,
+}
+
+impl From<EndpointState> for TestOutcome {
+    fn from(state: EndpointState) -> Self {
+        Self {
+            state,
+            notice: None,
+        }
+    }
+}
+
+/// A settings file refused before any agent started says nothing about the endpoint, so the result is
+/// `not_tested`, which leaves the executor usable; `not_working` would mark it down. Another error stays a
+/// failed test.
+fn untested(error: CoreError) -> Result<EndpointState, CoreError> {
     if error.code != Code::PluginRefused {
         return Err(error);
     }
     Ok(EndpointState {
-        detail: Some(format!("{what}: {}", error.message)),
+        detail: Some(format!("no agent was started: {}", error.message)),
         ..EndpointState::not_tested()
     })
 }
@@ -461,29 +478,33 @@ impl EndpointPlugin {
     }
 
     /// `testManagedEndpoint`: the plugin runs the fixed test in the caller's repository. A failure is a
-    /// `not_working` state, a refused settings file `not_tested`; both redacted.
-    pub fn test(&self, ctx: &Ctx, keys: &KeyStore, input: TestInput<'_>) -> EndpointState {
+    /// `not_working` state, a settings file refused before any agent
+    /// started `not_tested`; both redacted.
+    pub fn test(&self, ctx: &Ctx, keys: &KeyStore, input: TestInput<'_>) -> TestOutcome {
         let mut hidden = input.secrets.clone();
         hidden.push(Secret::new(input.inline.clone()));
         let key = Arc::new(Mutex::new(None));
         let outcome = self.run_test(ctx, keys, input, &key);
         hidden.extend(locked(&key).take());
         match outcome {
-            Ok(state) => EndpointState {
-                detail: state
-                    .detail
-                    .filter(|d| !d.is_empty())
-                    .map(|d| redact_endpoint_error(&d, &hidden)),
-                ..state
+            Ok(TestOutcome { state, notice }) => TestOutcome {
+                state: EndpointState {
+                    detail: state
+                        .detail
+                        .filter(|d| !d.is_empty())
+                        .map(|d| redact_endpoint_error(&d, &hidden)),
+                    ..state
+                },
+                notice,
             },
-            Err(error) => EndpointState {
+            Err(error) => TestOutcome::from(EndpointState {
                 state: StateKind::NotWorking,
                 detail: Some(redact_endpoint_error(
                     &format!("test task failed: {}", error.message),
                     &hidden,
                 )),
                 checked_at: None,
-            },
+            }),
         }
     }
 
@@ -493,7 +514,7 @@ impl EndpointPlugin {
         keys: &KeyStore,
         input: TestInput<'_>,
         used: &Arc<Mutex<Option<Secret>>>,
-    ) -> Result<EndpointState, CoreError> {
+    ) -> Result<TestOutcome, CoreError> {
         let accounts = Arc::new(project_accounts(input.accounts));
         let account = accounts
             .iter()
@@ -565,26 +586,29 @@ impl EndpointPlugin {
                 before_agent,
             },
         );
-        let config = settle(ctx, &accounts);
-        let what = if locked(&copies).is_empty() {
-            "no agent was started"
-        } else {
-            "the agent ran on the checked settings, but the settings file was changed during the test"
-        };
+        // Judged by the accounts of now: another process may have added one and written the file.
+        let now = pacer_config::strategy::load_strategy(&ctx.pacer_home)
+            .map(|strategy| project_accounts(&strategy["accounts"]));
+        let config = settle(ctx, now.as_ref().unwrap_or(&accounts));
+        let ran = !locked(&copies).is_empty();
         // The agent has ended, and nothing else reads its copy.
         for copy in locked(&copies).drain(..) {
             let _ = std::fs::remove_file(copy);
         }
-        // A refused configuration is the reason, whatever the plugin made of the refusal.
-        if let Some(error) = locked(&steered).take() {
-            return untested(what, error);
+        let mut steered = locked(&steered).take();
+        if !ran && let Some(error) = steered.take() {
+            return untested(error).map(TestOutcome::from);
         }
         let state = endpoint_state(&reply?)
             .ok_or_else(|| refused("endpoint plugin returned an invalid test state"))?;
         match config {
-            Err(error) if state.state == StateKind::Ready => untested(what, error),
-            // The agent failed on the checked settings: that is the endpoint's own result.
-            _ => Ok(state),
+            Err(error) if !ran => untested(error).map(TestOutcome::from),
+            // An agent that ran read its own checked copy: what became of the shared file is not its
+            // result, but the person is told.
+            config => Ok(TestOutcome {
+                state,
+                notice: steered.or(config.err()).map(|error| error.message),
+            }),
         }
     }
 }

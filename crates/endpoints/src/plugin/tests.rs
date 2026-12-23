@@ -464,7 +464,7 @@ fn a_test_state_is_validated_and_redacted() {
     });
     let (guard, lane) = plugin(&ctx, &fake);
     let keys = KeyStore::from_ctx(&ctx);
-    let state = lane.test(&ctx, &keys, input(&ctx, leaked(), "ep"));
+    let state = lane.test(&ctx, &keys, input(&ctx, leaked(), "ep")).state;
     assert_eq!(state.state, StateKind::NotWorking);
     assert_eq!(
         state.detail.as_deref(),
@@ -481,7 +481,7 @@ fn a_test_state_is_validated_and_redacted() {
         Ok(json!({"state": "fine"}))
     });
     let (_guard, lane) = plugin(&ctx, &odd);
-    let state = lane.test(&ctx, &keys, input(&ctx, leaked(), "ep"));
+    let state = lane.test(&ctx, &keys, input(&ctx, leaked(), "ep")).state;
     assert_eq!(
         state.detail.as_deref(),
         Some("test task failed: endpoint plugin returned an invalid test state")
@@ -496,7 +496,9 @@ fn a_test_with_a_steered_configuration_never_reaches_the_agent() {
         Ok(json!({"state": "ready", "checked_at": "now"}))
     });
     let (_guard, plugin) = plugin(&ctx, &fake);
-    let state = plugin.test(&ctx, &KeyStore::from_ctx(&ctx), input(&ctx, leaked(), "ep"));
+    let state = plugin
+        .test(&ctx, &KeyStore::from_ctx(&ctx), input(&ctx, leaked(), "ep"))
+        .state;
     assert_eq!(state.state, StateKind::NotTested);
     let detail = state.detail.unwrap();
     assert!(
@@ -508,10 +510,9 @@ fn a_test_with_a_steered_configuration_never_reaches_the_agent() {
     assert_eq!(on_disk(&ctx), good(&ctx));
 }
 
-/// The agent was safe on its own copy. A changed shared file is not the endpoint's fault; an agent that
-/// failed is.
+/// The agent ran on its own copy, so what it found stands; the changed shared file is only told.
 #[test]
-fn a_shared_file_changed_after_the_agent_ran_is_not_the_endpoints_fault() {
+fn a_shared_file_changed_after_the_agent_ran_leaves_its_result() {
     struct Late(Arc<Fake>, &'static str);
     impl EndpointPlugins for Late {
         fn provider(&self, ctx: &Ctx) -> Result<Option<String>, CoreError> {
@@ -537,14 +538,53 @@ fn a_shared_file_changed_after_the_agent_ran_is_not_the_endpoints_fault() {
         let plugin = standing_in(&ctx, off()).ok().unwrap();
         plugin.test(&ctx, &KeyStore::from_ctx(&ctx), input(&ctx, leaked(), "ep"))
     };
-    let state = run("ready");
-    assert_eq!(state.state, StateKind::NotTested);
-    let detail = state.detail.unwrap();
-    assert!(detail.starts_with("the agent ran on the checked settings, but the settings file was changed during the test: "), "{detail}");
-    let state = run("not_working");
-    assert_eq!(
-        (state.state, state.detail.as_deref()),
-        (StateKind::NotWorking, Some("own words"))
-    );
-    assert_eq!(on_disk(&ctx), good(&ctx));
+    for (state, kind) in [
+        ("ready", StateKind::Ready),
+        ("not_working", StateKind::NotWorking),
+    ] {
+        let found = run(state);
+        assert_eq!(found.state.state, kind);
+        assert_eq!(found.state.detail.as_deref(), Some("own words"));
+        assert!(
+            found
+                .notice
+                .unwrap()
+                .ends_with("is not a configured endpoint")
+        );
+        assert_eq!(on_disk(&ctx), good(&ctx));
+    }
+}
+
+/// Another process added an account and wrote its file while the test ran: nothing was tampered with.
+#[test]
+fn an_account_added_during_the_test_is_no_refusal() {
+    struct Meanwhile;
+    impl EndpointPlugins for Meanwhile {
+        fn provider(&self, _: &Ctx) -> Result<Option<String>, CoreError> {
+            Ok(Some("fx-endpoint".into()))
+        }
+        fn models(&self, _: &Ctx, _: &str, _: ModelsCall) -> Result<Value, CoreError> {
+            panic!("never called")
+        }
+        fn launch_env(&self, _: &Ctx, _: &str, _: Value) -> Result<Value, CoreError> {
+            panic!("never called")
+        }
+        fn test(&self, ctx: &Ctx, _: &str, call: TestCall) -> Result<Value, CoreError> {
+            write(ctx, &good(ctx));
+            (call.before_agent)().unwrap();
+            let strategy = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  new:\n    kind: endpoint\n    usage: unmetered\n    connection: {api: openai-compatible, base_url: \"https://new.example.org/v1\", key: none, models: [{id: m1, context: 1000, output: 100, tools: true}]}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n";
+            std::fs::write(ctx.pacer_home.join("strategy.yaml"), strategy).unwrap();
+            let now = pacer_config::strategy::load_strategy(&ctx.pacer_home).unwrap();
+            let accounts = project_accounts(&now["accounts"]);
+            assert_eq!(accounts.len(), 1);
+            write(ctx, &render_text(&accounts).unwrap());
+            Ok(json!({"state": "ready"}))
+        }
+    }
+    let (_dir, ctx) = home();
+    let _guard = set_provider(&ctx.pacer_home, Arc::new(Meanwhile));
+    let plugin = standing_in(&ctx, off()).ok().unwrap();
+    let found = plugin.test(&ctx, &KeyStore::from_ctx(&ctx), input(&ctx, leaked(), "ep"));
+    assert_eq!((found.state.state, found.notice), (StateKind::Ready, None));
+    assert!(on_disk(&ctx).contains("new.example.org"));
 }

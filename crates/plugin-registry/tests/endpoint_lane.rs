@@ -553,7 +553,10 @@ impl World {
                 checked_at: "2026-01-01T00:00:00.000Z".into(),
                 secrets: vec![],
             };
-            plugin.unwrap().test(ctx, &KeyStore::from_ctx(ctx), input)
+            plugin
+                .unwrap()
+                .test(ctx, &KeyStore::from_ctx(ctx), input)
+                .state
         })
         .await
     }
@@ -647,8 +650,8 @@ async fn a_shared_file_changed_during_the_test_does_not_reach_the_agent() {
     assert_eq!(fs::read_to_string(&read).unwrap(), w.rendered());
     let path = fs::read_to_string(read.with_extension("json.path")).unwrap();
     assert!(path.contains("/opencode/launch/"), "{path}");
-    // The change is still reported, the shared file is pacer's again and the copy is gone.
-    assert_eq!(state.state, StateKind::NotTested, "{state:?}");
+    // The agent's result stands, the shared file is pacer's again and the copy is gone.
+    assert_eq!(state.state, StateKind::Ready, "{state:?}");
     assert_eq!(fs::read_to_string(w.config()).unwrap(), w.rendered());
     assert!(!Path::new(path.trim()).exists());
     w.host.shutdown().await;
@@ -712,7 +715,7 @@ async fn a_steered_configuration_starts_no_agent_even_after_a_good_run() {
     let a = w.answers();
     assert_eq!(a[3]["result"]["code"], 0, "{}", a[3]);
     assert!(a[6].get("result").is_some() && denied(&a[7]), "{a:?}");
-    assert_eq!(state.state, StateKind::NotTested, "{state:?}");
+    assert_eq!(state.state, StateKind::Ready, "{state:?}");
     assert_eq!(fs::read_to_string(log).unwrap().matches("argv ").count(), 1);
     w.host.shutdown().await;
 }
