@@ -61,7 +61,9 @@ pub fn policy_plugins(ctx: &Ctx) -> bool {
         .as_object()
         .into_iter()
         .flatten()
-        .any(|(id, grant)| grant["policy"] != false && !disabled.contains(&id.as_str()))
+        .any(|(id, grant)| {
+            pacer_lifecycle::policy::may_be_policy(id, grant) && !disabled.contains(&id.as_str())
+        })
 }
 
 /// Whether a policy plugin or the closed policy may veto `op`: admission, review and `task.send`
@@ -242,6 +244,21 @@ mod tests {
         load_strategy(&home).unwrap();
         let ctx = Ctx::with(dir.path().into(), home, HashMap::new(), 10.0);
         (dir, ctx)
+    }
+
+    /// A grant stored for a bundled plugin's id is no policy plugin; one for an installed plugin may be.
+    #[test]
+    fn a_bundled_grant_is_no_policy_plugin() {
+        let grant = |id: &str, policy: &str| {
+            format!("    {id}: {{version: 1.0.0, capabilities: [log]{policy}}}\n")
+        };
+        let bundled = grant("pacer-notify", "") + &grant("pacer-endpoints", ", policy: true");
+        let head = format!("{BASE}plugins:\n  installed:\n{bundled}");
+        assert!(!policy_plugins(&ctx(&head).1));
+        for policy in ["", ", policy: true"] {
+            let (_dir, ctx) = ctx(&(head.clone() + &grant("fx-policy", policy)));
+            assert!(policy_plugins(&ctx), "{policy}");
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@
 //! the service answers, per installed plugin, with a hook, "not a policy plugin" or
 //! "cannot be consulted". With no provider nothing can run a policy and the rules above hold.
 use pacer_foundation::Ctx;
+use pacer_plugin_ops::bundled::is_bundled;
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -274,6 +275,13 @@ fn ignored(why: &str) -> String {
     format!("Policy decision failed and was ignored in open mode ({why})")
 }
 
+/// Whether a stored grant may stand for a policy plugin when nobody can ask the plugin (TS
+/// `policyUnavailable`): not one recorded as `policy: false`, and never one under a bundled plugin's id,
+/// which is no policy whatever its grant says.
+pub fn may_be_policy(id: &str, grant: &Value) -> bool {
+    grant["policy"] != false && !is_bundled(id)
+}
+
 /// The provider-consulting gate for the current strategy: delegation, drain routing and
 /// message-turn admission all ask the same plugins through it.
 pub fn gate(ctx: &Ctx) -> PolicyGate {
@@ -311,7 +319,8 @@ pub fn gate(ctx: &Ctx) -> PolicyGate {
         // run. With the plugin owner present the manifest decides, not a flag in a file a
         // person can edit: every enabled grant is asked.
         .filter(|(id, grant)| {
-            (provider.is_some() || grant["policy"] != false) && !disabled.contains(&id.as_str())
+            (may_be_policy(id, grant) || (provider.is_some() && !is_bundled(id)))
+                && !disabled.contains(&id.as_str())
         })
         .map(|(id, _)| id.clone())
         .collect();
@@ -358,5 +367,42 @@ fn mode_of(closed: bool) -> PolicyMode {
         PolicyMode::Closed
     } else {
         PolicyMode::Open
+    }
+}
+
+#[cfg(test)]
+mod grant_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// With no service nobody can be asked: a grant that may be a policy closes a closed policy, and one
+    /// for a bundled plugin does not.
+    #[test]
+    fn with_no_service_a_bundled_grant_is_no_policy() {
+        let home = tempfile::tempdir().unwrap();
+        let ctx = Ctx::with(
+            home.path().into(),
+            home.path().into(),
+            Default::default(),
+            1.0,
+        );
+        let snapshot = |grants: &str| {
+            let text = format!(
+                "planner: claude-code\naccounts:\n  claude: {{kind: claude}}\nrunners:\n  claude-code: {{}}\nplugins:\n  policy: {{mode: closed}}\n  installed:\n{grants}"
+            );
+            std::fs::write(home.path().join("strategy.yaml"), text).unwrap();
+            gate(&ctx).snapshot.installed
+        };
+        let grant = |id: &str, policy: &str| {
+            format!("    {id}: {{version: 1.0.0, capabilities: [log]{policy}}}\n")
+        };
+        let bundled = grant("pacer-notify", "") + &grant("pacer-endpoints", ", policy: true");
+        assert_eq!(snapshot(&bundled), Vec::<String>::new());
+        for policy in ["", ", policy: true"] {
+            let real = bundled.clone() + &grant("fx-policy", policy);
+            assert_eq!(snapshot(&real), ["fx-policy"], "{policy}");
+        }
+        let off = grant("fx-policy", ", policy: false");
+        assert_eq!(snapshot(&off), Vec::<String>::new());
     }
 }
