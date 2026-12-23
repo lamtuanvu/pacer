@@ -549,11 +549,19 @@ fn a_policy_decides_about_an_added_agent_before_anything_changes() {
     fs::remove_file(dir.join("flip")).unwrap();
     assert_eq!(task(&sb, TASK), before);
     // The policy is open now: an amendment nobody may make still refuses this session.
-    for amend in [
-        json!({"requestedExecutor": "codex"}),
-        json!({"placement": "new"}),
+    let amended = |amend: Value| json!({"verdict": "amend", "amend": amend});
+    for (delegate, route) in [
+        (
+            amended(json!({"requestedExecutor": "codex"})),
+            allow.clone(),
+        ),
+        (amended(json!({"placement": "new"})), allow.clone()),
+        (amended(json!({"goal": "another"})), allow.clone()),
+        (amended(json!({"kind": 7})), allow.clone()),
+        (allow.clone(), amended(json!({"exclude": ["nobody"]}))),
+        (allow.clone(), amended(json!({"candidates": []}))),
     ] {
-        verdicts(&dir, &json!({"verdict": "amend", "amend": amend}), &allow);
+        verdicts(&dir, &delegate, &route);
         let (code, message) = refused(&sb, &service, create, agent("one"));
         assert_eq!(code, "not_allowed", "{message}");
     }
@@ -662,6 +670,32 @@ fn a_policy_decides_about_a_conversation_before_a_task_exists() {
     assert_eq!(code, "not_allowed", "{message}");
     assert!(message.contains("fx-policy"), "{message}");
     assert_eq!(conversations(&sb), count);
+}
+
+/// An open policy goes on without a plugin it cannot read, whatever the plugin is called.
+#[test]
+fn an_unreadable_plugin_does_not_stop_an_added_agent_in_open_mode() {
+    let sb = sandbox("plugins:\n  policy:\n    mode: open\n");
+    let id = "fx-amendment";
+    let old = policy_plugin(&sb);
+    let dir = old.with_file_name(id);
+    fs::rename(&old, &dir).unwrap();
+    let file = dir.join("pacer-plugin.json");
+    let manifest = fs::read_to_string(&file).unwrap().replace("fx-policy", id);
+    write_mode(&file, &manifest, 0o644);
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    ok(
+        &sb,
+        &service,
+        "plugin.enable",
+        json!({"id": id, "grant": true}),
+    );
+    settled_task(&sb, TASK, "true");
+    fs::write(&file, "{").unwrap();
+    let session = ok(&sb, &service, "session.agent.create", agent("one"));
+    started(&sb, &agent_dir(&sb, &session));
+    ok(&sb, &service, "session.agent.end", change(&session));
 }
 
 /// A bare `pacer api --stdio` runs no plugins. It refuses to start anything a policy could veto, in

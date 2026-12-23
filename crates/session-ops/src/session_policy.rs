@@ -85,7 +85,7 @@ pub(crate) async fn admit(ctx: &Ctx, asked: Asked<'_>, amend: Amend) -> Result<S
     let placement = decide(&input, &outcome, gate.snapshot.closed(), amend)?;
     let route = json!({"taskId": asked.task, "candidates": [asked.executor]});
     let outcome = apply(&gate, PolicyPoint::Route, route, Instant::now() + DEADLINE).await?;
-    if amend == Amend::Strict && unusable(&outcome) {
+    if amend == Amend::Strict && outcome.amendment_refused {
         return Err(unsupported());
     }
     if !outcome.input["candidates"]
@@ -107,15 +107,6 @@ fn unsupported() -> CoreError {
     )
 }
 
-/// The plugin hook refuses an amendment no caller may take (another executor, a checkout shared
-/// again) before it gets here. An open gate then only notes it, and its note names the amendment.
-fn unusable(outcome: &PolicyOutcome) -> bool {
-    outcome.warnings.iter().any(|note| {
-        let note = note.to_lowercase();
-        note.contains("amendment") || note.contains("candidate exclusion")
-    })
-}
-
 fn decide(
     input: &Value,
     outcome: &PolicyOutcome,
@@ -128,7 +119,7 @@ fn decide(
     let fits = same("kind")
         && same("requestedExecutor")
         && (placed == asked || (amend == Amend::Placement && placed == "new"));
-    if amend == Amend::Strict && (!fits || unusable(outcome)) {
+    if amend == Amend::Strict && (!fits || outcome.amendment_refused) {
         return Err(unsupported());
     }
     if fits {
@@ -145,7 +136,7 @@ fn decide(
 mod tests {
     use super::*;
 
-    fn outcome(change: Value, warnings: &[&str]) -> (Value, PolicyOutcome) {
+    fn outcome(change: Value, amendment_refused: bool) -> (Value, PolicyOutcome) {
         let input = json!({"goal": "g", "repo": "/r", "kind": null,
             "requestedExecutor": "codex", "placement": "current"});
         let mut amended = input.clone();
@@ -157,7 +148,8 @@ mod tests {
             PolicyOutcome {
                 input: amended,
                 policies: 1,
-                warnings: warnings.iter().map(|w| (*w).to_owned()).collect(),
+                warnings: vec!["a note about an amendment".into()],
+                amendment_refused,
             },
         )
     }
@@ -165,7 +157,7 @@ mod tests {
     #[test]
     fn only_a_new_conversation_may_be_moved_and_other_amendments_fail_the_decision() {
         let run = |change: Value, closed: bool, amend: Amend| {
-            let (input, outcome) = outcome(change, &[]);
+            let (input, outcome) = outcome(change, false);
             decide(&input, &outcome, closed, amend).map_err(|e| e.message)
         };
         let failed = Err("Policy decision failed".to_owned());
@@ -192,15 +184,11 @@ mod tests {
 
     #[test]
     fn a_strict_session_refuses_an_amendment_the_open_gate_only_noted() {
-        for note in [
-            "Policy decision failed and was ignored in open mode (Executor amendments are refused: the host chooses the executor)",
-            "Policy decision failed and was ignored in open mode (Unknown candidate exclusion)",
-        ] {
-            let (input, noted) = outcome(json!({}), &[note]);
-            assert!(decide(&input, &noted, false, Amend::Strict).is_err());
-            assert!(decide(&input, &noted, false, Amend::None).is_ok());
-        }
-        let (input, late) = outcome(json!({}), &["policy plugin x is unavailable"]);
-        assert!(decide(&input, &late, false, Amend::Strict).is_ok());
+        let (input, refused) = outcome(json!({}), true);
+        assert!(decide(&input, &refused, false, Amend::Strict).is_err());
+        assert!(decide(&input, &refused, false, Amend::None).is_ok());
+        // What the note says decides nothing.
+        let (input, noted) = outcome(json!({}), false);
+        assert!(decide(&input, &noted, false, Amend::Strict).is_ok());
     }
 }

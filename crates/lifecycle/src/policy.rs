@@ -59,6 +59,9 @@ pub enum AdapterError {
     Veto(String),
     /// The hook failed, timed out or answered with something unusable.
     Failed(String),
+    /// The plugin asked for a change this decision cannot take. Open mode notes it as it notes a
+    /// failure; [`PolicyOutcome::amendment_refused`] tells a caller that must not go on.
+    Amendment(String),
     /// The plugin cannot be consulted at all (missing, not started, crashed, no service).
     /// Closed mode refuses as `unavailable`, so a queued task waits and retries.
     Unavailable(String),
@@ -164,6 +167,8 @@ pub struct PolicyOutcome {
     pub policies: usize,
     /// Open-mode notes, never errors.
     pub warnings: Vec<String>,
+    /// A plugin asked for a change this decision cannot take, and the open gate went on without it.
+    pub amendment_refused: bool,
 }
 
 #[derive(Clone, Default)]
@@ -211,6 +216,7 @@ impl PolicyGate {
         }
         let mut current = input.clone();
         let mut policies = 0;
+        let mut amendment_refused = false;
         for id in &self.snapshot.installed {
             let Some(hook) = self.hooks.iter().find(|hook| hook.id() == id) else {
                 if closed {
@@ -242,24 +248,30 @@ impl PolicyGate {
                 Err(AdapterError::Unavailable(why)) => warnings.push(format!(
                     "policy plugin {id} is unavailable ({why}); continuing without it (open mode)"
                 )),
-                Err(AdapterError::Failed(why)) if closed => {
-                    let _ = why;
+                Err(AdapterError::Failed(_) | AdapterError::Amendment(_)) if closed => {
                     return Err(PolicyRefusal::NotAllowed {
                         reason: "Policy decision failed".into(),
                         plugin: id.clone(),
                     });
                 }
-                Err(AdapterError::Failed(why)) => warnings.push(format!(
-                    "Policy decision failed and was ignored in open mode ({why})"
-                )),
+                Err(AdapterError::Failed(why)) => warnings.push(ignored(&why)),
+                Err(AdapterError::Amendment(why)) => {
+                    amendment_refused = true;
+                    warnings.push(ignored(&why));
+                }
             }
         }
         Ok(PolicyOutcome {
             input: current,
             policies,
             warnings,
+            amendment_refused,
         })
     }
+}
+
+fn ignored(why: &str) -> String {
+    format!("Policy decision failed and was ignored in open mode ({why})")
 }
 
 /// The provider-consulting gate for the current strategy: delegation, drain routing and
