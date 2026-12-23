@@ -937,9 +937,11 @@ fn many_slow_operations_at_once_do_not_freeze_the_service() {
             .collect();
         assert!(seen.iter().all(|(_, ok)| *ok), "{seen:?}");
         assert!(done.is_empty(), "not held up: {done:?}");
-        // The retries queue for one lock, so some may run out of time; the others go through.
+        // The retries queue for one lock, so some may run out of time. The two settings writes may
+        // meet; the later one then says that the settings changed.
         for (op, reply) in replies.iter().filter(|(op, _)| *op != "dispatch.retry") {
-            assert_eq!(reply.status, 200, "{op}: {reply:?}");
+            let changed = *op == "dispatch.tierTargets.set" && reply.status == 409;
+            assert!(reply.status == 200 || changed, "{op}: {reply:?}");
         }
     });
     let _ = sb.http(&s, "task.stop", json!({"id":taken}));
