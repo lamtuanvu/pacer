@@ -89,6 +89,11 @@ export function cases(): Case[] {
   bad("entry climbs out after a dot", base("fx-case", { entry: "./../fx-other/run.sh" }));
   bad("entry folder starts with dots", base("fx-case", { entry: "..x/run.sh" }));
   out.push({ name: "plain", folder: "fx-case", manifest: base("fx-case") });
+  // A folder whose name is no plugin id is listed with the reason it is refused.
+  for (const folder of ["fx case", "fx-caf\u00e9", `fx-${"x".repeat(70)}`]) {
+    out.push({ name: `folder name ${folder}`, folder, manifest: base("fx-case") });
+    out.push({ name: `folder name ${folder}, same id`, folder, manifest: base(folder) });
+  }
   // A folder named like a bundled plugin is never that plugin: the bundled row stays. A plugin with a native
   // executable is left out: its row depends on what is installed beside the binary.
   for (const plugin of BUNDLED.filter(b => !b.executable)) {
