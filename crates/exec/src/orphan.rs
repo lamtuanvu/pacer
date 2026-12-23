@@ -121,6 +121,41 @@ fn wrapper_running(rows: &[Proc], wrapper: i32, dir: &Path, limit: Option<i64>) 
     })
 }
 
+/// How long a wrapper seen on its way out may take to be gone.
+const EXIT_WAIT: Duration = Duration::from_secs(2);
+
+/// A process that is ending gives up its arguments before `ps` calls it dead (`is_dead`): until
+/// then it is listed as alive with only its name, `(pacer)` on macOS and `[pacer]` on Linux. A process that
+/// is starting another program can look the same, so this alone never counts as gone.
+fn without_arguments(p: &Proc) -> bool {
+    let command = p.command.trim();
+    (command.starts_with('(') && command.ends_with(')'))
+        || (command.starts_with('[') && command.ends_with(']'))
+}
+
+/// The process table once the wrapper is gone; `None` while it runs or when there is no table. A
+/// wrapper on its way out is waited for: its caller has just seen it end (`wrapper_alive` goes by
+/// the command line), and a refusal here would say the attempt could not be stopped.
+fn table_without_wrapper(
+    table: &mut dyn FnMut() -> Option<Vec<Proc>>,
+    wrapper: i32,
+    dir: &Path,
+    limit: Option<i64>,
+) -> Option<Vec<Proc>> {
+    let end = Instant::now() + EXIT_WAIT;
+    loop {
+        let rows = table()?;
+        if !wrapper_running(&rows, wrapper, dir, limit) {
+            return Some(rows);
+        }
+        let leaving = live(&rows).any(|p| p.pid == wrapper && without_arguments(p));
+        if !leaving || Instant::now() >= end {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn live(rows: &[Proc]) -> impl Iterator<Item = &Proc> {
     rows.iter().filter(|p| !p.is_dead())
 }
@@ -209,9 +244,6 @@ pub fn stop_orphaned_run_seen(
     let Some(wrapper) = crate::launch::read_pid(dir).filter(|&p| p > 1) else {
         return Orphan::Refused;
     };
-    let Some(rows) = table() else {
-        return Orphan::Refused;
-    };
     let child = std::fs::read(dir.join("child"))
         .ok()
         .and_then(|b| serde_json::from_slice::<Child>(&b).ok())
@@ -220,9 +252,14 @@ pub fn stop_orphaned_run_seen(
         Some(c) => Some(c.at + SLOP_S),
         None => run_start(dir).map(|t| t + SLOP_S),
     };
-    if !wrapper_reaped && wrapper_running(&rows, wrapper, dir, limit) {
+    let rows = if wrapper_reaped {
+        table()
+    } else {
+        table_without_wrapper(&mut table, wrapper, dir, limit)
+    };
+    let Some(rows) = rows else {
         return Orphan::Refused;
-    }
+    };
     let Some(child) = child else {
         return Orphan::Settled;
     };
@@ -310,6 +347,43 @@ mod tests {
 
     fn at(lstart: &str) -> i64 {
         birth_epoch(lstart).unwrap()
+    }
+
+    /// What `ps` said, one answer after the other; the last one stays.
+    fn seen(rows: &[(&str, &str)]) -> (Option<Vec<Proc>>, usize) {
+        let mut asked = 0;
+        let mut table = || {
+            let (state, command) = rows[asked.min(rows.len() - 1)];
+            asked += 1;
+            let wrapper = Proc {
+                state: state.into(),
+                command: command.into(),
+                ..row(400, 400, T0)
+            };
+            Some(vec![wrapper, row(900, 900, T0)])
+        };
+        let found = table_without_wrapper(&mut table, 400, Path::new("/r/1"), Some(at(T0) + 2));
+        (found, asked)
+    }
+
+    #[test]
+    fn a_wrapper_on_its_way_out_is_waited_for() {
+        let running = ("S", "/bin/pacer _attempt /r/1");
+        for name in ["(pacer)", "[pacer]"] {
+            let (found, asked) = seen(&[("S", name), ("S", name), ("Z", "<defunct>")]);
+            assert_eq!(asked, 3);
+            // The table is the one after it ended.
+            assert!(found.unwrap()[0].is_dead());
+        }
+        // One that runs is refused at once, also when it only looked as if it was ending.
+        assert_eq!(seen(&[running]), (None, 1));
+        assert_eq!(seen(&[("S", "(pacer)"), running]), (None, 2));
+        // The run directory spelled another way: still the wrapper, by its birth.
+        assert_eq!(seen(&[("S", "/bin/pacer _attempt /x/1")]), (None, 1));
+        // One that never ends is refused, after the wait.
+        let started = Instant::now();
+        assert_eq!(seen(&[("S", "(pacer)")]).0, None);
+        assert!(started.elapsed() >= EXIT_WAIT);
     }
 
     #[test]

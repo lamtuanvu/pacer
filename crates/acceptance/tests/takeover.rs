@@ -730,6 +730,45 @@ fn user_stop_after_claim_or_before_hand_back_settlement_wins() {
     }
 }
 
+/// A takeover waits for the attempt it ends; the service goes on meanwhile. It once waited on an
+/// async worker, which could leave nobody polling the runtime: every request and every loop stood
+/// still, supervision among them, and an attempt left to supervision never ended.
+#[test]
+fn the_service_goes_on_while_a_takeover_waits() {
+    let sb = setup();
+    let s = sb.serve();
+    let id = delegate(&sb, &s);
+    let _hosts = Hosts(sb.pacer_home().join("runs"));
+    let pause = sb.pacer_home().join(".test-takeover-pause");
+    fs::write(&pause, "after-claim").unwrap();
+    let reply = std::thread::scope(|scope| {
+        let request = scope.spawn(|| sb.http(&s, "task.takeover", json!({"id":id})));
+        assert!(sb.wait_until(WAIT, || {
+            sb.pacer_home().join(".test-takeover-paused").exists()
+        }));
+        let asked = std::time::Instant::now();
+        let answered = std::thread::scope(|inner| {
+            let reads: Vec<_> = (0..8)
+                .map(|_| {
+                    std::thread::sleep(Duration::from_millis(250));
+                    inner.spawn(|| sb.http(&s, "task.get", json!({"id":id})).status)
+                })
+                .collect();
+            let done = sb.wait_until(Duration::from_secs(10), || {
+                reads.iter().all(std::thread::ScopedJoinHandle::is_finished)
+            });
+            // Let the takeover go before any join, or a frozen service keeps this test too.
+            fs::remove_file(&pause).unwrap();
+            let all = reads.into_iter().all(|r| r.join().is_ok_and(|s| s == 200));
+            done && all
+        });
+        assert!(answered, "no answer for {:?}", asked.elapsed());
+        request.join().unwrap()
+    });
+    assert_eq!(reply.status, 200, "{reply:?}");
+    result(&sb, &s, "task.stop", json!({"id":id}));
+}
+
 #[test]
 fn pending_user_stop_refuses_takeover() {
     let sb = setup();

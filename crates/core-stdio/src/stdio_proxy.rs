@@ -530,7 +530,7 @@ async fn forward_input<
                 }
                 if pacer_server_ops::native::session_lifecycle_ops::uses_admission(op.name) {
                     use pacer_server_ops::native::session_lifecycle_ops::{
-                        Admission, AdmitExtras, admit_with,
+                        Admission, AdmitExtras, admit_blocking,
                     };
                     pacer_server_ops::native::msg_write_sync::trace(op.name, request.get("id"));
                     // An admitted request is forwarded unchanged: the Core child answers
@@ -543,7 +543,8 @@ async fn forward_input<
                         )
                     });
                     let extras = AdmitExtras { hand_back_by };
-                    let result = match admit_with(&request_ctx, op.name, &params, &extras) {
+                    let result = match admit_blocking(&request_ctx, op.name, &params, extras).await
+                    {
                         Ok(Admission::Core) => {
                             core.write_all(&line).await?;
                             core.flush().await?;

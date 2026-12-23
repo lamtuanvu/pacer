@@ -531,7 +531,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::session_lifecycle_ops::uses_admission(op.name) {
             use crate::native::session_lifecycle_ops::{
-                Admission, AdmitExtras, admit_with, bridge_request,
+                Admission, AdmitExtras, admit_blocking, bridge_request,
             };
             crate::native::msg_write_sync::trace(op.name, None);
             let hand_back_by = (op.name == "task.hand_back").then(|| {
@@ -542,7 +542,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 )
             });
             let extras = AdmitExtras { hand_back_by };
-            let result = match admit_with(&ctx, op.name, &params, &extras) {
+            let result = match admit_blocking(&ctx, op.name, &params, extras).await {
                 Ok(Admission::Native(reply)) => Ok(reply),
                 Ok(Admission::Core) => {
                     let request = bridge_request(
