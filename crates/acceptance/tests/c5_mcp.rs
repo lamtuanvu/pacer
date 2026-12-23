@@ -27,7 +27,7 @@ fn native_stdio_uses_existing_catalog_and_refuses_a_bad_work_grant() {
     );
     assert_eq!(oracle.code, 0, "{oracle:?}");
     let registry: Value = serde_json::from_str(&oracle.stdout).unwrap();
-    // Canvas and feedback/report-limit belong to other cutover slices. W9 supplies questions.
+    // Canvas belongs to another cutover slice. W9 supplies questions.
     // Compare the entire in-scope app registry, including descriptions and schemas.
     let mut expected: Vec<Value> = registry
         .as_array()
@@ -35,7 +35,7 @@ fn native_stdio_uses_existing_catalog_and_refuses_a_bad_work_grant() {
         .iter()
         .filter(|tool| {
             let name = tool["name"].as_str().unwrap();
-            !name.starts_with("canvas_") && !["guard_feedback", "report_limit"].contains(&name)
+            !name.starts_with("canvas_")
         })
         .cloned()
         .collect();
