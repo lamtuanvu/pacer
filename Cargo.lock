@@ -2986,6 +2986,7 @@ version = "0.0.0"
 dependencies = [
  "pacer-config",
  "pacer-engine",
+ "pacer-exec",
  "pacer-foundation",
  "pacer-js-json",
  "pacer-plugin-ops",

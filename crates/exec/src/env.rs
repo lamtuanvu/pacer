@@ -72,6 +72,17 @@ pub fn without_credentials(env: &HashMap<String, String>) -> HashMap<String, Str
         .collect()
 }
 
+/// What a CLI's version, sign-in or status probe gets: the environment it would have without
+/// pacer. Its own login stays (a home, a variable such as `CURSOR_API_KEY`); pacer's credentials,
+/// the endpoint accounts' keys and the planner's session variables do not.
+#[must_use]
+pub fn for_probe(env: &HashMap<String, String>) -> HashMap<String, String> {
+    let session = planner_session();
+    let mut env = without_credentials(env);
+    env.retain(|name, _| !session.is_match(name));
+    env
+}
+
 /// The service environment with everything an agent must never see removed,
 /// and nothing added. For a short-lived CLI call that is not an attempt (a
 /// model listing, a test task).

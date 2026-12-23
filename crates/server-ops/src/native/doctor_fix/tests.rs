@@ -192,3 +192,24 @@ async fn secrets_are_redacted_in_the_brief_and_in_the_scratch_file_with_lines_ke
         assert!(text.contains("[redacted]"));
     }
 }
+
+#[tokio::test]
+async fn an_agents_version_is_read_without_any_key_or_credential_of_pacers() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("claude");
+    let script = "#!/bin/sh\n[ -z \"$PACER_KEY_OTHER$PACER_AUTH_TOKEN\" ] || exit 1\n[ \"$OWN_LOGIN\" = kept ] || exit 1\necho 2.0.1\n";
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [
+        ("PATH", dir.path().to_str().unwrap()),
+        ("OWN_LOGIN", "kept"),
+        ("PACER_KEY_OTHER", "sk-other"),
+        ("PACER_AUTH_TOKEN", "bearer"),
+    ];
+    let env = env.map(|(k, v)| (k.to_owned(), v.to_owned())).into();
+    let ctx = Ctx::with(dir.path().into(), dir.path().into(), env, 1.0);
+    let (found, version) = agent_facts(&ctx, "claude").await;
+    assert_eq!(found, Some(bin));
+    assert_eq!(version.as_deref(), Some("2.0.1"));
+}
