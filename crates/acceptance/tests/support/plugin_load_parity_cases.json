@@ -1484,6 +1484,96 @@
     "version": "1.0.0"
   },
   {
+    "name": "folder name fx case",
+    "folder": "fx case",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "manifest id fx-case does not match folder fx case",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "folder name fx case, same id",
+    "folder": "fx case",
+    "manifest": {
+      "id": "fx case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "id: id is 2-64 lowercase letters, digits and hyphens",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "folder name fx-café",
+    "folder": "fx-café",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "manifest id fx-case does not match folder fx-café",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "folder name fx-café, same id",
+    "folder": "fx-café",
+    "manifest": {
+      "id": "fx-café",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "id: id is 2-64 lowercase letters, digits and hyphens",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "folder name fx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "folder": "fx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "manifest": {
+      "id": "fx-case",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "manifest id fx-case does not match folder fx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "bundled": false,
+    "version": ""
+  },
+  {
+    "name": "folder name fx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx, same id",
+    "folder": "fx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "manifest": {
+      "id": "fx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "version": "1.0.0",
+      "publisher": "test",
+      "host": "^1.13",
+      "entry": "run.sh"
+    },
+    "state": "refused",
+    "error": "id: id is 2-64 lowercase letters, digits and hyphens",
+    "bundled": false,
+    "version": ""
+  },
+  {
     "name": "shadows pacer-planners",
     "folder": "pacer-planners",
     "manifest": {

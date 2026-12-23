@@ -21,6 +21,7 @@ mod builtin;
 pub mod caller;
 mod classifier;
 pub mod discover;
+pub mod endpoint;
 mod engine;
 mod error;
 pub mod guard;

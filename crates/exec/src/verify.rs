@@ -4,8 +4,9 @@
 //! A4 (scoped exception to SEC-5): the acceptance command is shell text authored by the
 //! delegating caller. It runs as `bash -c <acceptance>` (optionally `-o pipefail`), or
 //! `sh -c <acceptance>` only when bash is missing, as one argv element and never joined with
-//! other input, in the worktree, with the executor environment the caller passes (the caller
-//! removes secrets, including every `PACER_KEY_*`), and a timeout of 600 s by default.
+//! other input, in the worktree, with the environment the caller passes less pacer's own
+//! credentials and every `PACER_KEY_*` (it runs what the agent wrote), and a timeout of 600 s by
+//! default.
 use nix::{
     sys::signal::{Signal, killpg},
     unistd::Pid,
@@ -302,6 +303,7 @@ pub fn verify_repo_with(
     pipefail: bool,
     run_acceptance: &dyn Fn(&ExecSpec) -> ExecResult,
 ) -> Verification {
+    let env = &crate::env::without_credentials(env);
     let files = changed_files(repo, env);
     let Some(cmd) = acceptance.filter(|a| !trim(a).is_empty()) else {
         return Verification {

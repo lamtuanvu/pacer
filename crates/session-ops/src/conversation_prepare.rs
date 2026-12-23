@@ -93,25 +93,45 @@ pub(crate) enum Need {
     Launch,
 }
 
+/// Runs `work`, which waits for a plugin, without holding a thread the plugin's own call needs.
+fn blocking<T>(work: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(RuntimeFlavor::MultiThread) => tokio::task::block_in_place(work),
+        _ => work(),
+    }
+}
+
 /// `runnerEnv` of an endpoint account: its rendered `opencode.json` and its key, which the
 /// terminal host hands to the agent's process alone (SEC-2). The key is read first, so a missing one is what a launch reports.
-fn endpoint_env(ctx: &Ctx, name: &str, key: &Value) -> Result<BTreeMap<String, String>, CoreError> {
+/// While `pacer-endpoints` is off an installed endpoint plugin names the settings, and the agent reads a
+/// private checked copy of the configuration it wrote, as a task's does.
+fn endpoint_env(
+    ctx: &Ctx,
+    name: &str,
+    accounts: &Value,
+) -> Result<BTreeMap<String, String>, CoreError> {
     let keys = pacer_endpoints::KeyStore::from_ctx(ctx);
     let missing = || refused(format!("Key missing for endpoint {name}"));
-    if let Some(source) = key.as_str()
+    if let Some(source) = accounts[name]["connection"]["key"].as_str()
         && !keys.has(name, source).map_err(internal)?
     {
         return Err(missing());
     }
-    pacer_plugin_ops::bundled::require(
+    let launch = match pacer_plugin_ops::bundled::require(
         ctx,
         "pacer-endpoints",
         pacer_plugin_ops::bundled::NO_ENDPOINTS,
-    )?;
-    let launch = pacer_endpoints::launch_env(ctx, &keys, Some(name)).map_err(|e| match e {
-        pacer_endpoints::EndpointError::KeyMissing(_) => missing(),
-        other => refused(other.to_string()),
-    })?;
+    ) {
+        Ok(()) => pacer_endpoints::launch_env(ctx, &keys, Some(name)).map_err(|e| match e {
+            pacer_endpoints::EndpointError::KeyMissing(_) => missing(),
+            other => refused(other.to_string()),
+        })?,
+        Err(off) => {
+            let plugin = pacer_endpoints::plugin::standing_in(ctx, off)?;
+            blocking(|| plugin.launch_env(ctx, &keys, accounts, name))?
+        }
+    };
     let mut env = launch.secrets_for_frame();
     env.extend(launch.env);
     Ok(env)
@@ -207,7 +227,7 @@ pub(crate) fn executor(
         env.extend(endpoint_env(
             ctx,
             text(runner, "account"),
-            &account["connection"]["key"],
+            &strategy["accounts"],
         )?);
     }
     let binary =

@@ -136,32 +136,35 @@ pub fn sync_endpoints_native(ctx: &Ctx) -> Result<(), CoreError> {
     let Ok(strategy) = pacer_config::strategy::load_strategy(&ctx.pacer_home) else {
         return Ok(());
     };
-    // The edit is saved; with the endpoint plugin off the config is not rendered, and the person is told.
-    if let Err(error) = pacer_plugin_ops::bundled::require(
-        ctx,
-        "pacer-endpoints",
-        pacer_plugin_ops::bundled::NO_ENDPOINTS,
-    ) {
-        if strategy["accounts"]
-            .as_object()
-            .is_some_and(|a| a.values().any(|account| account["connection"].is_object()))
-        {
-            let _ = pacer_store::append_activity(
-                ctx,
-                serde_json::json!({"kind": "config", "level": "warn", "text": format!(
-                    "Settings saved, but the OpenCode endpoint configuration was not updated: {}",
-                    error.message
-                )}),
-            );
+    // `syncEndpointConfig`: the edit is saved; with no endpoint plugin to render the config the person
+    // is told, and any other failure is the answer.
+    let rendered = pacer_account_ops::net::endpoint_plugin(ctx).and_then(|plugin| match plugin {
+        Some(plugin) => plugin.sync(ctx, &strategy["accounts"]),
+        None => pacer_endpoints::sync_config(ctx).map(drop).map_err(|_| {
+            CoreError::new(
+                Code::Internal,
+                "endpoint configuration could not be written",
+            )
+        }),
+    });
+    match rendered {
+        Err(error) if error.code == Code::PluginUnavailable => {
+            if strategy["accounts"]
+                .as_object()
+                .is_some_and(|a| a.values().any(|account| account["connection"].is_object()))
+            {
+                let _ = pacer_store::append_activity(
+                    ctx,
+                    serde_json::json!({"kind": "config", "level": "warn", "text": format!(
+                        "Settings saved, but the OpenCode endpoint configuration was not updated: {}",
+                        error.message
+                    )}),
+                );
+            }
+            Ok(())
         }
-        return Ok(());
+        other => other,
     }
-    pacer_endpoints::sync_config(ctx).map(|_| ()).map_err(|_| {
-        CoreError::new(
-            Code::Internal,
-            "endpoint configuration could not be written",
-        )
-    })
 }
 
 /// A model check that needs model discovery from the core process, which arrives with the

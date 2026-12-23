@@ -390,3 +390,38 @@ fn scan_lists_good_and_refused_folders_and_skips_stray_files() {
         .collect();
     assert_eq!(ids, [("fx-good", true), ("fx-planner", false)]);
 }
+
+/// A folder whose name is no plugin id is a refused row, as in TypeScript; one the listing must not
+/// print (a control character) and a dot folder are left out.
+#[test]
+fn a_folder_with_an_odd_name_is_listed_as_refused() {
+    let fx = Fx::new();
+    for name in [
+        "fx plain name",
+        "fx-caf\u{e9}",
+        "fx-\u{1b}[31m",
+        "fx\nname",
+        ".staging",
+    ] {
+        fx.install_with(name, support::manifest("fx-other"));
+    }
+    let found = pacer_plugin_registry::discover::scan(&fx.ctx.pacer_home).unwrap();
+    let rows: Vec<(&str, &str)> = found
+        .iter()
+        .map(|f| (f.id.as_str(), f.outcome.as_ref().unwrap_err().as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "fx plain name",
+                "manifest id fx-other does not match folder fx plain name"
+            ),
+            (
+                "fx-caf\u{e9}",
+                "manifest id fx-other does not match folder fx-caf\u{e9}"
+            ),
+        ]
+    );
+    assert!(pacer_plugin_registry::discover::find(&fx.ctx.pacer_home, "fx plain name").is_none());
+}

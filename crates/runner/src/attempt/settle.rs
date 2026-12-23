@@ -2,7 +2,7 @@
 //! usage row in one transaction, limit and broken marks, the fallback requeue and the result.
 use super::{Inner, prepare::Ready, store, track::Seen, usage};
 use pacer_exec::{
-    broken::{broken_reason, mark_broken},
+    broken::{broken_reason, mark_broken, provider_retrying_reason},
     driver::{AgentEvent, Dir, DriverState, JournalLine, TurnStatus},
     limits::{detect_limit, exhaust_until},
     verify::verify_repo,
@@ -26,6 +26,18 @@ fn tail(s: &str, n: usize) -> &str {
 fn changed(files: &str) -> bool {
     let f = files.trim();
     !f.is_empty() && f != "(no changes)" && f != "(not a git repository)"
+}
+
+/// `requested <x> unavailable (<why>); ran on <y>`: another runner stood in for the one asked for.
+fn stood_in(t: &Value, executor: &str) -> String {
+    let fallback = &t["executorFallback"];
+    match fallback["requested"].as_str() {
+        Some(asked) if fallback["executor"] == executor => format!(
+            "requested {asked} unavailable ({}); ran on {executor}\n\n",
+            fallback["reason"].as_str().unwrap_or_default()
+        ),
+        _ => String::new(),
+    }
 }
 
 fn last_line_asks(text: &str) -> bool {
@@ -106,9 +118,16 @@ pub(crate) fn settle(
     let failed_turn = matches!(seen.ended, Some(TurnStatus::Failed { .. }));
     let tokens = usage::fold(&r.driver, usage::extractor_of(&r.driver), &seen.events);
     let handshake = failure.is_some_and(|f| f.contains("handshake_failed"));
-    let limit = seen.limit_category.is_some()
-        || detect_limit(&r.agent, code, seen.timed_out, &stderr, &output);
-    let broken = if limit {
+    let terminal = seen.terminal.as_ref();
+    let retried = terminal.and_then(|t| t.provider.as_deref());
+    // What a person's terminal said before they stopped it is no evidence about the account.
+    let judged = retried.is_none() && !(terminal.is_some() && seen.stopped);
+    let limit = judged
+        && (seen.limit_category.is_some()
+            || detect_limit(&r.agent, code, seen.timed_out, &stderr, &output));
+    let broken = if let Some(reason) = retried {
+        Some(provider_retrying_reason(reason))
+    } else if limit || !judged {
         None
     } else if handshake {
         Some(format!("handshake failed: {}", tail(stderr.trim(), 200)))
@@ -163,12 +182,18 @@ pub(crate) fn settle(
     let (attempt, account) = (r.attempt, r.account.clone());
     let write = |t: &mut Value| {
         let stop_pending = t.get("stopPending").is_some_and(|v| !v.is_null());
+        // A question the agent asked and nobody answered before its terminal closed.
+        let asked = terminal
+            .and_then(|_| t.get("question"))
+            .filter(|q| q.is_object() && q.get("answer").is_none_or(Value::is_null))
+            .cloned();
         let mut record = json!({
             "executor": r.executor, "model": r.model,
             "harnessSession": seen.session,
             "actualModel": seen.model.clone().or_else(|| r.model.clone()),
             "startedAt": r.started_at, "endedAt": now, "exitCode": code, "timedOut": seen.timed_out,
-            "limitHit": limit, "log": r.dir.join("stderr").to_string_lossy(),
+            "limitHit": limit,
+            "log": r.dir.join(if terminal.is_some() { "stdout" } else { "stderr" }).to_string_lossy(),
             "usageAtStart": t["pendingAttempt"]["usageAtStart"],
             "tokens": usage::tokens_json(&tokens, now),
         });
@@ -209,7 +234,10 @@ pub(crate) fn settle(
                 m.remove(k);
             }
         }
-        let retry = (limit || broken.is_some()) && !stop_pending && tried.len() < MAX_ATTEMPTS;
+        let retry = (limit || broken.is_some())
+            && asked.is_none()
+            && !stop_pending
+            && tried.len() < MAX_ATTEMPTS;
         // M6: a retry or answer that resumed a session the harness refused starts once more as
         // a fresh attempt, as TS did. `restartResume` is gone after this settle, so it is once.
         let refused = !limit
@@ -244,6 +272,18 @@ pub(crate) fn settle(
                 m.remove("run");
             }
             if limit { "limit" } else { "broken" }
+        } else if let Some(asked) = asked.filter(|_| !stop_pending) {
+            t["state"] = json!("needs_input");
+            t["question"] = asked;
+            t["result"] = json!({"status": "needs_input", "executor": r.executor,
+                "model": r.model, "files": verification.files, "report": output,
+                "backend": "direct", "worktree": r.workdir.to_string_lossy(), "code": code});
+            if let Some(m) = t.as_object_mut() {
+                for k in ["run", "executor", "runnerPid", "queue", "fallbackPending"] {
+                    m.remove(k);
+                }
+            }
+            "needs_input"
         } else if question && !stop_pending {
             // R41: a final text that asks stores needs_input, as TS (FIX18: no settledAt).
             t["state"] = json!("needs_input");
@@ -254,7 +294,12 @@ pub(crate) fn settle(
             }
             "needs_input"
         } else {
-            let status = if stop_pending {
+            let held = terminal
+                .and_then(|t| t.held.as_ref())
+                .filter(|_| stop_pending);
+            let status = if let Some((done, _)) = held {
+                if *done { "done" } else { "failed" }
+            } else if stop_pending {
                 "stopped"
             } else if limit {
                 "limit"
@@ -272,7 +317,11 @@ pub(crate) fn settle(
             } else {
                 output.clone()
             };
-            if status == "stopped" {
+            if let Some((_, summary)) = held {
+                report.clone_from(summary);
+            } else if status == "stopped" && terminal.is_some() && !seen.unverified {
+                // What the agent said last, as in TypeScript.
+            } else if status == "stopped" {
                 // R46 texts (`api.ts`): a verified exit, or a cleanup that could not be confirmed.
                 report = if seen.unverified {
                     "Stop requested; cleanup was not confirmed; settled without a verified exit"
@@ -322,7 +371,7 @@ pub(crate) fn settle(
                 "status": status, "executor": r.executor, "model": r.model,
                 "files": verification.files,
                 "acceptance": verification.to_json()["acceptance"],
-                "report": format!("{head}{note}{report}"), "backend": "direct",
+                "report": format!("{head}{}{note}{report}", stood_in(t, &r.executor)), "backend": "direct",
                 "worktree": r.workdir.to_string_lossy(), "code": code,
             });
             t["result"]["resumeRejected"] = json!(
@@ -343,6 +392,14 @@ pub(crate) fn settle(
             }
             status
         };
+        if terminal.is_some() {
+            let reason = match status {
+                _ if stop_pending => "user",
+                "done" => "agent_exit",
+                _ => "failure",
+            };
+            end_conversation(t, reason);
+        }
         *outcome.borrow_mut() = status.to_owned();
         record["outcome"] = json!(status);
         *usage_record.borrow_mut() = record;
@@ -373,6 +430,14 @@ pub(crate) fn settle(
         return false;
     }
     true
+}
+
+/// A conversation whose task ended without its terminal says so too (`finish`, `runner.ts`).
+pub(crate) fn end_conversation(t: &mut Value, reason: &str) {
+    if t["interactionMode"] == "conversation" {
+        t["conversation"]["activity"] = json!("ended");
+        t["conversation"]["endReason"] = json!(reason);
+    }
 }
 
 /// A stop that landed before any executor ran: the task is `stopped` with no attempt on the
@@ -423,6 +488,7 @@ pub(crate) fn settle_stopped_without_run(
             "files": "", "backend": "direct",
             "report": if ran { "stopped before the next executor ran" } else { "stopped before an executor ran" }});
         t["state"] = json!("stopped");
+        end_conversation(t, "user");
     })
     .map(|_| ())
 }
@@ -577,6 +643,7 @@ pub(crate) fn refuse(
         t["result"] = json!({"status": status, "executor": refusal.executor,
             "model": refusal.model, "files": "(no changes)", "report": report,
             "backend": "direct", "code": refusal.code});
+        end_conversation(t, if stop_pending { "user" } else { "failure" });
         t["state"] = json!(status);
         if let Some(m) = t.as_object_mut() {
             m.remove("fallbackPending");
@@ -600,126 +667,4 @@ fn stderr_refused(stderr: &str, requested: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
-    use super::*;
-    use pacer_lifecycle::AdmissionState;
-
-    #[test]
-    fn the_acceptance_limit_is_the_one_of_the_stored_brief() {
-        let raw = json!({"goal": "g", "repo": "/r", "acceptance_timeout_min": 45, "acceptance_pipefail": true});
-        let parsed = pacer_lifecycle::parse_delegate_brief(&raw, "/r").unwrap();
-        assert_eq!(
-            acceptance_limit(&parsed["brief"]),
-            Duration::from_secs(45 * 60)
-        );
-        assert_eq!(parsed["brief"]["pipefail"], true);
-        assert_eq!(acceptance_limit(&json!({})), Duration::from_secs(600));
-    }
-
-    #[test]
-    fn only_a_protocol_journal_failure_is_reported_as_the_reason() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("failure"),
-            json!({"code": "protocol_journal_full", "message": "protocol journal full (256 MiB)"})
-                .to_string(),
-        )
-        .unwrap();
-        let expected = Some((
-            "protocol_journal_full".to_owned(),
-            "protocol journal full (256 MiB)".to_owned(),
-        ));
-        // The exit frame carries the code alone; the file may be all that is left.
-        assert_eq!(
-            journal_failure(Some("protocol_journal_full"), dir.path()),
-            expected
-        );
-        assert_eq!(journal_failure(None, dir.path()), expected);
-        assert_eq!(journal_failure(Some("handshake_failed"), dir.path()), None);
-        let other = tempfile::tempdir().unwrap();
-        assert_eq!(journal_failure(None, other.path()), None);
-    }
-
-    #[test]
-    fn the_failure_file_is_bounded_and_never_read_through_a_link() {
-        let dir = tempfile::tempdir().unwrap();
-        let long = "x".repeat(900);
-        std::fs::write(
-            dir.path().join("failure"),
-            json!({"code": "protocol_journal_error", "message": long}).to_string(),
-        )
-        .unwrap();
-        let (_, message) = journal_failure(None, dir.path()).unwrap();
-        assert_eq!(message.chars().count(), 500);
-        // Past 4 KiB the file no longer parses: nothing is taken from it.
-        std::fs::write(
-            dir.path().join("failure"),
-            json!({"code": "protocol_journal_error", "message": "y".repeat(5000)}).to_string(),
-        )
-        .unwrap();
-        assert_eq!(
-            journal_failure(Some("protocol_journal_error"), dir.path())
-                .unwrap()
-                .1,
-            ""
-        );
-        let other = tempfile::tempdir().unwrap();
-        std::fs::write(
-            other.path().join("real"),
-            json!({"code": "protocol_journal_full", "message": "m"}).to_string(),
-        )
-        .unwrap();
-        std::os::unix::fs::symlink(other.path().join("real"), other.path().join("failure"))
-            .unwrap();
-        assert_eq!(journal_failure(None, other.path()), None);
-    }
-
-    #[test]
-    fn a_stop_that_lands_mid_settle_is_seen_on_the_retry() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut state = AdmissionState::open(dir.path()).unwrap();
-        let task = json!({"id": "t-20261211-000000-aaaa", "rev": 1, "brief": {"repo": "/repo", "goal": "g"},
-            "state": "queued", "createdAt": 1.0, "attempts": [], "timeoutS": 60,
-            "requestedExecutor": null,
-            "queue": {"reason": "no_slot", "since": 1.0, "position": 1}});
-        state.create(&task, None, None, 1.0).unwrap();
-        state
-            .tasks
-            .transition(
-                "t-20261211-000000-aaaa",
-                1,
-                1.2,
-                pacer_store::Transition::Reserve,
-                |t| {
-                    t["state"] = json!("running");
-                    t["run"] = json!({"attempt": 1, "dir": "/x", "state": "spawned"});
-                },
-            )
-            .unwrap();
-        let home = dir.path().to_path_buf();
-        let seen = RefCell::new(Vec::new());
-        let result = store::settle_write(
-            &home,
-            "t-20261211-000000-aaaa",
-            2.0,
-            |t| {
-                let stopped = t.get("stopPending").is_some_and(|v| !v.is_null());
-                seen.borrow_mut().push(stopped);
-                t["state"] = json!(if stopped { "stopped" } else { "done" });
-            },
-            |_, _| Ok(()),
-            &|n| {
-                if n == 0 {
-                    store::try_update(&home, "t-20261211-000000-aaaa", 1.5, |t| {
-                        t["stopPending"] = json!({"requestedAt": 1.5});
-                    })
-                    .unwrap();
-                }
-            },
-        )
-        .unwrap();
-        assert_eq!(result["state"], "stopped");
-        assert_eq!(*seen.borrow(), vec![true]);
-    }
-}
+mod tests;

@@ -68,6 +68,9 @@ pub struct RankRequest<'a> {
     pub selection: Option<&'a Selection>,
     pub include_planner: bool,
     pub target_tier: Option<&'a str>,
+    /// The runner a person chose for a conversation: ranked last when the routing rules leave it
+    /// out (`conversationFallback`).
+    pub conversation: Option<&'a str>,
 }
 
 /// A ranking: the engine's three lists and the reason nothing ranked.
@@ -102,7 +105,11 @@ pub fn rank(request: &RankRequest<'_>) -> Ranking {
     if let Some(tier) = request.target_tier {
         input["targetTier"] = json!(tier);
     }
-    let out = rank_executors(&input);
+    let mut out = rank_executors(&input);
+    if let Some(requested) = request.conversation.filter(|_| request.selection.is_none()) {
+        input["requested"] = json!(requested);
+        pacer_engine::conversation_fallback(&mut out, &input);
+    }
     let list = |key: &str| out[key].as_array().cloned().unwrap_or_default();
     Ranking {
         ranked: list("ranked"),
@@ -220,6 +227,7 @@ pub fn route(request: &RouteRequest<'_>) -> Value {
         selection: request.selection,
         include_planner: false,
         target_tier: tier,
+        conversation: None,
     });
     if let Some(selection) = request.selection {
         exclude_by_policy(strategy, &statuses, selection, &mut ranking.excluded);

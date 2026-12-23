@@ -114,8 +114,13 @@ pub struct NativeProcess {
     credentials: crate::CredentialBindings,
     capture: Option<crate::NativeWrite>,
     cleanup_failed: bool,
+    replaced: HashMap<String, String>,
 }
 impl NativeProcess {
+    /// The host's own value for a variable the plugin was issued under another one.
+    pub fn replace_env(&mut self, name: &str, value: String) {
+        self.replaced.insert(name.to_owned(), value);
+    }
     /// `selected` is resolved by the trusted owner before plugin execution.
     pub fn prepare(
         commands: &[CommandResource],
@@ -156,6 +161,7 @@ impl NativeProcess {
             credentials: crate::CredentialBindings::default(),
             capture: None,
             cleanup_failed: false,
+            replaced: HashMap::new(),
         })
     }
     pub fn with_credentials(mut self, credentials: crate::CredentialBindings) -> Self {
@@ -237,6 +243,11 @@ impl NativeProcess {
         } else {
             minimal_environment(&self.environment, &argv[0])
         };
+        for (name, value) in &self.replaced {
+            if let Some(issued) = env.get_mut(name) {
+                issued.clone_from(value);
+            }
+        }
         let mut secrets = vec![];
         for (key, reference) in pin.command.secret_env.iter().flatten() {
             let secret =

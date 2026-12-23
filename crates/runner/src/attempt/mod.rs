@@ -1,6 +1,7 @@
 //! The attempt runner (S1.9b): write-ahead steps 2 to 5, the tracker that folds the agent's
 //! protocol, and the outcome. It is the drain's [`Launcher`].
 pub mod credentials;
+pub(crate) mod interactive;
 mod prepare;
 mod prompt;
 pub(crate) mod settle;
@@ -274,12 +275,23 @@ impl AttemptRunner {
             .name(format!("attempt-{}", ready.id))
             .spawn(move || {
                 let _guard = guard;
-                match track::run(inner.clone(), ctx.clone(), task, ready, client, start) {
+                let ended = match ready.terminal {
+                    Some(kind) => interactive::run(&inner, &ctx, &task, &ready, kind),
+                    None => track::run(inner.clone(), ctx.clone(), task, ready, client, start),
+                };
+                match ended {
                     track::Ended::Committed => {
                         // Run end before the slot is freed and the drain runs (S1.H ordering).
                         run_ended(&inner, &ready_id);
                         if let Some(held) = held {
                             release(&ctx, &held, &ready_id);
+                        }
+                    }
+                    // Settled with an agent that may still be there: its lease stays (R46).
+                    track::Ended::Unconfirmed => {
+                        run_ended(&inner, &ready_id);
+                        if let Some(held) = held {
+                            inner.keep_lease(&ready_id, held);
                         }
                     }
                     // The task is still `running`: supervision launches it again with a lease

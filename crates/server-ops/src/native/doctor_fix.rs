@@ -319,7 +319,7 @@ async fn agent_facts(ctx: &Ctx, bin: &str) -> (Option<PathBuf>, Option<String>) 
     let run = tokio::process::Command::new(&found)
         .arg("--version")
         .env_clear()
-        .envs(&ctx.env)
+        .envs(pacer_exec::env::for_probe(&ctx.env))
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();

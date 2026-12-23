@@ -116,6 +116,7 @@ fn ready_from(
             .or_else(|| run["pid"].as_i64().map(|p| p as i32))
             .unwrap_or(0),
         timeout_s: task["timeoutS"].as_f64().unwrap_or(1800.0),
+        terminal: None,
     })
 }
 
@@ -152,7 +153,7 @@ fn offline_seen(runner: &AttemptRunner, ready: &Ready, driver: &dyn AgentDriver)
 
 /// A lease for an attempt whose original lease belonged to an earlier service life. It is the
 /// same guard the launch holds: the desktop updater cannot swap the binary under the attempt.
-fn lease_for(home: &Path, id: &str, dir: &Path) -> Option<WorkLease> {
+pub(crate) fn lease_for(home: &Path, id: &str, dir: &Path) -> Option<WorkLease> {
     let lease = begin_work(
         home,
         Blocker {
@@ -478,7 +479,12 @@ fn settle_gone(
         _ => read_exit(dir).unwrap_or(137),
     };
     let current = store::read(&inner.home, &id).unwrap_or_else(|| task.clone());
-    let ok = settle::settle(inner, ctx, &current, &ready, seen, code, failure.as_deref());
+    // A stop that landed before the agent was given any work: no executor ran (FIX16).
+    let ok = if seen.stopped && !seen.unverified && !track::journal_has_turn(dir) {
+        settle::settle_stopped_without_run(&inner.home, &id, Some(&ready.executor)).is_ok()
+    } else {
+        settle::settle(inner, ctx, &current, &ready, seen, code, failure.as_deref())
+    };
     // After the commit only, and never for an unverified stop (R46; see `close_receipt`).
     if ok && plan != Plan::Unverified {
         track::close_receipt(dir);

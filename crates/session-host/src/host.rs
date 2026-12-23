@@ -289,7 +289,8 @@ async fn session_host_admitted(
     let pty_argv = build_pty_argv(dir, &launch.argv, interactive);
     let keep_color = launch.keep_color.clone().unwrap_or_default();
     let mut child_env = native_terminal_env(env.iter(), &keep_color);
-    if launch.interaction_mode.as_deref() == Some("conversation") {
+    let delegated = launch.extra.get("delegated").and_then(Value::as_bool) == Some(true);
+    if launch.interaction_mode.as_deref() == Some("conversation") && !delegated {
         // start_run adds private host bookkeeping after the caller composes
         // its environment. Scrub again at the actual child boundary. The key of the session's own
         // endpoint account stays: its caller cleared every other one (SEC-2).

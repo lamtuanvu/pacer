@@ -12,6 +12,7 @@
 //! the service answers, per installed plugin, with a hook, "not a policy plugin" or
 //! "cannot be consulted". With no provider nothing can run a policy and the rules above hold.
 use pacer_foundation::Ctx;
+use pacer_plugin_ops::bundled::is_bundled;
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -274,6 +275,13 @@ fn ignored(why: &str) -> String {
     format!("Policy decision failed and was ignored in open mode ({why})")
 }
 
+/// Whether a stored grant may stand for a policy plugin when nobody can ask the plugin (TS
+/// `policyUnavailable`): not one recorded as `policy: false`, and never one under a bundled plugin's id,
+/// which is no policy whatever its grant says.
+pub fn may_be_policy(id: &str, grant: &Value) -> bool {
+    grant["policy"] != false && !is_bundled(id)
+}
+
 /// The provider-consulting gate for the current strategy: delegation, drain routing and
 /// message-turn admission all ask the same plugins through it.
 pub fn gate(ctx: &Ctx) -> PolicyGate {
@@ -311,7 +319,8 @@ pub fn gate(ctx: &Ctx) -> PolicyGate {
         // run. With the plugin owner present the manifest decides, not a flag in a file a
         // person can edit: every enabled grant is asked.
         .filter(|(id, grant)| {
-            (provider.is_some() || grant["policy"] != false) && !disabled.contains(&id.as_str())
+            (may_be_policy(id, grant) || (provider.is_some() && !is_bundled(id)))
+                && !disabled.contains(&id.as_str())
         })
         .map(|(id, _)| id.clone())
         .collect();

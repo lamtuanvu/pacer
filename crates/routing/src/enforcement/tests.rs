@@ -243,3 +243,23 @@ fn readiness_is_read_from_stored_state_and_never_spawns_a_probe() {
         miss("unverified", "Native subagent control verification expired")
     );
 }
+
+#[test]
+fn a_version_probe_gets_no_endpoint_key_and_no_pacer_credential() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("claude");
+    let script = "#!/bin/sh\n[ -z \"$PACER_KEY_OTHER$PACER_AUTH_TOKEN\" ] || exit 1\n[ \"$OWN_LOGIN\" = kept ] || exit 1\necho 'Claude Code 2.0.1'\n";
+    std::fs::write(&binary, script).unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [
+        ("PATH", "/usr/bin:/bin"),
+        ("OWN_LOGIN", "kept"),
+        ("PACER_KEY_OTHER", "sk-other"),
+        ("PACER_AUTH_TOKEN", "bearer"),
+    ];
+    let env = env.map(|(k, v)| (k.to_owned(), v.to_owned())).into();
+    let home = dir.path().to_path_buf();
+    let ctx = Ctx::with(home.clone(), home, env, 1.0);
+    assert_eq!(run_version(&ctx, &binary).as_deref(), Some("2.0.1"));
+}

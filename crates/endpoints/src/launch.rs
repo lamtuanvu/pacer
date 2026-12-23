@@ -44,13 +44,19 @@ impl LaunchEnv {
     }
 }
 
+/// The `opencode.json` pacer writes for `accounts`.
+pub(crate) fn render_text(accounts: &[EndpointAccount]) -> Result<String> {
+    let mut text = serde_json::to_string_pretty(&render_opencode_config(accounts))
+        .map_err(|_| EndpointError::ConfigWrite)?;
+    text.push('\n');
+    Ok(text)
+}
+
 fn render_locked(ctx: &Ctx) -> Result<Vec<EndpointAccount>> {
     let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home)
         .map_err(|_| EndpointError::Strategy)?;
     let accounts = project_accounts(&strategy["accounts"]);
-    let mut text = serde_json::to_string_pretty(&render_opencode_config(&accounts))
-        .map_err(|_| EndpointError::ConfigWrite)?;
-    text.push('\n');
+    let text = render_text(&accounts)?;
     pacer_foundation::fsutil::write_private(&config_path(ctx), text.as_bytes())
         .map_err(|_| EndpointError::ConfigWrite)?;
     Ok(accounts)

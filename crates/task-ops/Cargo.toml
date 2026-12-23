@@ -26,6 +26,7 @@ pacer-runner = { path = "../runner" }
 pacer-status = { path = "../status" }
 pacer-store = { path = "../store" }
 pacer-task-files = { path = "../task-files" }
+pacer-interactive = { path = "../interactive" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-messaging-ops = { path = "../messaging-ops" }
 pacer-read-model = { path = "../read-model" }

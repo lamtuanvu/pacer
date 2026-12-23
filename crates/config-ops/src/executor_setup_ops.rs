@@ -324,23 +324,19 @@ pub fn executor_setup_models(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         }
         let ids: Vec<String> = if local {
             let url = base_url.unwrap_or_default();
-            // `discoverEndpointModels` throws while no endpoint plugin is on.
-            pacer_plugin_ops::bundled::require(
-                ctx,
-                "pacer-endpoints",
-                pacer_plugin_ops::bundled::NO_ENDPOINTS,
-            )?;
+            let ctx = ctx.clone();
             let found = tokio::task::spawn_blocking(move || {
-                pacer_endpoints::discover_models(&url, None, std::time::Duration::from_secs(3))
+                let timeout = Some(std::time::Duration::from_secs(3));
+                pacer_account_ops::net::discover(&ctx, &url, None, timeout)
             })
             .await
-            .map_err(|_| CoreError::new(Code::Internal, "model discovery failed"))?;
-            match found {
-                pacer_endpoints::Discovery::Listed(models) => {
-                    models.into_iter().map(|m| m.id).collect()
-                }
-                pacer_endpoints::Discovery::Failed { .. } => vec![],
-            }
+            .map_err(|_| CoreError::new(Code::Internal, "model discovery failed"))??;
+            found["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m["id"].as_str().map(str::to_owned))
+                .collect()
         } else {
             let Some(listed) = opencode_model_ids(ctx, &provider).await else {
                 return Ok(json!({

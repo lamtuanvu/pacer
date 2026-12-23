@@ -81,6 +81,34 @@ async fn conversation_children_receive_no_host_or_delegation_authority() {
     assert!(output.contains("PACER_ROLE=executor"));
 }
 
+#[tokio::test]
+async fn a_delegated_conversation_keeps_its_tasks_credentials_and_no_host_ones() {
+    let root = tempdir().unwrap();
+    let home = root.path().join("home");
+    let pacer_home = root.path().join("pacer");
+    let work = root.path().join("work");
+    let dir = pacer_home.join("runs/t-20261211-010203-abcd/1");
+    for path in [&home, &work] {
+        fs::create_dir_all(path).unwrap();
+    }
+    write_launch(
+        &dir,
+        &json!({"interactive":true,"interactionMode":"conversation","delegated":true,
+        "argv":["/usr/bin/env"],"cwd":work,"pacerHome":pacer_home}),
+    );
+    let mut env = base_env(&home, &pacer_home);
+    env.insert("PACER_TASK_ID".into(), "t-20261211-010203-abcd".into());
+    env.insert("PACER_HOST_LAUNCH_MARK".into(), "x".into());
+    let code = session_host(dir.to_str().unwrap(), env, "0.2.3").await;
+    assert_eq!(code, 0);
+    let output = fs::read_to_string(dir.join("stdout")).unwrap();
+    assert!(
+        output.contains("PACER_TASK_ID=t-20261211-010203-abcd"),
+        "{output}"
+    );
+    assert!(!output.contains("PACER_ADMISSION"), "{output}");
+}
+
 fn write_launch(dir: &Path, launch: &Value) {
     fs::create_dir_all(dir).unwrap();
     fs::write(
@@ -1197,5 +1225,48 @@ async fn authenticated_stop_owns_child_group_despite_stale_child_files() {
     assert!(
         state.trim().is_empty() || state.trim().starts_with('Z'),
         "descendant survived: {state}"
+    );
+}
+
+/// The leader ends on TERM and its child does not: the host keeps the leader unreaped until the
+/// grace is over, so the group is still its own when what is left of it gets KILL.
+#[tokio::test]
+async fn a_stop_ends_what_the_agent_left_in_its_group() {
+    let root = tempdir().unwrap();
+    let home = root.path().join("home");
+    let pacer_home = root.path().join("pacer");
+    let dir = pacer_home.join("runs/t-20261213-010203-abce/1");
+    fs::create_dir_all(&home).unwrap();
+    write_launch(
+        &dir,
+        &json!({"interactive":true,"interactionMode":"conversation",
+        "argv":["/bin/sh","-c","/bin/sh -c 'trap \"\" TERM HUP; echo $$ > descendant.new; mv descendant.new descendant; while :; do /bin/sleep 0.1; done' & wait"],
+        "cwd":home,"pacerHome":pacer_home}),
+    );
+    let env = base_env(&home, &pacer_home);
+    let host_dir = dir.clone();
+    let host =
+        tokio::spawn(async move { session_host(host_dir.to_str().unwrap(), env, "0.2.3").await });
+    wait_for(|| {
+        (home.join("descendant").exists() && dir.join("host.stop.token").exists()).then_some(())
+    })
+    .await;
+    let descendant = fs::read_to_string(home.join("descendant")).unwrap();
+    let token = fs::read_to_string(dir.join("host.stop.token")).unwrap();
+    pacer_foundation::fsutil::write_private(
+        &dir.join("host.stop.request"),
+        &serde_json::to_vec(&(token, 300)).unwrap(),
+    )
+    .unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(10), host).await;
+    assert_eq!(ended.unwrap().unwrap(), 143);
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-p", descendant.trim(), "-o", "stat="])
+        .output()
+        .unwrap();
+    let state = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        state.trim().is_empty() || state.trim().starts_with('Z'),
+        "a child outlived the stop: {state}"
     );
 }

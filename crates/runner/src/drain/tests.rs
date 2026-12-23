@@ -74,7 +74,11 @@ struct Host {
     refused: Mutex<HashSet<String>>,
     /// What the `filterExecutors` hook keeps (all of them when unset).
     kept: Mutex<Option<Vec<String>>>,
+    /// The status rows (two eligible runners when unset).
+    providers: Mutex<Option<Rows>>,
 }
+
+type Rows = Box<dyn Fn() -> Vec<Value> + Send>;
 
 type Engine = Box<dyn Fn(&Resolve<'_>, usize) -> Result<Value, CoreError> + Send>;
 
@@ -104,6 +108,7 @@ impl Host {
             checks: Mutex::new(Vec::new()),
             refused: Mutex::default(),
             kept: Mutex::new(None),
+            providers: Mutex::new(None),
         })
     }
 }
@@ -125,6 +130,9 @@ impl DrainHost for Host {
         }
         if !self.status_ready.load(Ordering::SeqCst) {
             return Err(CoreError::new(Code::Unavailable, "status is starting"));
+        }
+        if let Some(rows) = self.providers.lock().unwrap().as_ref() {
+            return Ok(rows());
         }
         Ok(vec![provider("opencode", "oc"), provider("codex", "codex")])
     }
@@ -1990,4 +1998,286 @@ fn a_root_whose_unguarded_run_cannot_be_recorded_keeps_waiting() {
         assert!(f.state().work(A).unwrap().is_none());
         assert_eq!(f.task(A)["managedSkip"]["reason"], "refused");
     }
+}
+
+fn block_all(f: &Fixture) {
+    let mut excluded = f.host.excluded.lock().unwrap();
+    excluded.extend(["codex".to_owned(), "opencode".to_owned()]);
+}
+
+#[test]
+fn a_new_plain_task_with_no_runner_left_ends_and_names_each_reason() {
+    let f = Fixture::new();
+    block_all(&f);
+    fresh(&f, A, 1.0);
+    assert_eq!(f.tick(10.0).refused, [A]);
+    let task = f.task(A);
+    assert_eq!(task["state"], "failed");
+    assert_eq!(
+        task["result"]["report"],
+        "no executor available (codex: Blocked by you, opencode: Blocked by you)"
+    );
+    assert_eq!(task["result"]["status"], "failed");
+    assert!(task.get("queue").is_none());
+    // A task that already waits is the queue's: it goes on waiting, as in `drain.ts`.
+    f.create(B, 2.0, |t| t["brief"]["goal"] = json!("other"));
+    f.tick(11.0);
+    assert_eq!(f.task(B)["state"], "queued");
+}
+
+#[test]
+fn a_new_plain_task_whose_runners_are_out_of_budget_ends_as_limit() {
+    let f = Fixture::new();
+    *f.host.providers.lock().unwrap() = Some(Box::new(|| {
+        ["opencode", "codex"]
+            .map(|id| {
+                let mut p = provider(id, if id == "codex" { "codex" } else { "oc" });
+                p["eligibility"]["state"] = json!("ineligible");
+                p["eligibility"]["budget"] = json!("exhausted");
+                p["eligibility"]["reasons"] =
+                    json!([{"code": "budget_exhausted", "evidenceIds": []}]);
+                p
+            })
+            .to_vec()
+    }));
+    fresh(&f, A, 1.0);
+    assert_eq!(f.tick(10.0).refused, [A]);
+    let task = f.task(A);
+    assert_eq!(task["state"], "limit", "{task}");
+    let report = task["result"]["report"].as_str().unwrap();
+    assert!(
+        report.starts_with("no executor available (codex: "),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_broken_runner_is_named_with_its_reason() {
+    let f = Fixture::new();
+    block_all(&f);
+    pacer_exec::broken::mark_broken(f.dir.path(), "codex", "exit 127", 5).unwrap();
+    fresh(&f, A, 1.0);
+    f.tick(10.0);
+    let result = &f.task(A)["result"];
+    assert_eq!(result["report"], "executor not working: exit 127");
+    assert_eq!(result["brokenExecutor"], "codex");
+    assert_eq!(result["executor"], "codex");
+}
+
+#[test]
+fn a_requested_runner_the_person_blocked_ends_the_task_and_is_never_swapped() {
+    let f = Fixture::new();
+    f.host.excluded.lock().unwrap().insert("codex".into());
+    f.create(A, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["requestedExecutor"] = json!("codex");
+    });
+    assert_eq!(f.tick(10.0).refused, [A]);
+    assert_eq!(
+        f.task(A)["result"]["report"],
+        "pacer runner error: requested executor \"codex\" is unavailable (Blocked by you)"
+    );
+}
+
+#[test]
+fn a_requested_runner_that_is_not_installed_falls_back_and_says_so() {
+    let f = Fixture::new();
+    *f.host.providers.lock().unwrap() = Some(Box::new(|| {
+        let mut codex = provider("codex", "codex");
+        codex["installed"] = json!(false);
+        vec![provider("opencode", "oc"), codex]
+    }));
+    f.create(A, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["requestedExecutor"] = json!("codex");
+    });
+    assert_eq!(f.tick(10.0).launched, [A]);
+    let task = f.task(A);
+    assert_eq!(task["executor"], "opencode");
+    assert_eq!(task["executorFallback"]["requested"], "codex");
+    assert_eq!(task["executorFallback"]["executor"], "opencode");
+    assert_eq!(task["executorFallback"]["reason"], "not installed");
+}
+
+#[test]
+fn a_requested_runner_that_is_full_is_waited_for_not_swapped() {
+    let f = Fixture::new();
+    f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
+    f.create(A, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["requestedExecutor"] = json!("codex");
+    });
+    f.tick(10.0);
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert_eq!(task["queue"]["reason"], "machine_memory_pressure");
+}
+
+#[test]
+fn a_persons_strict_root_with_no_runner_still_waits() {
+    let f = Fixture::new();
+    block_all(&f);
+    *f.host.engine.lock().unwrap() = Some(Box::new(|_, _| Ok(preview(&[], &[], "queue"))));
+    f.create_with(A, 1.0, strict(), |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["origin"] = json!("human");
+    });
+    f.tick(10.0);
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued", "{task}");
+    assert_eq!(task["queue"]["reason"], "waiting_retry");
+}
+
+#[test]
+fn a_new_conversation_waits_for_the_runner_the_person_chose() {
+    let f = Fixture::new();
+    f.host.excluded.lock().unwrap().insert("codex".into());
+    f.create(A, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["requestedExecutor"] = json!("codex");
+        t["interactionMode"] = json!("conversation");
+        t["interactive"] = json!(true);
+    });
+    f.tick(10.0);
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert_eq!(task["queue"]["detail"], "Blocked by you");
+}
+
+#[test]
+fn a_chat_is_left_to_the_session_operations() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["interactionMode"] = json!("conversation");
+    });
+    assert_eq!(f.tick(10.0), Report::default());
+    assert_eq!(f.task(A)["state"], "queued");
+}
+
+#[test]
+fn a_conversation_may_use_the_planners_account_and_a_runner_no_rule_names() {
+    let f = Fixture::new();
+    {
+        let mut s = f.host.strategy.lock().unwrap();
+        s["planner"] = json!({"agent": "codex", "account": "codex"});
+        s["routing"] = json!([{"kinds": null, "executors": ["opencode"]}]);
+    }
+    let ask = |id: &str, interactive: bool| {
+        f.create(id, 1.0, |t| {
+            t.as_object_mut().unwrap().remove("queue");
+            t["brief"]["goal"] = json!(id);
+            t["requestedExecutor"] = json!("codex");
+            if interactive {
+                t["interactionMode"] = json!("conversation");
+                t["interactive"] = json!(true);
+            }
+        });
+    };
+    ask(A, true);
+    assert_eq!(f.tick(10.0).launched, [A]);
+    assert_eq!(f.task(A)["executor"], "codex");
+}
+
+fn declare(f: &Fixture, id: &str, models: &[&str]) {
+    let models: Vec<Value> = models.iter().map(|m| json!({"id": m})).collect();
+    f.host.strategy.lock().unwrap()["runners"][id]["models"] = json!(models);
+}
+
+fn pinned(f: &Fixture, id: &str, requested: Option<&str>, model: &str) {
+    f.create(id, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["requestedExecutor"] = json!(requested);
+        t["model"] = json!(model);
+    });
+}
+
+#[test]
+fn a_pinned_model_never_reaches_a_runner_that_does_not_declare_it() {
+    let not_installed = |f: &Fixture| {
+        *f.host.providers.lock().unwrap() = Some(Box::new(|| {
+            let mut codex = provider("codex", "codex");
+            codex["installed"] = json!(false);
+            vec![provider("opencode", "oc"), codex]
+        }));
+    };
+    // Nobody can stand in with that model: the task ends and names each reason it can.
+    let f = Fixture::new();
+    not_installed(&f);
+    declare(&f, "opencode", &["glm/glm-5"]);
+    pinned(&f, A, Some("codex"), "gpt-5.5");
+    assert_eq!(f.tick(10.0).refused, [A]);
+    assert!(f.recorder.launched.lock().unwrap().is_empty());
+    let report = f.task(A)["result"]["report"].clone();
+    assert_eq!(
+        report,
+        "requested executor \"codex\" is unavailable (not installed)"
+    );
+    // The same without a request.
+    let f = Fixture::new();
+    not_installed(&f);
+    declare(&f, "opencode", &["glm/glm-5"]);
+    pinned(&f, A, None, "gpt-5.5");
+    f.tick(10.0);
+    let report = f.task(A)["result"]["report"].as_str().unwrap().to_owned();
+    assert!(
+        report.contains("opencode: pinned model gpt-5.5 is not declared by opencode"),
+        "{report}"
+    );
+    // A runner that declares it, or declares nothing, stands in.
+    for models in [&["glm/glm-5", "gpt-5.5"][..], &[]] {
+        let f = Fixture::new();
+        not_installed(&f);
+        declare(&f, "opencode", models);
+        pinned(&f, A, Some("codex"), "gpt-5.5");
+        assert_eq!(f.tick(10.0).launched, [A], "{models:?}");
+        assert_eq!(f.task(A)["executor"], "opencode");
+    }
+}
+
+#[test]
+fn a_requested_runner_without_the_pinned_model_is_swapped_and_says_why() {
+    let f = Fixture::new();
+    declare(&f, "codex", &["gpt-5.5"]);
+    pinned(&f, A, Some("codex"), "glm/glm-5");
+    assert_eq!(f.tick(10.0).launched, [A]);
+    let task = f.task(A);
+    assert_eq!(task["executor"], "opencode");
+    assert_eq!(
+        task["executorFallback"]["reason"],
+        "pinned model glm/glm-5 is not declared by codex"
+    );
+}
+
+/// The launcher's own last guard: were strict work in a terminal ever admitted (here the strict
+/// check certifies it), it is refused before anything of the launch is made.
+#[test]
+fn the_launcher_itself_refuses_strict_work_in_a_terminal() {
+    let f = Fixture::new();
+    let conversation = |t: &mut Value| {
+        t["interactive"] = json!(true);
+        t["interactionMode"] = json!("conversation");
+    };
+    f.create_with(A, 1.0, strict(), conversation);
+    assert_eq!(f.tick(10.0).launched, [A]);
+    let lease = f.recorder.launched.lock().unwrap()[0].1.clone();
+    let runner = crate::attempt::AttemptRunner::new(
+        f.dir.path().to_path_buf(),
+        crate::attempt::AttemptConfig {
+            exe: "/nonexistent/pacer".into(),
+            version: "0.0.0-test".into(),
+            hooks: pacer_hooks::Hooks::default(),
+        },
+        f.host.clone(),
+        pacer_exec::login_env::LoginEnv::new(),
+    );
+    runner.launch(&f.ctx(11.0), &f.task(A), &lease).unwrap();
+    let task = f.task(A);
+    assert_eq!(task["state"], "failed");
+    let report = task["result"]["report"].as_str().unwrap();
+    assert!(
+        report.contains("Native subagent control is certified only for headless launches"),
+        "{report}"
+    );
+    assert!(!f.dir.path().join("runs").join(A).exists());
 }

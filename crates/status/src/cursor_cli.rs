@@ -470,6 +470,50 @@ mod tests {
         );
     }
 
+    /// The sign-in check works from the CLI's own login, a home or a variable, and sees neither
+    /// an endpoint account's key nor pacer's credentials.
+    #[test]
+    fn a_sign_in_probe_keeps_the_clis_own_login_and_gets_no_other_secret() {
+        for login in ["variable", "home"] {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = dir.path().join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            stub(
+                &bin,
+                "grok",
+                r#"case "$*" in
+ --version) echo 'grok 1.0.0'; exit 0 ;;
+esac
+[ -z "$PACER_KEY_OTHER$PACER_AUTH_TOKEN$CLAUDECODE" ] || { echo leaked >> "$HOME/leaked"; exit 1; }
+case "$*" in
+ --help) printf 'Commands:\n  whoami   Show the account\n' ;;
+ *) if [ "$XAI_API_KEY" = own-login ] || [ -f "$HOME/.grok/auth" ]
+    then echo '{"isAuthenticated":true,"status":"authenticated"}'
+    else echo '{"isAuthenticated":false,"status":"unauthenticated"}'; fi ;;
+esac"#,
+            );
+            let ctx = ctx(dir.path(), &bin, 1000.0);
+            let mut env = ctx.env.clone();
+            for (name, value) in [
+                ("HOME", dir.path().to_str().unwrap()),
+                ("PACER_KEY_OTHER", "sk-other"),
+                ("PACER_AUTH_TOKEN", "bearer"),
+                ("CLAUDECODE", "1"),
+            ] {
+                env.insert(name.into(), value.into());
+            }
+            if login == "variable" {
+                env.insert("XAI_API_KEY".into(), "own-login".into());
+            } else {
+                std::fs::create_dir(dir.path().join(".grok")).unwrap();
+                std::fs::write(dir.path().join(".grok/auth"), "x").unwrap();
+            }
+            let found = resolve_build_cli(&ctx, None, &env, "grok", true);
+            assert!(!dir.path().join("leaked").exists(), "a secret leaked");
+            assert_eq!(found.signed_in, Some(true), "{login}: {:?}", found.reason);
+        }
+    }
+
     #[test]
     fn no_binary_is_not_found() {
         let dir = tempfile::tempdir().unwrap();

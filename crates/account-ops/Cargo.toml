@@ -14,6 +14,7 @@ pacer-engine = { path = "../engine" }
 pacer-exec = { path = "../exec" }
 pacer-foundation = { path = "../foundation" }
 pacer-models = { path = "../models" }
+pacer-store = { path = "../store" }
 rand = "0.9"
 regex = "1"
 rustix = { version = "1", features = ["process"] }

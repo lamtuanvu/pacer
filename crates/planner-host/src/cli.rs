@@ -6,8 +6,13 @@
 use crate::{HostLane, planner_check};
 use pacer_agent_connect::{ops::Registry, record::PlannerRecord};
 use pacer_doctor::PlannerChecker;
-use pacer_foundation::{Ctx, api::CoreError};
-use pacer_plugin_registry::{Host, HostConfig};
+use pacer_endpoints::plugin::{EndpointGuard, EndpointPlugins, ModelsCall, TestCall, set_provider};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+};
+use pacer_plugin_registry::{Host, HostConfig, endpoint};
+use serde_json::Value;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -128,6 +133,43 @@ pub fn shutdown() {
             cli.runtime.shutdown_timeout(Duration::from_secs(3));
         }
     }
+}
+
+/// The endpoint plugins of a verb this process answers itself. The host starts only when one is asked,
+/// which is while `pacer-endpoints` is off.
+struct CliEndpoints;
+
+impl CliEndpoints {
+    fn plugins(ctx: &Ctx) -> Option<Arc<dyn EndpointPlugins>> {
+        let cli = started(ctx)?;
+        Some(endpoint::plugins(&cli.host, cli.runtime.handle().clone()))
+    }
+
+    fn asked(ctx: &Ctx) -> Result<Arc<dyn EndpointPlugins>, CoreError> {
+        Self::plugins(ctx)
+            .ok_or_else(|| CoreError::new(Code::Internal, "the plugin host could not start"))
+    }
+}
+
+impl EndpointPlugins for CliEndpoints {
+    fn provider(&self, ctx: &Ctx) -> Result<Option<String>, CoreError> {
+        Self::plugins(ctx).map_or(Ok(None), |plugins| plugins.provider(ctx))
+    }
+    fn models(&self, ctx: &Ctx, id: &str, call: ModelsCall) -> Result<Value, CoreError> {
+        Self::asked(ctx)?.models(ctx, id, call)
+    }
+    fn launch_env(&self, ctx: &Ctx, id: &str, params: Value) -> Result<Value, CoreError> {
+        Self::asked(ctx)?.launch_env(ctx, id, params)
+    }
+    fn test(&self, ctx: &Ctx, id: &str, call: TestCall) -> Result<Value, CoreError> {
+        Self::asked(ctx)?.test(ctx, id, call)
+    }
+}
+
+/// Let an installed endpoint plugin answer for an operation this process runs with no service, as
+/// TypeScript's CLI does, until the guard drops. [`shutdown`] stops what it started.
+pub fn register_endpoints(ctx: &Ctx) -> EndpointGuard {
+    set_provider(&ctx.pacer_home, Arc::new(CliEndpoints))
 }
 
 struct CliPlannerCheck;
