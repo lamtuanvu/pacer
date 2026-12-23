@@ -696,3 +696,32 @@ fn a_file_changed_during_a_good_test_is_told_and_changes_nothing() {
         "{activity}"
     );
 }
+
+/// A test that learned nothing is answered as such, and an earlier failure stays the stored verdict.
+#[test]
+fn a_test_that_learned_nothing_does_not_clear_a_stored_failure() {
+    let w = world("https://api.example.com/v1", true);
+    let proof = opencode(&w.sb);
+    w.sync_with(&w.config());
+    test_script(&w, &w.config());
+    let failed = json!({"state": "not_working", "detail": "test task failed: 401 Unauthorized"});
+    fs::write(w.dir.join("test.reply"), failed.to_string()).unwrap();
+    let saved = || -> Value {
+        serde_json::from_str::<Value>(&read(&w.sb.pacer_home().join("endpoints/state.json")))
+            .unwrap()["ep"]
+            .clone()
+    };
+    let service = w.sb.serve();
+    let test = || w.ok(&service, "account.test", json!({"name": "ep"}));
+    assert_eq!(test(), failed);
+    assert_eq!(saved(), failed);
+    test_script(&w, &w.steered());
+    let state = test();
+    assert_eq!(state["state"], "not_tested", "{state}");
+    assert_eq!(saved(), failed);
+    assert_eq!(read(&proof).lines().count(), 1);
+    // A test that did learn something replaces it.
+    test_script(&w, &w.config());
+    assert_eq!(test()["state"], "ready");
+    assert_eq!(saved()["state"], "ready");
+}

@@ -8,7 +8,8 @@ use pacer_config::strategy::load_strategy;
 use pacer_endpoints::{
     EndpointState, KeyStore, Secret, StateKind, config_path, discover_models, iso_ms, key_env_name,
     plugin::{EndpointPlugin, TestInput, standing_in},
-    redact_endpoint_error, redact_endpoint_message, sync_config, write_endpoint_state,
+    read_endpoint_state, redact_endpoint_error, redact_endpoint_message, sync_config,
+    write_endpoint_state,
 };
 use pacer_foundation::{
     Ctx,
@@ -611,6 +612,14 @@ pub async fn test_endpoint_for(
         let id = runner["id"].as_str().unwrap_or_default().to_owned();
         let accounts = strategy["accounts"].clone();
         let result = plugin_test(ctx, plugin, accounts, name, id, model).await?;
+        // Nothing was learned, so a stored failure stands: routing would use the executor again.
+        let learned = result.state != StateKind::NotTested;
+        let failed = || {
+            read_endpoint_state(ctx, name).is_ok_and(|saved| saved.state == StateKind::NotWorking)
+        };
+        if !learned && failed() {
+            return shown(&result);
+        }
         return save(ctx, name, &result);
     }
     let mut secrets: Vec<Secret> = Vec::new();
@@ -674,6 +683,10 @@ pub async fn test_endpoint_for(
 fn save(ctx: &Ctx, name: &str, state: &EndpointState) -> Result<Value, CoreError> {
     write_endpoint_state(ctx, name, state)
         .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+    shown(state)
+}
+
+fn shown(state: &EndpointState) -> Result<Value, CoreError> {
     serde_json::to_value(state).map_err(|_| CoreError::new(Code::Internal, "endpoint state failed"))
 }
 
