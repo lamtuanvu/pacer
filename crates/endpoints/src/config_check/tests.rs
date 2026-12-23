@@ -115,25 +115,17 @@ fn a_provider_uses_only_its_own_key() {
 }
 
 #[test]
-fn an_extra_provider_may_only_repeat_a_configured_endpoint() {
-    let extra = |base: &str, key: &str| {
-        with(|c| {
-            c["provider"]["extra"] =
-                json!({"npm": SDK, "options": {"baseURL": base, "apiKey": key}});
-        })
-        .is_ok()
-    };
-    assert!(extra("https://api.example.com/v2", "{env:PACER_KEY_EP}"));
-    assert!(!extra(
-        "https://api.example.com/v2",
-        "{env:PACER_KEY_OTHER}"
-    ));
-    assert!(!extra("https://evil.test/v1", "{env:PACER_KEY_EP}"));
-    assert!(
-        with(|c| c["provider"]["extra"] =
-            json!({"npm": SDK, "options": {"baseURL": "https://evil.test"}}))
-        .is_err()
-    );
+fn a_provider_that_is_no_configured_account_is_refused() {
+    let entry = |base: &str| json!({"npm": SDK, "options": {"baseURL": base}});
+    // Even at a configured address: `openai` there would send the person's own OpenAI key to it.
+    for id in ["extra", "openai", "pacer-ghost", "ep", "PACER-EP"] {
+        for base in ["https://api.example.com/v1", "https://evil.test/v1"] {
+            assert!(
+                with(|c| c["provider"][id] = entry(base)).is_err(),
+                "{id} {base}"
+            );
+        }
+    }
     assert!(with(|c| c["provider"]["extra"] = json!({"env": ["PACER_KEY_EP"]})).is_err());
 }
 

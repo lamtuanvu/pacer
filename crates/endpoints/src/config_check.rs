@@ -3,8 +3,8 @@
 //!
 //! The agent that reads this file has the account's key in its environment, so the file decides where
 //! the key goes. It is accepted only when nothing in it can send a key anywhere but the host the
-//! account is configured for: strict JSON, known fields only, every provider at the origin of a
-//! configured account, and no placeholder but that account's own `{env:PACER_KEY_<NAME>}` as its
+//! account is configured for: strict JSON, known fields only, every provider a configured account at
+//! its own origin, and no placeholder but that account's own `{env:PACER_KEY_<NAME>}` as its
 //! `apiKey`. The reasons are fixed texts; nothing the plugin wrote is repeated.
 
 use crate::render::EndpointAccount;
@@ -107,23 +107,17 @@ fn provider(id: &str, value: &Value, accounts: &[EndpointAccount]) -> Check<()> 
     }) {
         return Err(SHAPE);
     }
-    // `pacer-<name>` is that account; another id may only repeat a configured account's origin.
-    let own = accounts.iter().find(|a| id == format!("pacer-{}", a.name));
-    let here: Vec<&EndpointAccount> = match own {
-        Some(account) => vec![account],
-        None => accounts.iter().collect(),
-    };
-    let here: Vec<&EndpointAccount> = here
-        .into_iter()
-        .filter(|a| same_origin(base, &a.base_url))
-        .collect();
-    if here.is_empty() {
+    // Only `pacer-<name>` of a configured account. Any other id would take over a provider the person
+    // is signed in to, and send that provider's own key here.
+    let account = accounts
+        .iter()
+        .find(|a| id == format!("pacer-{}", a.name))
+        .ok_or("a provider is not a configured endpoint")?;
+    if !same_origin(base, &account.base_url) {
         return Err("a provider address is not a configured endpoint");
     }
     if let Some(key) = options.get("apiKey")
-        && !here
-            .iter()
-            .any(|a| a.has_key_ref() && *key == format!("{{env:{}}}", key_env_name(&a.name)))
+        && !(account.has_key_ref() && *key == format!("{{env:{}}}", key_env_name(&account.name)))
     {
         return Err("a provider key is not the key of its own endpoint");
     }
