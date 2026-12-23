@@ -430,3 +430,269 @@ fn an_answer_to_managed_work_never_becomes_a_plain_retry() {
     assert_eq!(store_task(&ctx, MISSING)["state"], "needs_input");
     assert_eq!(tasks(&ctx), 1);
 }
+
+type Hook = Box<dyn FnOnce()>;
+thread_local! {
+    static BEFORE_CLEAN_LOCKS: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs what a test puts between a retry's first look at its task and its clean locks: the point
+/// where a retry waits for a clean-up that is already at work.
+pub(super) fn before_clean_locks() {
+    if let Some(hook) = BEFORE_CLEAN_LOCKS.with(|slot| slot.borrow_mut().take()) {
+        hook();
+    }
+}
+
+fn while_a_retry_waits(hook: impl FnOnce() + 'static) {
+    BEFORE_CLEAN_LOCKS.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.email=t@example.test", "-c", "user.name=t"])
+        .args(args)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "git {args:?}: {stderr}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// A stopped task whose own worktree holds one commit (`work.txt`), as its run left it.
+struct Stopped {
+    _dir: TempDir,
+    ctx: Ctx,
+    repo: std::path::PathBuf,
+    tree: std::path::PathBuf,
+}
+
+impl Stopped {
+    fn new(patch: Value) -> Self {
+        let (dir, ctx) = ctx_with(&[]);
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let info = pacer_repos::RepoInfo {
+            top: repo.to_string_lossy().into_owned(),
+            sub: String::new(),
+        };
+        let tree = pacer_repos::create_task_worktree(&ctx.pacer_home, &info, MISSING, "HEAD")
+            .unwrap()
+            .path;
+        std::fs::write(tree.join("work.txt"), "work\n").unwrap();
+        git(&tree, &["add", "."]);
+        git(&tree, &["commit", "-q", "-m", "work"]);
+        std::fs::write(
+            ctx.pacer_home.join("strategy.yaml"),
+            "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex: {}\n",
+        )
+        .unwrap();
+        let mut task = json!({
+            "title": "T", "brief": {"goal": "g", "repo": repo}, "state": "stopped", "settledAt": 5.0,
+            "worktree": tree, "baseBranch": "main", "baseSha": git(&repo, &["rev-parse", "HEAD"]),
+            "run": {"mode": "new", "workdir": tree, "executor": "codex"},
+        });
+        for (key, value) in patch.as_object().unwrap() {
+            task[key] = value.clone();
+        }
+        insert(&ctx, MISSING, task);
+        Self {
+            _dir: dir,
+            ctx,
+            repo,
+            tree,
+        }
+    }
+
+    /// The real clean-up of a settled task runs to its end while the next retry waits for it.
+    fn cleaned_while_a_retry_waits(&self, removes: bool) {
+        let (ctx, tree) = (self.ctx.clone(), self.tree.clone());
+        while_a_retry_waits(move || {
+            assert!(tree.exists());
+            pacer_cleanup::settle::auto_settle_task(&ctx, MISSING, None, true);
+            assert_eq!(tree.exists(), !removes, "what the clean-up did");
+        });
+    }
+
+    fn retry(&self) -> Value {
+        let reply = native(&self.ctx, "task.retry", json!({"id": MISSING}));
+        assert!(
+            BEFORE_CLEAN_LOCKS.with(|slot| slot.borrow().is_none()),
+            "the clean-up never ran"
+        );
+        self.linked(&reply["retry"])
+    }
+
+    fn linked(&self, retry: &Value) -> Value {
+        let id = retry["task_id"].as_str().or(retry["id"].as_str()).unwrap();
+        assert_eq!(store_task(&self.ctx, MISSING)["retriedBy"], id);
+        store_task(&self.ctx, id)
+    }
+
+    /// The retry runs in the first run's checkout, on its branch, with its commit.
+    fn continues_the_work(&self, retry: &Value) {
+        assert_eq!(retry["worktree"], json!(self.tree), "{retry}");
+        assert_eq!(
+            git(&self.tree, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            format!("pacer/{MISSING}")
+        );
+        let work = std::fs::read_to_string(self.tree.join("work.txt"));
+        assert_eq!(work.unwrap(), "work\n");
+    }
+}
+
+#[test]
+fn a_retry_that_waited_for_a_clean_up_restores_the_checkout_it_removed() {
+    let task = Stopped::new(json!({}));
+    task.cleaned_while_a_retry_waits(true);
+    let retry = task.retry();
+    task.continues_the_work(&retry);
+    assert!(retry["placement"].get("reason").is_none(), "{retry}");
+    // The linked retry now holds the checkout: another clean-up leaves it.
+    pacer_cleanup::settle::auto_settle_task(&task.ctx, MISSING, None, true);
+    assert!(task.tree.exists());
+}
+
+#[test]
+fn retry_all_and_a_sent_back_review_restore_it_too() {
+    let task = Stopped::new(json!({}));
+    task.cleaned_while_a_retry_waits(true);
+    let reply = native(&task.ctx, "task.retry_all", json!({"ids": [MISSING]}));
+    assert_eq!(reply["skipped"], json!([]), "{reply}");
+    let retry = task.linked(&reply["retried"][0]["retry"]);
+    task.continues_the_work(&retry);
+
+    for (note, executor) in [(Some("once more"), None), (None, Some("codex"))] {
+        let task = Stopped::new(json!({}));
+        task.cleaned_while_a_retry_waits(true);
+        let cancel = crate::task_review_native::Cancellation::default();
+        let (retry, _) =
+            native::retry_with_feedback(&task.ctx, MISSING, None, executor, note, &cancel).unwrap();
+        let retry = task.linked(&retry);
+        task.continues_the_work(&retry);
+        assert_eq!(
+            retry["brief"].get("feedback"),
+            note.map(|n| json!(n)).as_ref()
+        );
+    }
+}
+
+#[test]
+fn a_retry_of_a_retry_restores_the_checkout_of_the_task_that_made_it() {
+    const NEXT: &str = "t-20261119-000001-abcd";
+    let task = Stopped::new(json!({"retriedBy": NEXT}));
+    let second = json!({
+        "title": "T", "brief": {"goal": "g", "repo": task.repo}, "state": "stopped", "settledAt": 6.0,
+        "retryOf": MISSING, "worktree": task.tree,
+        "run": {"mode": "new", "workdir": task.tree, "executor": "codex"},
+    });
+    insert(&task.ctx, NEXT, second);
+    let (ctx, tree) = (task.ctx.clone(), task.tree.clone());
+    while_a_retry_waits(move || {
+        pacer_cleanup::settle::auto_settle_task(&ctx, NEXT, None, true);
+        assert!(!tree.exists());
+    });
+    let reply = native(&task.ctx, "task.retry", json!({"id": NEXT}));
+    let id = reply["retry"]["task_id"]
+        .as_str()
+        .or(reply["retry"]["id"].as_str());
+    task.continues_the_work(&store_task(&task.ctx, id.unwrap()));
+}
+
+#[test]
+fn uncommitted_work_survives_the_clean_up_and_is_what_the_retry_continues() {
+    let task = Stopped::new(json!({}));
+    std::fs::write(task.tree.join("draft.txt"), "draft\n").unwrap();
+    task.cleaned_while_a_retry_waits(false);
+    let retry = task.retry();
+    task.continues_the_work(&retry);
+    let draft = std::fs::read_to_string(task.tree.join("draft.txt"));
+    assert_eq!(draft.unwrap(), "draft\n");
+}
+
+#[test]
+fn a_retry_starts_afresh_only_when_the_branch_is_gone_too() {
+    let task = Stopped::new(json!({}));
+    let (ctx, repo) = (task.ctx.clone(), task.repo.clone());
+    while_a_retry_waits(move || {
+        pacer_cleanup::settle::auto_settle_task(&ctx, MISSING, None, true);
+        git(&repo, &["branch", "-D", &format!("pacer/{MISSING}")]);
+    });
+    let retry = task.retry();
+    assert!(retry["worktree"].is_null(), "{retry}");
+    assert_eq!(retry["placement"]["requested"], "new", "{retry}");
+    assert_eq!(
+        retry["placement"]["reason"],
+        "previous worktree and branch are gone; creating a new worktree"
+    );
+    assert!(!task.tree.exists());
+}
+
+#[test]
+fn a_checkout_that_cannot_be_restored_refuses_the_retry_and_changes_nothing() {
+    let task = Stopped::new(json!({}));
+    let (ctx, repo) = (task.ctx.clone(), task.repo.clone());
+    // The branch is checked out elsewhere, so git cannot add the task's checkout again.
+    while_a_retry_waits(move || {
+        pacer_cleanup::settle::auto_settle_task(&ctx, MISSING, None, true);
+        git(&repo, &["checkout", "-q", &format!("pacer/{MISSING}")]);
+    });
+    let error = admit(&task.ctx, "task.retry", &json!({"id": MISSING})).unwrap_err();
+    assert_eq!(error.code, Code::Conflict);
+    assert!(
+        error.message.starts_with("cannot restore task worktree: "),
+        "{}",
+        error.message
+    );
+    assert!(store_task(&task.ctx, MISSING)["retriedBy"].is_null());
+    assert_eq!(tasks(&task.ctx), 1);
+}
+
+/// A run whose branch is `main`, for a home that has the marker file; no run anywhere else.
+struct MarkedRun;
+impl crate::workflow_step_ops::RunReview for MarkedRun {
+    fn retry_base(&self, ctx: &Ctx, _: &str) -> Result<Option<String>, CoreError> {
+        Ok(ctx.pacer_home.join("run").exists().then(|| "main".into()))
+    }
+    fn review(
+        &self,
+        _: &Ctx,
+        _: &str,
+        _: bool,
+        body: &mut dyn FnMut() -> Result<Value, CoreError>,
+    ) -> Result<Value, CoreError> {
+        body()
+    }
+}
+
+#[test]
+fn only_a_retry_verdict_on_a_runs_task_starts_from_the_run_branch() {
+    crate::workflow_step_ops::install_run_review(std::sync::Arc::new(MarkedRun));
+    for (note, executor) in [(Some("once more"), None), (None, Some("codex"))] {
+        let task = Stopped::new(json!({}));
+        std::fs::write(task.ctx.pacer_home.join("run"), "").unwrap();
+        task.cleaned_while_a_retry_waits(true);
+        let cancel = crate::task_review_native::Cancellation::default();
+        let (retry, _) =
+            native::retry_with_feedback(&task.ctx, MISSING, None, executor, note, &cancel).unwrap();
+        let retry = task.linked(&retry);
+        if note.is_some() {
+            task.continues_the_work(&retry);
+            continue;
+        }
+        assert!(retry["worktree"].is_null(), "{retry}");
+        assert!(!task.tree.exists());
+        assert_eq!(retry["brief"]["base"], "main");
+        assert_eq!(retry["placement"]["requested"], "new");
+        assert_eq!(
+            retry["placement"]["reason"],
+            "run-branch retry starts from the current run branch tip"
+        );
+    }
+}

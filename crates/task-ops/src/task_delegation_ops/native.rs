@@ -4,8 +4,7 @@
 //! repositories, pause, ids and the policy snapshot.
 //!
 //! What stays outside until a later piece: the drain that starts a queued task (S1.9a), a
-//! live-worker answer and `task.send` (S1.11), worktree restore for a retry whose checkout was
-//! cleaned (S1.7), managed-dispatch roots (S1.14).
+//! live-worker answer and `task.send` (S1.11), managed-dispatch roots (S1.14).
 use crate::dispatch_work_ops::{executor_usable, restart};
 use crate::lifecycle_ops::project_api_task as project;
 use pacer_config::strategy::load_strategy;
@@ -242,11 +241,38 @@ fn active(task: &Value) -> bool {
     matches!(task["state"].as_str(), Some("queued" | "running"))
 }
 
+/// The local checkout a retry continues in: the recorded one, or, when a clean-up removed it, the
+/// same path restored from the branch that keeps its commits. `None` when that branch is gone too.
+/// The caller holds the clean locks of `ids`, so no clean-up can remove the checkout again before
+/// the retry is linked (`restoreTaskWorktree` in `retryTask`).
+fn retry_checkout(
+    ctx: &Ctx,
+    id: &str,
+    repo: &str,
+    recorded: &str,
+    ids: &[String],
+) -> Result<Option<String>, CoreError> {
+    if std::path::Path::new(recorded).exists() {
+        return Ok(Some(recorded.to_owned()));
+    }
+    // The checkout may be an ancestor's: its folder and branch carry that task's id.
+    let owner = ids
+        .iter()
+        .find(|owner| recorded.contains(&format!("/{owner}")))
+        .map_or(id, String::as_str);
+    match pacer_repos::restore_task_worktree(&ctx.pacer_home, repo, recorded, owner) {
+        Ok(pacer_repos::Restored::Ready(path)) => Ok(Some(path.to_string_lossy().into_owned())),
+        Ok(pacer_repos::Restored::MissingBranch) => Ok(None),
+        Err(error) => Err(CoreError::new(Code::Conflict, error)),
+    }
+}
+
 /// The brief a retry starts from, and the placement it keeps.
 struct Retried {
     request: DelegateRequest<'static>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn retry_request(
     ctx: &Ctx,
     task: &Value,
@@ -254,6 +280,8 @@ fn retry_request(
     from_panel: bool,
     answer: Option<&str>,
     feedback: Option<&str>,
+    from_run_branch: bool,
+    clean_locked: &[String],
 ) -> Result<Retried, CoreError> {
     let id = task["id"].as_str().unwrap_or_default().to_owned();
     if task["kind"] == "orchestrate" {
@@ -382,27 +410,45 @@ fn retry_request(
         if task["placement"]["mode"] == "new" || task["run"]["mode"] == "new" {
             placement = Some(json!("new"));
         }
-    } else {
-        let reuse =
-            recorded.filter(|p| task["run"]["host"].is_null() && std::path::Path::new(p).is_dir());
-        match reuse {
-            Some(path) => {
-                input["reuseWorktree"] = json!(path);
-                input["baseBranch"] = task["baseBranch"].clone();
-                input["baseSha"] = task["baseSha"].clone();
-            }
-            None if task["result"]["worktree"].is_string() || task["worktree"].is_string() => {
-                // The checkout is gone and S1.7 restores branches: start a fresh one.
+    }
+    let run_base = match answer {
+        Some(_) => None,
+        None => crate::workflow_step_ops::retry_base(ctx, &id)?,
+    };
+    if answer.is_none() {
+        let local = task["run"]["host"].is_null();
+        let checkout = match &recorded {
+            // A `retry` verdict on a run's task starts from the run branch's tip.
+            _ if from_run_branch && run_base.is_some() => {
                 placement = Some(json!("new"));
-                worktree_reason =
-                    json!("previous worktree and branch are gone; creating a new worktree");
+                worktree_reason = json!("run-branch retry starts from the current run branch tip");
+                None
             }
-            None => {}
+            Some(path) if local => {
+                let checkout = retry_checkout(ctx, &id, repo_dir, path, clean_locked)?;
+                if checkout.is_none() {
+                    placement = Some(json!("new"));
+                    worktree_reason =
+                        json!("previous worktree and branch are gone; creating a new worktree");
+                }
+                checkout
+            }
+            _ => {
+                if task["result"]["worktree"].is_string() || task["worktree"].is_string() {
+                    placement = Some(json!("new"));
+                    worktree_reason =
+                        json!("previous worktree and branch are gone; creating a new worktree");
+                }
+                None
+            }
+        };
+        if let Some(path) = checkout {
+            input["reuseWorktree"] = json!(path);
+            input["baseBranch"] = task["baseBranch"].clone();
+            input["baseSha"] = task["baseSha"].clone();
         }
     }
-    if answer.is_none()
-        && let Some(base) = crate::workflow_step_ops::retry_base(ctx, &id)?
-    {
+    if let Some(base) = run_base {
         brief["base"] = json!(base);
     }
     input["brief"] = brief;
@@ -522,6 +568,38 @@ fn retry_inner(
     if let Some(cancel) = &cancel {
         cancel.check()?;
     }
+    open_task(ctx, id)?;
+    // The checkout may be an ancestor's: hold their clean locks from before it is chosen until the
+    // successor is linked, or a clean-up in progress deletes the checkout the retry just chose.
+    let locks = pacer_cleanup::retry_lock_ids(ctx, id);
+    #[cfg(test)]
+    super::tests::before_clean_locks();
+    pacer_cleanup::with_clean_locks(ctx, &locks, || {
+        retry_locked(
+            ctx, id, expect_rev, executor, from_panel, answer, feedback, cancel, &locks,
+        )
+    })
+    .map_err(|e| {
+        CoreError::new(
+            Code::Unavailable,
+            format!("could not lock {id} for retry: {e}"),
+        )
+    })?
+}
+
+/// The retry itself. The caller holds the clean locks of `locks`: the task and its retry ancestors.
+#[allow(clippy::too_many_arguments)]
+fn retry_locked(
+    ctx: &Ctx,
+    id: &str,
+    expect_rev: Option<f64>,
+    executor: Option<&str>,
+    from_panel: bool,
+    answer: Option<&str>,
+    feedback: Option<&str>,
+    cancel: Option<crate::task_review_native::Cancellation>,
+    locks: &[String],
+) -> Result<(Value, Value), CoreError> {
     let (mut store, task) = open_task(ctx, id)?;
     if expect_rev.is_some_and(|rev| task["rev"].as_f64() != Some(rev)) {
         return Err(changed(ctx, &task));
@@ -546,8 +624,18 @@ fn retry_inner(
             "retrying an interactive task, or managed work as a new task, is not available",
         ));
     }
-    let Retried { mut request } =
-        retry_request(ctx, &task, executor, from_panel, answer, feedback)?;
+    // Only a review cancels; without a note it is the `retry` verdict (`freshFromRunBranch`).
+    let from_run_branch = cancel.is_some() && feedback.is_none();
+    let Retried { mut request } = retry_request(
+        ctx,
+        &task,
+        executor,
+        from_panel,
+        answer,
+        feedback,
+        from_run_branch,
+        locks,
+    )?;
     let rev = task["rev"].clone();
     let owned = id.to_owned();
     let answer_text = answer.map(str::to_owned);
@@ -596,23 +684,13 @@ fn retry_inner(
         },
     ));
     let host = Host { ctx };
-    // The checkout may be an ancestor's: hold their clean locks until the successor is linked.
-    let locks = pacer_cleanup::retry_lock_ids(ctx, id);
-    let (admission, retry) = pacer_cleanup::with_clean_locks(ctx, &locks, || {
-        if let Some(cancel) = &cancel {
-            cancel.check()?;
-        }
-        let mut admission = state(ctx)?;
-        let admitted = admit(ctx, &mut admission, &host, request).map_err(core_error)?;
-        Ok::<_, CoreError>((admission, admitted.task))
-    })
-    .map_err(|e| {
-        CoreError::new(
-            Code::Unavailable,
-            format!("could not lock {id} for retry: {e}"),
-        )
-    })??;
-    let mut admission = admission;
+    if let Some(cancel) = &cancel {
+        cancel.check()?;
+    }
+    let mut admission = state(ctx)?;
+    let retry = admit(ctx, &mut admission, &host, request)
+        .map_err(core_error)?
+        .task;
     let of = admission
         .read(id)
         .map_err(|e| store_error(e.0))?
