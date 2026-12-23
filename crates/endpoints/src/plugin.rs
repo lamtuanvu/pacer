@@ -289,6 +289,18 @@ fn endpoint_state(value: &Value) -> Option<EndpointState> {
     })
 }
 
+/// A test whose settings file was refused says nothing about the endpoint, so it is `not_tested`, which
+/// leaves the executor usable; `not_working` would mark it down. Another error stays a failed test.
+fn untested(what: &str, error: CoreError) -> Result<EndpointState, CoreError> {
+    if error.code != Code::PluginRefused {
+        return Err(error);
+    }
+    Ok(EndpointState {
+        detail: Some(format!("{what}: {}", error.message)),
+        ..EndpointState::not_tested()
+    })
+}
+
 /// What the caller of a test has already prepared.
 pub struct TestInput<'a> {
     pub accounts: &'a Value,
@@ -434,8 +446,8 @@ impl EndpointPlugin {
         Ok(LaunchEnv { env, secrets })
     }
 
-    /// `testManagedEndpoint`: the plugin runs the fixed test in the caller's repository. Every failure
-    /// is a `not_working` state, redacted.
+    /// `testManagedEndpoint`: the plugin runs the fixed test in the caller's repository. A failure is a
+    /// `not_working` state, a refused settings file `not_tested`; both redacted.
     pub fn test(&self, ctx: &Ctx, keys: &KeyStore, input: TestInput<'_>) -> EndpointState {
         let mut hidden = input.secrets.clone();
         hidden.push(Secret::new(input.inline.clone()));
@@ -540,17 +552,26 @@ impl EndpointPlugin {
             },
         );
         let config = settle(ctx, &accounts);
+        let what = if locked(&copies).is_empty() {
+            "no agent was started"
+        } else {
+            "the agent ran on the checked settings, but the settings file was changed during the test"
+        };
         // The agent has ended, and nothing else reads its copy.
         for copy in locked(&copies).drain(..) {
             let _ = std::fs::remove_file(copy);
         }
         // A refused configuration is the reason, whatever the plugin made of the refusal.
         if let Some(error) = locked(&steered).take() {
-            return Err(error);
+            return untested(what, error);
         }
         let state = endpoint_state(&reply?)
             .ok_or_else(|| refused("endpoint plugin returned an invalid test state"))?;
-        config.map(|_| state)
+        match config {
+            Err(error) if state.state == StateKind::Ready => untested(what, error),
+            // The agent failed on the checked settings: that is the endpoint's own result.
+            _ => Ok(state),
+        }
     }
 }
 

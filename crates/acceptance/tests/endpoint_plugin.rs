@@ -552,10 +552,10 @@ fn the_account_test_runs_through_the_plugin_and_cleans_up() {
     // A test that points the agent elsewhere runs nothing and is the account's saved state.
     test_script(&w, &w.steered());
     let state = w.ok(&service, "account.test", json!({"name": "ep"}));
-    assert_eq!(state["state"], "not_working", "{state}");
+    assert_eq!(state["state"], "not_tested", "{state}");
     assert_eq!(
         state["detail"],
-        json!(format!("test task failed: {REFUSED}"))
+        json!(format!("no agent was started: {REFUSED}"))
     );
     assert_eq!(read(&proof).lines().count(), 1);
     assert_eq!(w.on_disk(), w.config());
@@ -644,4 +644,23 @@ fn a_configuration_planted_in_the_test_repository_is_not_read() {
     assert_eq!(read(&proof), "run key=ok host=ok argv=ok project=ignored\n");
     let env = w.calls("test")[0]["params"]["env"].clone();
     assert_eq!(env["OPENCODE_DISABLE_PROJECT_CONFIG"], "1", "{env}");
+}
+
+/// A settings file refused during the account test does not take the executor out of use.
+#[test]
+fn a_refused_file_in_a_test_does_not_mark_the_executor_down() {
+    let w = world("https://api.example.com/v1", true);
+    fs::write(w.sb.pacer_home().join(".test-launch-real"), "").unwrap();
+    let proof = opencode(&w.sb);
+    w.sync_with(&w.config());
+    test_script(&w, &w.steered());
+    let service = w.sb.serve();
+    let state = w.ok(&service, "account.test", json!({"name": "ep"}));
+    assert_eq!(state["state"], "not_tested", "{state}");
+    w.launch_with(&w.config());
+    let task = delegated(&w, &service);
+    assert_eq!(task["state"], "done", "{task}");
+    assert_eq!(read(&proof).lines().count(), 1);
+    let activity = read(&w.sb.pacer_home().join("state/activity.jsonl"));
+    assert!(!activity.contains("marked down"), "{activity}");
 }

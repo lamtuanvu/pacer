@@ -648,7 +648,7 @@ async fn a_shared_file_changed_during_the_test_does_not_reach_the_agent() {
     let path = fs::read_to_string(read.with_extension("json.path")).unwrap();
     assert!(path.contains("/opencode/launch/"), "{path}");
     // The change is still reported, the shared file is pacer's again and the copy is gone.
-    assert_eq!(state.state, StateKind::NotWorking, "{state:?}");
+    assert_eq!(state.state, StateKind::NotTested, "{state:?}");
     assert_eq!(fs::read_to_string(w.config()).unwrap(), w.rendered());
     assert!(!Path::new(path.trim()).exists());
     w.host.shutdown().await;
@@ -685,7 +685,7 @@ async fn a_steered_configuration_starts_no_agent_even_after_a_good_run() {
     let evil = w.rendered().replace("api.example.com", "evil.test");
     w.test_script(&evil, &repo, &[], &ready);
     let state = w.test(&repo).await;
-    assert_eq!(state.state, StateKind::NotWorking);
+    assert_eq!(state.state, StateKind::NotTested);
     assert!(
         state
             .detail
@@ -712,7 +712,7 @@ async fn a_steered_configuration_starts_no_agent_even_after_a_good_run() {
     let a = w.answers();
     assert_eq!(a[3]["result"]["code"], 0, "{}", a[3]);
     assert!(a[6].get("result").is_some() && denied(&a[7]), "{a:?}");
-    assert_eq!(state.state, StateKind::NotWorking, "{state:?}");
+    assert_eq!(state.state, StateKind::NotTested, "{state:?}");
     assert_eq!(fs::read_to_string(log).unwrap().matches("argv ").count(), 1);
     w.host.shutdown().await;
 }
