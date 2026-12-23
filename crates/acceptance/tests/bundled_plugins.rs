@@ -36,7 +36,17 @@ fn fixtures() -> Value {
 fn sandbox(strategy: &str) -> Sandbox {
     let mut opts = Opts::core_off();
     opts.strategy_yaml = Some(strategy.to_owned());
-    Sandbox::new(opts)
+    let mut sb = Sandbox::new(opts);
+    // The fixtures have no assistant binary; a workspace build puts one beside `pacer`.
+    sb.use_install_copy();
+    sb
+}
+
+fn assistant(sb: &Sandbox, script: &str) -> std::path::PathBuf {
+    let path = sb.pacer_bin().with_file_name("pacer-assistant-pacer");
+    fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
 }
 
 fn ok(sb: &Sandbox, service: &Service, op: &str, params: Value) -> Value {
@@ -153,6 +163,59 @@ fn a_fresh_home_lists_fourteen_bundled_rows_and_only_the_design_plugin_is_off() 
         let off = r["id"] == "pacer-design" || r["id"] == "assistant-pacer";
         assert_eq!(r["enabled"], !off, "{r}");
     }
+}
+
+#[test]
+fn an_assistant_binary_of_this_version_beside_pacer_turns_its_row_on() {
+    let sb = sandbox(STRATEGY);
+    let version = sb.cli(&["--version"]).stdout;
+    assistant(&sb, &format!("echo '{}'", version.trim()));
+    let service = sb.serve_ready();
+    let row = row(&sb, &service, "assistant-pacer");
+    assert_eq!(row["state"], "idle", "{row}");
+    assert_eq!(row["enabled"], true, "{row}");
+}
+
+/// An assistant binary that never answers `--version` is stopped after TypeScript's 5 s; the list
+/// then answers at once with its row refused, and nothing hangs or stays behind.
+#[test]
+fn a_hung_assistant_binary_does_not_block_the_plugin_list() {
+    let sb = sandbox(STRATEGY);
+    let pids = sb.scratch("assistant").join("pids");
+    assistant(
+        &sb,
+        &format!("echo $$ >> '{}'\nexec sleep 600", pids.display()),
+    );
+    let service = sb.serve();
+    let started = std::time::Instant::now();
+    let rows = list(&sb, &service);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(15),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(rows.len(), IDS.len());
+    let hung = rows.iter().find(|r| r["id"] == "assistant-pacer").unwrap();
+    assert_eq!(hung["state"], "refused", "{hung}");
+    assert!(hung.to_string().contains("reports unknown"), "{hung}");
+    let again = std::time::Instant::now();
+    assert_eq!(list(&sb, &service).len(), IDS.len());
+    assert!(
+        again.elapsed() < std::time::Duration::from_secs(4),
+        "{:?}",
+        again.elapsed()
+    );
+    // One check for the life of the service, and it is gone.
+    assert_eq!(fs::read_to_string(&pids).unwrap().lines().count(), 1);
+    assert!(
+        sb.wait_until(std::time::Duration::from_secs(5), || {
+            sb.group_processes(service.pid)
+                .iter()
+                .all(|command| !command.contains("sleep 600"))
+        }),
+        "{:?}",
+        sb.group_processes(service.pid)
+    );
 }
 
 #[test]

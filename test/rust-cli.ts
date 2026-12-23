@@ -53,7 +53,7 @@ const shellQuote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
 
 /**
  * Runs the Rust CLI as `ctx`'s caller. `tty` runs it on a pseudo-terminal (through `script`), as a person at their own terminal;
- * otherwise stdin is a closed pipe.
+ * otherwise stdin is a closed pipe. Bun's stdin pipe is a socket, which macOS `script` refuses, so it gets no input there.
  */
 export async function rustMain(args: string[], ctx: Ctx, o: { tty?: boolean; cwd?: string; service?: RustService } = {}): Promise<CliResult> {
   const env = childEnv(ctx, o.service?.port);
@@ -63,12 +63,12 @@ export async function rustMain(args: string[], ctx: Ctx, o: { tty?: boolean; cwd
     : process.platform === "darwin" ? ["script", ["-q", "/dev/null", binary, ...args]]
     : ["script", ["-qec", [binary, ...args].map(shellQuote).join(" "), "/dev/null"]];
   return new Promise((resolve, reject) => {
-    const child = spawn(file, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(file, argv, { cwd, env, stdio: [o.tty && process.platform === "darwin" ? "ignore" : "pipe", "pipe", "pipe"] });
     let out = "", err = "";
-    child.stdout.on("data", chunk => { out += chunk; });
-    child.stderr.on("data", chunk => { err += chunk; });
+    child.stdout!.on("data", chunk => { out += chunk; });
+    child.stderr!.on("data", chunk => { err += chunk; });
     child.on("error", reject);
-    if (!o.tty) child.stdin.end();
+    if (!o.tty) child.stdin!.end();
     child.on("close", code => resolve({ code: code ?? 1, out: out.replaceAll("\r\n", "\n").trim(), err: err.replaceAll("\r\n", "\n").trim() }));
   });
 }

@@ -25,7 +25,8 @@ pub mod settle;
 pub mod sweep;
 
 pub use auto::{
-    auto_clean_enabled, auto_clean_sweep, auto_clean_task, retry_lock_ids, with_clean_locks,
+    auto_clean_enabled, auto_clean_sweep, auto_clean_task, retry_checkout, retry_lock_ids,
+    with_clean_locks,
 };
 pub use bounded::auto_clean_bounded;
 pub use chain::{cleanable, cleanable_chain};
