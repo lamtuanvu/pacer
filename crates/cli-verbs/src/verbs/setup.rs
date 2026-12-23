@@ -152,6 +152,9 @@ fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, SetupError> {
     for agent in &chosen {
         preview(ctx, &registry, agent)?;
     }
+    // Read here too: a manifest with a record that cannot be parsed refuses the setup while nothing
+    // is written yet. The loop below reads it again, after `setup.init`.
+    pacer_doctor::manifest::read(ctx).map_err(|e| CoreError::new(Code::InvalidInput, e))?;
     let current = existing.as_ref().map(pacer_engine_planner);
     let mut planner = flags.planner.clone().or(current).unwrap_or_else(|| {
         detected
