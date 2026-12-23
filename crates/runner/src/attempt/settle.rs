@@ -28,6 +28,18 @@ fn changed(files: &str) -> bool {
     !f.is_empty() && f != "(no changes)" && f != "(not a git repository)"
 }
 
+/// `requested <x> unavailable (<why>); ran on <y>`: another runner stood in for the one asked for.
+fn stood_in(t: &Value, executor: &str) -> String {
+    let fallback = &t["executorFallback"];
+    match fallback["requested"].as_str() {
+        Some(asked) if fallback["executor"] == executor => format!(
+            "requested {asked} unavailable ({}); ran on {executor}\n\n",
+            fallback["reason"].as_str().unwrap_or_default()
+        ),
+        _ => String::new(),
+    }
+}
+
 fn last_line_asks(text: &str) -> bool {
     text.trim()
         .lines()
@@ -298,7 +310,7 @@ pub(crate) fn settle(
                 "status": status, "executor": r.executor, "model": r.model,
                 "files": verification.files,
                 "acceptance": verification.to_json()["acceptance"],
-                "report": format!("{head}{note}{report}"), "backend": "direct",
+                "report": format!("{head}{}{note}{report}", stood_in(t, &r.executor)), "backend": "direct",
                 "worktree": r.workdir.to_string_lossy(), "code": code,
             });
             t["result"]["resumeRejected"] = json!(

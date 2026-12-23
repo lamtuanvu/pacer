@@ -47,6 +47,8 @@ pub(super) struct Reservation<'a> {
     pub repo: &'a Value,
     pub routed: &'a Routed,
     pub permitted: &'a [String],
+    /// The task had no wait yet (see [`super::nobody`]).
+    pub fresh: bool,
     /// A managed task's engine decision: its order replaces the ranking's.
     pub dispatched: Option<&'a Dispatched>,
 }
@@ -78,7 +80,8 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
         projects,
         repo,
         routed,
-        permitted,
+        permitted: allowed,
+        fresh,
         dispatched,
     } = *input;
     let task = match epoch.check(state, host)? {
@@ -87,6 +90,16 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
         Check::Gone => return Ok(Reserved::Gone),
     };
     let id = epoch.id.as_str();
+    let requested = task["requestedExecutor"].as_str().filter(|r| !r.is_empty());
+    // A preferred runner that may take the task is the only choice: it is waited for when full.
+    let preferred: Vec<String>;
+    let permitted = match requested {
+        Some(r) if routed.prefers && allowed.iter().any(|p| p == r) => {
+            preferred = vec![r.to_owned()];
+            preferred.as_slice()
+        }
+        _ => allowed,
+    };
     if let Err(error) = require_policy_identity(repo["identityUnverified"] == true, projects) {
         hold::hold(
             state,
@@ -161,6 +174,30 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
             Reserved::Retry
         });
     }
+    let nobody = super::nobody::Nobody {
+        ctx,
+        epoch,
+        task: &task,
+        routed,
+        permitted: allowed,
+        guard: &exclusion,
+        plugins: &host.policy().snapshot.installed,
+        fresh,
+    };
+    let outcome = |written| {
+        Ok(match written {
+            Written::Yes => Reserved::Settled,
+            Written::Stale => Reserved::Retry,
+        })
+    };
+    // A requested runner the person blocked or that ran out of budget is never swapped.
+    if dispatched.is_none()
+        && routed.prefers
+        && nobody.refuses_request()
+        && let Some(written) = super::nobody::settle(state, &nobody)?
+    {
+        return outcome(written);
+    }
     let choice = pick(&SlotInputs {
         strategy,
         routed,
@@ -229,6 +266,12 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
                     Reserved::Retry
                 });
             }
+            if dispatched.is_none()
+                && block.is_none()
+                && let Some(written) = super::nobody::settle(state, &nobody)?
+            {
+                return outcome(written);
+            }
             if let Some(tool) = &routed.tool {
                 // Name who qualifies on the waiting task; a stop or an edit that landed first wins.
                 let rev = epoch.rev;
@@ -292,6 +335,13 @@ fn commit(state: &mut AdmissionState, input: &Reservation<'_>) -> Result<Reserve
             }
             t["run"] = json!({"attempt": attempt, "dir": dir.to_string_lossy(),
                 "state": "reserved", "executor": executor});
+            if dispatched.is_none()
+                && routed.prefers
+                && let Some(r) = requested.filter(|r| *r != executor)
+            {
+                t["executorFallback"] = json!({"requested": r, "reason": nobody.why(r),
+                    "executor": executor});
+            }
             if let Some(tool) = &routed.tool {
                 apply_route_decision(t, tool, Some(&executor));
             }

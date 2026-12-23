@@ -10,6 +10,7 @@ mod epoch;
 mod hold;
 mod host;
 mod managed;
+mod nobody;
 mod order;
 mod reserve;
 mod strict;
@@ -238,6 +239,7 @@ impl Drain {
         if read_pause(ctx).is_some() {
             return Ok(());
         }
+        let had_work = work.is_some();
         for round in 0..ADMISSION_ATTEMPTS {
             // A root that ran out of strict routes loses its work node between rounds.
             let work = if round == 0 {
@@ -245,7 +247,19 @@ impl Drain {
             } else {
                 state.work(id)?
             };
-            match self.admit(ctx, state, id, &repo, work.as_ref(), lease, budget, report)? {
+            // A root that lost its work node on this look is a plain task from here on.
+            let unmanaged = had_work && work.is_none();
+            match self.admit(
+                ctx,
+                state,
+                id,
+                &repo,
+                work.as_ref(),
+                unmanaged,
+                lease,
+                budget,
+                report,
+            )? {
                 Step::Retry => {}
                 Step::Done => return Ok(()),
             }
@@ -309,6 +323,7 @@ impl Drain {
         id: &str,
         repo: &Value,
         work: Option<&Value>,
+        unmanaged: bool,
         lease: &WorkLease,
         budget: &mut Budget,
         report: &mut Report,
@@ -350,6 +365,15 @@ impl Drain {
         }
         let kind = self.host.task_kind(ctx, &strategy, &task);
         let needs = needs_of(&task);
+        // TypeScript started a runner for a new task at once; one that waits is the drain's.
+        let fresh = task["queue"].is_null() || unmanaged;
+        let may_fall_back = fresh
+            && work.is_none()
+            && !["orchestrate", "workflow-root"].contains(&task["kind"].as_str().unwrap_or(""))
+            && task["interactionMode"] != "conversation"
+            && task["harnessResume"].is_null()
+            && task["pendingTurn"].is_null()
+            && task["attempts"].as_array().is_none_or(Vec::is_empty);
         let allow_delegation = work.is_some_and(|w| w["options"]["allowDelegation"] == true);
         let routed = match decide::route(&decide::Inputs {
             task: &task,
@@ -359,6 +383,7 @@ impl Drain {
             kind: kind.as_deref(),
             needs: &needs,
             allow_delegation,
+            may_fall_back,
             hosts: self.host.hosts(),
             filter: &|ranked| self.host.filter_executors(ctx, &strategy, &task, ranked),
         }) {
@@ -439,6 +464,7 @@ impl Drain {
                 repo,
                 routed: &routed,
                 permitted: &permitted,
+                fresh,
                 dispatched: dispatched.as_deref(),
             },
         )?;
@@ -452,7 +478,7 @@ impl Drain {
             Reserved::Settled => {
                 let kept = state.read(id)?;
                 match kept.as_ref().map(|t| t["state"].as_str()) {
-                    Some(Some("failed")) => report.refused.push(id.to_owned()),
+                    Some(Some("failed" | "limit")) => report.refused.push(id.to_owned()),
                     _ => report.held.push(id.to_owned()),
                 }
                 Ok(Step::Done)

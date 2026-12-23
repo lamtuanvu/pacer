@@ -74,7 +74,11 @@ struct Host {
     refused: Mutex<HashSet<String>>,
     /// What the `filterExecutors` hook keeps (all of them when unset).
     kept: Mutex<Option<Vec<String>>>,
+    /// The status rows (two eligible runners when unset).
+    providers: Mutex<Option<Rows>>,
 }
+
+type Rows = Box<dyn Fn() -> Vec<Value> + Send>;
 
 type Engine = Box<dyn Fn(&Resolve<'_>, usize) -> Result<Value, CoreError> + Send>;
 
@@ -104,6 +108,7 @@ impl Host {
             checks: Mutex::new(Vec::new()),
             refused: Mutex::default(),
             kept: Mutex::new(None),
+            providers: Mutex::new(None),
         })
     }
 }
@@ -125,6 +130,9 @@ impl DrainHost for Host {
         }
         if !self.status_ready.load(Ordering::SeqCst) {
             return Err(CoreError::new(Code::Unavailable, "status is starting"));
+        }
+        if let Some(rows) = self.providers.lock().unwrap().as_ref() {
+            return Ok(rows());
         }
         Ok(vec![provider("opencode", "oc"), provider("codex", "codex")])
     }
@@ -1990,4 +1998,144 @@ fn a_root_whose_unguarded_run_cannot_be_recorded_keeps_waiting() {
         assert!(f.state().work(A).unwrap().is_none());
         assert_eq!(f.task(A)["managedSkip"]["reason"], "refused");
     }
+}
+
+fn block_all(f: &Fixture) {
+    let mut excluded = f.host.excluded.lock().unwrap();
+    excluded.extend(["codex".to_owned(), "opencode".to_owned()]);
+}
+
+#[test]
+fn a_new_plain_task_with_no_runner_left_ends_and_names_each_reason() {
+    let f = Fixture::new();
+    block_all(&f);
+    fresh(&f, A, 1.0);
+    assert_eq!(f.tick(10.0).refused, [A]);
+    let task = f.task(A);
+    assert_eq!(task["state"], "failed");
+    assert_eq!(
+        task["result"]["report"],
+        "no executor available (codex: Blocked by you, opencode: Blocked by you)"
+    );
+    assert_eq!(task["result"]["status"], "failed");
+    assert!(task.get("queue").is_none());
+    // A task that already waits is the queue's: it goes on waiting, as in `drain.ts`.
+    f.create(B, 2.0, |t| t["brief"]["goal"] = json!("other"));
+    f.tick(11.0);
+    assert_eq!(f.task(B)["state"], "queued");
+}
+
+#[test]
+fn a_new_plain_task_whose_runners_are_out_of_budget_ends_as_limit() {
+    let f = Fixture::new();
+    *f.host.providers.lock().unwrap() = Some(Box::new(|| {
+        ["opencode", "codex"]
+            .map(|id| {
+                let mut p = provider(id, if id == "codex" { "codex" } else { "oc" });
+                p["eligibility"]["state"] = json!("ineligible");
+                p["eligibility"]["budget"] = json!("exhausted");
+                p["eligibility"]["reasons"] =
+                    json!([{"code": "budget_exhausted", "evidenceIds": []}]);
+                p
+            })
+            .to_vec()
+    }));
+    fresh(&f, A, 1.0);
+    assert_eq!(f.tick(10.0).refused, [A]);
+    let task = f.task(A);
+    assert_eq!(task["state"], "limit", "{task}");
+    let report = task["result"]["report"].as_str().unwrap();
+    assert!(report.starts_with("no executor available (codex: "), "{report}");
+}
+
+#[test]
+fn a_broken_runner_is_named_with_its_reason() {
+    let f = Fixture::new();
+    block_all(&f);
+    pacer_exec::broken::mark_broken(f.dir.path(), "codex", "exit 127", 5).unwrap();
+    fresh(&f, A, 1.0);
+    f.tick(10.0);
+    let result = &f.task(A)["result"];
+    assert_eq!(result["report"], "executor not working: exit 127");
+    assert_eq!(result["brokenExecutor"], "codex");
+    assert_eq!(result["executor"], "codex");
+}
+
+#[test]
+fn a_requested_runner_the_person_blocked_ends_the_task_and_is_never_swapped() {
+    let f = Fixture::new();
+    f.host.excluded.lock().unwrap().insert("codex".into());
+    f.create(A, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["requestedExecutor"] = json!("codex");
+    });
+    assert_eq!(f.tick(10.0).refused, [A]);
+    assert_eq!(
+        f.task(A)["result"]["report"],
+        "pacer runner error: requested executor \"codex\" is unavailable (Blocked by you)"
+    );
+}
+
+#[test]
+fn a_requested_runner_that_is_not_installed_falls_back_and_says_so() {
+    let f = Fixture::new();
+    *f.host.providers.lock().unwrap() = Some(Box::new(|| {
+        let mut codex = provider("codex", "codex");
+        codex["installed"] = json!(false);
+        vec![provider("opencode", "oc"), codex]
+    }));
+    f.create(A, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["requestedExecutor"] = json!("codex");
+    });
+    assert_eq!(f.tick(10.0).launched, [A]);
+    let task = f.task(A);
+    assert_eq!(task["executor"], "opencode");
+    assert_eq!(task["executorFallback"]["requested"], "codex");
+    assert_eq!(task["executorFallback"]["executor"], "opencode");
+    assert_eq!(task["executorFallback"]["reason"], "not installed");
+}
+
+#[test]
+fn a_requested_runner_that_is_full_is_waited_for_not_swapped() {
+    let f = Fixture::new();
+    f.host.signals.lock().unwrap().memory_pressure = Some(Pressure::Critical);
+    f.create(A, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["requestedExecutor"] = json!("codex");
+    });
+    f.tick(10.0);
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert_eq!(task["queue"]["reason"], "machine_memory_pressure");
+}
+
+#[test]
+fn a_persons_strict_root_with_no_runner_still_waits() {
+    let f = Fixture::new();
+    block_all(&f);
+    *f.host.engine.lock().unwrap() = Some(Box::new(|_, _| Ok(preview(&[], &[], "queue"))));
+    f.create_with(A, 1.0, strict(), |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["origin"] = json!("human");
+    });
+    f.tick(10.0);
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued", "{task}");
+    assert_eq!(task["queue"]["reason"], "waiting_retry");
+}
+
+#[test]
+fn a_new_conversation_waits_for_the_runner_the_person_chose() {
+    let f = Fixture::new();
+    f.host.excluded.lock().unwrap().insert("codex".into());
+    f.create(A, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["requestedExecutor"] = json!("codex");
+        t["interactionMode"] = json!("conversation");
+    });
+    f.tick(10.0);
+    let task = f.task(A);
+    assert_eq!(task["state"], "queued");
+    assert_eq!(task["queue"]["detail"], "Blocked by you");
 }

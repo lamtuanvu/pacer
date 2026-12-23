@@ -32,6 +32,9 @@ pub(super) struct Routed {
     /// (`routableCandidates`): what a person's root is judged on.
     pub routable: Vec<String>,
     pub tool: Option<ToolRoute>,
+    /// The requested runner is a preference: `candidates` holds every runner that could take the
+    /// task when it cannot (`requested`, `src/tasks/runner.ts`).
+    pub prefers: bool,
 }
 
 pub(super) struct Inputs<'a> {
@@ -42,6 +45,9 @@ pub(super) struct Inputs<'a> {
     pub kind: Option<&'a str>,
     pub needs: &'a [String],
     pub allow_delegation: bool,
+    /// The first look at a plain task that has no session to keep: another runner may take it
+    /// when the requested one is unavailable (`executorFallback`).
+    pub may_fall_back: bool,
     pub hosts: &'a dyn HostRunner,
     /// The `filterExecutors` hook over the candidates a pinned request does not already fix.
     pub filter: &'a dyn Fn(&[String]) -> Vec<String>,
@@ -116,7 +122,14 @@ pub(super) fn route(input: &Inputs<'_>) -> Result<Routed, Refusal> {
         });
         qualified = Some(tool.qualified.clone());
     }
-    if (input.task["kind"] == "orchestrate" || pins_request(request, qualified.as_deref()))
+    let prefers = input.may_fall_back && request.is_some();
+    if prefers {
+        // The request is not filtered; a runner that stands in for it is.
+        if !request.is_some_and(|r| candidates.iter().any(|c| c == r)) {
+            let kept = (input.filter)(&candidates);
+            candidates.retain(|c| kept.contains(c));
+        }
+    } else if (input.task["kind"] == "orchestrate" || pins_request(request, qualified.as_deref()))
         && let Some(id) = request
     {
         candidates.retain(|c| c == id);
@@ -130,6 +143,7 @@ pub(super) fn route(input: &Inputs<'_>) -> Result<Routed, Refusal> {
         candidates,
         routable,
         tool,
+        prefers,
     })
 }
 
