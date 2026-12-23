@@ -5,19 +5,22 @@
       "name": "client.control.claim",
       "status": "native",
       "reason": "S5.3: native on both doors, core-off included. The in-memory control broker is `pacer-machine-ops::client_control`: workers capped at 64 (32 for canvas pages), page lease 60 s and canvas lease 150 s, tokens from the OS random source and compared in constant time, pruned on every call, state lost on restart by design. Scoped callers are refused `not_allowed`. `crates/acceptance/tests/clients.rs` K2 to K6.",
-      "slice": "S5.3"
+      "slice": "S5.3",
+      "exception": "while the core is on every call for a worker the Rust broker did not enrol forwards, because it may be the core's canvas report worker. A deletion step (D5) closes it."
     },
     {
       "name": "client.control.complete",
       "status": "native",
       "reason": "S5.3: native on both doors, core-off included. The in-memory control broker is `pacer-machine-ops::client_control`: workers capped at 64 (32 for canvas pages), page lease 60 s and canvas lease 150 s, tokens from the OS random source and compared in constant time, pruned on every call, state lost on restart by design. Scoped callers are refused `not_allowed`. `crates/acceptance/tests/clients.rs` K2 to K6.",
-      "slice": "S5.3"
+      "slice": "S5.3",
+      "exception": "while the core is on every call for a request the Rust broker does not hold forwards, because it may be the core's canvas report request. A deletion step (D5) closes it."
     },
     {
       "name": "client.control.enroll",
       "status": "native",
       "reason": "S5.3: native on both doors, core-off included. The in-memory control broker is `pacer-machine-ops::client_control`: workers capped at 64 (32 for canvas pages), page lease 60 s and canvas lease 150 s, tokens from the OS random source and compared in constant time, pruned on every call, state lost on restart by design. Scoped callers are refused `not_allowed`. `crates/acceptance/tests/clients.rs` K2 to K6.",
-      "slice": "S5.3"
+      "slice": "S5.3",
+      "exception": "while the core is on, enrolling a canvas report worker forwards, because the core's canvas broker hands out those requests. A deletion step (D5) closes it."
     },
     {
       "name": "client.control.request",

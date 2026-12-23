@@ -3,45 +3,51 @@
   "operations": [
     {
       "name": "session.agent.create",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: the independent agent spawn, plugin IPC, admission and native session identity stay in Core. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::agent_sessions` (SW5): the session row in `agent_sessions` and one run folder per attempt under `agent-sessions/`, the policy plugins (`delegate`, then `route`; an amendment refuses), the locks, the 16-session cap, the executor's slots and the machine guard, the workspace checks, the stored account key and the PTY host. Starting one invalidates the task's acceptance and review (`agent_checks`), and the service checks the task again once its sessions have ended. The same `request_id` returns the same session. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)",
+      "exception": "while the core is on every call forwards after the caller and the params are checked, because the core owns the sessions it started; the native answer is the core-off service's. Tracked as SW5-1 in docs/testing/m3-sw5-divergences.md; a deletion step (D5) closes it."
     },
     {
       "name": "session.agent.end",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: the effectful lifecycle (stop, fresh attempt, resume) and its `expect_rev` orchestration stay in Core. The native vt100 replay gate remains **NO-GO**; the session WebSocket route itself is native since 2026-12-01 (entry below). Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::agent_sessions` (SW5): the session row in `agent_sessions` and one run folder per attempt under `agent-sessions/`, the policy plugins (`delegate`, then `route`; an amendment refuses), the locks, the 16-session cap, the executor's slots and the machine guard, the workspace checks, the stored account key and the PTY host. Starting one invalidates the task's acceptance and review (`agent_checks`), and the service checks the task again once its sessions have ended. `end` stops the attempt's process and keeps the row. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)",
+      "exception": "while the core is on every call forwards after the caller and the params are checked, because the core owns the sessions it started; the native answer is the core-off service's. Tracked as SW5-1 in docs/testing/m3-sw5-divergences.md; a deletion step (D5) closes it."
     },
     {
       "name": "session.agent.get",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: the reads stay in Core because they combine the store with live run probes and the executor-session refusal. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::agents_ops` over `pacer_sessions::agents`: one stored row joined with its live run probe, refused to an executor session. With the core off `ownerTask` is the task as `task.get` shows it; the core-on answer still carries the stored record. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)",
+      "exception": "while the core is on, a request with an assistant grant, a `__proto__` key, several unknown keys or a number past the safe integers, and an HTTP body that is not JSON to serde, forward, because the core words its own answer. A deletion step (D5) closes it."
     },
     {
       "name": "session.agent.list",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: the reads stay in Core because they combine the store with live run probes and the executor-session refusal. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::agents_ops` over `pacer_sessions::agents`: the stored rows joined with the live run probes, refused to an executor session. With the core off `ownerTask` is the task as `task.get` shows it; the core-on answer still carries the stored record. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)",
+      "exception": "while the core is on, a request with an assistant grant, a `__proto__` key, several unknown keys or a number past the safe integers, and an HTTP body that is not JSON to serde, forward, because the core words its own answer. A deletion step (D5) closes it."
     },
     {
       "name": "session.agent.resume",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: the effectful lifecycle (stop, fresh attempt, resume) and its `expect_rev` orchestration stay in Core. The native vt100 replay gate remains **NO-GO**; the session WebSocket route itself is native since 2026-12-01 (entry below). Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::agent_sessions` (SW5): the session row in `agent_sessions` and one run folder per attempt under `agent-sessions/`, the policy plugins (`delegate`, then `route`; an amendment refuses), the locks, the 16-session cap, the executor's slots and the machine guard, the workspace checks, the stored account key and the PTY host. Starting one invalidates the task's acceptance and review (`agent_checks`), and the service checks the task again once its sessions have ended. `resume` continues the reported agent session with the model and the account it started with. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)",
+      "exception": "while the core is on every call forwards after the caller and the params are checked, because the core owns the sessions it started; the native answer is the core-off service's. Tracked as SW5-1 in docs/testing/m3-sw5-divergences.md; a deletion step (D5) closes it."
     },
     {
       "name": "session.agent.retry",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: the effectful lifecycle (stop, fresh attempt, resume) and its `expect_rev` orchestration stay in Core. The native vt100 replay gate remains **NO-GO**; the session WebSocket route itself is native since 2026-12-01 (entry below). Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::agent_sessions` (SW5): the session row in `agent_sessions` and one run folder per attempt under `agent-sessions/`, the policy plugins (`delegate`, then `route`; an amendment refuses), the locks, the 16-session cap, the executor's slots and the machine guard, the workspace checks, the stored account key and the PTY host. Starting one invalidates the task's acceptance and review (`agent_checks`), and the service checks the task again once its sessions have ended. `retry` starts a fresh attempt. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)",
+      "exception": "while the core is on every call forwards after the caller and the params are checked, because the core owns the sessions it started; the native answer is the core-off service's. Tracked as SW5-1 in docs/testing/m3-sw5-divergences.md; a deletion step (D5) closes it."
     },
     {
       "name": "session.attachment.prepare",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). Rust also answers the unknown task, the conversation gate and the not-running conflict from the task record. An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: the attachment claim and agent-specific delivery preparation stay in Core. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::conversation` (S5.8): claims an uploaded file of the session's draft and returns the reference to type. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)"
     },
     {
       "name": "session.context",
@@ -51,39 +57,41 @@
     },
     {
       "name": "session.create",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). Oversized attachment lists stay forwarded. An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: the idempotent start stays in Core: attachment draft claim, `prepareDelegate` admission, work grants and `launchTaskRunner` spawn. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::conversation` (S5.8): the idempotent start in a PTY, attachment claims, a new worktree or an existing checkout. With the core off the policy plugins are asked first (a policy may move the session to its own worktree), an endpoint account gets its rendered configuration and key, and an Orca account is refused. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)",
+      "exception": "while the core is on, a closed policy, an enabled policy-plugin grant, and a runner with an endpoint connection or an Orca account forward it, because the core asks the plugins and resolves those accounts. A deletion step (D5) closes it."
     },
     {
       "name": "session.draft.create",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). Rust creates the private draft in the shared `attachment_drafts` table (`pacer_store::attachments::create_draft`), including the table creation TypeScript performs. Residual: a store Rust cannot open or write stays with Core. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer_store::attachments::create_draft` (S5.8): the private draft in `attachment_drafts`. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)"
     },
     {
       "name": "session.end",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). Rust also answers the unknown task, the conversation gate and the stale `expect_rev` from the task record. An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: `taskStop` orchestration, runner supervision and conversation activity publication stay in Core. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::conversation` (S5.8): commits the stop under `expect_rev`, then stops the authenticated session host; a stop that cannot be confirmed is recorded and retried. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)"
     },
     {
       "name": "session.file.read",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). Rust also answers the unknown session, the changed attempt and the remote or Orca refusal from the task record. An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: the secure workspace reader (`openat` traversal, private-state checks, revision conflicts) stays in Core. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::files`: the secure workspace reader (`openat` traversal, private-state checks, revision conflicts). No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)"
     },
     {
       "name": "session.prepare",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: executor capability discovery, repo and workspace validation and plugin-backed preparation stay in Core. Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::conversation_prepare` (S5.8): the repository, its branches and checkouts, and every executor with its CLI probe and routing exclusion. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)"
     },
     {
       "name": "session.resume",
-      "status": "selective",
-      "reason": "`pacer-task-ops::session_lifecycle_ops` refuses enforcement identities and validates the params as Zod does (issue text and schema order). Rust answers no record refusal here, because Core's update admission (`withWork`) decides first. An admitted request reaches Core through the private bridge over HTTP (`/_internal/session-lifecycle`, no deadline, with the caller's client headers) and unchanged over stdio, where the Core child answers forwarded requests concurrently. Residual: the live session probe, executor resume capability, prepared admission, queue mutation and runner spawn stay in Core. The native vt100 replay gate remains **NO-GO**; the session WebSocket route itself is native since 2026-12-01 (entry below). Work-grant and assistant-grant callers, and inputs only JavaScript reads exactly (inexact numbers, `__proto__`, several unknown keys), stay forwarded. Parity: `test/native-session-lifecycle-parity.test.ts`, `test/session-lifecycle-bridge-access.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-session-ops::conversation` (S5.8): resumes the reported agent session once the previous process is confirmed gone. With the core off the policy plugins are asked first, an endpoint account gets its rendered configuration and key, and an Orca account is refused. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)",
+      "exception": "while the core is on, a closed policy, an enabled policy-plugin grant, and a runner with an endpoint connection or an Orca account forward it, because the core asks the plugins and resolves those accounts. A deletion step (D5) closes it."
     }
   ]
 }
