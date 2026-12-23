@@ -253,10 +253,27 @@ fn a_hung_sibling_is_killed_after_five_seconds_and_asked_once() {
 }
 
 #[test]
+fn a_sibling_that_could_not_be_started_is_asked_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, bin, ctx) = with_sibling(&format!("echo pacer {}", current_version()));
+    let row = row("assistant-pacer").expect("row");
+    let mode = |mode| {
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    // Changing the mode changes neither the size nor the modification time the cache goes by.
+    mode(0o644);
+    let state = state_in(&ctx, row, &config(&[], json!({})));
+    assert_eq!(state.state, "refused");
+    assert!(state.error.is_some_and(|e| e.contains("reports unknown")));
+    mode(0o755);
+    assert_eq!(state_in(&ctx, row, &config(&[], json!({}))).state, "idle");
+}
+
+#[test]
 fn a_sibling_that_leaves_its_output_open_does_not_hold_the_caller() {
     let (_dir, bin, _) = with_sibling("sleep 5 &\necho pacer 1.2.3");
     let started = std::time::Instant::now();
-    assert_eq!(version_output(&bin, Duration::from_secs(2)), None);
+    assert_eq!(version_output(&bin, Duration::from_secs(2)).unwrap(), None);
     assert!(
         started.elapsed() < Duration::from_secs(4),
         "{:?}",
