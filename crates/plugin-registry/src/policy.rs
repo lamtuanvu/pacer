@@ -127,6 +127,7 @@ impl PolicyProvider for PluginPolicy {
         };
         let loaded = match found.outcome {
             Ok(loaded) => loaded,
+            Err(_) if raw["installed"][id]["policy"] == false => return PolicyRole::NotPolicy,
             // A manifest that cannot be read may have been a policy plugin.
             Err(reason) => return self.unverified(ctx, id, &format!("it is refused: {reason}")),
         };

@@ -446,6 +446,38 @@ async fn a_missing_folder_counts_only_for_a_grant_that_may_be_a_policy() {
     w.host.shutdown().await;
 }
 
+/// A refused manifest counts only for a grant that may be a policy (TS `policyUnavailable`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_manifest_is_skipped_when_its_grant_says_it_is_no_policy() {
+    let w = world(&[], &[], "closed");
+    let _guard = policy::register(&w.host);
+    let provider = provider(&w.fx.ctx.pacer_home).unwrap();
+    let mut other_host = support::manifest(ID);
+    other_host["host"] = json!(">=99.0.0");
+    for manifest in ["{not json".to_owned(), other_host.to_string()] {
+        fs::write(w.dir.join("pacer-plugin.json"), manifest).unwrap();
+        for (policy, skipped) in [
+            (json!(false), true),
+            (json!(true), false),
+            (Value::Null, false),
+        ] {
+            let mut grant = json!({"version": "1.0.0", "capabilities": ["log"], "mcpTools": []});
+            if !policy.is_null() {
+                grant["policy"] = policy.clone();
+            }
+            edit_config(&w.fx.ctx, ID, Some(false), Some(Some(grant))).unwrap();
+            let role = provider.resolve(&w.fx.ctx, ID);
+            assert_eq!(matches!(role, PolicyRole::NotPolicy), skipped, "{policy}");
+            assert_eq!(
+                matches!(role, PolicyRole::Unavailable(_)),
+                !skipped,
+                "{policy}"
+            );
+        }
+    }
+    w.host.shutdown().await;
+}
+
 /// A stored grant under a bundled plugin's id is no policy, whatever its `policy` key says and
 /// whether or not a folder of that name exists (TS `policyUnavailable` skips bundled rows). A real
 /// policy plugin beside it still decides.
