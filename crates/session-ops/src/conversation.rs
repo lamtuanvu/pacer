@@ -515,7 +515,7 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         .map_err(store_error)?;
     let outcome = async {
         if let Some(dir) = session_directory(ctx, id)? {
-            use super::conversation_liveness::{Liveness, observe};
+            use pacer_agent_sessions::liveness::{Liveness, observe};
             match observe(
                 ctx,
                 &dir,
@@ -575,7 +575,7 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         ));
     }
     if let Some(dir) = session_directory(ctx, id)? {
-        use super::conversation_liveness::{Liveness, observe};
+        use pacer_agent_sessions::liveness::{Liveness, observe};
         let saved_pid = read_run(&dir).pid.or_else(|| record["runnerPid"].as_i64());
         let mut state = observe(ctx, &dir, saved_pid)?;
         if state == Liveness::Unknown {
@@ -808,13 +808,13 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
             continue;
         }
         let run = read_run(Path::new(dir));
-        let liveness = super::conversation_liveness::observe(
+        let liveness = pacer_agent_sessions::liveness::observe(
             ctx,
             Path::new(dir),
             run.pid.or_else(|| record["runnerPid"].as_i64()),
         )?;
         if record["state"] == "stopped" {
-            if liveness == super::conversation_liveness::Liveness::Dead
+            if liveness == pacer_agent_sessions::liveness::Liveness::Dead
                 && record["conversation"]["stopPending"] == true
             {
                 store
@@ -835,7 +835,7 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
             }
             if (record["conversation"]["endReason"] == "user"
                 || record["conversation"]["stopPending"] == true)
-                && let super::conversation_liveness::Liveness::Alive(pid) = liveness
+                && let pacer_agent_sessions::liveness::Liveness::Alive(pid) = liveness
             {
                 let dir = std::path::PathBuf::from(dir);
                 std::thread::spawn(move || {
@@ -861,7 +861,7 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
         let identity_changed = reported_identity
             .as_ref()
             .is_some_and(|id| record["conversation"]["agentSessionId"].as_str() != Some(id));
-        let ended = liveness == super::conversation_liveness::Liveness::Dead;
+        let ended = liveness == pacer_agent_sessions::liveness::Liveness::Dead;
         let activity = if ended {
             "ended"
         } else {

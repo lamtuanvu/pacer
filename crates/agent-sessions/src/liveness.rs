@@ -1,5 +1,4 @@
 //! One fail-closed liveness decision for end, recovery and resume.
-#![allow(clippy::result_large_err)]
 use pacer_foundation::{Ctx, api::CoreError, fsutil::write_private};
 use std::{
     path::Path,
@@ -7,13 +6,13 @@ use std::{
 };
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Liveness {
+pub enum Liveness {
     Alive(i64),
     Dead,
     Unknown,
 }
 
-pub(crate) fn observe(ctx: &Ctx, dir: &Path, pid: Option<i64>) -> Result<Liveness, CoreError> {
+pub fn observe(ctx: &Ctx, dir: &Path, pid: Option<i64>) -> Result<Liveness, CoreError> {
     let marker = dir.join("conversation-missing");
     let output = Command::new("ps")
         .args(["-ww", "-axo", "pid=,command="])
@@ -56,13 +55,13 @@ pub(crate) fn observe(ctx: &Ctx, dir: &Path, pid: Option<i64>) -> Result<Livenes
     if std::fs::read_to_string(&marker).ok().as_deref() == Some(&key) {
         return Ok(Liveness::Dead);
     }
-    write_private(&marker, key.as_bytes()).map_err(super::conversation::internal)?;
+    write_private(&marker, key.as_bytes()).map_err(crate::internal)?;
     Ok(Liveness::Unknown)
 }
 fn remove_marker(path: &Path) -> Result<(), CoreError> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(super::conversation::internal(e)),
+        Err(e) => Err(crate::internal(e)),
     }
 }

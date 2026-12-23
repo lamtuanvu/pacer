@@ -129,7 +129,7 @@ pub async fn native_lifecycle_call(
             let id = params["id"].as_str().unwrap_or_default().to_owned();
             let reply = task_stop_native(ctx, params).await?;
             // Added agent sessions and their checks end with the task, a settled one included.
-            let stopped = pacer_session_ops::agent_sessions::task_stopped(ctx, &id)?;
+            let stopped = pacer_agent_sessions::task_stopped(ctx, &id)?;
             Ok(stopped.map_or(reply, |task| {
                 pacer_task_ops::task_reads::summarize_api_task(&task)
             }))

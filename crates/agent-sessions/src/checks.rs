@@ -5,13 +5,12 @@
 //! settled, the service runs the acceptance again, in a run folder of its own so that a restarted
 //! service finds the same run, and publishes the outcome with the diff. Until then the checkout
 //! stays reserved for the task.
-#![allow(clippy::result_large_err)]
-use crate::conversation::internal;
+use crate::{internal, locks};
 use pacer_exec::verify::{ExecResult, ExecSpec, verify_repo_with};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
-    lock::{LockOptions, with_lock},
+    lock::with_lock,
 };
 use pacer_session_host::run_dir::{RunSpec, SessionMode, start_run, stop_run};
 use pacer_sessions::{
@@ -37,13 +36,6 @@ const TERMINAL: [&str; 6] = [
     "stopped",
     "needs_input",
 ];
-
-pub(crate) fn locks() -> LockOptions {
-    LockOptions {
-        stale: Duration::from_secs(600),
-        ..LockOptions::default()
-    }
-}
 
 /// Creates the table, and the columns a database of an earlier version lacks.
 fn schema(db: &Connection) -> rusqlite::Result<()> {
@@ -120,7 +112,7 @@ fn terminal(task: &Value) -> bool {
 
 /// Any new attempt invalidates the older checks and the review. The caller owns the registry and
 /// the task's clean lock.
-pub(crate) fn invalidate(ctx: &Ctx, store: &mut TaskStore, id: &str) -> Result<(), CoreError> {
+pub fn invalidate(ctx: &Ctx, store: &mut TaskStore, id: &str) -> Result<(), CoreError> {
     schema(store.connection().map_err(internal)?).map_err(internal)?;
     let task = store
         .read(id)
@@ -147,7 +139,7 @@ pub(crate) fn invalidate(ctx: &Ctx, store: &mut TaskStore, id: &str) -> Result<(
             Ok(())
         })
         .map(|_| ())
-        .map_err(crate::conversation::store_error)
+        .map_err(crate::store_error)
 }
 
 fn check_dir(ctx: &Ctx, check: &AgentCheck) -> PathBuf {

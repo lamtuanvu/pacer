@@ -1,5 +1,4 @@
 //! Native session and terminal operations.
-pub mod agent_checks;
 pub mod agent_sessions;
 pub mod agents_ops;
 pub mod conversation;
@@ -17,5 +16,3 @@ mod session_policy;
 pub mod takeover;
 pub mod terminal_ops;
 pub mod terminals;
-
-mod conversation_liveness;

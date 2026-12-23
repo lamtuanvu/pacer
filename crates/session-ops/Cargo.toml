@@ -20,6 +20,7 @@ sha2 = "0.10"
 sha1 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+pacer-agent-sessions = { path = "../agent-sessions" }
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-js-json = { path = "../js-json" }
@@ -35,7 +36,6 @@ pacer-engine = { path = "../engine" }
 pacer-exec = { path = "../exec" }
 pacer-endpoints = { path = "../endpoints" }
 pacer-routing = { path = "../routing" }
-pacer-task-files = { path = "../task-files" }
 rusqlite = { version = "0.41", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]

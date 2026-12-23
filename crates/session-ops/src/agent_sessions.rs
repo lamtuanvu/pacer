@@ -6,37 +6,34 @@
 //! policy is asked before any lock on the task; what it decided from is compared again under them.
 #![allow(clippy::result_large_err)]
 use crate::{
-    agent_checks,
     conversation::{internal, invalid, refused, text},
     conversation_launch::{self, PreparedLaunch},
-    conversation_liveness::{Liveness, observe},
     conversation_prepare::{self as preparation, Executor, Need},
     session_policy::{self, Amend, Asked},
 };
-use pacer_foundation::{
-    Ctx,
-    api::{Code, CoreError},
-    lock::with_lock_async,
+use pacer_agent_sessions::{
+    checks, conflict, finish, locked,
+    registry::{native_id, note_attempt, open, owner, parse, private_dir, run_dir, save, stored},
 };
+use pacer_foundation::{Ctx, api::CoreError};
 use pacer_routing::{
     capacity::{SLOT_STATES, SlotUse, slot_block},
     machine::Signals,
     runner::runner_host,
 };
-use pacer_session_host::run_dir::{start_run, stop_run_recovered};
+use pacer_session_host::run_dir::start_run;
 use pacer_sessions::{
     agents::{
-        StoredAgentSession, active_agent_sessions, agent_checks_pending, canonical,
-        get_agent_session, workspace_busy,
+        StoredAgentSession, active_agent_sessions, canonical, get_agent_session, workspace_busy,
     },
     run::read_run,
 };
 use pacer_store::{TaskFilter, TaskStore};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    os::unix::fs::{DirBuilderExt, MetadataExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -44,130 +41,8 @@ const MAX_ACTIVE: usize = 16;
 const START_FAILED: &str =
     "Could not launch agent session. Check the selected account and agent installation.";
 
-fn conflict(message: impl Into<String>) -> CoreError {
-    CoreError::new(Code::Conflict, message)
-}
-
 fn sha(text: &str) -> String {
     format!("{:x}", Sha256::digest(text))
-}
-
-/// Holds one named lock around `f`, as `withLock(.., {staleMs: 600000})`.
-async fn locked<T, F: Future<Output = Result<T, CoreError>>>(
-    ctx: &Ctx,
-    name: &str,
-    f: impl FnOnce() -> F,
-) -> Result<T, CoreError> {
-    with_lock_async(ctx, name, agent_checks::locks(), f)
-        .await
-        .map_err(internal)?
-}
-
-/// Creates what is missing. A complete schema is only read: an operation that has nothing to write
-/// yet must not wait for the database's one writer.
-fn schema(db: &Connection) -> rusqlite::Result<()> {
-    let complete: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='agent_session_revision_delete')",
-        [],
-        |r| r.get(0),
-    )?;
-    if complete {
-        return Ok(());
-    }
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS agent_sessions (id TEXT PRIMARY KEY, task TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, record TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_session_revision(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL);
-INSERT OR IGNORE INTO agent_session_revision VALUES(1,0);",
-    )?;
-    for action in ["INSERT", "UPDATE", "DELETE"] {
-        db.execute_batch(&format!(
-            "CREATE TRIGGER IF NOT EXISTS agent_session_revision_{} AFTER {action} ON agent_sessions BEGIN UPDATE agent_session_revision SET generation=generation+1 WHERE id=1; END",
-            action.to_lowercase()
-        ))?;
-    }
-    Ok(())
-}
-
-fn open(ctx: &Ctx) -> Result<TaskStore, CoreError> {
-    let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
-    schema(store.connection().map_err(internal)?).map_err(internal)?;
-    Ok(store)
-}
-
-fn owner(store: &mut TaskStore, id: &str) -> Result<Value, CoreError> {
-    let task = if pacer_store::is_task_id(id) {
-        store.read(id).map_err(internal)?
-    } else {
-        None
-    };
-    task.ok_or_else(|| CoreError::new(Code::UnknownTask, format!("unknown task {id}")))
-}
-
-fn parse(record: &str) -> Result<StoredAgentSession, CoreError> {
-    serde_json::from_str(record).map_err(|_| conflict("Session reservations could not be read"))
-}
-
-fn stored(store: &mut TaskStore, task: &str, id: &str) -> Result<StoredAgentSession, CoreError> {
-    owner(store, task)?;
-    let record: Option<String> = store
-        .connection()
-        .map_err(internal)?
-        .query_row(
-            "SELECT record FROM agent_sessions WHERE id=? AND task=?",
-            [id, task],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(internal)?;
-    parse(&record.ok_or_else(|| invalid("Agent session does not belong to this task"))?)
-}
-
-fn save(store: &mut TaskStore, s: &StoredAgentSession) -> Result<(), CoreError> {
-    let record = serde_json::to_string(s).map_err(internal)?;
-    store
-        .connection()
-        .map_err(internal)?
-        .execute(
-            "UPDATE agent_sessions SET record=? WHERE id=? AND task=?",
-            [&record, &s.id, &s.task_id],
-        )
-        .map(|_| ())
-        .map_err(internal)
-}
-
-fn run_dir(ctx: &Ctx, s: &StoredAgentSession) -> PathBuf {
-    ctx.pacer_home
-        .join("agent-sessions")
-        .join(&s.id)
-        .join(s.attempt.to_string())
-}
-
-fn private_dir(dir: &Path) -> Result<(), CoreError> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(internal)
-}
-
-/// The current attempt's entry, with only what is known of it.
-fn attempt(s: &StoredAgentSession) -> Value {
-    let mut entry = json!({"number": s.attempt, "state": s.state});
-    if let Some(id) = &s.native_id {
-        entry["nativeId"] = json!(id);
-    }
-    if let Some(error) = &s.error {
-        entry["error"] = json!(error);
-    }
-    entry
-}
-
-fn note_attempt(s: &mut StoredAgentSession) {
-    let entry = attempt(s);
-    match s.attempts.last_mut() {
-        Some(last) if last["number"] == s.attempt => *last = entry,
-        _ => s.attempts.push(entry),
-    }
 }
 
 fn testing(task: &Value) -> bool {
@@ -534,7 +409,7 @@ pub async fn create(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
                         admissible(ctx, &current, &s.cwd, "starting another")?;
                         too_many(ctx)?;
                         slot_reason(ctx, store, &s.executor, None)?;
-                        agent_checks::invalidate(ctx, store, task_id)?;
+                        checks::invalidate(ctx, store, task_id)?;
                         let record = serde_json::to_string(s).map_err(internal)?;
                         store
                             .connection()
@@ -555,53 +430,6 @@ pub async fn create(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         .await
     })
     .await
-}
-
-/// Stops the session's process and confirms that it is gone.
-async fn stop_process(ctx: &Ctx, dir: &Path) -> Result<(), CoreError> {
-    let run = read_run(dir);
-    if run.exit.is_some() || !dir.exists() {
-        return Ok(());
-    }
-    let mut state = observe(ctx, dir, run.pid)?;
-    if state == Liveness::Unknown {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        state = observe(ctx, dir, run.pid)?;
-    }
-    match state {
-        Liveness::Alive(pid) => stop_run_recovered(dir, pid, 2000)
-            .await
-            .map(|_| ())
-            .map_err(internal),
-        Liveness::Dead => Ok(()),
-        Liveness::Unknown => Err(conflict(
-            "Session stop identity is unknown; retry to finish stopping",
-        )),
-    }
-}
-
-async fn finish(
-    ctx: &Ctx,
-    store: &mut TaskStore,
-    s: &mut StoredAgentSession,
-) -> Result<(), CoreError> {
-    let native = native_id(ctx, s);
-    stop_process(ctx, &run_dir(ctx, s)).await?;
-    s.state = "ended".into();
-    s.native_id = native;
-    s.rev += 1;
-    s.error = None;
-    note_attempt(s);
-    save(store, s)
-}
-
-/// The identity the agent reported, else the one it was started with.
-fn native_id(ctx: &Ctx, s: &StoredAgentSession) -> Option<String> {
-    std::fs::read_to_string(run_dir(ctx, s).join("agent-session-id"))
-        .ok()
-        .map(|id| id.trim().to_owned())
-        .filter(|id| pacer_sessions::params::valid_session_id(id))
-        .or_else(|| s.native_id.clone())
 }
 
 /// `changeAgentSession`: `end`, `retry` or `resume`.
@@ -675,7 +503,7 @@ pub async fn change(ctx: &Ctx, params: &Value, action: &str) -> Result<Value, Co
                         }
                         s.native_id = native_id(ctx, s);
                         note_attempt(s);
-                        agent_checks::invalidate(ctx, store, task_id)?;
+                        checks::invalidate(ctx, store, task_id)?;
                         s.native_id = next.native_id.clone();
                         s.attempt += 1;
                         s.rev += 1;
@@ -695,69 +523,6 @@ pub async fn change(ctx: &Ctx, params: &Value, action: &str) -> Result<Value, Co
         .await
     })
     .await
-}
-
-/// Whether stopping `task` has to end added sessions or their checks.
-fn held(ctx: &Ctx, task: &str) -> bool {
-    agent_checks_pending(ctx, task) || active_agent_sessions(ctx).iter().any(|s| s.task_id == task)
-}
-
-async fn release(ctx: &Ctx, task: &str) -> Result<(), CoreError> {
-    locked(ctx, "agent-sessions", || async {
-        let mut store = open(ctx)?;
-        for mut s in active_agent_sessions(ctx) {
-            if s.task_id == task {
-                finish(ctx, &mut store, &mut s).await?;
-            }
-        }
-        Ok(())
-    })
-    .await?;
-    agent_checks::stop(ctx, task).await
-}
-
-/// The part of `taskStop` that ends a task's added sessions and their checks. Call it once the
-/// stop of the task itself is recorded. A task that had settled becomes stopped and is returned;
-/// the processes are ended beside the caller.
-pub fn task_stopped(ctx: &Ctx, task: &str) -> Result<Option<Value>, CoreError> {
-    if !held(ctx, task) {
-        return Ok(None);
-    }
-    let mut store = open(ctx)?;
-    let settled = !matches!(
-        text(&owner(&mut store, task)?, "state"),
-        "queued" | "running" | "stopped"
-    );
-    let stopped = if settled {
-        let written = store.update_current(task, ctx.now, |t| {
-            t["state"] = json!("stopped");
-            if t["result"].is_object() {
-                t["result"]["status"] = json!("stopped");
-            }
-            Ok(())
-        });
-        Some(written.map_err(crate::conversation::store_error)?)
-    } else {
-        None
-    };
-    let (ctx, task) = (ctx.clone(), task.to_owned());
-    std::thread::Builder::new()
-        .name("agent-stop".into())
-        .spawn(move || {
-            let ended = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(internal)
-                .and_then(|runtime| runtime.block_on(release(&ctx, &task)));
-            if let Err(error) = ended {
-                eprintln!(
-                    "pacer: could not stop task agent sessions: {}",
-                    error.message
-                );
-            }
-        })
-        .map_err(internal)?;
-    Ok(stopped)
 }
 
 #[cfg(test)]
