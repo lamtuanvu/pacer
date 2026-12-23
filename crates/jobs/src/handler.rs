@@ -1,16 +1,14 @@
 //! What a job kind plugs into the engine.
 use crate::{engine::JobEngine, store};
-use pacer_foundation::{
-    Ctx,
-    api::{Code, CoreError},
-};
+use pacer_foundation::{Ctx, api::CoreError};
 use serde_json::Value;
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin};
 use tokio_util::sync::CancellationToken;
 
 pub type JobFuture<'a> = Pin<Box<dyn Future<Output = Result<(), CoreError>> + Send + 'a>>;
 
-/// One job kind. Kinds owned by a later piece register [`NotYet`] until that piece plugs in.
+/// One job kind. The operation that starts a kind registers its handler first; a kind nothing
+/// registered is refused as unknown.
 pub trait JobHandler: Send + Sync {
     fn kind(&self) -> &'static str;
     /// The step names, in order, the job shows before it runs.
@@ -18,7 +16,7 @@ pub trait JobHandler: Send + Sync {
     fn cancellable(&self) -> bool {
         false
     }
-    /// Refuses before a job exists (a typed "not yet", an invalid target).
+    /// Refuses before a job exists (an invalid target).
     fn admit(&self, _ctx: &Ctx, _target: &str, _params: &Value) -> Result<(), CoreError> {
         Ok(())
     }
@@ -83,43 +81,4 @@ impl StepApi<'_> {
             eprintln!("pacer: job {} not saved: {error}", self.id);
         }
     }
-}
-
-/// A kind whose owning piece has not landed: starting it answers a typed `unavailable`.
-pub struct NotYet {
-    pub kind: &'static str,
-    pub owner: &'static str,
-}
-
-impl JobHandler for NotYet {
-    fn kind(&self) -> &'static str {
-        self.kind
-    }
-    fn steps(&self, _: &str, _: &Value) -> Vec<String> {
-        vec![]
-    }
-    fn admit(&self, _: &Ctx, _: &str, _: &Value) -> Result<(), CoreError> {
-        Err(CoreError::new(
-            Code::Unavailable,
-            format!("{} jobs arrive with {}", self.kind, self.owner),
-        )
-        .hint("This job kind is not native yet."))
-    }
-    fn run<'a>(&'a self, _: JobRun<'a>) -> JobFuture<'a> {
-        Box::pin(async { Ok(()) })
-    }
-}
-
-pub fn not_yet_kinds() -> Vec<Arc<dyn JobHandler>> {
-    [
-        ("host.check", "S5.10"),
-        ("host.repo.setup", "S5.10"),
-        ("host.clean", "S5.10"),
-        ("runner.check", "S2.7"),
-        ("update.apply", "S4.7"),
-        ("enforcement.probe", "S1.14"),
-    ]
-    .into_iter()
-    .map(|(kind, owner)| Arc::new(NotYet { kind, owner }) as Arc<dyn JobHandler>)
-    .collect()
 }

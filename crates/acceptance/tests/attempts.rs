@@ -543,3 +543,33 @@ fn n7_a_settled_task_open_for_messages_keeps_its_worktree_and_says_why() {
     );
     drop(service);
 }
+
+/// `pipefail` of the brief decides about a pipeline whose first stage fails, as TypeScript reads it.
+#[test]
+fn a_failing_pipeline_passes_only_without_pipefail() {
+    let sb = setup(CLAUDE);
+    claude(
+        &sb,
+        &Scenario {
+            turns: vec![vec![Act::text("all done"), Act::ok("all done")]],
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    for (pipefail, state) in [(true, "partial"), (false, "done")] {
+        let reply = sb.http(
+            &service,
+            "task.delegate",
+            json!({"goal": format!("write a note, {pipefail}"), "repo": sb.repo(),
+                "difficulty": "simple", "force": true, "acceptance": "false | true",
+                "acceptance_pipefail": pipefail}),
+        );
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        let id = reply.json()["result"]["task_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let t = settled(&sb, &service, &id);
+        assert_eq!(t["state"], state, "pipefail {pipefail}: {t}");
+    }
+}

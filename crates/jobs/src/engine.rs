@@ -1,6 +1,6 @@
 //! The job engine: creates a job record under the shared `jobs` lock, runs its handler as a
 //! task, polls the file for a cross-process cancel, and settles the record.
-use crate::handler::{JobHandler, JobRun, StepApi, not_yet_kinds};
+use crate::handler::{JobHandler, JobRun, StepApi};
 use crate::store;
 use pacer_foundation::{
     Ctx,
@@ -76,19 +76,15 @@ impl Default for JobEngine {
 
 impl JobEngine {
     pub fn new() -> Self {
-        let engine = Self {
+        Self {
             handlers: Mutex::default(),
             running: Mutex::default(),
             write: Mutex::new(()),
             daemon: AtomicBool::new(false),
-        };
-        for handler in not_yet_kinds() {
-            engine.register(handler);
         }
-        engine
     }
 
-    /// Plugs a kind in (replacing the "not yet" handler of a kind that has landed).
+    /// Plugs a kind in.
     pub fn register(&self, handler: Arc<dyn JobHandler>) {
         self.handlers
             .lock()

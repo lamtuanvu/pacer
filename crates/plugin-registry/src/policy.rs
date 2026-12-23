@@ -228,7 +228,7 @@ impl PluginHook {
         let reason = match &outcome {
             Ok(_) => return outcome,
             Err(AdapterError::Veto(why) | AdapterError::Unavailable(why)) => why.clone(),
-            Err(AdapterError::Failed(why)) => why.clone(),
+            Err(AdapterError::Failed(why) | AdapterError::Amendment(why)) => why.clone(),
         };
         let text: String = format!("plugin {}: {}: {}", self.id, point.name(), reason)
             .chars()
@@ -356,7 +356,9 @@ fn amended(point: PolicyPoint, input: &Value, verdict: &Value) -> Result<Value, 
             reason.unwrap_or_else(|| "Policy vetoed decision".into()),
         )),
         (Some("amend"), Some(Value::Object(amend))) => match point {
-            PolicyPoint::Review => Err(bad("Review amendments are forbidden")),
+            PolicyPoint::Review => Err(AdapterError::Amendment(
+                "Review amendments are forbidden".into(),
+            )),
             PolicyPoint::Delegate => delegate_amendment(input, amend),
             PolicyPoint::Route => route_amendment(input, amend),
         },
@@ -368,7 +370,7 @@ fn delegate_amendment(
     input: &Value,
     amend: &serde_json::Map<String, Value>,
 ) -> Result<Value, AdapterError> {
-    let bad = |why: &str| AdapterError::Failed(why.to_owned());
+    let bad = |why: &str| AdapterError::Amendment(why.to_owned());
     if amend
         .keys()
         .any(|k| !["kind", "requestedExecutor", "placement"].contains(&k.as_str()))
@@ -408,7 +410,7 @@ fn route_amendment(
     input: &Value,
     amend: &serde_json::Map<String, Value>,
 ) -> Result<Value, AdapterError> {
-    let bad = |why: &str| AdapterError::Failed(why.to_owned());
+    let bad = |why: &str| AdapterError::Amendment(why.to_owned());
     let remove = match (amend.len(), amend.get("exclude").and_then(Value::as_array)) {
         (1, Some(remove)) => remove,
         _ => return Err(bad("invalid route amendment")),

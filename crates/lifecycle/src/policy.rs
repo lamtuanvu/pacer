@@ -23,6 +23,12 @@ use std::{
 /// The message of every closed-mode refusal for a policy nothing can run.
 pub const POLICY_UNAVAILABLE: &str = "policy plugin unavailable in this build";
 
+/// The refusal of a request a policy plugin could veto, in a process that cannot ask it. An open
+/// policy must not read as no policy.
+pub const POLICY_UNASKED: &str = "A policy plugin is enabled and no service answers: this process does not run policy plugins itself, so the request is refused rather than admitted unasked.";
+pub const POLICY_UNASKED_HINT: &str =
+    "Start pacer serve (the service asks the plugin), or disable the policy plugin.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PolicyMode {
     Open,
@@ -53,6 +59,9 @@ pub enum AdapterError {
     Veto(String),
     /// The hook failed, timed out or answered with something unusable.
     Failed(String),
+    /// The plugin asked for a change this decision cannot take. Open mode notes it as it notes a
+    /// failure; [`PolicyOutcome::amendment_refused`] tells a caller that must not go on.
+    Amendment(String),
     /// The plugin cannot be consulted at all (missing, not started, crashed, no service).
     /// Closed mode refuses as `unavailable`, so a queued task waits and retries.
     Unavailable(String),
@@ -158,6 +167,8 @@ pub struct PolicyOutcome {
     pub policies: usize,
     /// Open-mode notes, never errors.
     pub warnings: Vec<String>,
+    /// A plugin asked for a change this decision cannot take, and the open gate went on without it.
+    pub amendment_refused: bool,
 }
 
 #[derive(Clone, Default)]
@@ -169,6 +180,15 @@ pub struct PolicyGate {
 impl PolicyGate {
     pub fn new(snapshot: PolicySnapshot, hooks: Vec<Arc<dyn PolicyHook>>) -> Self {
         Self { snapshot, hooks }
+    }
+
+    /// An installed policy nothing in this process can ask: the gate was made without a plugin
+    /// owner. `apply` only notes it in open mode; a caller nobody asks again must refuse.
+    pub fn unasked(&self) -> bool {
+        self.snapshot
+            .installed
+            .iter()
+            .any(|id| !self.hooks.iter().any(|hook| hook.id() == id))
     }
 
     /// `applyPolicy`. Runs outside every task lock; the caller re-checks its context after.
@@ -196,6 +216,7 @@ impl PolicyGate {
         }
         let mut current = input.clone();
         let mut policies = 0;
+        let mut amendment_refused = false;
         for id in &self.snapshot.installed {
             let Some(hook) = self.hooks.iter().find(|hook| hook.id() == id) else {
                 if closed {
@@ -227,24 +248,30 @@ impl PolicyGate {
                 Err(AdapterError::Unavailable(why)) => warnings.push(format!(
                     "policy plugin {id} is unavailable ({why}); continuing without it (open mode)"
                 )),
-                Err(AdapterError::Failed(why)) if closed => {
-                    let _ = why;
+                Err(AdapterError::Failed(_) | AdapterError::Amendment(_)) if closed => {
                     return Err(PolicyRefusal::NotAllowed {
                         reason: "Policy decision failed".into(),
                         plugin: id.clone(),
                     });
                 }
-                Err(AdapterError::Failed(why)) => warnings.push(format!(
-                    "Policy decision failed and was ignored in open mode ({why})"
-                )),
+                Err(AdapterError::Failed(why)) => warnings.push(ignored(&why)),
+                Err(AdapterError::Amendment(why)) => {
+                    amendment_refused = true;
+                    warnings.push(ignored(&why));
+                }
             }
         }
         Ok(PolicyOutcome {
             input: current,
             policies,
             warnings,
+            amendment_refused,
         })
     }
+}
+
+fn ignored(why: &str) -> String {
+    format!("Policy decision failed and was ignored in open mode ({why})")
 }
 
 /// The provider-consulting gate for the current strategy: delegation, drain routing and

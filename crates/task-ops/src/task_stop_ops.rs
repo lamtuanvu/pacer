@@ -77,6 +77,7 @@ pub fn task_stop_native(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         let expect_rev = optional_expect_rev(p)?;
         let mut store = TaskStore::open(&ctx.pacer_home)
             .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+        let added = pacer_agent_sessions::held(ctx, &id)?;
         let task = match takeover_stop(&mut store, &id, expect_rev, ctx.now) {
             Ok(Some(task)) => task,
             Ok(None) => {
@@ -94,6 +95,10 @@ pub fn task_stop_native(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             }
             Err(error) => return Err(map_stop_error(ctx, &mut store, error)),
         };
+        // Agents added to the task end with it, on every door and before the answer.
+        let task = pacer_agent_sessions::after_stop(ctx, &id, added)
+            .await?
+            .unwrap_or(task);
         let kind = task.get("kind").and_then(Value::as_str).unwrap_or("");
         if ordinary_visibility(kind, false) != "engine-owned" {
             let event = json!({"type":"task","data": task_data(&task, &|_| false)});

@@ -15,15 +15,17 @@
     },
     {
       "name": "host.check",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 host effects",
-      "reason": "`pacer-config-ops::host_check_clean_setup_ops` answers the enforcement-identity refusal, the published params schemas (`host.repo.setup` refuses any `consent` other than literal `true` with the Zod text), `unknown host <alias>` before any SSH, the `host.repo.setup` canonical-key and `repo not mapped on <alias>` refusal (strategy read only, no git), and `host.clean` dry runs: it reads the task store, runs the local transfer gate (`git rev-parse --verify`, `git remote get-url origin`, each bounded to ten seconds and, like `ctx.run`, leaving the repo path probe alone on a timeout) and `pacer-lifecycle::hosts::clean`, and writes nothing. Every other request runs the reference operation in Core: over HTTP through the whole-operation host effects bridge (`/_internal/host-effects`, `{\"request\":{\"kind\":<op>,\"params\":<original params>}}`, no front-door deadline), whose result or error is the reply unchanged; over stdio the original request is forwarded, so the core child keeps answering pipelined requests while the job runs. Jobs, the setup local checkout search, plugin SSH probes, clones, identity writes, clean mutations, one-use grants, `state/host-checks.json` and the remote usage cache stay in Core. A strategy or task store Rust cannot read leaves the request to Core. Work-grant callers forward. `test/native-host-check-clean-parity.test.ts`, `test/native-host-setup-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "`pacer-remote` (S5.10): the scoped refusal, the params, `unknown host <alias>`, then the check as a job of its own kind. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)"
     },
     {
       "name": "host.clean",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 host effects",
-      "reason": "`pacer-config-ops::host_check_clean_setup_ops` answers the enforcement-identity refusal, the published params schemas (`host.repo.setup` refuses any `consent` other than literal `true` with the Zod text), `unknown host <alias>` before any SSH, the `host.repo.setup` canonical-key and `repo not mapped on <alias>` refusal (strategy read only, no git), and `host.clean` dry runs: it reads the task store, runs the local transfer gate (`git rev-parse --verify`, `git remote get-url origin`, each bounded to ten seconds and, like `ctx.run`, leaving the repo path probe alone on a timeout) and `pacer-lifecycle::hosts::clean`, and writes nothing. Every other request runs the reference operation in Core: over HTTP through the whole-operation host effects bridge (`/_internal/host-effects`, `{\"request\":{\"kind\":<op>,\"params\":<original params>}}`, no front-door deadline), whose result or error is the reply unchanged; over stdio the original request is forwarded, so the core child keeps answering pipelined requests while the job runs. Jobs, the setup local checkout search, plugin SSH probes, clones, identity writes, clean mutations, one-use grants, `state/host-checks.json` and the remote usage cache stay in Core. A strategy or task store Rust cannot read leaves the request to Core. Work-grant callers forward. `test/native-host-check-clean-parity.test.ts`, `test/native-host-setup-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "`pacer-remote` (S5.10): the scoped refusal, the params, `unknown host <alias>`, the dry-run preview, and the clean as a job of its own kind. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)"
     },
     {
       "name": "host.get",
@@ -51,9 +53,10 @@
     },
     {
       "name": "host.repo.setup",
-      "status": "selective",
+      "status": "native",
       "slice": "M2 host effects",
-      "reason": "`pacer-config-ops::host_check_clean_setup_ops` answers the enforcement-identity refusal, the published params schemas (`host.repo.setup` refuses any `consent` other than literal `true` with the Zod text), `unknown host <alias>` before any SSH, the `host.repo.setup` canonical-key and `repo not mapped on <alias>` refusal (strategy read only, no git), and `host.clean` dry runs: it reads the task store, runs the local transfer gate (`git rev-parse --verify`, `git remote get-url origin`, each bounded to ten seconds and, like `ctx.run`, leaving the repo path probe alone on a timeout) and `pacer-lifecycle::hosts::clean`, and writes nothing. Every other request runs the reference operation in Core: over HTTP through the whole-operation host effects bridge (`/_internal/host-effects`, `{\"request\":{\"kind\":<op>,\"params\":<original params>}}`, no front-door deadline), whose result or error is the reply unchanged; over stdio the original request is forwarded, so the core child keeps answering pipelined requests while the job runs. Jobs, the setup local checkout search, plugin SSH probes, clones, identity writes, clean mutations, one-use grants, `state/host-checks.json` and the remote usage cache stay in Core. A strategy or task store Rust cannot read leaves the request to Core. Work-grant callers forward. `test/native-host-check-clean-parity.test.ts`, `test/native-host-setup-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "`pacer-remote` (S5.10): the scoped refusal, the literal `consent`, the canonical and mapped key, the local checkout search, then the setup as a job of its own kind. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)"
     },
     {
       "name": "host.set",
@@ -69,9 +72,9 @@
     },
     {
       "name": "host.terminal",
-      "status": "selective",
-      "reason": "`pacer-config-ops::host_check_clean_setup_ops` registers it alongside `host.check`/`clean`/`repo.setup` and answers the enforcement-identity refusal, the published params schema (`alias` id, optional `request_id` uuid with Zod issue text, non-truthy values read like `parseOpParams`), and the unknown-host refusal before any SSH (`configured` in `src/remote/hosts.ts`). Every admitted request runs the reference operation (`hosts.terminal` → `openInTerminal`) in Core: over HTTP through the whole-operation host effects bridge (`/_internal/host-effects`, `{\"kind\":\"host.terminal\",\"params\":<original params>}`, no front-door deadline), whose result or error is the reply unchanged; over stdio the original request is forwarded, so the core child keeps answering pipelined requests while an opener runs. Terminal open (`openInTerminal` / builtin registry) — the SSH argv/title, the external- or builtin-terminal spawn and any receipt — stays in Core; `pacer-lifecycle::hosts::terminal_ssh` remains the library that owns SSH argv/title only and does not open a session. Work-grant callers forward. Parity: `test/native-install-apply-e2e.test.ts` (host.terminal over HTTP and stdio, replies and opener effects byte-identical to `PACER_FORWARD_OPS` forcing, with native front-door traces) and `test/host-effects-bridge.test.ts` (the four host operations dispatch with no other request fields), plus `cargo test -p pacer-config-ops` (host_check_clean_setup_ops terminal schema refusals, unknown host, and bridge relay; `cargo test -p pacer-server` serve listener relays the bridged reply). `PACER_FORWARD_OPS` remains the escape hatch.",
-      "route": "Native (Selective)"
+      "status": "native",
+      "reason": "`pacer-remote::terminal_argv` and the native terminal opener (S5.5, S5.10): the scoped refusal, the params, `unknown host <alias>`, then an SSH terminal in the app or outside it. No input of a plain caller forwards with the core off (`crates/acceptance/tests/s5_no_core.rs`). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (SW5)"
     }
   ]
 }

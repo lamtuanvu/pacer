@@ -70,6 +70,23 @@ fn journal_failure(failure: Option<&str>, dir: &std::path::Path) -> Option<(Stri
     })
 }
 
+/// The task's checks wait for an agent added to it (`agentChecksPending`). A store that cannot be
+/// read counts as waiting: a missing result is checked again, a wrong one is believed.
+fn checks_pending(inner: &Inner, id: &str) -> bool {
+    pacer_lifecycle::AdmissionState::open(&inner.home)
+        .ok()
+        .and_then(|mut state| {
+            let db = state.tasks.connection().ok()?;
+            Some(pacer_store::owner::agent_checks_pending(db, id))
+        })
+        .unwrap_or(true)
+}
+
+/// How long the acceptance may run: the brief's `acceptance_timeout_min`, else ten minutes.
+fn acceptance_limit(brief: &Value) -> Duration {
+    Duration::from_secs_f64(brief["acceptanceTimeoutMin"].as_f64().unwrap_or(10.0) * 60.0)
+}
+
 /// Settles the attempt. Returns true once the outcome is committed; false leaves the task as
 /// it is (the lease stays held) so nothing is freed while the record still says `running`.
 pub(crate) fn settle(
@@ -103,12 +120,19 @@ pub(crate) fn settle(
     let accept = task["brief"]["acceptance"]
         .as_str()
         .filter(|_| ok && broken.is_none());
+    // The phase goes on the record first: from then on no agent is added to the task (it would work
+    // in the checkout under test). One added before it has the acceptance run once it ends
+    // (`pacer-agent-sessions`), so it is not run here.
+    if accept.is_some() {
+        super::track::write_phase(inner, r, "testing", None);
+    }
+    let accept = accept.filter(|_| !checks_pending(inner, &r.id));
     let verification = verify_repo(
         &r.workdir.to_string_lossy(),
         accept,
         &env,
-        Duration::from_secs_f64(task["acceptanceTimeoutMin"].as_f64().unwrap_or(10.0) * 60.0),
-        task["pipefail"].as_bool().unwrap_or(false),
+        acceptance_limit(&task["brief"]),
+        task["brief"]["pipefail"] == true,
     );
     let files_changed = changed(&verification.files);
     let acceptance_failed = verification.acceptance.as_ref().is_some_and(|a| !a.passed);
@@ -580,6 +604,18 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use pacer_lifecycle::AdmissionState;
+
+    #[test]
+    fn the_acceptance_limit_is_the_one_of_the_stored_brief() {
+        let raw = json!({"goal": "g", "repo": "/r", "acceptance_timeout_min": 45, "acceptance_pipefail": true});
+        let parsed = pacer_lifecycle::parse_delegate_brief(&raw, "/r").unwrap();
+        assert_eq!(
+            acceptance_limit(&parsed["brief"]),
+            Duration::from_secs(45 * 60)
+        );
+        assert_eq!(parsed["brief"]["pipefail"], true);
+        assert_eq!(acceptance_limit(&json!({})), Duration::from_secs(600));
+    }
 
     #[test]
     fn only_a_protocol_journal_failure_is_reported_as_the_reason() {

@@ -29,7 +29,7 @@ use pacer_lifecycle::work_grants::{
 use pacer_lifecycle::work_restart::{Restart, RestartRequest, restart_work};
 use pacer_lifecycle::{
     AdmissionState, RecordStopError, project_selection, read_project_strategies,
-    record_task_stop_native, record_work_review, task_wait_settled,
+    record_task_stop_native, record_work_review,
 };
 use pacer_store::TaskFilter;
 use serde_json::{Map, Value, json};
@@ -480,7 +480,7 @@ pub fn dispatch_wait(ctx: &Ctx, p: Value) -> OpFuture<'_> {
                 Err(e) => break Err(e),
                 Ok(None) => break Err(err(Code::UnknownTask, format!("unknown task {id}"))),
                 Ok(Some(task)) => {
-                    if task_wait_settled(&task, false, false) {
+                    if crate::task_wait_ops::wait_over(ctx, &task) {
                         break Ok(summary(&task));
                     }
                     if started.elapsed().as_secs_f64() >= timeout {
@@ -902,11 +902,13 @@ pub fn dispatch_stop(ctx: &Ctx, p: Value) -> OpFuture<'_> {
             {
                 continue;
             }
+            let added = pacer_agent_sessions::held(ctx, &node)?;
             match record_task_stop_native(&mut st.tasks, &node, None, ctx.now) {
                 Ok(_) => {}
                 Err(RecordStopError::Conflict { .. }) => {}
                 Err(e) => return Err(stop_error(e)),
             }
+            pacer_agent_sessions::after_stop(ctx, &node, added).await?;
         }
         let task = st.tasks.read(&id).map_err(internal)?.unwrap_or(Value::Null);
         task_summary(ctx, &mut st, &task)

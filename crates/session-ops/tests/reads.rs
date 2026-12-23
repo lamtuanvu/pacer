@@ -3,7 +3,10 @@
 
 use pacer_foundation::Ctx;
 use pacer_foundation::api::Code;
-use pacer_session_ops::lifecycle::{Admission, admit};
+use pacer_session_ops::{
+    conversation,
+    lifecycle::{self, Admission},
+};
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -215,6 +218,26 @@ fn seed_row(row: &Value, dir: &tempfile::TempDir) {
         )
         .unwrap();
     }
+}
+
+/// The handler the front doors run for `op`: the conversation operations have their own.
+#[allow(clippy::result_large_err)]
+fn admit(
+    ctx: &Ctx,
+    op: &str,
+    params: &Value,
+) -> Result<Admission, pacer_foundation::api::CoreError> {
+    let handler = match op {
+        "session.draft.create" => conversation::draft_create,
+        "session.file.read" => conversation::file_read,
+        _ => return lifecycle::admit(ctx, op, params),
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(handler(ctx, params.clone()))
+        .map(Admission::Native)
 }
 
 fn ctx_for(dir: &tempfile::TempDir) -> Ctx {

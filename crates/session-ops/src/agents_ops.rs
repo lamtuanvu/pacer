@@ -32,6 +32,21 @@ pub fn get(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     get_in(ctx, params, &current_dir())
 }
 
+/// The handler of every `session.agent.*` operation.
+pub async fn call(ctx: &Ctx, op: &str, params: &Value) -> Result<Value, CoreError> {
+    crate::lifecycle::authorize(ctx)?;
+    crate::lifecycle::validate(op, params)?;
+    match op {
+        "session.agent.list" => return list(ctx, params),
+        "session.agent.get" => return get(ctx, params),
+        _ => require_human(ctx, &current_dir())?,
+    }
+    match op.rsplit('.').next().unwrap_or_default() {
+        "create" => crate::agent_sessions::create(ctx, params).await,
+        action => crate::agent_sessions::change(ctx, params, action).await,
+    }
+}
+
 fn list_in(ctx: &Ctx, params: &Value, cwd: &Path) -> Result<Value, CoreError> {
     require_human(ctx, cwd)?;
     let task = params.get("task_id").and_then(Value::as_str);

@@ -15,6 +15,7 @@ pub(crate) struct PreparedLaunch {
     pub identity: Option<String>,
     pub account_key: String,
     pub agent: String,
+    pub model: Option<String>,
 }
 
 pub(crate) async fn prepare(
@@ -100,7 +101,7 @@ pub(crate) async fn prepare(
     let mut images = Vec::new();
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     let draft = text(task, "sessionDraftId");
-    if resume.is_none() {
+    if resume.is_none() && !draft.is_empty() {
         for meta in attachments::list_draft(&mut store, draft, ctx.now)?.unwrap_or_default() {
             // Only selected files claimed by this task are launch attachments.
             if !attachments::owned(&mut store, &meta.id, text(task, "id"))? {
@@ -118,18 +119,15 @@ pub(crate) async fn prepare(
             }
         }
     }
+    // The run folder and, for a session with uploads, its own draft: never the folder of every draft.
+    let mut folders = vec!["--add-dir".to_string(), dir.display().to_string()];
+    if !draft.is_empty() {
+        let own = ctx.pacer_home.join("attachments").join(draft);
+        folders.extend(["--add-dir".into(), own.display().to_string()]);
+    }
     let mut argv = vec![e.binary];
     if e.agent == "claude-code" {
-        argv.extend([
-            "--add-dir".into(),
-            dir.display().to_string(),
-            "--add-dir".into(),
-            ctx.pacer_home
-                .join("attachments")
-                .join(draft)
-                .display()
-                .to_string(),
-        ]);
+        argv.extend(folders);
         if let Some(model) = &e.model {
             argv.extend(["--model".into(), model.clone()]);
         }
@@ -142,23 +140,27 @@ pub(crate) async fn prepare(
             argv.extend(["--".into(), request]);
         }
     } else if e.agent == "codex" {
+        let mut help = vec![argv[0].clone()];
         if resume.is_some() {
             argv.push("resume".into());
+            help.push("resume".into());
+        }
+        help.push("--help".into());
+        // A shared daemon would keep the environment, and so the account, of whoever started it.
+        // Only a CLI that says it has no such option goes without it.
+        if command(&help, cwd, &e.env)
+            .await
+            .map_or(true, |help| has_option(&help, "--no-daemon"))
+        {
+            argv.push("--no-daemon".into());
         }
         argv.extend([
             "-C".into(),
             cwd.display().to_string(),
             "-s".into(),
             "workspace-write".into(),
-            "--add-dir".into(),
-            dir.display().to_string(),
-            "--add-dir".into(),
-            ctx.pacer_home
-                .join("attachments")
-                .join(draft)
-                .display()
-                .to_string(),
         ]);
+        argv.extend(folders);
         if let Some(model) = &e.model {
             argv.extend(["-m".into(), model.clone()]);
         }
@@ -174,6 +176,11 @@ pub(crate) async fn prepare(
         }
     }
     crate::conversation_reporting::prepare(&e.agent, dir, &mut argv)?;
+    if e.agent == "opencode"
+        && let Some(id) = &id
+    {
+        crate::conversation_reporting::opencode(dir, id, &mut e.env)?;
+    }
     e.env
         .insert("PACER_HOME".into(), ctx.pacer_home.display().to_string());
     e.env.insert("PACER_ROLE".into(), "executor".into());
@@ -205,7 +212,8 @@ pub(crate) async fn prepare(
         env: e.env,
         session: Some(SessionMode::Interactive),
         interaction_mode: Some("conversation".into()),
-        task_id: Some(text(task, "id").into()),
+        // An agent session added to a task holds no claim on the task itself.
+        task_id: (task["interactionMode"] == "conversation").then(|| text(task, "id").into()),
         umask: e.umask,
         keep_color: e.keep_color,
         ..Default::default()
@@ -215,7 +223,14 @@ pub(crate) async fn prepare(
         identity: id,
         account_key: e.account_key,
         agent: e.agent,
+        model: e.model,
     })
+}
+
+/// An option token of a CLI's help text, not a substring such as `--model-provider`.
+pub(crate) fn has_option(help: &str, option: &str) -> bool {
+    help.split(|c: char| c.is_whitespace() || matches!(c, ',' | '[' | ']' | '=' | '<'))
+        .any(|word| word == option)
 }
 
 #[cfg(test)]
@@ -267,7 +282,7 @@ mod tests {
             let command = if resume.is_some() {
                 argv.iter().position(|s| s == "resume").unwrap()
             } else {
-                argv.iter().position(|s| s == "-C").unwrap()
+                argv.iter().position(|s| s == "--no-daemon").unwrap()
             };
             // Seven hook events minus PostToolUseFailure, which codex does not know.
             assert_eq!(argv[..command].iter().filter(|s| *s == "-c").count(), 6);
@@ -276,6 +291,8 @@ mod tests {
             if resume.is_some() {
                 expected.push("resume".to_string());
             }
+            // The stub has no help text, so nothing says it lacks the option.
+            expected.push("--no-daemon".into());
             expected.extend([
                 "-C".into(),
                 tmp.path().display().to_string(),
@@ -332,6 +349,16 @@ mod tests {
                 expected.extend(["--prompt".into(), "request with spaces".into()]);
             }
             assert_eq!(launch.spec.argv, expected);
+            // The session reports its activity through a plugin of its own run folder.
+            let config: Value =
+                serde_json::from_str(&launch.spec.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+            let folder = config["plugins"][0].as_str().unwrap();
+            let source = fs::read_to_string(Path::new(folder).join("index.ts")).unwrap();
+            assert!(
+                source.contains("const sessionID = \"native-id\";"),
+                "{source}"
+            );
+            assert!(source.contains(folder.trim_end_matches("/report-plugin")));
         }
     }
 }

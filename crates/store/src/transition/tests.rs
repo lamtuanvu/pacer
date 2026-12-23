@@ -47,7 +47,10 @@ fn s1_and_the_owned_workflow_rows_are_enabled() {
             || row.owner == "S5.8"
             || matches!(
                 row.transition,
-                Transition::StepStart | Transition::StepAsk | Transition::StepConflictAccept
+                Transition::StepStart
+                    | Transition::StepAsk
+                    | Transition::StepConflictAccept
+                    | Transition::AgentCheckFail
             );
         assert_eq!(row.enabled, expected, "{}", row.name);
     }
@@ -69,7 +72,7 @@ fn refused_pairs_have_no_enabled_row() {
         ("partial", "queued"),
         ("limit", "queued"),
         ("needs_input", "queued"),
-        // Disabled S6 and S5 rows, refused until those slices enable them.
+        // Only the named `agent_check_fail` turns settled work partial.
         ("done", "partial"),
     ] {
         let error = Transition::infer(Some(from), to).unwrap_err();
@@ -103,6 +106,20 @@ fn a_named_row_refuses_a_pair_it_does_not_list() {
     assert!(Transition::Reserve.check(Some("running"), "done").is_err());
     assert!(Transition::Create.check(Some("queued"), "queued").is_err());
     assert!(Transition::Create.check(None, "done").is_err());
+    for from in ["done", "failed", "limit", "needs_input"] {
+        assert!(
+            Transition::AgentCheckFail
+                .check(Some(from), "partial")
+                .is_ok()
+        );
+    }
+    for from in ["queued", "running", "stopped"] {
+        assert!(
+            Transition::AgentCheckFail
+                .check(Some(from), "partial")
+                .is_err()
+        );
+    }
 }
 
 #[test]
