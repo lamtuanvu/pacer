@@ -475,15 +475,10 @@ pub fn dispatch_wait(ctx: &Ctx, p: Value) -> OpFuture<'_> {
         }
         let started = std::time::Instant::now();
         let outcome = loop {
-            let task = st.tasks.read(&id).map_err(internal);
-            match task {
+            match crate::task_wait_ops::read_over(ctx, &mut st.tasks, &id) {
                 Err(e) => break Err(e),
-                Ok(None) => break Err(err(Code::UnknownTask, format!("unknown task {id}"))),
-                Ok(Some(task)) => {
-                    if crate::task_wait_ops::wait_over(ctx, &task) {
-                        break Ok(summary(&task));
-                    }
-                    if started.elapsed().as_secs_f64() >= timeout {
+                Ok((task, over)) => {
+                    if over || started.elapsed().as_secs_f64() >= timeout {
                         break Ok(summary(&task));
                     }
                 }
