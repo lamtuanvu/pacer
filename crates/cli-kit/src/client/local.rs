@@ -45,6 +45,8 @@ pub fn call_as(env: &CliEnv, op: &str, params: Value, human: bool) -> Result<Val
         vars,
         pacer_foundation::ctx::unix_now(),
     );
+    // An installed endpoint plugin may serve this process, as TypeScript's CLI hosts plugins too.
+    let _endpoints = pacer_planner_host::cli::register_endpoints(&ctx);
     if let Some(error) = pacer_server::native::service_route::refuse_unasked(&ctx, op, &params) {
         return Err(CliError::from(error));
     }

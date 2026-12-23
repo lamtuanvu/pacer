@@ -803,6 +803,14 @@ impl Host {
             .collect())
     }
 
+    /// Whether the running plugin `id` serves `point`: declared and named in its handshake.
+    pub(crate) fn serves(&self, id: &str, point: &str) -> bool {
+        let lane = self.live().lanes.get(id).cloned();
+        lane.and_then(|l| l.ready_hello())
+            .and_then(|h| h["served"].as_array().cloned())
+            .is_some_and(|served| served.iter().any(|p| p == point))
+    }
+
     /// The broker of one call, from the plugin's manifest, the person's grant and the seal.
     fn open_session(
         &self,

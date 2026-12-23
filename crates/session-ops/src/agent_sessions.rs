@@ -210,7 +210,7 @@ fn account_key(ctx: &Ctx, account: &Value, e: &Executor) -> String {
         sha(&format!("{{{}}}", parts.join(","))),
         env("CODEX_HOME").unwrap_or_else(|| home.clone()),
         env("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.clone()),
-        env("OPENCODE_CONFIG"),
+        env("OPENCODE_CONFIG").map(|config| pacer_endpoints::plugin::shared_config(ctx, &config)),
     ])
     .to_string())
 }
@@ -595,5 +595,23 @@ mod tests {
             let account = &strategy["accounts"][name];
             assert_eq!(account_key(&ctx, account, &executor), want, "{name}");
         }
+        // The private copy a plugin's launch reads has a new name each time; the account is the same.
+        let account = &strategy["accounts"]["ep"];
+        let key = |path: &str| {
+            let config = home.path().join("opencode").join(path);
+            let executor = Executor {
+                agent: "opencode".into(),
+                binary: String::new(),
+                model: None,
+                env: [("OPENCODE_CONFIG".to_owned(), config.display().to_string())].into(),
+                umask: None,
+                keep_color: vec![],
+                account_key: String::new(),
+            };
+            account_key(&ctx, account, &executor)
+        };
+        assert_eq!(key("launch/a.json"), key("opencode.json"));
+        assert_eq!(key("launch/b.json"), key("opencode.json"));
+        assert_ne!(key("other.json"), key("opencode.json"));
     }
 }

@@ -278,9 +278,9 @@ pub fn scan(pacer_home: &Path) -> Result<Vec<Found>, String> {
         if !is_folder {
             continue;
         }
-        let printable =
-            (1..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_graphic());
-        if !printable {
+        // Any other name is a row with the reason it is refused, as in TypeScript. One with a
+        // control character stays out: the row is printed on terminals.
+        if name.chars().any(char::is_control) {
             continue;
         }
         // One canonical public id belongs to the bundle: the folder is not even read.

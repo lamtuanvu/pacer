@@ -9,7 +9,7 @@ use crate::setup_effects::{SetupEffects, which};
 use pacer_config::strategy::load_strategy;
 use pacer_endpoints::{
     Discovery,
-    local::{local_servers, probe_local},
+    local::{LocalServer, PROBE_TIMEOUT, local_servers, probe_local},
 };
 use pacer_foundation::{
     Ctx,
@@ -66,6 +66,47 @@ fn added_by(
     out
 }
 
+/// How many models each local server lists (`None`: none listed), and each distinct reason a probe
+/// could not run: no endpoint plugin is on, or the installed one failed. Every probe settles on its own.
+fn probes(ctx: &Ctx, servers: &[LocalServer]) -> (Vec<Option<usize>>, Vec<String>) {
+    let plugin = match pacer_account_ops::net::endpoint_plugin(ctx) {
+        Ok(plugin) => plugin,
+        Err(_) if servers.is_empty() => return (Vec::new(), Vec::new()),
+        Err(error) => return (vec![None; servers.len()], vec![error.message]),
+    };
+    let Some(plugin) = plugin else {
+        let found = probe_local(servers).into_iter().map(|probe| match probe {
+            Discovery::Listed(models) => Some(models.len()),
+            Discovery::Failed { .. } => None,
+        });
+        return (found.collect(), Vec::new());
+    };
+    let replies: Vec<_> = std::thread::scope(|scope| {
+        let calls: Vec<_> = servers
+            .iter()
+            .map(|s| scope.spawn(|| plugin.discover(ctx, &s.base_url, None, Some(PROBE_TIMEOUT))))
+            .collect();
+        calls.into_iter().map(|call| call.join()).collect()
+    });
+    let mut failures: Vec<String> = Vec::new();
+    let mut found = Vec::new();
+    for reply in replies {
+        let reply = reply
+            .unwrap_or_else(|_| Err(CoreError::new(Code::Internal, "local probe failed")))
+            .map_err(|error| {
+                if !failures.contains(&error.message) {
+                    failures.push(error.message);
+                }
+            });
+        found.push(
+            reply
+                .ok()
+                .and_then(|r| r["models"].as_array().map(Vec::len)),
+        );
+    }
+    (found, failures)
+}
+
 /// A candidate object in detect.ts key order: `added`/`model` before `usage`.
 fn candidate(fields: Value, added: Map<String, Value>, usage: Value) -> Value {
     let mut out = fields.as_object().cloned().unwrap_or_default();
@@ -94,21 +135,10 @@ pub(crate) async fn candidates(
         );
     }
     let servers = local_servers(ctx);
-    // `discoverEndpointModels` throws while no endpoint plugin is on: each probe fails and detection says so.
-    let endpoints_off = pacer_plugin_ops::bundled::require(
-        ctx,
-        "pacer-endpoints",
-        pacer_plugin_ops::bundled::NO_ENDPOINTS,
-    )
-    .err();
-    let probing = if endpoints_off.is_some() {
-        Vec::new()
-    } else {
-        servers.clone()
-    };
+    let (probe_ctx, probed) = (ctx.clone(), servers.clone());
     let process = pacer_account_ops::net::process_for(ctx);
     let (probes, catalog, signed) = tokio::join!(
-        tokio::task::spawn_blocking(move || probe_local(&probing)),
+        tokio::task::spawn_blocking(move || probes(&probe_ctx, &probed)),
         load_catalog(ctx),
         async {
             if opencode {
@@ -118,17 +148,13 @@ pub(crate) async fn candidates(
             }
         }
     );
-    let probes = probes.map_err(|_| CoreError::new(Code::Internal, "local probe failed"))?;
+    let (probes, failures) =
+        probes.map_err(|_| CoreError::new(Code::Internal, "local probe failed"))?;
     if signed.is_none() {
         notes.push("Could not read OpenCode sign-ins; showing other options.".into());
     }
-    if let Some(error) = &endpoints_off
-        && !servers.is_empty()
-    {
-        notes.push(format!(
-            "Could not check local model servers: {}",
-            error.message
-        ));
+    for failure in failures {
+        notes.push(format!("Could not check local model servers: {failure}"));
     }
     let providers = catalog.as_ref().map(|c| c.providers.clone());
     let empty = Map::new();
@@ -153,7 +179,7 @@ pub(crate) async fn candidates(
         }
     }
     for (server, probe) in servers.iter().zip(&probes) {
-        if let Discovery::Listed(listed) = probe {
+        if let Some(listed) = probe {
             let added = added_by(
                 accounts,
                 runners,
@@ -161,7 +187,7 @@ pub(crate) async fn candidates(
                 Some(server.base_url.as_str()),
             );
             candidates.push(candidate(
-                json!({"group":"local","provider":server.provider,"name":server.name,"base_url":server.base_url,"models":listed.len()}),
+                json!({"group":"local","provider":server.provider,"name":server.name,"base_url":server.base_url,"models":listed}),
                 added,
                 json!({"usage":"unmetered","known":true}),
             ));

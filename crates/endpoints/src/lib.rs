@@ -7,6 +7,7 @@
 //! directory (SEC-7).
 
 pub mod catalog;
+mod config_check;
 mod discover;
 mod error;
 mod keychain;
@@ -15,6 +16,7 @@ mod launch;
 pub mod local;
 pub mod net;
 pub mod planner;
+pub mod plugin;
 mod redact;
 mod render;
 mod secret;

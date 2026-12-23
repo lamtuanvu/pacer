@@ -18,6 +18,7 @@
 //! Every predicate is false with the core off, where the native answers are the behaviour.
 use pacer_config::strategy::{StrategyError, load_strategy};
 use pacer_foundation::Ctx;
+use pacer_lifecycle::policy::may_be_policy;
 use pacer_store::TaskStore;
 use serde_json::Value;
 
@@ -61,7 +62,7 @@ pub fn policy_plugins(ctx: &Ctx) -> bool {
         .as_object()
         .into_iter()
         .flatten()
-        .any(|(id, grant)| grant["policy"] != false && !disabled.contains(&id.as_str()))
+        .any(|(id, grant)| may_be_policy(id, grant) && !disabled.contains(&id.as_str()))
 }
 
 /// Whether a policy plugin or the closed policy may veto `op`: admission, review and `task.send`
