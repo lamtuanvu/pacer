@@ -292,8 +292,9 @@ async fn session_host_admitted(
     let delegated = launch.extra.get("delegated").and_then(Value::as_bool) == Some(true);
     if launch.interaction_mode.as_deref() == Some("conversation") && !delegated {
         // start_run adds private host bookkeeping after the caller composes
-        // its environment. Scrub again at the actual child boundary.
-        child_env.retain(|key, _| !key.starts_with("PACER_"));
+        // its environment. Scrub again at the actual child boundary. The key of the session's own
+        // endpoint account stays: its caller cleared every other one (SEC-2).
+        child_env.retain(|key, _| !key.starts_with("PACER_") || key.starts_with("PACER_KEY_"));
         child_env.insert(
             "PACER_HOME".into(),
             pacer_home.to_string_lossy().into_owned(),

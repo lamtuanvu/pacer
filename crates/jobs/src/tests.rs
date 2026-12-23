@@ -138,20 +138,13 @@ async fn a_file_cancel_from_another_process_stops_the_job() {
 }
 
 #[tokio::test]
-async fn a_kind_of_a_later_piece_refuses_with_a_typed_unavailable() {
+async fn a_kind_nothing_registered_is_refused() {
     let (_d, ctx, engine) = setup(&[]);
-    let error = engine
-        .start(&ctx, "runner.check", "r", json!({}))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, Code::Unavailable);
-    assert!(error.message.contains("S2.7"));
+    for kind in ["runner.check", "nope"] {
+        let error = engine.start(&ctx, kind, "r", json!({})).await.unwrap_err();
+        assert_eq!(error.code, Code::InvalidInput);
+    }
     assert!(store::list(&ctx).is_empty());
-    let unknown = engine
-        .start(&ctx, "nope", "r", json!({}))
-        .await
-        .unwrap_err();
-    assert_eq!(unknown.code, Code::InvalidInput);
 }
 
 #[tokio::test]

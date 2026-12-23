@@ -653,6 +653,60 @@ fn retry_all_and_a_sent_back_review_restore_it_too() {
     }
 }
 
+/// An agent that started in the checkout while the retry waited keeps it: the look at who works
+/// there is taken under the locks, after the checkout is chosen, for every kind of retry.
+#[test]
+fn a_checkout_somebody_took_while_the_retry_waited_is_refused() {
+    const OWNED: &str = "Another task owns the retained checkout";
+    let cancel = crate::task_review_native::Cancellation::default();
+    let retries: [&dyn Fn(&Ctx) -> String; 4] = [
+        &|ctx| {
+            let error = native::retry_one(ctx, MISSING, None, None, false, None).unwrap_err();
+            error.message
+        },
+        &|ctx| {
+            // `retry_all` words every conflict alike, as TypeScript.
+            let reply = native(ctx, "task.retry_all", json!({"ids": [MISSING]}));
+            assert_eq!(reply["skipped"][0]["reason"], "retry already running");
+            OWNED.into()
+        },
+        &|ctx| {
+            let sent = native::retry_with_feedback(ctx, MISSING, None, None, Some("n"), &cancel);
+            sent.unwrap_err().message
+        },
+        &|ctx| {
+            let retried =
+                native::retry_with_feedback(ctx, MISSING, None, Some("codex"), None, &cancel);
+            retried.unwrap_err().message
+        },
+    ];
+    for retry in retries {
+        let task = Stopped::new(json!({}));
+        let (ctx, tree) = (task.ctx.clone(), task.tree.clone());
+        while_a_retry_waits(move || {
+            pacer_cleanup::settle::auto_settle_task(&ctx, MISSING, None, true);
+            let agent = json!({"id": "a", "task_id": "t-20261119-000009-abcd", "ordinal": 1,
+                "executor": "codex", "request": "r", "cwd": tree, "createdAt": 1.0, "rev": 1,
+                "attempt": 1, "state": "starting", "attempts": []});
+            let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+            let db = store.connection().unwrap();
+            db.execute_batch("CREATE TABLE agent_sessions(id TEXT PRIMARY KEY, record TEXT)")
+                .unwrap();
+            db.execute(
+                "INSERT INTO agent_sessions VALUES ('a', ?)",
+                [agent.to_string()],
+            )
+            .unwrap();
+        });
+        let refused = retry(&task.ctx);
+        assert_eq!(refused, OWNED);
+        assert_eq!(tasks(&task.ctx), 1);
+        assert!(store_task(&task.ctx, MISSING).get("retriedBy").is_none());
+        // The commit is where the agent, and a later retry, find it.
+        task.continues_the_work(&json!({"worktree": task.tree}));
+    }
+}
+
 #[test]
 fn a_retry_of_a_retry_restores_the_checkout_of_the_task_that_made_it() {
     const NEXT: &str = "t-20261119-000001-abcd";

@@ -20,6 +20,7 @@ sha2 = "0.10"
 sha1 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+pacer-agent-sessions = { path = "../agent-sessions" }
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-js-json = { path = "../js-json" }
@@ -33,6 +34,9 @@ pacer-store = { path = "../store" }
 pacer-status = { path = "../status" }
 pacer-engine = { path = "../engine" }
 pacer-exec = { path = "../exec" }
+pacer-endpoints = { path = "../endpoints" }
+pacer-routing = { path = "../routing" }
+rusqlite = { version = "0.41", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["fs", "user"] }
@@ -40,7 +44,6 @@ nix = { version = "0.31", features = ["fs", "user"] }
 [dev-dependencies]
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-rusqlite = { version = "0.41", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 pacer-store = { path = "../store" }
 

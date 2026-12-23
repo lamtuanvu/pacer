@@ -177,22 +177,71 @@ fn every_s6_operation_answers_with_the_core_off() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
-/// The same requests with a live work grant and a live run grant as the bearer: an operation the
-/// grant does not cover is refused, not handed to a core that is not there.
+/// `params` aimed at what the grant covers: its own run, step and question. With the identifiers of
+/// the schema samples the target check refuses every operation, so one the door cannot run would
+/// never be seen.
+fn aimed(op: &str, mut params: Value, run: &str, question: &Value) -> Value {
+    if op.starts_with("run.") && !matches!(op, "run.list" | "run.start")
+        || matches!(op, "step.skip" | "step.retry")
+    {
+        params["id"] = json!(run);
+        if params.get("step").is_some() {
+            params["step"] = json!("worker");
+        }
+    }
+    if matches!(op, "question.get" | "question.answer" | "question.escalate") {
+        params["id"] = question.clone();
+    }
+    params
+}
+
+/// The same requests with a live work grant and a live run grant as the bearer, on the grant's own
+/// run: an operation the grant does not cover is refused, not handed to a core that is not there,
+/// and one it covers is answered.
 #[test]
 fn every_s6_operation_answers_a_scoped_bearer_with_the_core_off() {
     let sb = setup();
     let service = sb.serve_ready();
     let who = callers(&sb, &service);
+    // The run's planner turn drives the worker's task, so the operations on the caller's own step
+    // have one.
+    db(&sb)
+        .execute(
+            "UPDATE workflow_turns SET task_id = ? WHERE id = 'turn'",
+            [&who.task],
+        )
+        .unwrap();
+    let asked = sb.http_with_token(
+        &service,
+        &who.work,
+        "question.ask",
+        json!({"text": "Which?", "answerType": "single", "options": [{"value": "a"}, {"value": "b"}], "blocks": "branch"}),
+    );
+    assert_eq!(asked.status, 200, "{}", asked.body);
+    let question = asked.json()["result"]["id"].clone();
     let mut failures = Vec::new();
     for (name, token) in [("work grant", &who.work), ("run grant", &who.run)] {
         for (op, params) in requests() {
+            let params = aimed(&op, params, &who.run_id, &question);
+            // An operation before this one may have ended the run and with it the grants.
+            let db = db(&sb);
+            for sql in [
+                "UPDATE workflow_runs SET status = 'running'",
+                "UPDATE workflow_turns SET status = 'running' WHERE id = 'turn'",
+                "UPDATE work_grants SET revoked = 0",
+            ] {
+                db.execute(sql, []).unwrap();
+            }
             let reply = sb.http_with_token(&service, token, &op, params.clone());
             let body: Value = serde_json::from_str(&reply.body).unwrap_or(Value::Null);
             failures.extend(
                 not_native(&op, &params, reply.status, &body)
                     .map(|failure| format!("{name}: {failure}")),
             );
+            // A dead grant would prove nothing about the operation.
+            if reply.status == 401 {
+                failures.push(format!("{name}: {op}: the grant is not live: {body}"));
+            }
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
@@ -234,6 +283,7 @@ type Env<'a> = Vec<(&'a str, &'a str)>;
 
 /// The live run, its running step task and that task's work grant, and the run's planner grant.
 struct Callers {
+    run_id: String,
     task: String,
     work: String,
     run: String,
@@ -289,6 +339,7 @@ fn callers(sb: &Sandbox, service: &Service) -> Callers {
     )
     .unwrap();
     Callers {
+        run_id: id,
         task: task.into(),
         work,
         run,

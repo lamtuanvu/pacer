@@ -819,10 +819,14 @@ fn question_stays_on_step(step: &StepRef, params: &Value) -> bool {
         && branch_ok
 }
 
-/// The HTTP door's gate for a scoped bearer. It is advisory until S1.14: the door acts on
-/// liveness (and the `client.*` refusal) only; the op-level verdict needs the request's params.
-/// `None`: the bearer is not a live grant, so the
-/// caller answers 401 (core-off) or leaves the verdict to the core. `Some(Err)`: refused (403).
+/// The HTTP door's gate for a scoped bearer: liveness, the `client.*` refusal and the table.
+/// `None`: the bearer is not a live grant, so the caller answers 401 (core off) or leaves the
+/// verdict to the core. `Some(Err)`: refused (403).
+///
+/// With the core off the door acts on the refusal. It calls this twice: `serve/scoped.rs` with the
+/// request's own params, for every operation `scoped::handles`, and `serve/mod.rs` with null params
+/// for the rest. An operation whose verdict needs its params must therefore be in `scoped::handles`.
+/// With the core on the door acts on liveness only: the core has the last word.
 pub fn http_grant_gate(
     ports: &dyn Ports,
     grants: &dyn GrantHook,

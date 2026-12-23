@@ -123,41 +123,37 @@ fn enforcement_identity_is_refused_before_the_schema() {
     assert_eq!(error.code, Code::NotAllowed);
 }
 
-#[test]
-fn draft_create_writes_a_v4_draft() {
+#[tokio::test]
+async fn draft_create_writes_a_v4_draft() {
     let (_dir, ctx) = ctx(&[]);
-    let Admission::Native(reply) = admit(&ctx, "session.draft.create", &Value::Null).unwrap()
-    else {
-        panic!("draft creation is native");
-    };
+    let reply = crate::conversation::draft_create(&ctx, Value::Null)
+        .await
+        .unwrap();
     let id = reply["id"].as_str().unwrap();
     assert!(valid_draft_uuid(id));
     assert_eq!(id.as_bytes()[14], b'4');
     let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
     assert_eq!(
-        attachments::draft_attachments(&mut store, id, ctx.now).unwrap(),
+        pacer_store::attachments::draft_attachments(&mut store, id, ctx.now).unwrap(),
         Some(Vec::new())
     );
 }
 
-#[test]
-fn record_refusals_need_a_task() {
+#[tokio::test]
+async fn record_refusals_need_a_task() {
     let (_dir, ctx) = ctx(&[]);
-    let end = admit(
-        &ctx,
-        "session.end",
-        &json!({"id": "not-a-task", "expect_rev": 1}),
-    )
-    .unwrap_err();
+    let end = crate::conversation::end(&ctx, json!({"id": "not-a-task", "expect_rev": 1}))
+        .await
+        .unwrap_err();
     assert_eq!(
         (end.code, end.message.as_str()),
         (Code::UnknownTask, "unknown task not-a-task")
     );
-    let read = admit(
+    let read = crate::conversation::file_read(
         &ctx,
-        "session.file.read",
-        &json!({"id": "not-a-task", "attempt": 1, "reference": "a"}),
+        json!({"id": "not-a-task", "attempt": 1, "reference": "a"}),
     )
+    .await
     .unwrap_err();
     assert_eq!(
         (read.code, read.message.as_str()),

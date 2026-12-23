@@ -479,3 +479,53 @@ fn setup_with_the_planner_plugin_off_changes_nothing() {
         assert_eq!(calls, "", "{extra:?}: the service manager was asked");
     }
 }
+
+/// A manifest that is JSON but holds a record that cannot be read, here of an agent this setup
+/// connects nothing of: refused before the planner, the login service or an agent folder changes.
+#[test]
+fn setup_with_a_malformed_manifest_record_changes_nothing() {
+    let strategy = "planner: codex\naccounts:\n  codex: {kind: codex}\n  claude: {kind: claude}\nrouting: []\n";
+    let manifest = r#"{"version":1,"planners":{"codex":{"x":1}}}"#;
+    for extra in [&[][..], &["--service"], &["--yes"]] {
+        let mut sb = world(Some(strategy));
+        let calls = sb.scratch("service-manager").join("calls");
+        for bin in ["launchctl", "systemctl", "loginctl"] {
+            sb.stub_script(
+                bin,
+                &format!(
+                    "#!/bin/sh\necho \"{bin} $*\" >> '{}'\nexit 1\n",
+                    calls.display()
+                ),
+            );
+        }
+        for bin in ["claude", "pacer"] {
+            sb.stub_script(bin, "#!/bin/sh\nexit 0\n");
+        }
+        sb.set_env("PACER_BIN", sb.stubs_dir().join("pacer").to_str().unwrap());
+        let path = sb.pacer_home().join("install-manifest.json");
+        std::fs::write(&path, manifest).unwrap();
+        let args = [
+            "setup",
+            "--planner",
+            "claude-code",
+            "--agents",
+            "claude-code",
+            "--json",
+            "--no-dashboard",
+        ];
+        let out = sb.cli(&[&args[..], extra].concat());
+        assert_eq!(out.code, 1, "{extra:?}: {out:?}");
+        assert!(out.stderr.contains("codex"), "{extra:?}: {out:?}");
+        let after = std::fs::read_to_string(sb.pacer_home().join("strategy.yaml")).unwrap();
+        assert_eq!(after, strategy, "{extra:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), manifest);
+        for made in [".claude", ".config/systemd", "Library/LaunchAgents"] {
+            assert!(!sb.home().join(made).exists(), "{extra:?}: {made}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap_or_default(),
+            "",
+            "{extra:?}: the service manager was asked"
+        );
+    }
+}

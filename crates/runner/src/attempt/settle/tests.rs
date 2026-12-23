@@ -3,6 +3,18 @@ use super::*;
 use pacer_lifecycle::AdmissionState;
 
 #[test]
+fn the_acceptance_limit_is_the_one_of_the_stored_brief() {
+    let raw = json!({"goal": "g", "repo": "/r", "acceptance_timeout_min": 45, "acceptance_pipefail": true});
+    let parsed = pacer_lifecycle::parse_delegate_brief(&raw, "/r").unwrap();
+    assert_eq!(
+        acceptance_limit(&parsed["brief"]),
+        Duration::from_secs(45 * 60)
+    );
+    assert_eq!(parsed["brief"]["pipefail"], true);
+    assert_eq!(acceptance_limit(&json!({})), Duration::from_secs(600));
+}
+
+#[test]
 fn only_a_protocol_journal_failure_is_reported_as_the_reason() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(

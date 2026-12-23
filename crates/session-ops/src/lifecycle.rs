@@ -1,9 +1,9 @@
 //! Native session lifecycle admission (`src/api/ops-session.ts`, `src/api/ops-agent-sessions.ts`).
 //!
-//! Rust refuses enforcement identities, validates the params as Zod does, answers the refusals
-//! the task record alone decides and creates attachment drafts. Core keeps what needs its live
-//! state: runner spawn, prepared admission, plugin agent IPC, session hosts and viewers. An
-//! admitted request reaches Core over the private bridge on HTTP and unchanged on stdio.
+//! Rust refuses enforcement identities and validates the params as Zod does. `task.*` answers here;
+//! the conversation and agent session operations have handlers of their own. While the core runs it
+//! keeps the starts and stops of added agent sessions: an admitted one reaches it over the private
+//! bridge on HTTP and unchanged on stdio.
 #![allow(clippy::result_large_err)]
 use pacer_foundation::{
     Ctx,
@@ -13,7 +13,7 @@ use pacer_sessions::params::{
     MAX_ATTACHMENTS, MAX_EXECUTOR_LEN, MAX_SAFE_INTEGER, MAX_SESSION_REQUEST, valid_draft_uuid,
     valid_session_id,
 };
-use pacer_store::{TaskStore, attachments, is_task_id};
+use pacer_store::{TaskStore, is_task_id};
 use serde_json::{Map, Value, json};
 
 const ID_PATTERN: &str = "/^[A-Za-z0-9_-]{1,128}$/";
@@ -63,11 +63,14 @@ pub enum Admission {
     Core,
 }
 
+/// Operations a front door answers through [`admit_with`]. The conversation operations, and with
+/// the core off the added agent sessions, are plain registry operations.
 pub fn uses_admission(op: &str) -> bool {
-    OPS.contains(&op) && !super::conversation::owns(op)
+    let registry = op.starts_with("session.agent.") && pacer_foundation::core_off::is_off();
+    OPS.contains(&op) && !super::conversation::owns(op) && !registry
 }
 
-fn authorize(ctx: &Ctx) -> Result<(), CoreError> {
+pub(crate) fn authorize(ctx: &Ctx) -> Result<(), CoreError> {
     if ctx
         .env
         .get("PACER_ENFORCEMENT_TOKEN")
@@ -106,8 +109,13 @@ fn strict(op: &str) -> Option<&'static [&'static str]> {
 /// Inputs whose Zod reply depends on JavaScript details `serde_json` does not keep: number
 /// literals outside the safe integers, `__proto__` keys, the order of several unknown keys and
 /// oversized attachment lists, whose issues Zod interleaves. An assistant grant is answered by
-/// Core's authorization.
+/// Core's authorization. With the core off nothing is forwarded: a policy and an endpoint account
+/// are handled where the session starts, an Orca account is refused there, and an odd body gets
+/// this module's own validation text.
 pub fn session_lifecycle_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+    if pacer_foundation::core_off::is_off() {
+        return false;
+    }
     let executor_identity = ctx
         .env
         .get("PACER_ROLE")
@@ -478,16 +486,6 @@ pub(crate) fn validate(op: &str, params: &Value) -> Result<(), CoreError> {
     }
 }
 
-fn js_truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|n| n != 0.0),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(_) | Value::Object(_)) => true,
-    }
-}
-
 /// `readTask`. `None` leaves a store Rust cannot read to Core, which reports its own failure.
 fn read_task(ctx: &Ctx, id: &str) -> Option<Option<Value>> {
     if !is_task_id(id) {
@@ -495,76 +493,6 @@ fn read_task(ctx: &Ctx, id: &str) -> Option<Option<Value>> {
     }
     let mut store = TaskStore::open(&ctx.pacer_home).ok()?;
     store.read(id).ok()
-}
-
-fn conversation(task: Option<Value>, id: &str) -> Result<Value, CoreError> {
-    let task =
-        task.ok_or_else(|| CoreError::new(Code::UnknownTask, format!("unknown task {id}")))?;
-    if task.get("interactionMode").and_then(Value::as_str) != Some("conversation") {
-        return Err(CoreError::new(
-            Code::NotAllowed,
-            "This task is not an interactive conversation",
-        ));
-    }
-    Ok(task)
-}
-
-/// The refusals the handlers make from the task record before any effect.
-fn check_record(ctx: &Ctx, op: &str, params: &Value) -> Result<(), CoreError> {
-    if !matches!(
-        op,
-        "session.end" | "session.attachment.prepare" | "session.file.read"
-    ) {
-        return Ok(());
-    }
-    let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
-    let Some(task) = read_task(ctx, id) else {
-        return Ok(());
-    };
-    match op {
-        "session.end" => {
-            let task = conversation(task, id)?;
-            if task.get("rev").and_then(Value::as_f64)
-                != params.get("expect_rev").and_then(Value::as_f64)
-            {
-                return Err(CoreError::new(
-                    Code::Conflict,
-                    "Session changed; refresh and try again",
-                ));
-            }
-        }
-        "session.attachment.prepare" => {
-            let task = conversation(task, id)?;
-            if !js_truthy(task.get("sessionDraftId"))
-                || task.get("state").and_then(Value::as_str) != Some("running")
-            {
-                return Err(CoreError::new(Code::Conflict, "Session is not running"));
-            }
-        }
-        _ => {
-            let task =
-                task.ok_or_else(|| CoreError::new(Code::UnknownTask, "Session not found"))?;
-            let run = task.get("run").filter(|run| js_truthy(Some(run)));
-            let attempt = run
-                .and_then(|run| run.get("attempt"))
-                .and_then(Value::as_f64);
-            if run.is_none() || attempt != params.get("attempt").and_then(Value::as_f64) {
-                return Err(CoreError::new(
-                    Code::Conflict,
-                    "This session attempt has changed; refresh it",
-                ));
-            }
-            if js_truthy(run.and_then(|run| run.get("host")))
-                || task.get("backend").and_then(Value::as_str) == Some("orca")
-            {
-                return Err(CoreError::new(
-                    Code::NotAllowed,
-                    "This session's files are not available here",
-                ));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Refuses or answers `op`; [`Admission::Core`] leaves the operation to Core.
@@ -581,26 +509,7 @@ pub fn admit_with(
 ) -> Result<Admission, CoreError> {
     authorize(ctx)?;
     validate(op, params)?;
-    if op == "session.draft.create" {
-        // A store Rust cannot open or write stays with Core; no draft exists yet.
-        let created = TaskStore::open(&ctx.pacer_home)
-            .ok()
-            .and_then(|mut store| attachments::create_draft(&mut store, ctx.now).ok());
-        return Ok(created.map_or(Admission::Core, |id| Admission::Native(json!({ "id": id }))));
-    }
-    check_record(ctx, op, params)?;
     match op {
-        "session.file.read" => {
-            let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
-            let attempt = params.get("attempt").and_then(Value::as_f64).unwrap_or(0.0);
-            let reference = params
-                .get("reference")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            Ok(Admission::Native(super::files::read_session_file(
-                ctx, id, attempt, reference,
-            )?))
-        }
         "session.agent.list" => Ok(Admission::Native(super::agents_ops::list(ctx, params)?)),
         "session.agent.get" => Ok(Admission::Native(super::agents_ops::get(ctx, params)?)),
         "task.session" => {

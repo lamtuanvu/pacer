@@ -62,7 +62,12 @@ pub fn delegate_workflow_step(
 pub fn stop_workflow_step(ctx: &Ctx, task_id: &str) -> Result<(), CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home)
         .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-    let task = match record_task_stop_native(&mut store, task_id, None, ctx.now) {
+    let added = pacer_agent_sessions::held(ctx, task_id)?;
+    let recorded = record_task_stop_native(&mut store, task_id, None, ctx.now);
+    if !matches!(recorded, Err(RecordStopError::UnknownTask(_))) {
+        pacer_agent_sessions::after_stop_blocking(ctx, task_id, added)?;
+    }
+    let task = match recorded {
         Ok(task) => task,
         Err(RecordStopError::Conflict { .. } | RecordStopError::UnknownTask(_)) => return Ok(()),
         Err(RecordStopError::InvalidInput(message)) => {

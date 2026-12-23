@@ -1,7 +1,12 @@
 //! Native, human-attended conversation tasks. The detached PTY host owns
 //! process lifetime, so a service restart does not interrupt the agent.
 #![allow(clippy::result_large_err)]
-use crate::{conversation_launch, conversation_prepare as preparation};
+use crate::{
+    conversation_launch,
+    conversation_prepare::{self as preparation, Need},
+    session_policy::{self, Amend, Asked},
+};
+use pacer_agent_sessions::Work;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
@@ -28,7 +33,7 @@ fn changed() -> CoreError {
 pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
-fn store_error(error: StoreError) -> CoreError {
+pub(crate) fn store_error(error: StoreError) -> CoreError {
     match error {
         StoreError::Conflict => changed(),
         StoreError::Admission(message) => CoreError::new(Code::Conflict, message),
@@ -117,6 +122,11 @@ async fn call(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
             text(&params, "reference"),
         ),
         "session.create" => {
+            let _work = Work::begin(
+                ctx,
+                text(&params, "request_id"),
+                "Starting interactive session",
+            )?;
             with_lock_async(ctx, "session-create", LockOptions::default(), || async {
                 create_inner(ctx, &params).await
             })
@@ -125,6 +135,9 @@ async fn call(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
         }
         _ => {
             let id = text(&params, "id");
+            let _work = (op == "session.resume")
+                .then(|| Work::begin(ctx, id, "Resuming interactive session"))
+                .transpose()?;
             with_lock_async(
                 ctx,
                 &format!("conversation-{id}"),
@@ -162,6 +175,20 @@ fn previous(
         .map_err(internal)?
         .ok_or_else(|| CoreError::new(Code::Conflict, "Session creation needs recovery"))?;
     Ok(Some(json!({"task_id":id,"state":task["state"]})))
+}
+
+/// What a policy decided from besides the session itself.
+fn policy_context(ctx: &Ctx) -> Result<Value, CoreError> {
+    let strategy = pacer_config::strategy::load_strategy(&ctx.pacer_home).map_err(internal)?;
+    let projects = pacer_lifecycle::read_project_strategies(&ctx.pacer_home).map_err(internal)?;
+    Ok(json!([strategy, projects]))
+}
+
+fn policy_unchanged(ctx: &Ctx, before: &Value) -> Result<(), CoreError> {
+    if policy_context(ctx).is_ok_and(|now| now == *before) {
+        return Ok(());
+    }
+    Err(CoreError::new(Code::Conflict, "Policy context changed"))
 }
 
 async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
@@ -225,9 +252,35 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         .format("%Y%m%d-%H%M%S");
     let id = format!("t-{timestamp}-{:04x}", rand::random::<u16>());
     let repo = Path::new(text(&prepared["repo"], "path"));
+    let requested = text(&params["workspace"], "mode");
+    let before = policy_context(ctx)?;
+    let mode = session_policy::admit(
+        ctx,
+        Asked {
+            task: &id,
+            goal: &params["request"],
+            repo: if requested == "current" {
+                text(&params["workspace"], "path")
+            } else {
+                text(&prepared["repo"], "path")
+            },
+            kind: Value::Null,
+            executor: text(params, "executor"),
+            placement: requested,
+        },
+        Amend::Placement,
+    )
+    .await?;
+    policy_unchanged(ctx, &before)?;
+    // A policy that moved the session to its own worktree starts it from the repository's base.
+    let branch = if requested == "new" {
+        text(&params["workspace"], "base")
+    } else {
+        text(&prepared, "base")
+    };
     let mut base = None;
     let mut created_tree = None;
-    let cwd = if params["workspace"]["mode"] == "current" {
+    let cwd = if mode == "current" {
         let chosen = std::fs::canonicalize(text(&params["workspace"], "path"))
             .map_err(|_| invalid("Choose an existing checkout of this repository"))?;
         if !prepared["checkouts"]
@@ -238,18 +291,7 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         {
             return Err(invalid("Choose an existing checkout of this repository"));
         }
-        if store
-            .list(&pacer_store::TaskFilter {
-                states: Some(&["queued", "running"]),
-                ..Default::default()
-            })
-            .map_err(internal)?
-            .iter()
-            .any(|t| {
-                (t["placement"]["requested"] == "current" || t["placement"]["mode"] == "current")
-                    && std::fs::canonicalize(text(t, "worktree")).ok().as_ref() == Some(&chosen)
-            })
-        {
+        if pacer_sessions::agents::workspace_busy(ctx, &chosen, None)? {
             return Err(CoreError::new(
                 Code::Conflict,
                 "Another session owns this checkout",
@@ -257,7 +299,6 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         }
         chosen
     } else {
-        let branch = text(&params["workspace"], "base");
         if branch.is_empty()
             || !branch.as_bytes()[0].is_ascii_alphanumeric()
             || branch.contains("..")
@@ -304,7 +345,12 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         std::fs::create_dir_all(tree.parent().ok_or_else(|| invalid("Invalid worktree"))?)
             .map_err(internal)?;
         // Resolve the account before creating any worktree.
-        preparation::executor(ctx, text(params, "executor"), source.as_path())?;
+        preparation::executor(
+            ctx,
+            text(params, "executor"),
+            source.as_path(),
+            Need::Launch,
+        )?;
         preparation::git(
             ctx,
             &top,
@@ -340,7 +386,7 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             .map_err(internal)?;
             return Err(refused("Injected failure after worktree creation"));
         }
-        let executor = preparation::executor(ctx, text(params, "executor"), &cwd)?;
+        let executor = preparation::executor(ctx, text(params, "executor"), &cwd, Need::Launch)?;
         let source_repo = if Path::new(text(params, "repo")).is_absolute() {
             text(params, "repo")
         } else {
@@ -349,12 +395,13 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         let mut record = json!({"id":id,"rev":1,"state":"queued","createdAt":ctx.now,"updatedAt":ctx.now,"attempts":[],
         "brief":{"goal":params["request"],"repo":source_repo},"kind":null,"requestedExecutor":params["executor"],"timeoutS":3600,
         "interactionMode":"conversation","conversation":{"activity":"starting"},"sessionDraftId":draft,"requestId":params["request_id"],
-        "source":"ui","repo":prepared["repo"],"placement":{"requested":params["workspace"]["mode"],"mode":params["workspace"]["mode"]},"worktree":cwd,"backend":"direct"});
+        "source":"ui","repo":prepared["repo"],"placement":{"requested":mode,"mode":mode},"worktree":cwd,"backend":"direct"});
         if let Some(base) = base {
             record["brief"]["base"] = json!(base);
             record["baseSha"] = json!(base);
-            record["baseBranch"] = params["workspace"]["base"].clone();
+            record["baseBranch"] = json!(branch);
         }
+        policy_unchanged(ctx, &before)?;
         conversations::create(&mut store, &record, &hash, &ids, ctx.now).map_err(store_error)?;
         Ok((record, executor))
     })();
@@ -452,10 +499,11 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         return Err(changed());
     }
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
-    // A delegated conversation is the runner's: it is stopped as a task (`taskStop`), and its
-    // tracker confirms the end and settles it.
+    let added = pacer_agent_sessions::held(ctx, id)?;
+    // A delegated conversation is the runner's: it is stopped as a task (`taskStop`), its added
+    // agents with it, and its tracker confirms the end and settles it.
     if record["interactive"] == true && record["state"] == "running" {
-        return pacer_lifecycle::record_task_stop_native(
+        let stopping = pacer_lifecycle::record_task_stop_native(
             &mut store,
             id,
             params["expect_rev"].as_f64(),
@@ -464,7 +512,9 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         .map_err(|error| match error {
             pacer_lifecycle::RecordStopError::Conflict { .. } => changed(),
             other => internal(other),
-        });
+        })?;
+        let ended = pacer_agent_sessions::after_stop(ctx, id, added).await?;
+        return Ok(ended.unwrap_or(stopping));
     }
     // Commit the revision check and stop intent before signalling any process.
     // A stale caller cannot stop a session whose revision changed after read.
@@ -478,9 +528,13 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             t["conversation"]["stopPending"] = json!(true);
         })
         .map_err(store_error)?;
+    // Agents added to the conversation's checkout end with it, whatever becomes of its own process.
+    if added {
+        pacer_agent_sessions::end_added(ctx, id).await?;
+    }
     let outcome = async {
         if let Some(dir) = session_directory(ctx, id)? {
-            use super::conversation_liveness::{Liveness, observe};
+            use pacer_agent_sessions::liveness::{Liveness, observe};
             match observe(
                 ctx,
                 &dir,
@@ -540,7 +594,7 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         ));
     }
     if let Some(dir) = session_directory(ctx, id)? {
-        use super::conversation_liveness::{Liveness, observe};
+        use pacer_agent_sessions::liveness::{Liveness, observe};
         let saved_pid = read_run(&dir).pid.or_else(|| record["runnerPid"].as_i64());
         let mut state = observe(ctx, &dir, saved_pid)?;
         if state == Liveness::Unknown {
@@ -621,6 +675,7 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             ctx,
             text(&record, "requestedExecutor"),
             Path::new(text(&record, "worktree")),
+            Need::Probe,
         )
         .map_err(|e| pacer_lifecycle::AdmissionError(e.message))?;
         preparation::check_resume_account(&record, &executor)
@@ -636,6 +691,23 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             refused(e.0)
         }
     };
+    let before = snapshot().map_err(admission_error)?;
+    session_policy::admit(
+        ctx,
+        Asked {
+            task: id,
+            goal: &record["brief"]["goal"],
+            repo: text(&record["brief"], "repo"),
+            kind: Value::Null,
+            executor: text(&record, "requestedExecutor"),
+            placement: mode,
+        },
+        Amend::None,
+    )
+    .await?;
+    if snapshot().map_err(admission_error)? != before {
+        return Err(CoreError::new(Code::Conflict, "Policy context changed"));
+    }
     let mut admission =
         pacer_lifecycle::PreparedAdmission::prepare_delegate(input, &[], None, snapshot, |input| {
             Ok(input.clone())
@@ -645,6 +717,7 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         ctx,
         text(&record, "requestedExecutor"),
         Path::new(text(&record, "worktree")),
+        Need::Launch,
     )?;
     preparation::check_resume_account(&record, &executor)?;
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
@@ -812,13 +885,13 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
             continue;
         }
         let run = read_run(Path::new(dir));
-        let liveness = super::conversation_liveness::observe(
+        let liveness = pacer_agent_sessions::liveness::observe(
             ctx,
             Path::new(dir),
             run.pid.or_else(|| record["runnerPid"].as_i64()),
         )?;
         if record["state"] == "stopped" {
-            if liveness == super::conversation_liveness::Liveness::Dead
+            if liveness == pacer_agent_sessions::liveness::Liveness::Dead
                 && record["conversation"]["stopPending"] == true
             {
                 store
@@ -839,7 +912,7 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
             }
             if (record["conversation"]["endReason"] == "user"
                 || record["conversation"]["stopPending"] == true)
-                && let super::conversation_liveness::Liveness::Alive(pid) = liveness
+                && let pacer_agent_sessions::liveness::Liveness::Alive(pid) = liveness
             {
                 let dir = std::path::PathBuf::from(dir);
                 std::thread::spawn(move || {
@@ -865,7 +938,7 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
         let identity_changed = reported_identity
             .as_ref()
             .is_some_and(|id| record["conversation"]["agentSessionId"].as_str() != Some(id));
-        let ended = liveness == super::conversation_liveness::Liveness::Dead;
+        let ended = liveness == pacer_agent_sessions::liveness::Liveness::Dead;
         let activity = if ended {
             "ended"
         } else {

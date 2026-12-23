@@ -210,6 +210,16 @@ fn announce(ctx: &Ctx, task: &Value) {
     }
 }
 
+pub(crate) const ADDED_AGENTS: &str =
+    "End this task\u{2019}s agent sessions and wait for its checks before reviewing its result";
+
+fn no_added_agents(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
+    if pacer_agent_sessions::held(ctx, id)? {
+        return Err(CoreError::new(Code::Conflict, ADDED_AGENTS));
+    }
+    Ok(())
+}
+
 /// Records the verdict on `rev` and its activity entry.
 pub fn record(
     ctx: &Ctx,
@@ -218,6 +228,7 @@ pub fn record(
     executor: Option<&str>,
     rev: f64,
 ) -> Result<Value, CoreError> {
+    no_added_agents(ctx, &request.id)?;
     let accepted = request.verdict == "accept";
     let task = record_review_verdict(
         store,
@@ -360,6 +371,11 @@ fn review_unlocked(ctx: &Ctx, params: &Value, cancel: &Cancellation) -> Result<V
         return Err(conflict(ctx, &mut store, "task state changed", &task));
     }
     let executor = executor_of(&request, &task)?;
+    // Feedback to the same session records no verdict and may go on; anything else judges a result
+    // that an added agent, or the checks after one, can still change.
+    if request.verdict != "send_back" {
+        no_added_agents(ctx, id)?;
+    }
     cancel.check()?;
     let _lease = lease(ctx)?;
     cancel.check()?;
@@ -478,6 +494,7 @@ fn send_back_or_retry(
             "The work could not continue its session; use dispatch.retry with feedback",
         ));
     }
+    no_added_agents(ctx, id)?;
     let feedback = (request.verdict == "send_back")
         .then_some(request.note.as_deref())
         .flatten();

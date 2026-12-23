@@ -300,6 +300,49 @@ async fn amendments_may_only_restrict_and_a_bad_one_fails_the_decision() {
     w.verdict(&json!({"verdict": "amend", "amend": {"exclude": ["zzz"]}}));
     assert!(w.decide(PolicyPoint::Route, route, T).await.is_err());
     w.host.shutdown().await;
+    drop(_guard);
+    // An open gate goes on, and says that an amendment was refused: a caller that cannot take one
+    // reads this, not the text of a note.
+    let w = world(&[], &[], "open");
+    let _guard = policy::register(&w.host);
+    let route = json!({"taskId": "t-1", "candidates": ["a", "b"]});
+    for (point, input, bad) in [
+        (
+            PolicyPoint::Delegate,
+            delegate_input(),
+            json!({"requestedExecutor": "codex"}),
+        ),
+        (
+            PolicyPoint::Delegate,
+            delegate_input(),
+            json!({"placement": "current"}),
+        ),
+        (
+            PolicyPoint::Delegate,
+            delegate_input(),
+            json!({"kind": "no-such-kind"}),
+        ),
+        (
+            PolicyPoint::Delegate,
+            delegate_input(),
+            json!({"goal": "something else"}),
+        ),
+        (
+            PolicyPoint::Route,
+            route.clone(),
+            json!({"exclude": ["zzz"]}),
+        ),
+        (PolicyPoint::Route, route.clone(), json!({"candidates": []})),
+    ] {
+        w.verdict(&json!({"verdict": "amend", "amend": bad}));
+        let out = w.decide(point, input.clone(), T).await.unwrap();
+        assert!(out.amendment_refused, "{bad}");
+        assert_eq!(out.input, input, "{bad}");
+    }
+    w.verdict(&json!({"verdict": "amend", "amend": {"exclude": ["b"]}}));
+    let out = w.decide(PolicyPoint::Route, route, T).await.unwrap();
+    assert!(!out.amendment_refused);
+    w.host.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -327,6 +370,7 @@ async fn closed_mode_denies_on_every_failure_and_open_mode_continues_with_a_warn
                 );
             } else {
                 let out = result.unwrap_or_else(|e| panic!("{verdict}: {e:?}"));
+                assert!(!out.amendment_refused, "{verdict}");
                 assert_eq!(out.input, delegate_input());
                 assert_eq!(out.warnings.len(), 1, "{verdict}");
                 assert!(

@@ -317,7 +317,7 @@ async fn recover_takeovers(ctx: &Ctx) -> Result<(), pacer_foundation::api::CoreE
     {
         return Ok(());
     }
-    use crate::conversation_liveness::{Liveness, observe};
+    use pacer_agent_sessions::liveness::{Liveness, observe};
     use pacer_sessions::{process_evidence::Evidence, run::read_run};
     use pacer_store::{TaskFilter, TaskStore};
     use std::path::Path;

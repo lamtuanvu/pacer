@@ -8,7 +8,7 @@ mod handler;
 pub mod store;
 
 pub use engine::{JobEngine, engine};
-pub use handler::{JobFuture, JobHandler, JobRun, NotYet, StepApi, not_yet_kinds};
+pub use handler::{JobFuture, JobHandler, JobRun, StepApi};
 
 #[cfg(test)]
 mod tests;
