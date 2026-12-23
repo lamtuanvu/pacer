@@ -64,6 +64,34 @@ pub fn held(ctx: &Ctx, task: &str) -> Result<bool, CoreError> {
     Ok(added.iter().any(|s| s.task_id == task) || checks.iter().any(|c| c.task == task))
 }
 
+/// Reads a task with `read` and says whether it is over: it has ended by `ended`, and so have its added
+/// agents and the checks after them. `None`: there is no such task.
+///
+/// The task is read between two asks about the agents and checks. With one ask after the read, a check
+/// that ends in between leaves the record without its outcome and nothing to wait for; with one before
+/// it, an agent that starts in between has already taken the outcome off the record. What cannot be read
+/// is not over.
+pub fn read_over<E>(
+    ctx: &Ctx,
+    id: &str,
+    ended: impl Fn(&Value) -> bool,
+    mut read: impl FnMut() -> Result<Option<Value>, E>,
+) -> Result<Option<(Value, bool)>, E> {
+    // Most polls find a task that still runs: nothing else is asked then.
+    let Some(task) = read()? else {
+        return Ok(None);
+    };
+    let free = || !held(ctx, id).unwrap_or(true);
+    if !ended(&task) || !free() {
+        return Ok(Some((task, false)));
+    }
+    let Some(task) = read()? else {
+        return Ok(None);
+    };
+    let over = ended(&task) && free();
+    Ok(Some((task, over)))
+}
+
 async fn release(ctx: &Ctx, task: &str) -> Result<(), CoreError> {
     locked(ctx, "agent-sessions", || async {
         let mut store = open(ctx)?;
@@ -113,14 +141,16 @@ pub async fn end_added(ctx: &Ctx, task: &str) -> Result<(), CoreError> {
 }
 
 /// The part of `taskStop` about added agents, for a caller that has recorded the stop of `task`.
-/// `had_added` is [`held`] from before the stop, so reservations that cannot be read refuse the
-/// stop instead of following it. A task that had settled becomes stopped and is returned.
+/// `had_added` is [`held`] from before the stop: reservations that could not be read then have refused
+/// it. They are asked again here, because an agent can start before the stop is recorded and has to end
+/// with the task. When they cannot be read now, the stop stands and the error says so; stopping again
+/// finishes it. A task that had settled becomes stopped and is returned.
 pub async fn after_stop(
     ctx: &Ctx,
     task: &str,
     had_added: bool,
 ) -> Result<Option<Value>, CoreError> {
-    if !had_added {
+    if !had_added && !held(ctx, task)? {
         return Ok(None);
     }
     let stopped = settle_as_stopped(ctx, task)?;
@@ -130,7 +160,7 @@ pub async fn after_stop(
 
 /// [`after_stop`] for a caller outside the async runtime.
 pub fn after_stop_blocking(ctx: &Ctx, task: &str, had_added: bool) -> Result<(), CoreError> {
-    if had_added {
+    if had_added || held(ctx, task)? {
         settle_as_stopped(ctx, task)?;
         let over = start_release(ctx, task)?;
         // `blocking_recv` refuses to run on a runtime's own thread; this waits anywhere.
@@ -139,24 +169,31 @@ pub fn after_stop_blocking(ctx: &Ctx, task: &str, had_added: bool) -> Result<(),
     Ok(())
 }
 
+/// Marks a task that had settled as stopped. The state is judged inside the write: a task resumed
+/// meanwhile is queued or runs, nobody has asked that run to end, and it keeps its state.
 fn settle_as_stopped(ctx: &Ctx, task: &str) -> Result<Option<Value>, CoreError> {
     let mut store = open(ctx)?;
-    if matches!(
-        owner(&mut store, task)?["state"]
-            .as_str()
-            .unwrap_or_default(),
-        "queued" | "running" | "stopped"
-    ) {
+    owner(&mut store, task)?;
+    let settled = std::cell::Cell::new(true);
+    let written = store.update_current(task, ctx.now, |t| {
+        let state = t["state"].as_str().unwrap_or_default();
+        settled.set(!matches!(state, "queued" | "running" | "stopped"));
+        if !settled.get() {
+            // Nothing is written.
+            return Err(pacer_store::StoreError::Conflict);
+        }
+        t["state"] = json!("stopped");
+        if t["result"].is_object() {
+            t["result"]["status"] = json!("stopped");
+        }
+        Ok(())
+    });
+    if !settled.get() {
         return Ok(None);
     }
-    store
-        .update_current(task, ctx.now, |t| {
-            t["state"] = json!("stopped");
-            if t["result"].is_object() {
-                t["result"]["status"] = json!("stopped");
-            }
-            Ok(())
-        })
-        .map(Some)
-        .map_err(store_error)
+    written.map(Some).map_err(store_error)
 }
+
+#[cfg(test)]
+#[path = "stop/tests.rs"]
+mod tests;

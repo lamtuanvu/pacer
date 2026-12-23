@@ -704,7 +704,9 @@ async fn native_takeover(
                         t["result"] = json!({"status":"partial","executor":executor,
                         "worktree":cwd,"report":format!("Takeover PTY did not launch: {error}")});
                     })?;
-                    return Err(StoreError::Admission("Takeover PTY did not launch".into()));
+                    return Err(StoreError::Admission(format!(
+                        "Takeover PTY did not launch: {error}"
+                    )));
                 }
             }
             Ok(())

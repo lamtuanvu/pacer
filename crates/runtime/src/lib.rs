@@ -12,6 +12,7 @@ mod contract;
 mod health;
 mod keepalive;
 mod lease;
+mod may_block;
 mod scheduler;
 #[cfg(feature = "test-seams")]
 pub mod seams;
@@ -20,4 +21,5 @@ pub use contract::{Loop, LoopError, LoopName, Schedule, StopPhase, TickCx, TickR
 pub use health::{Health, LoopHealth, LoopState, RuntimeState, health_path, read_health};
 pub use keepalive::{KeepAlive, KeepAlives};
 pub use lease::{RuntimeLease, lease_path};
+pub use may_block::may_block;
 pub use scheduler::{Backoff, RegisterError, Runtime, RuntimeOpts, ShutdownReport, StartError};

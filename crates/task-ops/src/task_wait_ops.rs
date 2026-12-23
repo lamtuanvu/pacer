@@ -56,11 +56,17 @@ fn optional_timeout_s(params: &Map<String, Value>) -> Result<(), CoreError> {
     }
 }
 
-/// `taskWait` returns: the task has ended, and so have its added agents and the checks after them.
-/// Reservations that cannot be read are waited out; the caller's deadline still holds.
-pub(crate) fn wait_over(ctx: &Ctx, task: &Value) -> bool {
-    let id = task["id"].as_str().unwrap_or_default();
-    task_wait_settled(task, false, false) && !pacer_agent_sessions::held(ctx, id).unwrap_or(true)
+/// The task, and whether `taskWait` returns: it has ended, and so have its added agents and the checks
+/// after them. Reservations that cannot be read are waited out; the caller's deadline still holds.
+pub(crate) fn read_over(
+    ctx: &Ctx,
+    store: &mut TaskStore,
+    id: &str,
+) -> Result<(Value, bool), CoreError> {
+    let ended = |task: &Value| task_wait_settled(task, false, false);
+    pacer_agent_sessions::read_over(ctx, id, ended, || store.read(id))
+        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
+        .ok_or_else(|| CoreError::new(Code::UnknownTask, format!("unknown task {id}")))
 }
 
 pub fn task_wait(ctx: &Ctx, params: Value) -> OpFuture<'_> {
@@ -70,16 +76,8 @@ pub fn task_wait(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         optional_timeout_s(p)?;
         let mut store = TaskStore::open(&ctx.pacer_home)
             .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-        let task = store
-            .read(&id)
-            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-        let Some(task) = task else {
-            return Err(CoreError::new(
-                Code::UnknownTask,
-                format!("unknown task {id}"),
-            ));
-        };
-        if !wait_over(ctx, &task) {
+        let (task, over) = read_over(ctx, &mut store, &id)?;
+        if !over {
             return Err(CoreError::new(
                 Code::Unavailable,
                 "task wait requires supervision while the task is active",
@@ -114,17 +112,12 @@ pub fn task_wait_native(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             if due {
                 seen = version;
                 last_read = std::time::Instant::now();
-                let task = store.read(&id).map_err(|e| internal(&e))?.ok_or_else(|| {
-                    CoreError::new(Code::UnknownTask, format!("unknown task {id}"))
-                })?;
-                if wait_over(ctx, &task) || std::time::Instant::now() >= deadline {
+                let (task, over) = read_over(ctx, &mut store, &id)?;
+                if over || std::time::Instant::now() >= deadline {
                     return Ok(summarize_api_task(&task));
                 }
             } else if std::time::Instant::now() >= deadline {
-                let task = store.read(&id).map_err(|e| internal(&e))?.ok_or_else(|| {
-                    CoreError::new(Code::UnknownTask, format!("unknown task {id}"))
-                })?;
-                return Ok(summarize_api_task(&task));
+                return Ok(summarize_api_task(&read_over(ctx, &mut store, &id)?.0));
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }

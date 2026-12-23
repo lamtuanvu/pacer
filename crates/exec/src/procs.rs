@@ -27,9 +27,10 @@ pub struct Proc {
 }
 
 impl Proc {
-    /// Z (zombie), E (exiting) and X (dead) are gone for our purposes (FIX15).
+    /// Z (zombie), E (exiting) and X (dead) are gone for our purposes (FIX15). macOS adds `E`
+    /// after the run state (`?Es`, `SE+`); there an `X` after it means traced, not dead.
     pub fn is_dead(&self) -> bool {
-        matches!(self.state.chars().next(), Some('Z' | 'E' | 'X'))
+        self.state.starts_with(['Z', 'X']) || self.state.contains('E')
     }
 
     pub fn birth(&self) -> Option<i64> {
@@ -101,9 +102,10 @@ fn ps(args: &[&str]) -> Option<Vec<Proc>> {
 
 const COLUMNS: &str = "pid=,ppid=,pgid=,stat=,lstart=,command=";
 
-/// The whole process table, or `None` when `ps` could not run.
+/// The whole process table, or `None` when `ps` could not run or listed nothing (this process and
+/// `ps` itself are always there): that is no proof that anything is gone.
 pub fn table() -> Option<Vec<Proc>> {
-    ps(&["-axww", "-o", COLUMNS])
+    ps(&["-axww", "-o", COLUMNS]).filter(|rows| !rows.is_empty())
 }
 
 pub fn lookup(pid: i32) -> Option<Proc> {
@@ -286,6 +288,21 @@ mod tests {
         assert_eq!(p.command, "/usr/bin/pacer _attempt /r/1");
         assert!(!p.is_dead());
         assert!(birth_epoch(&p.lstart).is_some());
+        for (state, dead) in [
+            ("Z", true),
+            ("X", true),
+            ("E", true),
+            ("?Es", true),
+            ("SE+", true),
+            ("SX+", false),
+            ("R<sl+", false),
+        ] {
+            let p = Proc {
+                state: state.into(),
+                ..p.clone()
+            };
+            assert_eq!(p.is_dead(), dead, "{state}");
+        }
         // Single-digit days come space padded in `ps` output.
         let padded = parse_row("1 1 1 S Thu Dec  3 09:05:07 2026 x").unwrap();
         assert!(padded.birth().is_some(), "{}", padded.lstart);

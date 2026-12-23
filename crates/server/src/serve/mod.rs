@@ -150,7 +150,8 @@ fn discovery_wanted(ctx: &Ctx) -> bool {
 async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
     let path = req.uri().path().to_owned();
     let core_off = state.core_off;
-    let mut response = route_request(State(state), req).await;
+    // Operations take file locks and read stores on this thread.
+    let mut response = pacer_runtime::may_block(route_request(State(state), req)).await;
     if core_off {
         response = core_off_answer(&path, response).await;
     }
@@ -531,7 +532,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         }
         if crate::native::session_lifecycle_ops::uses_admission(op.name) {
             use crate::native::session_lifecycle_ops::{
-                Admission, AdmitExtras, admit_with, bridge_request,
+                Admission, AdmitExtras, admit_blocking, bridge_request,
             };
             crate::native::msg_write_sync::trace(op.name, None);
             let hand_back_by = (op.name == "task.hand_back").then(|| {
@@ -542,7 +543,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 )
             });
             let extras = AdmitExtras { hand_back_by };
-            let result = match admit_with(&ctx, op.name, &params, &extras) {
+            let result = match admit_blocking(&ctx, op.name, &params, extras).await {
                 Ok(Admission::Native(reply)) => Ok(reply),
                 Ok(Admission::Core) => {
                     let request = bridge_request(

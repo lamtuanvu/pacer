@@ -500,7 +500,23 @@ pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError
     admit_with(ctx, op, params, &AdmitExtras::default())
 }
 
-/// Like [`admit`], with caller metadata from the front door.
+/// [`admit_with`] for a front door, off its async workers. A takeover waits up to 30 s for the
+/// attempt to stop. On a worker that wait can leave nobody polling the runtime's timers and
+/// sockets, so the service stands still, with it the supervision that ends the attempt.
+pub async fn admit_blocking(
+    ctx: &Ctx,
+    op: &str,
+    params: &Value,
+    extras: AdmitExtras,
+) -> Result<Admission, CoreError> {
+    let (ctx, op, params) = (ctx.clone(), op.to_owned(), params.clone());
+    tokio::task::spawn_blocking(move || admit_with(&ctx, &op, &params, &extras))
+        .await
+        .unwrap_or_else(|e| Err(CoreError::new(Code::Internal, e.to_string())))
+}
+
+/// Like [`admit`], with caller metadata from the front door. It blocks: async callers use
+/// [`admit_blocking`].
 pub fn admit_with(
     ctx: &Ctx,
     op: &str,
