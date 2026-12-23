@@ -1,0 +1,23 @@
+[package]
+name = "pacer-design"
+version = "0.0.0"
+description = "The bundled pacer-design plugin, run inside the service: its tools, commands and workflow definitions. It reaches files only through the capabilities of its call."
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pacer-foundation = { path = "../foundation" }
+pacer-js-json = { path = "../js-json" }
+pacer-plugin-ops = { path = "../plugin-ops" }
+base64 = "0.22"
+regex = "1"
+serde_json.workspace = true
+sha2 = "0.10"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

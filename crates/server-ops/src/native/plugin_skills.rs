@@ -4,8 +4,7 @@
 //! `failing`, with the manifest's skill entries. Bodies are not read here: an installed plugin's
 //! text is the snapshot taken when it was enabled (`plugin-skills/<id>.json`), which
 //! `pacer_planners::skill_sources::skills_for` reads. The one bundled plugin that contributes a
-//! skill, `pacer-design`, carries its text in the binary (`plugins/pacer-design/skill/design.md`,
-//! as `plugins/bundled.ts` embeds it) and counts only while its table row is on (`pacer_plugin_ops::bundled`):
+//! skill, `pacer-design`, carries its text in the binary (`pacer_design::SKILL`) and counts only while its table row is on (`pacer_plugin_ops::bundled`):
 //! it is off by default, so it is on once a stored grant covers it and `plugins.disabled` does not hold it.
 #![allow(clippy::result_large_err)]
 use pacer_foundation::{Ctx, api::CoreError};
@@ -20,7 +19,7 @@ fn bundled_files(id: &str) -> BTreeMap<String, String> {
     match id {
         "pacer-design" => BTreeMap::from([(
             "skill/design.md".to_string(),
-            include_str!("../../../../plugins/pacer-design/skill/design.md").to_string(),
+            pacer_design::SKILL.to_string(),
         )]),
         _ => BTreeMap::new(),
     }
@@ -112,4 +111,23 @@ pub fn lane(ctx: &Ctx) -> Option<Arc<dyn pacer_planner_host::lease::ProviderLane
 pub fn answers_natively(ctx: &Ctx) -> bool {
     bundle_enabled(ctx)
         .is_ok_and(|bundle| bundle || pacer_plugin_registry::serving_host().is_some())
+}
+
+/// The skill files of connected agents after plugin `id` was enabled (`taking`), disabled or removed.
+pub fn follow(ctx: &Ctx, id: &str, taking: bool) -> Vec<String> {
+    let host = Host::disk_only(HostConfig::from_ctx(ctx, None, false));
+    let (Some(sources), Ok(entries)) = (PluginSkillSources.sources(ctx), host.snapshot(ctx)) else {
+        return vec!["skills were not updated: the plugins cannot be read".into()];
+    };
+    let entry = entries.iter().find(|entry| entry.id == id);
+    let manifest = entry.and_then(|entry| entry.manifest.as_ref());
+    // An installed plugin's folder has its id's name.
+    let dir = pacer_plugin_registry::guard::plugins_root(&ctx.pacer_home).join(id);
+    let change = pacer_planners::skill_sync::Change {
+        id,
+        taking,
+        contributes: manifest.is_some_and(|m| m["contributes"]["agentSkill"].is_object()),
+        dir: entry.filter(|entry| !entry.bundled).map(|_| dir.as_path()),
+    };
+    pacer_planners::skill_sync::sync(ctx, &change, &sources, || registry(ctx))
 }

@@ -18,6 +18,7 @@ pub mod opencode;
 pub mod reconcile;
 pub mod skill;
 pub mod skill_sources;
+pub mod skill_sync;
 pub mod target;
 pub mod text;
 

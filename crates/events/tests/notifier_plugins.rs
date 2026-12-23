@@ -30,6 +30,8 @@ struct Fake {
     sent: Mutex<Vec<Value>>,
     /// Every ask passes its deadline.
     hangs: std::sync::atomic::AtomicBool,
+    /// A message with one of these titles makes the ask pass its deadline.
+    hangs_for: Mutex<Vec<&'static str>>,
 }
 
 impl ConsumerPlugins for Fake {
@@ -55,8 +57,10 @@ impl ConsumerPlugins for Fake {
     }
     fn notify(&self, _: &Ctx, id: &str, message: Value) -> Result<bool, AskError> {
         self.seen.lock().unwrap().push(id.into());
+        let title = message["title"].as_str().unwrap_or_default();
+        let hangs = self.hangs_for.lock().unwrap().contains(&title);
         self.sent.lock().unwrap().push(message);
-        if self.hangs.load(std::sync::atomic::Ordering::SeqCst) {
+        if hangs || self.hangs.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(AskError::Pacer(CoreError::new(Code::PluginTimeout, "late")));
         }
         let answer = self.answers.get(id).copied();
@@ -109,6 +113,7 @@ fn world(
         seen: Mutex::default(),
         sent: Mutex::default(),
         hangs: Default::default(),
+        hangs_for: Mutex::default(),
     });
     let os = OsNotifier::with_platform(Platform::Linux).with_search_path(bin.as_os_str());
     World {
@@ -229,6 +234,45 @@ fn a_hung_notifier_is_asked_once_in_a_pass() {
     assert!(pass(&[item(4)]));
     assert_eq!(w.seen().len(), 4);
     assert_eq!(w.os_runs(), 4);
+}
+
+/// Messages that make the only notifier hang never hold the others back: the one that timed out last goes
+/// last in the next pass, and two such take turns.
+#[test]
+fn a_message_that_hangs_a_notifier_goes_last_in_the_next_pass() {
+    let item = |n: u32, title: &str| {
+        json!({"id": format!("update:{n}"), "kind": "update", "severity": "decide", "title": title,
+            "detail": "v2", "actions": [], "since": 1000 + n, "notify": "important"})
+    };
+    let items = [
+        item(1, "Bad A"),
+        item(2, "Bad B"),
+        item(3, "Good C"),
+        item(4, "Good D"),
+    ];
+    let w = world(Some(vec![("fx", ON)]), &[("fx", true)], None);
+    *w.fake.hangs_for.lock().unwrap() = vec!["Bad A", "Bad B"];
+    let pass = || {
+        let before = w.fake.sent.lock().unwrap().len();
+        let mut acknowledged = false;
+        dispatch(&w.ctx, &items, &[], &w.notifier, || acknowledged = true);
+        let sent = w.fake.sent.lock().unwrap();
+        let titles = sent[before..]
+            .iter()
+            .map(|m| m["title"].as_str().unwrap().to_owned());
+        (titles.collect::<Vec<_>>(), acknowledged)
+    };
+    let mut asked: Vec<String> = Vec::new();
+    for _ in 0..4 {
+        let (titles, acknowledged) = pass();
+        assert!(!acknowledged);
+        asked.extend(titles);
+    }
+    let count = |title: &str| asked.iter().filter(|t| *t == title).count();
+    assert_eq!((count("Good C"), count("Good D")), (1, 1), "{asked:?}");
+    assert_eq!((count("Bad A"), count("Bad B")), (2, 2), "{asked:?}");
+    w.fake.hangs_for.lock().unwrap().clear();
+    assert!(pass().1, "both are delivered once it answers");
 }
 
 /// An installed notifier is enough where the platform has no command, and it has its own full time.

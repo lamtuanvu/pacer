@@ -77,18 +77,22 @@ impl Pool {
     }
 
     fn leave(self: &Arc<Self>, owner: &str) {
-        let next = {
+        let next: Vec<_> = {
             let mut state = self.state();
             state.give_back(owner);
             state.queued.retain(|(_, tell)| !tell.is_closed());
-            let next = (0..state.queued.len()).find(|i| state.may_start(self, &state.queued[*i].0));
-            let next = next.and_then(|i| state.queued.remove(i));
-            if let Some((owner, _)) = &next {
-                state.take(owner);
-            }
-            next
+            // One call that leaves can open two places: its own, and the kept one for its plugin's waiting
+            // call when that plugin now holds none.
+            std::iter::from_fn(|| {
+                let next = (0..state.queued.len())
+                    .find(|i| state.may_start(self, &state.queued[*i].0))
+                    .and_then(|i| state.queued.remove(i))?;
+                state.take(&next.0);
+                Some(next)
+            })
+            .collect()
         };
-        if let Some((owner, tell)) = next {
+        for (owner, tell) in next {
             // A caller that gave up just now gets its place dropped, which lets the next one in.
             let _ = tell.send(Place(self.clone(), owner));
         }
@@ -159,6 +163,27 @@ mod tests {
         );
         let () = freed;
         assert!(waited.is_ok());
+    }
+
+    /// b's last call leaves: a's waiting call takes its place, and b's own waiting call the kept one.
+    #[tokio::test]
+    async fn a_call_that_leaves_lets_in_every_call_that_may_start() {
+        let pool = Pool::new(SHARED, 1, "plugin tool call");
+        let _a = pool.enter("a", later()).await.unwrap();
+        let _a2 = pool.enter("a", later()).await.unwrap();
+        let b = pool.enter("b", later()).await.unwrap();
+        let (a3, b2, ()) = tokio::join!(
+            pool.enter("a", later()),
+            pool.enter("b", Instant::now() + Duration::from_secs(1)),
+            async {
+                while pool.state().queued.len() < 2 {
+                    tokio::task::yield_now().await;
+                }
+                drop(b);
+            }
+        );
+        assert!(a3.is_ok() && b2.is_ok());
+        assert_eq!(pool.state().active, SHARED);
     }
 
     #[tokio::test]

@@ -219,6 +219,12 @@ layer = 8
 layer = 10
 [crates.pacer-canvas-kinds]
 layer = 10
+[crates.pacer-canvas-grant]
+layer = 8
+[crates.pacer-design]
+layer = 6
+# The bundled design plugin: files, programs and the network only through its call's capabilities.
+forbid = ["pacer-canvas", "pacer-store", "pacer-plugin-capabilities", "pacer-plugin-registry"]
 
 [crates.pacer-tui]
 layer = 8

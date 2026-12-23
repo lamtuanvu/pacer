@@ -12,7 +12,7 @@ use pacer_plugin_ops::{
 };
 use serde_json::json;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -26,6 +26,9 @@ pub struct PluginNotifier {
     /// Installed notifiers that did not answer in time: not asked again in this pass, so one that hangs
     /// holds a pass up once, not once for each waiting notification.
     silent: Mutex<HashSet<String>>,
+    /// The waiting notifications a notifier did not answer for in time, with when (a count): the latest
+    /// goes last in the next pass, so one that makes a notifier hang cannot hold the others back.
+    late: Mutex<HashMap<String, u64>>,
 }
 
 impl PluginNotifier {
@@ -33,11 +36,16 @@ impl PluginNotifier {
         Self {
             os,
             silent: Mutex::default(),
+            late: Mutex::default(),
         }
     }
 
     fn silent(&self) -> MutexGuard<'_, HashSet<String>> {
         self.silent.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn late(&self) -> MutexGuard<'_, HashMap<String, u64>> {
+        self.late.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -70,6 +78,9 @@ impl Notifier for PluginNotifier {
                     plugins.warn(&id, "notifier.deliver failed");
                     if matches!(&error, AskError::Pacer(e) if e.code == Code::PluginTimeout) {
                         self.silent().insert(id.clone());
+                        let mut late = self.late();
+                        let next = late.values().max().map_or(1, |n| n + 1);
+                        late.insert(message.key.clone(), next);
                     }
                     false
                 })
@@ -81,8 +92,13 @@ impl Notifier for PluginNotifier {
         Ok(false)
     }
 
-    fn begin_pass(&self) {
+    fn begin_pass(&self, waiting: &[&str]) {
         self.silent().clear();
+        self.late().retain(|key, _| waiting.contains(&key.as_str()));
+    }
+
+    fn turn(&self, key: &str) -> u64 {
+        self.late().get(key).copied().unwrap_or(0)
     }
 
     /// An installed notifier may show it even where the platform has no command.

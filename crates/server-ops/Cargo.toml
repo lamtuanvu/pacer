@@ -19,10 +19,12 @@ test-seams = ["pacer-plugin-registry/test-seams", "pacer-runtime/test-seams", "p
 pacer-setup = { path = "../setup" }
 pacer-remote = { path = "../remote" }
 pacer-canvas = { path = "../canvas" }
+pacer-canvas-grant = { path = "../canvas-grant" }
 pacer-canvas-kinds = { path = "../canvas-kinds" }
 tokio.workspace = true
 serde_json.workspace = true
 serde.workspace = true
+pacer-design = { path = "../design" }
 pacer-core-bridge = { path = "../core-bridge" }
 pacer-foundation = { path = "../foundation" }
 pacer-planner-host = { path = "../planner-host" }

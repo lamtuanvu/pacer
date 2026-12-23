@@ -111,6 +111,8 @@ pub struct Host {
     observer: Arc<dyn LifecycleObserver>,
     /// Task reads and the event feed for policy plugins (S2.13).
     pub(crate) observations: std::sync::OnceLock<Arc<dyn Observations>>,
+    /// The canvas projects this host may grant, when the process has any.
+    pub(crate) canvas: std::sync::OnceLock<Arc<dyn crate::tools::CanvasGrants>>,
     pub(crate) feeds: Feeds,
     pub(crate) pumping: std::sync::atomic::AtomicBool,
     pub(crate) me: std::sync::Weak<Host>,
@@ -194,6 +196,7 @@ impl Host {
             sealer,
             observer,
             observations: std::sync::OnceLock::new(),
+            canvas: std::sync::OnceLock::new(),
             feeds: Feeds::default(),
             pumping: std::sync::atomic::AtomicBool::new(false),
             me: me.clone(),

@@ -47,8 +47,11 @@ pub use runtime::NativeRuntime;
 #[cfg(feature = "test-seams")]
 pub use seal::FileSealer;
 pub use seal::{
-    CallDelegate, CallSeal, Caller, DELEGATED, FeatureCall, NoSeal, Refusal, Sealer, denied_env,
+    CallDelegate, CallSeal, Caller, CanvasScope, DELEGATED, FeatureCall, NoSeal, Refusal, Sealer,
+    denied_env,
 };
-pub use seams::{Lifecycle, LifecycleObserver, Observations, Silent};
+pub use seams::{
+    Lifecycle, LifecycleObserver, Observations, Silent, SkillFollow, set_skill_follow,
+};
 pub use session::BROKERED;
-pub use tools::Tools;
+pub use tools::{CanvasCall, CanvasGrant, CanvasGrants, Tools};

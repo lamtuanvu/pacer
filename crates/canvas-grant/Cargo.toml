@@ -1,0 +1,18 @@
+[package]
+name = "pacer-canvas-grant"
+version = "0.0.0"
+description = "What the canvas.projects capability grants one plugin call: project and source folders, and private copies of the service's reports and approvals. Pure rules over rows passed in."
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pacer-foundation = { path = "../foundation" }
+pacer-plugin-registry = { path = "../plugin-registry" }
+serde_json.workspace = true
+nix = { version = "0.31", features = ["signal", "user"] }
+tempfile = "3"
+
+[lints]
+workspace = true

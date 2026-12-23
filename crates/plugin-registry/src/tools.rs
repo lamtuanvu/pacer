@@ -11,7 +11,7 @@ use crate::{
     CallError,
     caller::{PluginCaller, resolve},
     host::Host,
-    seal::{CallSeal, Caller},
+    seal::{CallSeal, Caller, CanvasScope},
     tree::{TreeGrant, TreeMode},
 };
 use pacer_foundation::{
@@ -39,6 +39,44 @@ const INPUT_MAX_BYTES: usize = 256 * 1024;
 const FIELD_MAX_BYTES: usize = 128 * 1024;
 const RESULT_MAX_BYTES: usize = 512 * 1024;
 const BLOCKS_MAX: usize = 32;
+
+/// What a tool or command call says about the canvas project it is for: the input's own values.
+pub struct CanvasCall<'a> {
+    pub caller: &'a PluginCaller,
+    pub project: Option<&'a Value>,
+    pub from: Option<&'a Value>,
+    /// The boards it names, when it names any.
+    pub boards: Option<Vec<String>>,
+}
+
+/// The canvas folders of one call. Dropping `hold` removes the private copies behind them.
+#[derive(Default)]
+pub struct CanvasGrant {
+    pub trees: Vec<TreeGrant>,
+    pub scope: Option<CanvasScope>,
+    /// Folders left out of the call, for the plugin's log.
+    pub notes: Vec<String>,
+    pub hold: Option<Box<dyn std::any::Any + Send + Sync>>,
+}
+
+/// The registered canvas projects, as the service grants them to a plugin that declares
+/// `canvas.projects`. The canvas crates are above this one, so the service sets it on the host.
+pub trait CanvasGrants: Send + Sync {
+    fn grant(&self, ctx: &Ctx, call: &CanvasCall<'_>) -> Result<CanvasGrant, CoreError>;
+}
+
+impl Host {
+    /// Set once, by the service that hosts the plugins.
+    pub fn set_canvas_grants(&self, grants: Arc<dyn CanvasGrants>) {
+        let _ = self.canvas.set(grants);
+    }
+}
+
+/// What a call is issued, and what must live until it ends.
+struct Issued {
+    seal: CallSeal,
+    _hold: Option<Box<dyn std::any::Any + Send + Sync>>,
+}
 
 pub struct Tools {
     host: Arc<Host>,
@@ -269,6 +307,66 @@ impl Tools {
         CoreError::new(Code::NotFound, format!("plugin {id} has no {what} {name}")).hint(hint)
     }
 
+    /// What one call is issued. A plugin that declares `canvas.projects` gets the registered canvas
+    /// projects ([`CanvasGrants`]) instead of the caller's own folder; its executor reaches only those
+    /// inside its own worktree.
+    async fn issue(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        manifest: &Value,
+        call: CanvasCall<'_>,
+    ) -> Result<Issued, CoreError> {
+        let declares = |name: &str| {
+            let capabilities = manifest["capabilities"].as_array().into_iter().flatten();
+            capabilities.into_iter().any(|c| c["name"] == name)
+        };
+        if !(declares("fs.tree") && declares("canvas.projects")) {
+            let seal = self.seal(ctx, manifest, call.caller)?;
+            return Ok(Issued { seal, _hold: None });
+        }
+        let who = match call.caller {
+            PluginCaller::Executor { remote: true, .. } => return Err(on_another_machine()),
+            PluginCaller::Executor { .. } => Caller::Task,
+            _ => Caller::Operator,
+        };
+        let grants = self.host.canvas.get().ok_or_else(|| {
+            CoreError::new(
+                Code::CapabilityDenied,
+                "canvas projects are not available in this process",
+            )
+        })?;
+        // It reads the canvas store and copies reports: off the request thread.
+        let work = {
+            let (grants, ctx) = (Arc::clone(grants), ctx.clone());
+            let caller = call.caller.clone();
+            let (project, from) = (call.project.cloned(), call.from.cloned());
+            let boards = call.boards;
+            move || {
+                let call = CanvasCall {
+                    caller: &caller,
+                    project: project.as_ref(),
+                    from: from.as_ref(),
+                    boards,
+                };
+                grants.grant(&ctx, &call)
+            }
+        };
+        let grant = tokio::task::spawn_blocking(work)
+            .await
+            .map_err(|e| CoreError::new(Code::Internal, e.to_string()))??;
+        for note in &grant.notes {
+            self.host.log_tagged(id, "canvas", note);
+        }
+        let mut seal = CallSeal::none(who);
+        seal.trees = grant.trees;
+        seal.canvas = grant.scope;
+        Ok(Issued {
+            seal,
+            _hold: grant.hold,
+        })
+    }
+
     /// The trees this caller brings: none for a user or planner, the task's own folder for an
     /// executor, for a plugin that declares `fs.tree`. A task on another machine is refused
     /// for every plugin.
@@ -285,10 +383,7 @@ impl Tools {
             return Ok(CallSeal::none(Caller::Operator));
         };
         if *remote {
-            return Err(CoreError::new(
-                Code::CapabilityDenied,
-                "the task runs on another machine, so its directory cannot be granted",
-            ));
+            return Err(on_another_machine());
         }
         let mut seal = CallSeal::none(Caller::Task);
         let declares = manifest["capabilities"]
@@ -355,7 +450,7 @@ impl Tools {
         ctx: &Ctx,
         (id, method): (&str, &str),
         params: Value,
-        seal: CallSeal,
+        issued: Issued,
         valid: fn(&Value) -> bool,
     ) -> Result<Value, Failure> {
         let until = Instant::now() + TOOL_DEADLINE;
@@ -363,7 +458,7 @@ impl Tools {
         let left = until.saturating_duration_since(Instant::now());
         let result = self
             .host
-            .call_sealed(ctx, id, method, params, left, seal)
+            .call_sealed(ctx, id, method, params, left, issued.seal)
             .await
             .map_err(|error| {
                 own_reply(id, &error).map_or_else(|| Failure::Pacer(error.into()), Failure::Plugin)
@@ -403,10 +498,27 @@ impl Tools {
                 "input: at most {INPUT_MAX_BYTES} bytes serialized"
             )));
         }
-        let seal = self.seal(ctx, &manifest, &caller)?;
+        let texts = |v: &Value| -> Vec<String> {
+            let items = v.as_array().into_iter().flatten();
+            items
+                .filter_map(|b| b.as_str().map(str::to_owned))
+                .collect()
+        };
+        let boards = match (&input["boards"], &input["board"]) {
+            (boards @ Value::Array(_), _) => Some(texts(boards)),
+            (_, Value::String(board)) => Some(vec![board.clone()]),
+            _ => None,
+        };
+        let call = CanvasCall {
+            caller: &caller,
+            project: input.get("project"),
+            from: input.get("from"),
+            boards,
+        };
+        let issued = self.issue(ctx, id, &manifest, call).await?;
         let params = json!({"name": tool, "input": input, "caller": caller.wire()});
         let outcome = self
-            .run(ctx, (id, "mcpTool.call"), params, seal, valid_tool_result)
+            .run(ctx, (id, "mcpTool.call"), params, issued, valid_tool_result)
             .await
             .map_err(Failure::into_inner);
         let result = match outcome {
@@ -465,22 +577,59 @@ impl Tools {
         if !names.iter().any(|n| n == command) {
             return Err(Self::unknown("command", id, command, &names));
         }
-        let seal = self.seal(ctx, &manifest, &caller)?;
+        let flag = |name: &str| flag_of(argv, name).map(|v| json!(v));
+        let (project, from) = (flag("project"), flag("from"));
+        let call = CanvasCall {
+            caller: &caller,
+            project: project.as_ref(),
+            from: from.as_ref(),
+            boards: flag_of(argv, "boards")
+                .or_else(|| flag_of(argv, "board"))
+                .map(|list| {
+                    let parts = list.split(',').map(str::trim).filter(|b| !b.is_empty());
+                    parts.map(str::to_owned).collect()
+                }),
+        };
+        let issued = self.issue(ctx, id, &manifest, call).await?;
         let mut params = json!({"name": command, "argv": argv, "caller": caller.wire()});
         if let Some(stdin) = stdin {
             params["stdin"] = json!(stdin);
         }
         // The plugin's own error says whose it is; pacer's already says what failed.
-        self.run(ctx, (id, "command.run"), params, seal, valid_command_result)
-            .await
-            .map_err(|failure| match failure {
-                Failure::Plugin(error) => CoreError {
-                    message: format!("plugin {id}: {}", error.message),
-                    ..error
-                },
-                Failure::Pacer(error) => error,
-            })
+        self.run(
+            ctx,
+            (id, "command.run"),
+            params,
+            issued,
+            valid_command_result,
+        )
+        .await
+        .map_err(|failure| match failure {
+            Failure::Plugin(error) => CoreError {
+                message: format!("plugin {id}: {}", error.message),
+                ..error
+            },
+            Failure::Pacer(error) => error,
+        })
     }
+}
+
+fn on_another_machine() -> CoreError {
+    CoreError::new(
+        Code::CapabilityDenied,
+        "the task runs on another machine, so its directory cannot be granted",
+    )
+}
+
+/// The value of a `--name value` or `--name=value` flag of a command's argv (`flagOfArgv`).
+fn flag_of<'a>(argv: &'a [Value], name: &str) -> Option<&'a str> {
+    let texts = || argv.iter().map(|a| a.as_str().unwrap_or_default());
+    let joined = format!("--{name}=");
+    if let Some(value) = texts().find_map(|a| a.strip_prefix(&joined)) {
+        return Some(value);
+    }
+    let at = texts().position(|a| a.strip_prefix("--") == Some(name))?;
+    argv.get(at + 1)?.as_str()
 }
 
 /// Why a call has no result: pacer refused or gave up on it, or the plugin's own error reply.

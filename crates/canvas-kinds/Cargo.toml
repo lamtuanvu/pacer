@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 url = "2"
 pacer-canvas = { path = "../canvas" }
+pacer-canvas-grant = { path = "../canvas-grant" }
 pacer-canvas-protocol = { path = "../canvas-protocol" }
 pacer-foundation = { path = "../foundation" }
 pacer-messaging-ops = { path = "../messaging-ops" }

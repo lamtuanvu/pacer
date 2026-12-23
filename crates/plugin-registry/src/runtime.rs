@@ -96,14 +96,29 @@ impl MutationRuntime for NativeRuntime {
         self.resets.insert(id.to_owned());
     }
 
-    fn changed<'a>(&'a mut self, _: &'a Ctx, id: &'a str, _invalidate: bool) -> OpFuture<'a> {
-        let reset = self.resets.remove(id);
+    fn changed<'a>(&'a mut self, ctx: &'a Ctx, id: &'a str, _invalidate: bool) -> OpFuture<'a> {
+        // Only an enable resets: that is when a plugin's skill text is taken.
+        let taking = self.resets.remove(id);
         Box::pin(async move {
-            if reset {
+            if taking {
                 self.host.reset(id);
             }
-            // No Core to tell: skill notes belong to the planner adapters (S4.4).
-            Ok(json!({}))
+            let Some(skills) = crate::seams::skill_follow() else {
+                return Ok(json!({}));
+            };
+            // A failed refresh never undoes the change: what went wrong is a note.
+            let (ctx, name) = (ctx.clone(), id.to_owned());
+            let notes = tokio::task::spawn_blocking(move || skills.follow(&ctx, &name, taking))
+                .await
+                .unwrap_or_else(|e| vec![format!("skills were not updated: {e}")]);
+            for note in &notes {
+                self.host.log_tagged(id, "skills", note);
+            }
+            let shown = notes
+                .iter()
+                .take(16)
+                .map(|n| n.chars().take(1024).collect());
+            Ok(json!({"skillNotes": shown.collect::<Vec<String>>()}))
         })
     }
 

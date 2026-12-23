@@ -1,4 +1,4 @@
-import rubric from "../rubric.md" with { type: "text" };
+import rubric from "../../../crates/design/assets/rubric.md" with { type: "text" };
 
 /** The areas a critic scores, in the rubric's order: the keys of `result.scores`. */
 export const RUBRIC_AREAS: string[] = [...rubric.matchAll(/^## (.+)$/gm)].map(m => m[1]!);
