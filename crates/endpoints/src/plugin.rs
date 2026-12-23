@@ -223,6 +223,15 @@ fn settle(ctx: &Ctx, accounts: &[EndpointAccount]) -> Result<String, CoreError> 
     }
 }
 
+/// The endpoint accounts of now: another process may have added one since `known` was read, and written
+/// the file with it. A strategy that cannot be read leaves `known`.
+fn accounts_now(ctx: &Ctx, known: &[EndpointAccount]) -> Vec<EndpointAccount> {
+    pacer_config::strategy::load_strategy(&ctx.pacer_home).map_or_else(
+        |_| known.to_vec(),
+        |strategy| project_accounts(&strategy["accounts"]),
+    )
+}
+
 fn copies_dir(ctx: &Ctx) -> PathBuf {
     ctx.pacer_home.join("opencode").join("launch")
 }
@@ -547,7 +556,8 @@ impl EndpointPlugin {
             let (ctx, accounts) = (ctx.clone(), accounts.clone());
             let (steered, copies) = (steered.clone(), copies.clone());
             Arc::new(move || {
-                let copy = settle(&ctx, &accounts).and_then(|text| launch_copy(&ctx, &text));
+                let copy = settle(&ctx, &accounts_now(&ctx, &accounts))
+                    .and_then(|text| launch_copy(&ctx, &text));
                 match copy {
                     Ok(copy) => {
                         locked(&copies).push(copy.clone());
@@ -586,10 +596,7 @@ impl EndpointPlugin {
                 before_agent,
             },
         );
-        // Judged by the accounts of now: another process may have added one and written the file.
-        let now = pacer_config::strategy::load_strategy(&ctx.pacer_home)
-            .map(|strategy| project_accounts(&strategy["accounts"]));
-        let config = settle(ctx, now.as_ref().unwrap_or(&accounts));
+        let config = settle(ctx, &accounts_now(ctx, &accounts));
         let ran = !locked(&copies).is_empty();
         // The agent has ended, and nothing else reads its copy.
         for copy in locked(&copies).drain(..) {

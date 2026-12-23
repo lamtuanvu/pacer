@@ -558,7 +558,8 @@ fn a_shared_file_changed_after_the_agent_ran_leaves_its_result() {
 /// Another process added an account and wrote its file while the test ran: nothing was tampered with.
 #[test]
 fn an_account_added_during_the_test_is_no_refusal() {
-    struct Meanwhile;
+    /// Whether the agent started before the account was added.
+    struct Meanwhile(bool);
     impl EndpointPlugins for Meanwhile {
         fn provider(&self, _: &Ctx) -> Result<Option<String>, CoreError> {
             Ok(Some("fx-endpoint".into()))
@@ -571,22 +572,34 @@ fn an_account_added_during_the_test_is_no_refusal() {
         }
         fn test(&self, ctx: &Ctx, _: &str, call: TestCall) -> Result<Value, CoreError> {
             write(ctx, &good(ctx));
-            (call.before_agent)().unwrap();
-            let strategy = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  new:\n    kind: endpoint\n    usage: unmetered\n    connection: {api: openai-compatible, base_url: \"https://new.example.org/v1\", key: none, models: [{id: m1, context: 1000, output: 100, tools: true}]}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n";
+            if self.0 {
+                (call.before_agent)().unwrap();
+            }
+            let strategy = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  ep:\n    kind: endpoint\n    usage: unmetered\n    connection: {api: openai-compatible, base_url: \"https://api.example.com/v1\", key: file, models: [{id: m1, context: 1000, output: 100, tools: true}]}\n  new:\n    kind: endpoint\n    usage: unmetered\n    connection: {api: openai-compatible, base_url: \"https://new.example.org/v1\", key: none, models: [{id: m1, context: 1000, output: 100, tools: true}]}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n";
             std::fs::write(ctx.pacer_home.join("strategy.yaml"), strategy).unwrap();
             let now = pacer_config::strategy::load_strategy(&ctx.pacer_home).unwrap();
             let accounts = project_accounts(&now["accounts"]);
-            assert_eq!(accounts.len(), 1);
+            assert_eq!(accounts.len(), 2);
             write(ctx, &render_text(&accounts).unwrap());
+            if !self.0 {
+                let copy = std::fs::read_to_string((call.before_agent)().unwrap()).unwrap();
+                assert!(copy.contains("new.example.org") && copy.contains("api.example.com"));
+            }
             Ok(json!({"state": "ready"}))
         }
     }
-    let (_dir, ctx) = home();
-    let _guard = set_provider(&ctx.pacer_home, Arc::new(Meanwhile));
-    let plugin = standing_in(&ctx, off()).ok().unwrap();
-    let found = plugin.test(&ctx, &KeyStore::from_ctx(&ctx), input(&ctx, leaked(), "ep"));
-    assert_eq!((found.state.state, found.notice), (StateKind::Ready, None));
-    assert!(on_disk(&ctx).contains("new.example.org"));
+    for started in [true, false] {
+        let (_dir, ctx) = home();
+        let _guard = set_provider(&ctx.pacer_home, Arc::new(Meanwhile(started)));
+        let plugin = standing_in(&ctx, off()).ok().unwrap();
+        let found = plugin.test(&ctx, &KeyStore::from_ctx(&ctx), input(&ctx, leaked(), "ep"));
+        assert_eq!(
+            (found.state.state, found.notice),
+            (StateKind::Ready, None),
+            "{started}"
+        );
+        assert!(on_disk(&ctx).contains("new.example.org"));
+    }
 }
 
 /// The agent showed a failure on its checked settings; a file refused for a second run, or a plugin that
