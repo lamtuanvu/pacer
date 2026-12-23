@@ -60,12 +60,9 @@ fn executable(path: &Path, from: Option<&Path>) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A core-off service with the native channel seam and the update authority.
-fn start() -> World {
-    let mut sb = Sandbox::new(Opts::core_off());
-    // The sandbox opts out of update checks; these scenarios use the loopback feed only.
-    sb.set_env("PACER_NO_UPDATE_CHECK", "0");
-    let base = sb.home().parent().unwrap().canonicalize().unwrap();
+/// A core-off sandbox whose service tools only record their calls.
+fn sandbox() -> Sandbox {
+    let sb = Sandbox::new(Opts::core_off());
     fs::create_dir_all(sb.pacer_home()).unwrap();
     fs::set_permissions(sb.pacer_home(), fs::Permissions::from_mode(0o700)).unwrap();
     let stubs = sb.stubs_dir();
@@ -81,6 +78,25 @@ fn start() -> World {
         .unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
+    sb
+}
+
+fn no_service_tool_calls(sb: &Sandbox) {
+    let log = sb.stubs_dir().join("service-tool-calls");
+    assert!(
+        !log.exists(),
+        "a service tool was called: {:?}",
+        fs::read_to_string(log)
+    );
+}
+
+/// A core-off service with the native channel seam and the update authority. Only the seam starts
+/// that retired runtime; see the first test for what every other service answers.
+fn start() -> World {
+    let mut sb = sandbox();
+    // The sandbox opts out of update checks; these scenarios use the loopback feed only.
+    sb.set_env("PACER_NO_UPDATE_CHECK", "0");
+    let base = sb.home().parent().unwrap().canonicalize().unwrap();
     // A short private root: a unix socket path must stay under 104 bytes.
     let root = tempfile::Builder::new()
         .prefix("pdu")
@@ -229,15 +245,6 @@ impl World {
         assert!(reached, "{what}: {last}\n{}", serve_log(&self.sb));
         last
     }
-
-    fn no_service_tool_calls(&self) {
-        let log = self.sb.stubs_dir().join("service-tool-calls");
-        assert!(
-            !log.exists(),
-            "a service tool was called: {:?}",
-            fs::read_to_string(log)
-        );
-    }
 }
 
 /// A loopback release feed answering `GET /feed.json` with one candidate.
@@ -275,10 +282,16 @@ fn actions(status: &Value) -> Vec<String> {
 
 #[test]
 fn without_a_registered_desktop_the_update_ops_answer_what_typescript_does() {
-    // ADR 0034 and ADR 0036: the desktop app updates itself and adoption is retired, so with no
-    // native runtime registered `status` is idle and app-managed and every other op refuses.
-    let w = start();
-    let (code, body) = w.op("desktop.update.status", json!({"installationId": "inst-1"}));
+    // ADR 0034 and ADR 0036: the desktop app updates itself and adoption is retired. A service
+    // without the harness's seam, which is every service a person runs, starts no update runtime:
+    // `status` is idle and app-managed and every other op refuses.
+    let sb = sandbox();
+    let service = sb.serve();
+    let call = |op: &str, params: Value| {
+        let reply = sb.http(&service, op, params);
+        (reply.status, reply.json())
+    };
+    let (code, body) = call("desktop.update.status", json!({"installationId": "inst-1"}));
     assert_eq!(code, 200, "{body}");
     let status = &body["result"];
     assert_eq!(status["phase"], "idle", "{body}");
@@ -302,13 +315,18 @@ fn without_a_registered_desktop_the_update_ops_answer_what_typescript_does() {
             "Service adoption is retired",
         ),
     ] {
-        let (code, body) = w.op(op, params);
+        let (code, body) = call(op, params);
         assert_ne!(code, 200, "{op}: {body}");
         assert_eq!(body["error"]["code"], "not_allowed", "{op}: {body}");
         assert_eq!(body["error"]["message"], message, "{op}: {body}");
     }
-    assert!(!w.sb.marker_present(), "the TypeScript core was started");
-    w.no_service_tool_calls();
+    // The runtime would have made its folder and logged its first refused launch discovery.
+    assert!(!sb.pacer_home().join("desktop-updates/native").exists());
+    let log = serve_log(&sb);
+    assert!(!log.contains("desktop update"), "{log}");
+    assert!(!log.contains("native channel"), "{log}");
+    assert!(!sb.marker_present(), "the TypeScript core was started");
+    no_service_tool_calls(&sb);
 }
 
 #[test]
@@ -446,7 +464,7 @@ fn a_fixture_desktop_checks_downloads_and_an_unproven_install_is_refused_before_
         .any(|p| p.file_name().is_some_and(|n| n == "service-grant.json"));
     assert!(!granted, "a service grant was written");
     assert!(!w.sb.marker_present(), "the TypeScript core was started");
-    w.no_service_tool_calls();
+    no_service_tool_calls(&w.sb);
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
