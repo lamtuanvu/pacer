@@ -1134,3 +1134,38 @@ fn a_planners_delegate_with_only_tier_targets_runs_plain() {
         assert_eq!(task(&sb, &id)["managedSkip"], Value::Null, "{dispatch}");
     }
 }
+
+/// M3 A6c1: a certificate covers headless launches. The same managed delegate that launches
+/// guarded without a terminal waits when it asks for one, and nothing ever starts for it.
+#[test]
+fn a_certified_runner_never_opens_a_terminal_for_strict_work() {
+    let (sb, service) = running(&format!("{STRATEGY}dispatch: {{reservePct: 5}}\n"));
+    certify(&sb, &service);
+    let ask = |goal: &str, interactive: bool| {
+        let params = json!({"goal": goal, "repo": sb.repo(), "interactive": interactive});
+        let reply = sb.http(&service, "task.delegate", params).json();
+        reply["result"]["task_id"].as_str().unwrap().to_owned()
+    };
+    let headless = ask("write a note", false);
+    wait_for(&sb, &headless, "finished", |t| t["state"] == "done");
+    assert_all_guarded(&sb, &headless, 1);
+    let terminal = ask("sit with me", true);
+    let waits = wait_for(&sb, &terminal, "was held", |t| {
+        t["queue"]["nextAt"].is_number()
+    });
+    let detail = waits["queue"]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("Native child blocking for conversation launches has not been verified"),
+        "{detail}"
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(launches(&sb).len(), 1);
+    assert!(!sb.pacer_home().join("runs").join(&terminal).exists());
+    assert!(work_exists(&sb, &terminal));
+    // A person's own is not strict work (`userStartedWork`): it is a plain conversation.
+    fs::write(sb.pacer_home().join("strategy.yaml"), STRATEGY).unwrap();
+    let params = json!({"goal": "mine", "repo": sb.repo(), "interactive": true});
+    let reply = as_person(&sb, &service, "task.delegate", params);
+    let mine = reply["result"]["task_id"].as_str().unwrap();
+    assert!(!work_exists(&sb, mine));
+}
