@@ -34,7 +34,7 @@ fn conformance_fixture_manifest_cases() {
     assert!(parse_manifest(serde_json::from_str(&good).unwrap()).is_ok());
     assert!(matches!(
         parse_manifest(serde_json::from_str(&old).unwrap()),
-        Err(ManifestError::IncompatibleHost)
+        Err(ManifestError::IncompatibleHost(_))
     ));
 }
 

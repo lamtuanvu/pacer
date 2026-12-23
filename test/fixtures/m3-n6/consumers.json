@@ -1,0 +1,558 @@
+{
+  "none": {
+    "disabled": [],
+    "ping": {},
+    "endpointModels": {
+      "ok": {
+        "listed": false,
+        "error": "unreachable",
+        "detail": "Endpoint unreachable. Check the URL and try again."
+      }
+    },
+    "agentSessionCapabilities": {
+      "ok": {
+        "interactive": false,
+        "resume": false,
+        "launchImages": false,
+        "liveImages": false,
+        "files": false,
+        "reason": "Interactive sessions are not implemented for claude."
+      }
+    },
+    "sshAvailability": null,
+    "replyProviderExecutor": "assistant-executor",
+    "replyProviderPacer": "assistant-pacer",
+    "notifiers": [
+      "pacer-notify"
+    ],
+    "states": {
+      "assistant-executor": "idle",
+      "assistant-pacer": "idle",
+      "pacer-agent-session": "ready",
+      "pacer-classify": "idle",
+      "pacer-design": "disabled",
+      "pacer-dev": "idle",
+      "pacer-endpoints": "ready",
+      "pacer-exec-direct": "idle",
+      "pacer-exec-orca": "idle",
+      "pacer-notify": "idle",
+      "pacer-planners": "idle",
+      "pacer-remote-caller": "idle",
+      "pacer-ssh": "idle",
+      "pacer-usage": "idle"
+    }
+  },
+  "pacer-notify": {
+    "disabled": [
+      "pacer-notify"
+    ],
+    "ping": {
+      "pacer-notify": {
+        "error": {
+          "code": "plugin_unavailable",
+          "message": "plugin pacer-notify is disabled"
+        }
+      }
+    },
+    "endpointModels": {
+      "ok": {
+        "listed": false,
+        "error": "unreachable",
+        "detail": "Endpoint unreachable. Check the URL and try again."
+      }
+    },
+    "agentSessionCapabilities": {
+      "ok": {
+        "interactive": false,
+        "resume": false,
+        "launchImages": false,
+        "liveImages": false,
+        "files": false,
+        "reason": "Interactive sessions are not implemented for claude."
+      }
+    },
+    "sshAvailability": null,
+    "replyProviderExecutor": "assistant-executor",
+    "replyProviderPacer": "assistant-pacer",
+    "notifiers": [],
+    "states": {
+      "assistant-executor": "idle",
+      "assistant-pacer": "idle",
+      "pacer-agent-session": "ready",
+      "pacer-classify": "idle",
+      "pacer-design": "disabled",
+      "pacer-dev": "idle",
+      "pacer-endpoints": "ready",
+      "pacer-exec-direct": "idle",
+      "pacer-exec-orca": "idle",
+      "pacer-notify": "disabled",
+      "pacer-planners": "idle",
+      "pacer-remote-caller": "idle",
+      "pacer-ssh": "idle",
+      "pacer-usage": "idle"
+    }
+  },
+  "pacer-endpoints": {
+    "disabled": [
+      "pacer-endpoints"
+    ],
+    "ping": {
+      "pacer-endpoints": {
+        "error": {
+          "code": "plugin_unavailable",
+          "message": "plugin pacer-endpoints is disabled"
+        }
+      }
+    },
+    "endpointModels": {
+      "error": {
+        "code": "plugin_unavailable",
+        "message": "no enabled plugin provides OpenAI-compatible endpoints"
+      }
+    },
+    "agentSessionCapabilities": {
+      "ok": {
+        "interactive": false,
+        "resume": false,
+        "launchImages": false,
+        "liveImages": false,
+        "files": false,
+        "reason": "Interactive sessions are not implemented for claude."
+      }
+    },
+    "sshAvailability": null,
+    "replyProviderExecutor": "assistant-executor",
+    "replyProviderPacer": "assistant-pacer",
+    "notifiers": [
+      "pacer-notify"
+    ],
+    "states": {
+      "assistant-executor": "idle",
+      "assistant-pacer": "idle",
+      "pacer-agent-session": "ready",
+      "pacer-classify": "idle",
+      "pacer-design": "disabled",
+      "pacer-dev": "idle",
+      "pacer-endpoints": "disabled",
+      "pacer-exec-direct": "idle",
+      "pacer-exec-orca": "idle",
+      "pacer-notify": "idle",
+      "pacer-planners": "idle",
+      "pacer-remote-caller": "idle",
+      "pacer-ssh": "idle",
+      "pacer-usage": "idle"
+    }
+  },
+  "pacer-exec-direct": {
+    "disabled": [
+      "pacer-exec-direct"
+    ],
+    "ping": {
+      "pacer-exec-direct": {
+        "error": {
+          "code": "plugin_unavailable",
+          "message": "plugin pacer-exec-direct is disabled"
+        }
+      }
+    },
+    "endpointModels": {
+      "ok": {
+        "listed": false,
+        "error": "unreachable",
+        "detail": "Endpoint unreachable. Check the URL and try again."
+      }
+    },
+    "agentSessionCapabilities": {
+      "ok": {
+        "interactive": false,
+        "resume": false,
+        "launchImages": false,
+        "liveImages": false,
+        "files": false,
+        "reason": "Interactive sessions are not implemented for claude."
+      }
+    },
+    "sshAvailability": null,
+    "replyProviderExecutor": "assistant-executor",
+    "replyProviderPacer": "assistant-pacer",
+    "notifiers": [
+      "pacer-notify"
+    ],
+    "states": {
+      "assistant-executor": "idle",
+      "assistant-pacer": "idle",
+      "pacer-agent-session": "ready",
+      "pacer-classify": "idle",
+      "pacer-design": "disabled",
+      "pacer-dev": "idle",
+      "pacer-endpoints": "ready",
+      "pacer-exec-direct": "disabled",
+      "pacer-exec-orca": "idle",
+      "pacer-notify": "idle",
+      "pacer-planners": "idle",
+      "pacer-remote-caller": "idle",
+      "pacer-ssh": "idle",
+      "pacer-usage": "idle"
+    }
+  },
+  "pacer-exec-orca": {
+    "disabled": [
+      "pacer-exec-orca"
+    ],
+    "ping": {
+      "pacer-exec-orca": {
+        "error": {
+          "code": "plugin_unavailable",
+          "message": "plugin pacer-exec-orca is disabled"
+        }
+      }
+    },
+    "endpointModels": {
+      "ok": {
+        "listed": false,
+        "error": "unreachable",
+        "detail": "Endpoint unreachable. Check the URL and try again."
+      }
+    },
+    "agentSessionCapabilities": {
+      "ok": {
+        "interactive": false,
+        "resume": false,
+        "launchImages": false,
+        "liveImages": false,
+        "files": false,
+        "reason": "Interactive sessions are not implemented for claude."
+      }
+    },
+    "sshAvailability": null,
+    "replyProviderExecutor": "assistant-executor",
+    "replyProviderPacer": "assistant-pacer",
+    "notifiers": [
+      "pacer-notify"
+    ],
+    "states": {
+      "assistant-executor": "idle",
+      "assistant-pacer": "idle",
+      "pacer-agent-session": "ready",
+      "pacer-classify": "idle",
+      "pacer-design": "disabled",
+      "pacer-dev": "idle",
+      "pacer-endpoints": "ready",
+      "pacer-exec-direct": "idle",
+      "pacer-exec-orca": "disabled",
+      "pacer-notify": "idle",
+      "pacer-planners": "idle",
+      "pacer-remote-caller": "idle",
+      "pacer-ssh": "idle",
+      "pacer-usage": "idle"
+    }
+  },
+  "pacer-agent-session": {
+    "disabled": [
+      "pacer-agent-session"
+    ],
+    "ping": {
+      "pacer-agent-session": {
+        "error": {
+          "code": "plugin_unavailable",
+          "message": "plugin pacer-agent-session is disabled"
+        }
+      }
+    },
+    "endpointModels": {
+      "ok": {
+        "listed": false,
+        "error": "unreachable",
+        "detail": "Endpoint unreachable. Check the URL and try again."
+      }
+    },
+    "agentSessionCapabilities": {
+      "error": {
+        "code": "plugin_unavailable",
+        "message": "plugin pacer-agent-session is disabled"
+      }
+    },
+    "sshAvailability": null,
+    "replyProviderExecutor": "assistant-executor",
+    "replyProviderPacer": "assistant-pacer",
+    "notifiers": [
+      "pacer-notify"
+    ],
+    "states": {
+      "assistant-executor": "idle",
+      "assistant-pacer": "idle",
+      "pacer-agent-session": "disabled",
+      "pacer-classify": "idle",
+      "pacer-design": "disabled",
+      "pacer-dev": "idle",
+      "pacer-endpoints": "ready",
+      "pacer-exec-direct": "idle",
+      "pacer-exec-orca": "idle",
+      "pacer-notify": "idle",
+      "pacer-planners": "idle",
+      "pacer-remote-caller": "idle",
+      "pacer-ssh": "idle",
+      "pacer-usage": "idle"
+    }
+  },
+  "assistant-executor": {
+    "disabled": [
+      "assistant-executor"
+    ],
+    "ping": {
+      "assistant-executor": {
+        "error": {
+          "code": "plugin_unavailable",
+          "message": "plugin assistant-executor is disabled"
+        }
+      }
+    },
+    "endpointModels": {
+      "ok": {
+        "listed": false,
+        "error": "unreachable",
+        "detail": "Endpoint unreachable. Check the URL and try again."
+      }
+    },
+    "agentSessionCapabilities": {
+      "ok": {
+        "interactive": false,
+        "resume": false,
+        "launchImages": false,
+        "liveImages": false,
+        "files": false,
+        "reason": "Interactive sessions are not implemented for claude."
+      }
+    },
+    "sshAvailability": null,
+    "replyProviderExecutor": null,
+    "replyProviderPacer": "assistant-pacer",
+    "notifiers": [
+      "pacer-notify"
+    ],
+    "states": {
+      "assistant-executor": "disabled",
+      "assistant-pacer": "idle",
+      "pacer-agent-session": "ready",
+      "pacer-classify": "idle",
+      "pacer-design": "disabled",
+      "pacer-dev": "idle",
+      "pacer-endpoints": "ready",
+      "pacer-exec-direct": "idle",
+      "pacer-exec-orca": "idle",
+      "pacer-notify": "idle",
+      "pacer-planners": "idle",
+      "pacer-remote-caller": "idle",
+      "pacer-ssh": "idle",
+      "pacer-usage": "idle"
+    }
+  },
+  "assistant-pacer": {
+    "disabled": [
+      "assistant-pacer"
+    ],
+    "ping": {
+      "assistant-pacer": {
+        "error": {
+          "code": "plugin_unavailable",
+          "message": "plugin assistant-pacer is disabled"
+        }
+      }
+    },
+    "endpointModels": {
+      "ok": {
+        "listed": false,
+        "error": "unreachable",
+        "detail": "Endpoint unreachable. Check the URL and try again."
+      }
+    },
+    "agentSessionCapabilities": {
+      "ok": {
+        "interactive": false,
+        "resume": false,
+        "launchImages": false,
+        "liveImages": false,
+        "files": false,
+        "reason": "Interactive sessions are not implemented for claude."
+      }
+    },
+    "sshAvailability": null,
+    "replyProviderExecutor": "assistant-executor",
+    "replyProviderPacer": null,
+    "notifiers": [
+      "pacer-notify"
+    ],
+    "states": {
+      "assistant-executor": "idle",
+      "assistant-pacer": "disabled",
+      "pacer-agent-session": "ready",
+      "pacer-classify": "idle",
+      "pacer-design": "disabled",
+      "pacer-dev": "idle",
+      "pacer-endpoints": "ready",
+      "pacer-exec-direct": "idle",
+      "pacer-exec-orca": "idle",
+      "pacer-notify": "idle",
+      "pacer-planners": "idle",
+      "pacer-remote-caller": "idle",
+      "pacer-ssh": "idle",
+      "pacer-usage": "idle"
+    }
+  },
+  "pacer-ssh": {
+    "disabled": [
+      "pacer-ssh"
+    ],
+    "ping": {
+      "pacer-ssh": {
+        "error": {
+          "code": "plugin_unavailable",
+          "message": "plugin pacer-ssh is disabled"
+        }
+      }
+    },
+    "endpointModels": {
+      "ok": {
+        "listed": false,
+        "error": "unreachable",
+        "detail": "Endpoint unreachable. Check the URL and try again."
+      }
+    },
+    "agentSessionCapabilities": {
+      "ok": {
+        "interactive": false,
+        "resume": false,
+        "launchImages": false,
+        "liveImages": false,
+        "files": false,
+        "reason": "Interactive sessions are not implemented for claude."
+      }
+    },
+    "sshAvailability": "SSH host runner plugin pacer-ssh is disabled",
+    "replyProviderExecutor": "assistant-executor",
+    "replyProviderPacer": "assistant-pacer",
+    "notifiers": [
+      "pacer-notify"
+    ],
+    "states": {
+      "assistant-executor": "idle",
+      "assistant-pacer": "idle",
+      "pacer-agent-session": "ready",
+      "pacer-classify": "idle",
+      "pacer-design": "disabled",
+      "pacer-dev": "idle",
+      "pacer-endpoints": "ready",
+      "pacer-exec-direct": "idle",
+      "pacer-exec-orca": "idle",
+      "pacer-notify": "idle",
+      "pacer-planners": "idle",
+      "pacer-remote-caller": "idle",
+      "pacer-ssh": "disabled",
+      "pacer-usage": "idle"
+    }
+  },
+  "pacer-remote-caller": {
+    "disabled": [
+      "pacer-remote-caller"
+    ],
+    "ping": {
+      "pacer-remote-caller": {
+        "error": {
+          "code": "plugin_unavailable",
+          "message": "plugin pacer-remote-caller is disabled"
+        }
+      }
+    },
+    "endpointModels": {
+      "ok": {
+        "listed": false,
+        "error": "unreachable",
+        "detail": "Endpoint unreachable. Check the URL and try again."
+      }
+    },
+    "agentSessionCapabilities": {
+      "ok": {
+        "interactive": false,
+        "resume": false,
+        "launchImages": false,
+        "liveImages": false,
+        "files": false,
+        "reason": "Interactive sessions are not implemented for claude."
+      }
+    },
+    "sshAvailability": "SSH remote caller plugin pacer-remote-caller is disabled",
+    "replyProviderExecutor": "assistant-executor",
+    "replyProviderPacer": "assistant-pacer",
+    "notifiers": [
+      "pacer-notify"
+    ],
+    "states": {
+      "assistant-executor": "idle",
+      "assistant-pacer": "idle",
+      "pacer-agent-session": "ready",
+      "pacer-classify": "idle",
+      "pacer-design": "disabled",
+      "pacer-dev": "idle",
+      "pacer-endpoints": "ready",
+      "pacer-exec-direct": "idle",
+      "pacer-exec-orca": "idle",
+      "pacer-notify": "idle",
+      "pacer-planners": "idle",
+      "pacer-remote-caller": "disabled",
+      "pacer-ssh": "idle",
+      "pacer-usage": "idle"
+    }
+  },
+  "pacer-dev": {
+    "disabled": [
+      "pacer-dev"
+    ],
+    "ping": {
+      "pacer-dev": {
+        "error": {
+          "code": "plugin_unavailable",
+          "message": "plugin pacer-dev is disabled"
+        }
+      }
+    },
+    "endpointModels": {
+      "ok": {
+        "listed": false,
+        "error": "unreachable",
+        "detail": "Endpoint unreachable. Check the URL and try again."
+      }
+    },
+    "agentSessionCapabilities": {
+      "ok": {
+        "interactive": false,
+        "resume": false,
+        "launchImages": false,
+        "liveImages": false,
+        "files": false,
+        "reason": "Interactive sessions are not implemented for claude."
+      }
+    },
+    "sshAvailability": null,
+    "replyProviderExecutor": "assistant-executor",
+    "replyProviderPacer": "assistant-pacer",
+    "notifiers": [
+      "pacer-notify"
+    ],
+    "states": {
+      "assistant-executor": "idle",
+      "assistant-pacer": "idle",
+      "pacer-agent-session": "ready",
+      "pacer-classify": "idle",
+      "pacer-design": "disabled",
+      "pacer-dev": "disabled",
+      "pacer-endpoints": "ready",
+      "pacer-exec-direct": "idle",
+      "pacer-exec-orca": "idle",
+      "pacer-notify": "idle",
+      "pacer-planners": "idle",
+      "pacer-remote-caller": "idle",
+      "pacer-ssh": "idle",
+      "pacer-usage": "idle"
+    }
+  }
+}

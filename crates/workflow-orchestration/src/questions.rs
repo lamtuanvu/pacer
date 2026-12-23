@@ -75,11 +75,21 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         ("asker_task_id", "askerTaskId"),
         ("recommended", "recommended"),
         ("artifact", "artifact"),
+        ("link_canvas", "link"),
         ("suggested", "suggested"),
         ("answered_by", "answeredBy"),
     ] {
-        if let Some(s) = r.get::<_, Option<String>>(col)?.filter(|s| !s.is_empty()) {
-            q[key] = json!(s);
+        // `link_canvas` is additive: a home from an older release has no such column.
+        let found = match r.get::<_, Option<String>>(col) {
+            Err(rusqlite::Error::InvalidColumnName(_)) if col == "link_canvas" => None,
+            other => other?,
+        };
+        if let Some(s) = found.filter(|s| !s.is_empty()) {
+            q[key] = if key == "link" {
+                json!({"canvas": s})
+            } else {
+                json!(s)
+            };
         }
     }
     if let Some(s) = r.get::<_, Option<String>>("answer")? {

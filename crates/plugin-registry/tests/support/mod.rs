@@ -126,6 +126,15 @@ impl Fx {
         HostConfig::from_ctx(&self.ctx, gate, true)
     }
 
+    /// The entries of the plugin folders, without the bundled rows the snapshot lists first.
+    pub fn folders(&self, host: &Host) -> Vec<pacer_plugin_ops::public::Entry> {
+        host.snapshot(&self.ctx)
+            .unwrap()
+            .into_iter()
+            .filter(|e| !e.bundled)
+            .collect()
+    }
+
     pub fn state(&self, host: &Host, id: &str) -> String {
         host.snapshot(&self.ctx)
             .unwrap()

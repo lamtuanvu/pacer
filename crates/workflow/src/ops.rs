@@ -167,7 +167,8 @@ fn add<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
 fn list<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
     Box::pin(async move {
         empty_param(&params)?;
-        let rows = defs::with_store(ctx, |db| defs::list_definitions(db))?;
+        let mut rows = defs::with_store(ctx, |db| defs::list_definitions(db))?;
+        crate::plugins::show_bundled_off(ctx, &mut rows);
         Ok(Value::Array(rows))
     })
 }

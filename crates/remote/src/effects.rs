@@ -11,7 +11,7 @@ use pacer_foundation::{
 };
 use pacer_lifecycle::hosts;
 use pacer_ssh::{
-    HostTarget, Op,
+    HostTarget, Op, SshError,
     management::{HostRunner, ManagementHost},
 };
 use pacer_store::{TaskFilter, TaskStore};
@@ -50,6 +50,14 @@ fn facts(r: pacer_ssh::RunResult) -> Value {
         }
     }
     json!({"ok":r.ok(),"facts":facts})
+}
+/// Whether a mutation completed. An SSH plugin that is off is its own error, as in `setup`
+/// (`src/remote/hosts.ts`); every other failure is the caller's to word.
+fn completed(run: Result<pacer_ssh::RunResult, SshError>) -> Result<bool, CoreError> {
+    match run {
+        Err(SshError::Unavailable(why)) => Err(CoreError::new(Code::PluginUnavailable, why)),
+        run => Ok(run.is_ok_and(|r| r.ok())),
+    }
 }
 fn probe(runner: &dyn HostRunner, target: &HostTarget, op: &Op) -> Value {
     runner
@@ -109,7 +117,13 @@ fn check_using(
     step(progress, "start", "ssh", None);
     let host = c["host"].clone();
     let target = target(alias, &host)?;
-    c["probe"] = probe(runner, &target, &Op::Probe);
+    // `hosts.ts`: with an SSH plugin off the ssh step fails with the reason and nothing is probed.
+    if let Some(reason) = pacer_plugin_ops::bundled::ssh_unavailable_reason(ctx) {
+        c["unavailable"] = json!(reason);
+        c["probe"] = json!({"ok": false, "facts": {}});
+    } else {
+        c["probe"] = probe(runner, &target, &Op::Probe);
+    }
     if c["probe"]["ok"] == true {
         let mut homes = serde_json::Map::new();
         for (account, cfg) in host["accounts"].as_object().into_iter().flatten() {
@@ -269,7 +283,7 @@ pub(crate) fn setup_progress(
                     url: plan["local"]["origin"].as_str().unwrap_or("").into(),
                 },
             );
-            if !r.is_ok_and(|r| r.ok()) {
+            if !completed(r)? {
                 return Err(invalid(format!("clone failed on {alias}")));
             }
             step(progress, "pass", "Clone", None);
@@ -291,7 +305,7 @@ pub(crate) fn setup_progress(
                 email: plan["local"]["email"].as_str().unwrap_or("").into(),
             },
         );
-        if !r.is_ok_and(|r| r.ok()) {
+        if !completed(r)? {
             return Err(invalid(format!("identity setup failed on {alias}")));
         }
         step(progress, "pass", "Set identity", None);

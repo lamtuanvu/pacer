@@ -19,6 +19,7 @@ pacer-routing = { path = "../routing" }
 pacer-exec = { path = "../exec" }
 pacer-agents = { path = "../agents" }
 pacer-endpoints = { path = "../endpoints" }
+pacer-plugin-ops = { path = "../plugin-ops" }
 rand = "0.9"
 pacer-repos = { path = "../repos" }
 pacer-hooks = { path = "../hooks" }

@@ -97,6 +97,7 @@ pub struct StagedBundle {
 
 #[derive(Clone, Debug)]
 pub struct SshHost {
+    ctx: Ctx,
     pacer_home: PathBuf,
     env: Vec<(OsString, OsString)>,
 }
@@ -132,6 +133,36 @@ pub fn payload(stdout: &[u8]) -> Option<&[u8]> {
     None
 }
 
+/// The bundled plugins that serve `op` must be on, before any process starts. `registry.call` and
+/// `findAll("hostRunner")` refuse a plugin that is off, with these texts. The remote caller's
+/// operations open their session through the host runner, so they need both plugins. A strategy
+/// file that cannot be read refuses with the read error.
+pub(crate) fn served(ctx: &Ctx, op: &Op) -> Result<()> {
+    use pacer_plugin_ops::bundled;
+    let on = |id: &str, none: &str| {
+        bundled::require(ctx, id, none).map_err(|e| SshError::Unavailable(e.message))
+    };
+    match op {
+        // A reachability probe or host check needs both SSH plugins (`pluginAvailabilityReason`).
+        Op::Probe => bundled::ssh_unavailable_reason(ctx)
+            .map_or(Ok(()), |text| Err(SshError::Unavailable(text))),
+        Op::SetIdentity { .. }
+        | Op::Question { .. }
+        | Op::CodexUsage { .. }
+        | Op::BundleOut { .. } => {
+            on(
+                "pacer-remote-caller",
+                "bundled remote caller plugin is unavailable",
+            )?;
+            on(
+                "pacer-ssh",
+                "one distinct SSH host runner provider is required",
+            )
+        }
+        _ => on("pacer-ssh", "bundled SSH host runner provider is required"),
+    }
+}
+
 impl SshHost {
     /// The child environment is the scrubbed part of `ctx.env`, so a test passes `PATH` with a
     /// stub `ssh` first and a temporary `HOME`.
@@ -142,6 +173,7 @@ impl SshHost {
                 .map(|(k, v)| (OsString::from(k), OsString::from(v))),
         );
         Self {
+            ctx: ctx.clone(),
             pacer_home: ctx.pacer_home.clone(),
             env,
         }
@@ -188,6 +220,7 @@ impl SshHost {
         if timeout_ms == 0 || timeout_ms > limit || max_bytes == 0 || max_bytes > MAX_OUTPUT {
             return invalid("timeout or output bound");
         }
+        served(&self.ctx, op)?;
         let nonce = op.needs_nonce().then(new_nonce);
         let argv = op.argv(target, &self.control_path()?, nonce.as_deref())?;
         let mut spec = self.spec(argv, timeout_ms, (max_bytes + 4096) as u64 + 65_536);
@@ -482,6 +515,7 @@ impl SshHost {
             base: base.into(),
             branch: branch.into(),
         };
+        served(&self.ctx, &op)?;
         let argv = op.argv(target, &self.control_path()?, None)?;
         fs::DirBuilder::new()
             .recursive(true)
@@ -542,6 +576,7 @@ impl SshHost {
             return invalid("stream timeout");
         }
         let op = Op::SessionPipe { dir: dir.into() };
+        served(&self.ctx, &op)?;
         let control = self.control_path()?;
         let argv = op.argv(target, &control, None)?;
         let cleanup = control_stop_argv(target, &control)?;

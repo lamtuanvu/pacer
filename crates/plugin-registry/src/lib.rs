@@ -17,6 +17,7 @@
 
 #![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 
+mod builtin;
 pub mod caller;
 mod classifier;
 pub mod discover;
@@ -30,6 +31,7 @@ mod runtime;
 pub mod seal;
 pub mod seams;
 mod session;
+mod signing;
 pub mod staging;
 pub mod sweep;
 pub mod tools;

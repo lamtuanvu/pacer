@@ -194,6 +194,9 @@ impl Tools {
                 .snapshot(ctx)?
                 .into_iter()
                 .filter_map(|entry| {
+                    if entry.never_enabled() {
+                        return None;
+                    }
                     let manifest = entry.manifest?;
                     let has = |point: &str| {
                         manifest["contributes"][point]

@@ -218,7 +218,8 @@ fn design_strategy(plugins: &str) -> String {
     format!("{STRATEGY}plugins:\n{plugins}")
 }
 
-const DESIGN_ON: &str = "  installed:\n    pacer-design: {version: 0.1.0, capabilities: [fs.tree, canvas.projects], agentSkills: [pacer-design]}\n";
+/// The grant `canvas enable design` records: it must cover the manifest, as the TypeScript registry requires.
+const DESIGN_ON: &str = "  installed:\n    pacer-design: {version: 0.1.0, capabilities: [fs.tree, canvas.projects], surfaces: [], policy: false, workflows: [design, design-single, design-three], mcpTools: [check, critique-rubric, handoff, system-init, system-read, verify], commands: [check, critique-rubric, handoff, system-init, system-read, verify], agentSkills: [pacer-design], canvasChecks: [design]}\n";
 
 #[test]
 fn the_bundled_design_skill_is_installed_when_on_and_kept_across_a_connect() {
@@ -308,4 +309,61 @@ fn endpoint_planners_sharing_one_folder_install_the_new_one_last() {
     .unwrap();
     let keys: Vec<&String> = manifest["planners"].as_object().unwrap().keys().collect();
     assert_eq!(keys, ["opencode#ext2"], "{manifest}");
+}
+
+/// Every file under `dir` with its bytes.
+fn contents(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(contents(&path));
+        } else {
+            out.insert(path.clone(), fs::read(&path).unwrap());
+        }
+    }
+    out
+}
+
+/// A strategy file nobody can read names no planner that may write: `registry.find` throws in
+/// TypeScript, so the verbs change nothing. A bundle that is off refuses the same way.
+#[test]
+fn the_cli_changes_no_agent_folder_while_the_planners_are_off_or_the_strategy_is_unreadable() {
+    let disabled = format!("{STRATEGY}plugins:\n  disabled: [pacer-planners]\n");
+    let broken = "plugins:\n  disabled: [pacer-planners\nplanner: {{{\n";
+    for (label, text) in [("disabled", disabled.as_str()), ("broken", broken)] {
+        // Nothing is created by an install.
+        let sb = sandbox();
+        let path = sb.pacer_home().join("strategy.yaml");
+        fs::write(&path, text).unwrap();
+        let out = sb.cli(&["install", "claude-code"]);
+        assert_eq!(out.code, 1, "{label}: {} {}", out.stdout, out.stderr);
+        assert_eq!(
+            out.stderr.contains("invalid strategy"),
+            label == "broken",
+            "{}",
+            out.stderr
+        );
+        assert!(!sb.home().join(".claude").exists(), "{label}");
+        assert!(!sb.pacer_home().join("install-manifest.json").exists());
+    }
+    // An installed integration is neither removed nor refreshed.
+    let sb = sandbox();
+    let path = sb.pacer_home().join("strategy.yaml");
+    let out = sb.cli(&["install", "claude-code"]);
+    assert_eq!(out.code, 0, "{} {}", out.stdout, out.stderr);
+    let before = contents(&sb.home().join(".claude"));
+    fs::write(&path, broken).unwrap();
+    let out = sb.cli(&["uninstall", "claude-code"]);
+    assert_eq!(out.code, 1, "{} {}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("invalid strategy"), "{}", out.stderr);
+    assert_eq!(contents(&sb.home().join(".claude")), before);
+    let out = sb.cli(&["integrations", "refresh"]);
+    let text = format!("{}{}", out.stdout, out.stderr);
+    assert_eq!(out.code, 1, "{text}");
+    assert!(
+        text.contains("claude-code") && text.contains("invalid strategy"),
+        "{text}"
+    );
+    assert_eq!(contents(&sb.home().join(".claude")), before);
 }

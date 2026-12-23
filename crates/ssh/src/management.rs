@@ -2,7 +2,7 @@
 //! only a single-line ASCII bootstrap, safe for POSIX, fish and csh login shells (S2.10 N1).
 use crate::{
     HostTarget, Op, RunResult, SshError, control,
-    host::{MAX_OUTPUT, payload},
+    host::{MAX_OUTPUT, payload, served},
     ops::ssh_argv,
     proc::{self, Spec, StdinSource},
     scripts::Script,
@@ -95,6 +95,7 @@ pub fn request(
 }
 impl HostRunner for ManagementHost {
     fn run(&self, target: &HostTarget, op: &Op) -> Result<RunResult, SshError> {
+        served(&self.ctx, op)?;
         let nonce = op.needs_nonce().then(new_nonce);
         let (argv, input) = request(
             target,

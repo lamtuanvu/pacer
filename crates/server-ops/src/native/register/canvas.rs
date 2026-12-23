@@ -3,6 +3,30 @@ pub(crate) fn ops() -> &'static [NativeOp] {
     pacer_canvas::watch::register_holds();
     &[
         NativeOp {
+            name: "canvas.kind.list",
+            call: crate::native::canvas_kinds::list,
+        },
+        NativeOp {
+            name: "canvas.kind.enable",
+            call: crate::native::canvas_kinds::enable,
+        },
+        NativeOp {
+            name: "canvas.kind.disable",
+            call: crate::native::canvas_kinds::disable,
+        },
+        NativeOp {
+            name: "canvas.kind.start",
+            call: crate::native::canvas_kinds::start,
+        },
+        NativeOp {
+            name: "canvas.kind.build",
+            call: crate::native::canvas_kinds::build,
+        },
+        NativeOp {
+            name: "canvas.url.report",
+            call: crate::native::canvas_kinds::url_report,
+        },
+        NativeOp {
             name: "canvas.board.screenshot",
             call: pacer_canvas::ops::board_screenshot_unavailable,
         },

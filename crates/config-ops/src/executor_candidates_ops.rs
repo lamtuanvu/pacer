@@ -94,7 +94,18 @@ pub(crate) async fn candidates(
         );
     }
     let servers = local_servers(ctx);
-    let probing = servers.clone();
+    // `discoverEndpointModels` throws while no endpoint plugin is on: each probe fails and detection says so.
+    let endpoints_off = pacer_plugin_ops::bundled::require(
+        ctx,
+        "pacer-endpoints",
+        pacer_plugin_ops::bundled::NO_ENDPOINTS,
+    )
+    .err();
+    let probing = if endpoints_off.is_some() {
+        Vec::new()
+    } else {
+        servers.clone()
+    };
     let process = pacer_account_ops::net::process_for(ctx);
     let (probes, catalog, signed) = tokio::join!(
         tokio::task::spawn_blocking(move || probe_local(&probing)),
@@ -110,6 +121,14 @@ pub(crate) async fn candidates(
     let probes = probes.map_err(|_| CoreError::new(Code::Internal, "local probe failed"))?;
     if signed.is_none() {
         notes.push("Could not read OpenCode sign-ins; showing other options.".into());
+    }
+    if let Some(error) = &endpoints_off
+        && !servers.is_empty()
+    {
+        notes.push(format!(
+            "Could not check local model servers: {}",
+            error.message
+        ));
     }
     let providers = catalog.as_ref().map(|c| c.providers.clone());
     let empty = Map::new();

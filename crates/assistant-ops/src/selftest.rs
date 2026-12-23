@@ -407,6 +407,13 @@ pub fn assistant_selftest(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             unreachable!("selftest params")
         };
         let config = strategy::load(ctx)?;
+        // `selfTest`: no executor reply plugin, no check.
+        if !pacer_plugin_ops::bundled::is_on(ctx, "assistant-executor") {
+            return Err(CoreError::new(
+                Code::NotAllowed,
+                "No plugin answers the assistant's executor backend.",
+            ));
+        }
         let cfg = config["accounts"]
             .get(&account)
             .ok_or_else(|| CoreError::new(Code::NotFound, "No executor account."))?;

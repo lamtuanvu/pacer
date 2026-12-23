@@ -3,7 +3,7 @@
 //! contributes `decision`; the call has the method's own deadline (5 s, `EXTENSION_METHODS`),
 //! within which the plugin is started and handshaken if need be.
 
-use crate::{Host, discover};
+use crate::Host;
 use pacer_dispatch::engine_host::EnginePlugins;
 use pacer_foundation::Ctx;
 use serde_json::Value;
@@ -32,7 +32,7 @@ impl EnginePlugins for PluginEngines {
                 .await
                 .map_err(|e| e.to_string())?;
             // The plugin must serve the point (`plugin_unavailable: does not serve decision`).
-            let serves = discover::find(&self.0.config().pacer_home, id)
+            let serves = crate::builtin::find_folder(&self.0.config().pacer_home, id)
                 .and_then(|found| found.outcome.ok())
                 .is_some_and(|loaded| loaded.manifest.declared_points.contains("decision"));
             if !serves {

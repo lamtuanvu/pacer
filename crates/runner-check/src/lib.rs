@@ -25,7 +25,7 @@ use pacer_status::{
     usage::{ReadMode, UsageReads},
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
 
 /// The five steps, in order.
 pub const STEPS: [&str; 5] = [
@@ -39,7 +39,12 @@ const TEST_DETAIL: &str = "Write and run a one-line test in a scratch worktree";
 const NO_USAGE_AFTER_TEST: &str = "Claude Code did not report current account usage after the test task. Update Claude Code and check that this account has a Pro or Max subscription.";
 
 /// The job kind of `runner.check`; the service registers it with its status runtime.
-pub struct RunnerCheckJob(pub Arc<StatusRuntime>);
+/// With `pacer-planners` off the CLI is found by what [`PlannerDetect`] answers.
+pub struct RunnerCheckJob(pub Arc<StatusRuntime>, pub PlannerDetect);
+
+/// `agent.detect` with the compiled-in planners off: an installed planner plugin's rows, or
+/// `plugin_unavailable` with none. The service supplies it; this crate cannot reach the plugin host.
+pub type PlannerDetect = fn(Ctx) -> Pin<Box<dyn Future<Output = Result<Value, CoreError>> + Send>>;
 
 fn unknown(id: &str) -> CoreError {
     CoreError::new(Code::UnknownExecutor, format!("unknown runner {id}"))
@@ -225,7 +230,15 @@ impl RunnerCheckJob {
                 "opencode" => &["opencode"],
                 _ => &[],
             };
-            if !bins.iter().any(|bin| on_path(ctx, bin)) {
+            // `detectAgents` asks the planner plugin; an unreadable strategy file is its error.
+            let found = if pacer_planners::bundle_enabled(ctx).map_err(|e| e.message)? {
+                bins.iter().any(|bin| on_path(ctx, bin))
+            } else {
+                let rows = (self.1)(ctx.clone()).await.map_err(|e| e.message)?;
+                rows.as_array()
+                    .is_some_and(|r| r.iter().any(|r| r["agent"] == agent && r["found"] == true))
+            };
+            if !found {
                 return Err(pacer_planners::check::install_hint(agent)
                     .unwrap_or("Agent CLI not found")
                     .to_owned());

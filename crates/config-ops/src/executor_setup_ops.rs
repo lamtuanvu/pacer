@@ -324,6 +324,12 @@ pub fn executor_setup_models(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         }
         let ids: Vec<String> = if local {
             let url = base_url.unwrap_or_default();
+            // `discoverEndpointModels` throws while no endpoint plugin is on.
+            pacer_plugin_ops::bundled::require(
+                ctx,
+                "pacer-endpoints",
+                pacer_plugin_ops::bundled::NO_ENDPOINTS,
+            )?;
             let found = tokio::task::spawn_blocking(move || {
                 pacer_endpoints::discover_models(&url, None, std::time::Duration::from_secs(3))
             })

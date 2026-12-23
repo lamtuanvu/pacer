@@ -19,6 +19,9 @@ pub const MANIFEST_FILE: &str = "pacer-plugin.json";
 /// A manifest larger than this is refused unread.
 pub const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 
+/// Why an entry path is refused.
+pub const ENTRY_REFUSAL: &str = "entry must be a relative path inside the plugin folder";
+
 /// `[a-z0-9-]`, 2 to 64 characters, first character not a hyphen (the same rule the
 /// plugin operations and the strategy validation apply).
 pub fn valid_id(id: &str) -> bool {
@@ -120,21 +123,43 @@ pub fn read_checked(path: &Path, cap: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The entry path a manifest names, lexically clean: relative, no `..`, no empty or
-/// `.` component, no NUL or backslash. Containment is checked again after resolution.
+/// `entry` with `.`, `..` and repeated separators resolved lexically, as Node's
+/// `path.normalize` does (a trailing slash aside). A `..` that climbs out of the folder stays
+/// in front; the folder itself is the empty string.
+pub fn normalize(entry: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for part in entry.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if kept.last().is_some_and(|last| *last != "..") => {
+                kept.pop();
+            }
+            other => kept.push(other),
+        }
+    }
+    kept.join("/")
+}
+
+/// The entry path a manifest names, normalized: `./run.sh` and `a/../run.sh` are `run.sh`, as
+/// TypeScript spawns them. Refused: an absolute path, one whose normal form starts with `..`
+/// (TypeScript's rule), one that names the folder itself, a trailing slash, a NUL or a
+/// backslash. The result has only plain components; containment is checked again after
+/// resolution.
 pub fn clean_relative(entry: &str) -> Result<PathBuf, String> {
-    const MESSAGE: &str = "entry must be a relative path inside the plugin folder";
-    if entry.is_empty() || entry.contains('\0') || entry.contains('\\') {
-        return Err(MESSAGE.into());
-    }
-    let path = Path::new(entry);
-    if path.is_absolute()
-        || !path.components().all(|c| matches!(c, Component::Normal(_)))
+    let normal = normalize(entry);
+    if entry.starts_with('/')
         || entry.ends_with('/')
+        || entry.contains(['\0', '\\'])
+        || normal.is_empty()
+        || normal.starts_with("..")
     {
-        return Err(MESSAGE.into());
+        return Err(ENTRY_REFUSAL.into());
     }
-    Ok(path.to_path_buf())
+    let path = PathBuf::from(normal);
+    if !path.components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(ENTRY_REFUSAL.into());
+    }
+    Ok(path)
 }
 
 /// The runnable entry of the plugin folder `dir`: a regular executable file whose

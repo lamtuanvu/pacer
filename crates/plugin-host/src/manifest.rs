@@ -8,8 +8,8 @@ use unicode_normalization::UnicodeNormalization;
 pub enum ManifestError {
     #[error("invalid plugin manifest: {0}")]
     Invalid(String),
-    #[error("plugin host range does not include this host")]
-    IncompatibleHost,
+    #[error("{0}")]
+    IncompatibleHost(String),
 }
 
 /// Generated wire type plus source-key presence. The generated schema represents
@@ -29,6 +29,36 @@ impl Deref for ParsedManifest {
 
 fn version(value: &str) -> Option<semver::Version> {
     semver::Version::parse(value).ok()
+}
+
+/// `^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-pre)?(\+build)?$` (the schema's
+/// `isVersion`): numbers of any length, which `semver::Version` does not take.
+pub fn is_version(text: &str) -> bool {
+    let idents = |part: &str| {
+        part.split('.')
+            .all(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    };
+    let (rest, build) = match text.split_once('+') {
+        Some((rest, build)) => (rest, Some(build)),
+        None => (text, None),
+    };
+    if build.is_some_and(|build| !idents(build)) {
+        return false;
+    }
+    let (core, pre) = match rest.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (rest, None),
+    };
+    if pre.is_some_and(|pre| !idents(pre)) {
+        return false;
+    }
+    let parts: Vec<&str> = core.split('.').collect();
+    parts.len() == 3
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && (*p == "0" || !p.starts_with('0'))
+        })
 }
 
 /// Match `ui-schema.ts`'s `plain` transform before checking display lengths.
@@ -610,11 +640,15 @@ pub fn parse_manifest(raw: Value) -> Result<ParsedManifest, ManifestError> {
     if manifest.id.as_str() == "pacer" {
         return Err(ManifestError::Invalid("plugin id pacer is reserved".into()));
     }
-    if version(&manifest.version).is_none() {
+    if !is_version(&manifest.version) {
         return Err(ManifestError::Invalid("version is not semver".into()));
     }
     if !host_range_accepts(manifest.host.as_str(), pacer_plugin_protocol::VERSION) {
-        return Err(ManifestError::IncompatibleHost);
+        return Err(ManifestError::IncompatibleHost(format!(
+            "needs host {}; this pacer serves {}",
+            manifest.host.as_str(),
+            pacer_plugin_protocol::VERSION
+        )));
     }
     Ok(ParsedManifest {
         wire: manifest,

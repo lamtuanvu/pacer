@@ -9,6 +9,12 @@ pub(crate) fn number_text(n: f64) -> String {
     ryu_js::Buffer::new().format(n).to_owned()
 }
 
+/// `text.slice(0, n)`: the first `n` UTF-16 units.
+pub(crate) fn utf16_prefix(text: &str, n: usize) -> String {
+    let units: Vec<u16> = text.encode_utf16().take(n).collect();
+    String::from_utf16_lossy(&units)
+}
+
 /// UTF-16 length of a string (`String.prototype.length`).
 pub(crate) fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()

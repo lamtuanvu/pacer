@@ -61,6 +61,7 @@ fn idle_exhausted_choose_fails_but_planner_questions_keep_tree_busy() {
         "text",
         None,
         "orchestrator",
+        None,
         1001.0,
     )
     .unwrap();

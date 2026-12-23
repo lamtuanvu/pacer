@@ -106,12 +106,13 @@ pub fn lane(ctx: &Ctx) -> Option<Arc<dyn crate::lease::ProviderLane>> {
     }))
 }
 
-/// The planners of a CLI verb: the canonical bundle while `plugins.disabled` allows it (an
-/// unreadable config leaves it on, as the verbs always had it), then the enabled providers this
-/// process runs.
-pub fn registry(ctx: &Ctx) -> Registry {
-    let bundle = pacer_planners::bundle_enabled(ctx).unwrap_or(true);
-    crate::registry_for(ctx, None, bundle, lane(ctx))
+/// The planners of a CLI verb: the canonical bundle while `plugins.disabled` allows it, then the
+/// enabled providers this process runs. A strategy file that cannot be read is the error, as
+/// `registry.find` throws it in TypeScript: nobody can tell which planner may write.
+#[allow(clippy::result_large_err)]
+pub fn registry(ctx: &Ctx) -> Result<Registry, CoreError> {
+    let bundle = pacer_planners::bundle_enabled(ctx)?;
+    Ok(crate::registry_for(ctx, None, bundle, lane(ctx)))
 }
 
 /// Stops every plugin child this process started. Call it once, when the verb has ended and

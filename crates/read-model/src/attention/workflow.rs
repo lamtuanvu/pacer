@@ -572,6 +572,8 @@ fn skip(f: &WorkflowFacts, run: &Value, root: &Value, row: &Value, params: &Valu
                     String::new()
                 } else if d["join"] == "any" {
                     " If no other branch succeeds, the run fails.".into()
+                } else if d["join"] == "settled" {
+                    " The other branches carry on; the run fails only if every branch fails.".into()
                 } else if d["join"] == "all" {
                     " All branches must succeed, or the run fails.".into()
                 } else if let Some(n) = d["join"]["quorum"].as_u64() {

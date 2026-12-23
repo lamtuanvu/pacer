@@ -90,12 +90,21 @@ pub enum QuestionKind {
     ApproveRevise,
 }
 
+/// `link.canvas` names a canvas project (`cnv_...`, templates allowed) the question points at;
+/// the frame only carries it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QuestionLink {
+    pub canvas: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Question {
     pub text: String,
     pub kind: QuestionKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<QuestionLink>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

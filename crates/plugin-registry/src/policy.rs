@@ -20,7 +20,7 @@
 //! plugin.
 
 use crate::{
-    Host, discover,
+    Host,
     error::CallError,
     seal::{CallSeal, Caller},
 };
@@ -104,7 +104,7 @@ impl PolicyProvider for PluginPolicy {
             return PolicyRole::Unavailable("plugins run only inside pacer serve".into());
         }
         let raw = pacer_plugin_ops::config::read_config(ctx).unwrap_or(Value::Null);
-        let Some(found) = discover::find(&self.host.config().pacer_home, id) else {
+        let Some(found) = crate::builtin::find_folder(&self.host.config().pacer_home, id) else {
             // A folder that is gone: only a grant recorded as "not a policy" is skipped (TS
             // `policyUnavailable`); any other might have been one.
             if raw["installed"][id]["policy"] == false {

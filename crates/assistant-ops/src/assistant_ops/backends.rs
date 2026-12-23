@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PACER_UNAVAILABLE: &str =
+pub(super) const PACER_UNAVAILABLE: &str =
     "Pacer's assistant needs an update or repair: its native binary is missing or outdated.";
 /// The most models one list keeps (`MAX_MODELS`).
 const MAX_MODELS: usize = 50;
@@ -530,7 +530,9 @@ fn is_planner(strategy: &Value, name: &str) -> bool {
 }
 
 /// `pacerRows`: endpoint accounts the compiled-in agent loop answers on.
-fn pacer_rows(strategy: &Value) -> Vec<Value> {
+fn pacer_rows(ctx: &Ctx, strategy: &Value) -> Vec<Value> {
+    // `servingReply(pacer)`: the engine is compiled in, so only the person's switch can take it away.
+    let on = !pacer_plugin_ops::bundled::is_disabled(ctx, "assistant-pacer");
     entries(strategy.get("accounts"))
         .into_iter()
         .filter(|(_, a)| {
@@ -538,7 +540,7 @@ fn pacer_rows(strategy: &Value) -> Vec<Value> {
                 && a.get("connection").is_some_and(truth)
         })
         .map(|(name, a)| {
-            let available = crate::assistant_ops::PACER_ENGINE;
+            let available = crate::assistant_ops::PACER_ENGINE && on;
             let mut row = Map::new();
             row.insert("account".into(), json!(name));
             row.insert("backend".into(), json!("pacer"));
@@ -627,12 +629,15 @@ fn executor_row(ctx: &Ctx, strategy: &Value, name: &str, account: &Value) -> Opt
 
 /// `candidates`: the pacer rows, then the executor rows.
 pub(crate) fn candidates(ctx: &Ctx, strategy: &Value) -> Vec<Value> {
-    let mut rows = pacer_rows(strategy);
-    rows.extend(
-        entries(strategy.get("accounts"))
-            .into_iter()
-            .filter_map(|(name, account)| executor_row(ctx, strategy, name, account)),
-    );
+    let mut rows = pacer_rows(ctx, strategy);
+    // Executor rows need a plugin that answers `assistant.reply` for that backend (`replyProvider`).
+    if pacer_plugin_ops::bundled::is_on(ctx, "assistant-executor") {
+        rows.extend(
+            entries(strategy.get("accounts"))
+                .into_iter()
+                .filter_map(|(name, account)| executor_row(ctx, strategy, name, account)),
+        );
+    }
     rows
 }
 

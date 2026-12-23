@@ -9,7 +9,7 @@ use pacer_planners::{
     manage::{
         PLANNERS, Selection, install_planner, render_install, render_uninstall, uninstall_planner,
     },
-    reconcile::reconcile_integrations,
+    reconcile::{reconcile_integrations, refuse_integrations},
 };
 use std::collections::HashMap;
 
@@ -96,7 +96,10 @@ pub fn install(args: &[String], env: &CliEnv) -> Done {
         None
     };
     let ctx = ctx(env);
-    let registry = pacer_planner_host::cli::registry(&ctx);
+    let registry = match pacer_planner_host::cli::registry(&ctx) {
+        Ok(registry) => registry,
+        Err(e) => return done(1, "", format!("pacer: {}", e.message)),
+    };
     match install_planner(&ctx, &registry, &selection, mcp) {
         Ok(outcome) => done(0, render_install(&outcome), ""),
         Err(e) => done(1, "", format!("pacer: {}", e.message)),
@@ -115,7 +118,10 @@ pub fn uninstall(args: &[String], env: &CliEnv) -> Done {
         return done(2, "", UNINSTALL_USAGE);
     }
     let ctx = ctx(env);
-    let registry = pacer_planner_host::cli::registry(&ctx);
+    let registry = match pacer_planner_host::cli::registry(&ctx) {
+        Ok(registry) => registry,
+        Err(e) => return done(1, "", format!("pacer: {}", e.message)),
+    };
     match uninstall_planner(&ctx, &registry, &selection) {
         Ok(Some(report)) => done(0, render_uninstall(&report), ""),
         Ok(None) => done(
@@ -139,8 +145,12 @@ pub fn refresh(args: &[String], env: &CliEnv) -> Done {
         return refusal("refreshing planner integrations");
     }
     let ctx = ctx(env);
-    let registry = pacer_planner_host::cli::registry(&ctx);
-    match reconcile_integrations(&ctx, &registry, None) {
+    // Without a planner to ask, every record is a conflict with the reason, as in TypeScript.
+    let rows = match pacer_planner_host::cli::registry(&ctx) {
+        Ok(registry) => reconcile_integrations(&ctx, &registry, None),
+        Err(e) => refuse_integrations(&ctx, &e),
+    };
+    match rows {
         Ok(rows) => {
             let code = i32::from(rows.iter().any(|r| r.is_unresolved()));
             let out = if json {

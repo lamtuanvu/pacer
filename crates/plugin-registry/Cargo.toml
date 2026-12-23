@@ -13,6 +13,7 @@ pacer-dispatch = { path = "../dispatch" }
 pacer-routing = { path = "../routing" }
 pacer-exec = { path = "../exec" }
 pacer-lifecycle = { path = "../lifecycle" }
+pacer-machine-ops = { path = "../machine-ops" }
 pacer-plugin-capabilities = { path = "../plugin-capabilities" }
 pacer-plugin-host = { path = "../plugin-host" }
 pacer-plugin-ops = { path = "../plugin-ops" }

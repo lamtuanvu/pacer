@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS workflow_questions(
         rev INTEGER NOT NULL,
         created_at REAL NOT NULL,
         answered_at REAL
-      );
+      , link_canvas TEXT NULL);
 CREATE INDEX IF NOT EXISTS workflow_questions_run ON workflow_questions(run_id, created_at, id);
 CREATE INDEX IF NOT EXISTS workflow_questions_open ON workflow_questions(run_id) WHERE status = 'open';
 CREATE TABLE IF NOT EXISTS workflow_artifacts(

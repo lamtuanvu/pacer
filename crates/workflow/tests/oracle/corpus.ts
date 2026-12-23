@@ -135,6 +135,12 @@ add("fan long branch", `id: t/n\nversion: 1\nsteps:\n  a: { type: fanout, branch
 add("fan quorum over", "id: t/n\nversion: 1\nsteps:\n  a: { type: fanout, branches: [x, y], each: { type: agent, kind: tests, prompt: p }, join: { quorum: 3 } }\n  c: { type: end }\nedges:\n  - [a, c]\n");
 add("fan quorum zero", "id: t/n\nversion: 1\nsteps:\n  a: { type: fanout, branches: [x, y], each: { type: agent, kind: tests, prompt: p }, join: { quorum: 0 } }\n  c: { type: end }\nedges:\n  - [a, c]\n");
 add("fan join bad", "id: t/n\nversion: 1\nsteps:\n  a: { type: fanout, branches: [x], each: { type: agent, kind: tests, prompt: p }, join: some }\n  c: { type: end }\nedges:\n  - [a, c]\n");
+add("fan settled", "id: t/n\nversion: 1\nsteps:\n  a: { type: fanout, branches: [x, y], each: { type: agent, kind: tests, prompt: p }, join: settled }\n  c: { type: end }\nedges:\n  - [a, c]\n");
+add("question link canvas", "id: t/n\nversion: 1\nsteps:\n  h: { type: human, question: { text: t, kind: approve_revise, link: { canvas: '{{steps.s.result.project}}' } } }\n  c: { type: end }\nedges:\n  - [h, c]\n");
+add("question link extra", "id: t/n\nversion: 1\nsteps:\n  h: { type: human, question: { text: t, kind: single, link: { canvas: x, extra: 1 } } }\n  c: { type: end }\nedges:\n  - [h, c]\n");
+add("question link empty", "id: t/n\nversion: 1\nsteps:\n  h: { type: human, question: { text: t, kind: single, link: {} } }\n  c: { type: end }\nedges:\n  - [h, c]\n");
+add("question link long", `id: t/n\nversion: 1\nsteps:\n  h: { type: human, question: { text: t, kind: single, link: { canvas: "${"c".repeat(257)}" } } }\n  c: { type: end }\nedges:\n  - [h, c]\n`);
+add("question link blank", "id: t/n\nversion: 1\nsteps:\n  h: { type: human, question: { text: t, kind: single, link: { canvas: '' } } }\n  c: { type: end }\nedges:\n  - [h, c]\n");
 add("fan each role", "id: t/n\nversion: 1\nsteps:\n  a: { type: fanout, branches: [x], each: { type: agent, role: reviewer, kind: tests, prompt: p }, join: all }\n  c: { type: end }\nedges:\n  - [a, c]\n");
 add("fan each human", "id: t/n\nversion: 1\nsteps:\n  a: { type: fanout, branches: [x], each: { type: human }, join: all }\n  c: { type: end }\nedges:\n  - [a, c]\n");
 add("approves auto", "id: t/n\nversion: 1\nsteps:\n  a: { type: human, decision: auto, approves: publish, question: { text: t, kind: single } }\n  c: { type: end }\nedges:\n  - [a, c]\n");

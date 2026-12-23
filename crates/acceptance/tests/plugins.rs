@@ -260,9 +260,13 @@ fn p6_list_with_no_service_reads_disk_and_reports_not_running() {
     assert!(reply.get("error").is_none(), "{reply}");
     let result = &reply["result"];
     assert_eq!(result["service"], "not running", "{result}");
-    assert_eq!(result["plugins"][0]["id"], "fx-disk");
-    assert_eq!(result["plugins"][0]["state"], "needs_grant");
-    assert_eq!(result["plugins"][0]["pid"], Value::Null);
+    // The bundled plugins are listed with it (N6a1), sorted by id.
+    let rows = result["plugins"].as_array().unwrap();
+    let fx = rows.iter().find(|r| r["id"] == "fx-disk").unwrap();
+    assert_eq!(fx["state"], "needs_grant");
+    assert_eq!(fx["bundled"], false);
+    assert_eq!(fx["pid"], Value::Null);
+    assert_eq!(rows.iter().filter(|r| r["bundled"] == true).count(), 14);
     assert_eq!(rpc.finish(), Some(0));
 }
 
@@ -299,12 +303,12 @@ fn p7_the_plugin_log_is_capped_at_one_mebibyte() {
 
 /// The refusals at load surface in `plugin.list`, and a path-traversing entry never runs.
 #[test]
-fn p8_unsupported_points_and_escaping_entries_are_refused_in_the_list() {
+fn p8_refused_points_and_escaping_entries_are_refused_in_the_list() {
     let mut sb = sandbox();
     let planner = install(&sb, "fx-planner", "");
     let mut m: Value =
         serde_json::from_slice(&fs::read(planner.join("pacer-plugin.json")).unwrap()).unwrap();
-    m["contributes"] = json!({"endpoint": {}});
+    m["contributes"] = json!({"assistant": {}});
     fs::write(planner.join("pacer-plugin.json"), m.to_string()).unwrap();
     let escape = install(&sb, "fx-escape", "");
     let mut m: Value =
@@ -316,7 +320,7 @@ fn p8_unsupported_points_and_escaping_entries_are_refused_in_the_list() {
     assert_eq!(planner_row["state"], "refused");
     assert_eq!(
         planner_row["error"],
-        "not supported in this build: endpoint"
+        "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed"
     );
     let escape_row = row(&sb, &service, "fx-escape");
     assert_eq!(escape_row["state"], "refused");

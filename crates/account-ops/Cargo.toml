@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 pacer-config = { path = "../config" }
 pacer-endpoints = { path = "../endpoints" }
+pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-engine = { path = "../engine" }
 pacer-exec = { path = "../exec" }
 pacer-foundation = { path = "../foundation" }

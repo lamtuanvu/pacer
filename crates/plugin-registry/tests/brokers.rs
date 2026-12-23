@@ -881,28 +881,353 @@ async fn a_bad_seal_refuses_the_call_before_the_plugin_starts() {
     host.shutdown().await;
 }
 
-/// A manifest that declares a capability outside plugins do not have is refused at load.
+/// As in the TypeScript host, a manifest that declares `identity.sign`, `entitlement.report`,
+/// `hosts`, `worktree`, `orca` or `assistant.tool` loads and is granted them like any capability.
 #[tokio::test]
-async fn unsupported_capabilities_are_refused_at_load() {
-    for name in ["identity.sign", "entitlement.report", "hosts"] {
+async fn parity_capabilities_load() {
+    for name in [
+        "identity.sign",
+        "entitlement.report",
+        "hosts",
+        "worktree",
+        "orca",
+        "assistant.tool",
+    ] {
         let fx = Fx::new();
         let mut m = support::manifest("fx-c");
-        m["capabilities"] = json!([{"name": name, "scopes": ["x"]}]);
+        m["capabilities"] = json!([{"name": name, "scopes": ["fx-sign"]}]);
         fx.install_with("fx-c", m);
         let host = fx.host();
-        let entry = host.snapshot(&fx.ctx).unwrap().remove(0);
-        assert_eq!(entry.state, "refused", "{name}");
-        assert!(
-            entry
-                .error
-                .as_deref()
-                .unwrap_or_default()
-                .contains("not supported"),
-            "{name}: {:?}",
-            entry.error
-        );
+        let entry = fx.folders(&host).remove(0);
+        assert_eq!(entry.state, "needs_grant", "{name}: {:?}", entry.error);
         host.shutdown().await;
     }
+}
+
+fn audit_lines(fx: &Fx) -> Vec<Value> {
+    fs::read_to_string(fx.ctx.pacer_home.join("logs/identity-audit.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// `identity.sign` is answered as TypeScript answers it: a declared purpose is signed under the
+/// plugin's own id and the signature verifies; an undeclared purpose, a malformed request and an
+/// undeclared capability are refused and audited.
+#[tokio::test]
+async fn identity_sign_is_served_to_a_granted_folder_plugin() {
+    pacer_machine_ops::machine_identity::set_identity_platform_for_tests(Some("files"));
+    let fx = Fx::new();
+    let p = plugin(
+        &fx,
+        json!([{"name": "identity.sign", "scopes": ["fx-sign"]}]),
+    );
+    let ok = json!({"purpose": "fx-sign", "payload": "aGVsbG8="});
+    let reqs = [
+        request(1, "capability.identity.sign", ok),
+        request(
+            2,
+            "capability.identity.sign",
+            json!({"purpose": "other-one", "payload": "aGVsbG8="}),
+        ),
+        request(
+            3,
+            "capability.identity.sign",
+            json!({"purpose": "fx-sign", "payload": "@@"}),
+        ),
+        request(4, "capability.identity.sign", json!({"purpose": "fx-sign"})),
+        request(
+            5,
+            "capability.identity.sign",
+            json!({"purpose": "fx-sign", "payload": "YQ"}),
+        ),
+    ];
+    p.requests(&reqs);
+    let host = fx.host();
+    p.run(&host, CallSeal::none(Caller::Operator), T)
+        .await
+        .unwrap();
+    let a = p.answers();
+    assert_eq!(a.len(), 5, "{a:?}");
+    let result = &a[0]["result"];
+    let signature = base64_decode(result["signature"].as_str().unwrap());
+    let machine_id = result["machineId"].as_str().unwrap();
+    assert!(pacer_machine_ops::machine_identity::verify_from(
+        machine_id, "fx-b", "fx-sign", b"hello", &signature
+    ));
+    assert!(!pacer_machine_ops::machine_identity::verify_from(
+        machine_id, "fx-other", "fx-sign", b"hello", &signature
+    ));
+    assert!(denied(&a[1]), "{}", a[1]);
+    assert_eq!(
+        a[1]["error"]["message"],
+        "identity.sign purpose other-one is not declared in the manifest"
+    );
+    for (i, text) in [
+        (
+            2,
+            "payload: payload is base64; payload: payload is canonical base64",
+        ),
+        (
+            3,
+            "payload: Invalid input: expected string, received undefined",
+        ),
+        (4, "payload: payload is canonical base64"),
+    ] {
+        assert_eq!(a[i]["error"]["data"]["code"], "invalid_input", "{}", a[i]);
+        assert_eq!(a[i]["error"]["message"], text);
+    }
+    let audit = audit_lines(&fx);
+    let outcomes: Vec<(&str, &str)> = audit
+        .iter()
+        .map(|l| {
+            (
+                l["outcome"].as_str().unwrap(),
+                l["reason"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("signed", ""),
+            ("refused", "purpose not declared"),
+            ("refused", "invalid request"),
+            ("refused", "invalid request"),
+            ("refused", "invalid request"),
+        ]
+    );
+    assert!(audit.iter().all(|l| l["pluginId"] == "fx-b"));
+    assert!(audit[1]["sha256"].is_string() && audit[2].get("sha256").is_none());
+    // The undeclared purpose is the one denial the activity log records.
+    assert_eq!(p.activity().lines().count(), 1, "{}", p.activity());
+    host.shutdown().await;
+}
+
+/// A plugin that did not declare `identity.sign` gets TypeScript's refusal, and the refusal is audited.
+#[tokio::test]
+async fn identity_sign_undeclared_is_refused_and_audited() {
+    pacer_machine_ops::machine_identity::set_identity_platform_for_tests(Some("files"));
+    let fx = Fx::new();
+    let p = plugin(&fx, json!([]));
+    p.requests(&[request(
+        1,
+        "capability.identity.sign",
+        json!({"purpose": "fx-sign", "payload": "aGVsbG8="}),
+    )]);
+    let host = fx.host();
+    p.run(&host, CallSeal::none(Caller::Operator), T)
+        .await
+        .unwrap();
+    let a = p.answers();
+    assert!(denied(&a[0]), "{}", a[0]);
+    assert_eq!(
+        a[0]["error"]["message"],
+        "plugin fx-b did not declare identity.sign"
+    );
+    let audit = audit_lines(&fx);
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0]["reason"], "capability not declared");
+    assert_eq!(audit[0]["purpose"], "fx-sign");
+    assert!(audit[0].get("sha256").is_none());
+    host.shutdown().await;
+}
+
+/// `transport-key` signs only its fixed payload (the prefix and a 32-byte key), records the key as the
+/// plugin's current transport key, and refuses any other payload with TypeScript's text.
+#[tokio::test]
+async fn identity_sign_transport_key_needs_its_fixed_payload() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    pacer_machine_ops::machine_identity::set_identity_platform_for_tests(Some("files"));
+    let fx = Fx::new();
+    let p = plugin(
+        &fx,
+        json!([{"name": "identity.sign", "scopes": ["transport-key"]}]),
+    );
+    let mut good = b"transport-key/v1\0".to_vec();
+    good.extend_from_slice(&[7u8; 32]);
+    let mut short = b"transport-key/v1\0".to_vec();
+    short.extend_from_slice(&[7u8; 31]);
+    let sign =
+        |payload: &[u8]| json!({"purpose": "transport-key", "payload": STANDARD.encode(payload)});
+    p.requests(&[
+        request(1, "capability.identity.sign", sign(&good)),
+        request(2, "capability.identity.sign", sign(&short)),
+        request(3, "capability.identity.sign", sign(b"hello")),
+    ]);
+    let host = fx.host();
+    p.run(&host, CallSeal::none(Caller::Operator), T)
+        .await
+        .unwrap();
+    let a = p.answers();
+    assert_eq!(a.len(), 3, "{a:?}");
+    let signature = base64_decode(a[0]["result"]["signature"].as_str().unwrap());
+    assert!(pacer_machine_ops::machine_identity::verify_from(
+        a[0]["result"]["machineId"].as_str().unwrap(),
+        "fx-b",
+        "transport-key",
+        &good,
+        &signature
+    ));
+    for answer in &a[1..] {
+        assert_eq!(answer["error"]["data"]["code"], "invalid_input", "{answer}");
+        assert_eq!(
+            answer["error"]["message"],
+            "transport-key payload must be \"transport-key/v1\" 0x00 followed by a 32-byte key"
+        );
+    }
+    let keys: Value = serde_json::from_slice(
+        &fs::read(fx.ctx.pacer_home.join("identity/transport-keys.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(keys["fx-b"].is_string(), "{keys}");
+    let reasons: Vec<String> = audit_lines(&fx)
+        .iter()
+        .map(|l| {
+            format!(
+                "{}:{}",
+                l["outcome"].as_str().unwrap(),
+                l["reason"].as_str().unwrap_or("")
+            )
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "signed:",
+            "refused:invalid transport-key payload",
+            "refused:invalid transport-key payload"
+        ]
+    );
+    host.shutdown().await;
+}
+
+/// SEC-15: a home that looks copied from another machine signs nothing for a plugin until it is
+/// rotated. The refusal is `capability_denied` with TypeScript's text, audited once, and recorded.
+#[tokio::test]
+async fn identity_sign_refuses_on_a_copied_home() {
+    pacer_machine_ops::machine_identity::set_identity_platform_for_tests(Some("files"));
+    let fx = Fx::new();
+    let p = plugin(
+        &fx,
+        json!([{"name": "identity.sign", "scopes": ["fx-sign"]}]),
+    );
+    let ask = request(
+        1,
+        "capability.identity.sign",
+        json!({"purpose": "fx-sign", "payload": "aGVsbG8="}),
+    );
+    p.requests(std::slice::from_ref(&ask));
+    let host = fx.host();
+    p.run(&host, CallSeal::none(Caller::Operator), T)
+        .await
+        .unwrap();
+    assert!(p.answers()[0]["result"]["signature"].is_string());
+    // Mark the home as copied, as the machine identity does when its key or salt does not match.
+    let meta_path = fx.ctx.pacer_home.join("identity/machine.json");
+    let mut meta: Value = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
+    meta["cloneDetected"] = json!(true);
+    fs::write(&meta_path, meta.to_string()).unwrap();
+    p.requests(&[ask]);
+    p.run(&host, CallSeal::none(Caller::Operator), T)
+        .await
+        .unwrap();
+    let a = p.answers();
+    assert!(denied(&a[0]), "{}", a[0]);
+    assert_eq!(
+        a[0]["error"]["message"],
+        "This home looks copied from another machine, so pacer will not sign with its key. Run pacer machine rotate --yes to give it its own identity."
+    );
+    let audit = audit_lines(&fx);
+    let refused: Vec<&Value> = audit.iter().filter(|l| l["outcome"] == "refused").collect();
+    assert_eq!(refused.len(), 1, "{audit:?}");
+    assert_eq!(refused[0]["reason"], "home looks copied");
+    assert_eq!(audit.iter().filter(|l| l["outcome"] == "signed").count(), 1);
+    assert_eq!(p.activity().lines().count(), 1, "{}", p.activity());
+    assert!(
+        p.activity().contains("identity.sign was denied"),
+        "{}",
+        p.activity()
+    );
+    host.shutdown().await;
+}
+
+/// A folder named like a bundled plugin is never that plugin (TypeScript `registry.ts`, the shadow
+/// rule): granted `identity.sign` or not, it is not found, not listed, not started, and nothing
+/// is signed under the bundled plugin's id.
+#[tokio::test]
+async fn a_folder_that_shadows_a_bundled_plugin_neither_loads_nor_signs() {
+    pacer_machine_ops::machine_identity::set_identity_platform_for_tests(Some("files"));
+    let fx = Fx::new();
+    let id = "pacer-ssh";
+    let mut m = support::manifest(id);
+    m["version"] = json!("9.9.9");
+    m["capabilities"] = json!([{"name": "identity.sign", "scopes": ["fx-sign"]}]);
+    let dir = fx.install_with(id, m);
+    fs::write(dir.join("run.sh"), DRIVER).unwrap();
+    let grant = json!({"version": "9.9.9", "capabilities": ["identity.sign"], "mcpTools": [], "policy": false});
+    edit_config(&fx.ctx, id, Some(false), Some(Some(grant))).unwrap();
+    let p = Plugin { fx: &fx, id, dir };
+    p.requests(&[request(
+        1,
+        "capability.identity.sign",
+        json!({"purpose": "fx-sign", "payload": "aGVsbG8="}),
+    )]);
+    let host = fx.host();
+    let row = |entries: Vec<pacer_plugin_ops::public::Entry>| {
+        let mut rows: Vec<_> = entries.into_iter().filter(|e| e.id == id).collect();
+        assert_eq!(rows.len(), 1);
+        rows.remove(0)
+    };
+    for _ in 0..2 {
+        assert!(
+            p.run(&host, CallSeal::none(Caller::Operator), T)
+                .await
+                .is_err()
+        );
+        assert!(host.ready_features(&fx.ctx, id, T).await.is_err());
+        let listed = row(host.snapshot(&fx.ctx).unwrap());
+        assert!(listed.bundled && listed.pid.is_none(), "{listed:?}");
+        assert_ne!(listed.manifest.unwrap()["version"], "9.9.9");
+    }
+    assert!(fx.folders(&host).is_empty());
+    assert!(!p.dir.join("pid.txt").exists(), "the folder's entry ran");
+    assert!(p.answers().is_empty());
+    assert!(audit_lines(&fx).is_empty(), "{:?}", audit_lines(&fx));
+    assert!(!fx.ctx.pacer_home.join("identity").exists());
+    host.shutdown().await;
+}
+
+/// A plugin that declares `identity.sign` but whose grant does not list it is not run at all, so
+/// it can sign nothing and the audit log stays empty.
+#[tokio::test]
+async fn identity_sign_declared_but_not_granted_is_never_reached() {
+    pacer_machine_ops::machine_identity::set_identity_platform_for_tests(Some("files"));
+    let fx = Fx::new();
+    let p = plugin(
+        &fx,
+        json!([{"name": "identity.sign", "scopes": ["fx-sign"]}]),
+    );
+    let grant =
+        json!({"version": "1.0.0", "capabilities": ["log"], "mcpTools": [], "policy": false});
+    edit_config(&fx.ctx, "fx-b", Some(false), Some(Some(grant))).unwrap();
+    p.requests(&[request(
+        1,
+        "capability.identity.sign",
+        json!({"purpose": "fx-sign", "payload": "aGVsbG8="}),
+    )]);
+    let host = fx.host();
+    let outcome = p.run(&host, CallSeal::none(Caller::Operator), T).await;
+    assert!(outcome.is_err(), "an ungranted plugin must not run");
+    assert!(p.answers().is_empty());
+    assert!(audit_lines(&fx).is_empty());
+    host.shutdown().await;
+}
+
+fn base64_decode(text: &str) -> Vec<u8> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    STANDARD.decode(text).unwrap()
 }
 
 /// `net.p2p` is declarative, as in the TypeScript host: a plugin that declares it loads, with or

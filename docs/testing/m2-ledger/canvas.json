@@ -1,0 +1,41 @@
+{
+  "area": "canvas",
+  "operations": [
+    {
+      "name": "canvas.kind.list",
+      "status": "native",
+      "reason": "The canvas kinds plugins offer (a `canvasCheck` kind), on or off, with the tools, commands and skills of each (`crates/canvas-kinds`, `kinds.rs`; scenarios in `crates/acceptance/tests/canvas_kinds.rs`). Kinds come from the host snapshot, so a bundled plugin is listed like a folder plugin.",
+      "exception": "while the core is on every call forwards, because the TypeScript core owns the plugin processes and the workflow engine the operation reaches; the native answer needs the Rust registry as the plugin owner, which only the core-off service is. Tracked as N6b-1 in docs/testing/m3-n6b-divergences.md; a deletion step (D2) closes it."
+    },
+    {
+      "name": "canvas.kind.enable",
+      "status": "native",
+      "reason": "The person's one step to turn a kind on: enables the plugin with its grant, opens its tools to planner sessions and publishes the plugins change; `preview: true` changes nothing (`crates/canvas-kinds`, `kinds.rs`). The skill files reach the harnesses with the next planner apply, not in this call.",
+      "exception": "while the core is on every call forwards, because the TypeScript core owns the plugin processes and the workflow engine the operation reaches; the native answer needs the Rust registry as the plugin owner, which only the core-off service is. Tracked as N6b-1 in docs/testing/m3-n6b-divergences.md; a deletion step (D2) closes it."
+    },
+    {
+      "name": "canvas.kind.disable",
+      "status": "native",
+      "reason": "Turns a kind off: closes the planner opt-in first, then disables the plugin and its workflows (`crates/canvas-kinds`, `kinds.rs`).",
+      "exception": "while the core is on every call forwards, because the TypeScript core owns the plugin processes and the workflow engine the operation reaches; the native answer needs the Rust registry as the plugin owner, which only the core-off service is. Tracked as N6b-1 in docs/testing/m3-n6b-divergences.md; a deletion step (D2) closes it."
+    },
+    {
+      "name": "canvas.kind.start",
+      "status": "native",
+      "reason": "Starts the workflow a kind offers for a brief: picks the `<kind>/<slug>/` folder, names it on the brief's first line, starts the run as `run.start` does, registers the planned project and links the run to it (`crates/canvas-kinds`, `start.rs`).",
+      "exception": "while the core is on every call forwards, because the TypeScript core owns the plugin processes and the workflow engine the operation reaches; the native answer needs the Rust registry as the plugin owner, which only the core-off service is. Tracked as N6b-1 in docs/testing/m3-n6b-divergences.md; a deletion step (D2) closes it."
+    },
+    {
+      "name": "canvas.kind.build",
+      "status": "native",
+      "reason": "Starts a build run from approved boards: checks the committed design against the run's base, calls the kind's handoff tool as the person, and starts the run on a branch seeded with the handoff files by git plumbing (`crates/canvas-kinds`, `build.rs`; `crates/workflow-branch/src/seed.rs`).",
+      "exception": "while the core is on every call forwards, because the TypeScript core owns the plugin processes and the workflow engine the operation reaches; the native answer needs the Rust registry as the plugin owner, which only the core-off service is. Tracked as N6b-1 in docs/testing/m3-n6b-divergences.md; a deletion step (D2) closes it."
+    },
+    {
+      "name": "canvas.url.report",
+      "status": "native",
+      "reason": "Person only and needs the service; validates the project, board and loopback address, then answers `unavailable: no_renderer` because this build has no headless browser (`crates/canvas-kinds`, `lib.rs`; divergence N6b-2).",
+      "exception": "while the core is on every call forwards, because the TypeScript core owns the plugin processes and the workflow engine the operation reaches; the native answer needs the Rust registry as the plugin owner, which only the core-off service is. Tracked as N6b-1 in docs/testing/m3-n6b-divergences.md; a deletion step (D2) closes it."
+    }
+  ]
+}

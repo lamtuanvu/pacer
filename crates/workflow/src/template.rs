@@ -83,6 +83,26 @@ enum Lookup<'a> {
     Length(usize),
 }
 
+/// `resolveTemplateText`: one `{{...}}` expression resolved to its raw text, with no data
+/// markers, for engine-owned fields (a question's link) their consumer validates and never
+/// shows to an agent. A template with anything but one expression, or that resolves to
+/// anything but text, gives `None`; a template with no placeholder is itself.
+pub fn resolve_text(template: &str, scope: &RenderScope) -> Option<String> {
+    let trimmed = js_trim(template);
+    let inner = trimmed
+        .strip_prefix("{{")
+        .and_then(|rest| rest.strip_suffix("}}"))
+        .filter(|inner| !inner.contains(['{', '}']));
+    let Some(expr) = inner else {
+        return (!template.contains("{{")).then(|| template.to_owned());
+    };
+    match lookup(expr, scope)? {
+        Lookup::Text(text) => Some(text.to_owned()),
+        Lookup::Json(Value::String(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
 /// The data marker label for a substituted value: only the brief and step results are
 /// untrusted data.
 fn marker_label(expr: &str, scope: &RenderScope) -> Option<String> {

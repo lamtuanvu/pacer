@@ -215,6 +215,8 @@ layer = 8
 layer = 8
 [crates.pacer-workflow-run]
 layer = 10
+[crates.pacer-canvas-kinds]
+layer = 10
 
 [crates.pacer-tui]
 layer = 8

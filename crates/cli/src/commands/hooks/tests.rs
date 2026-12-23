@@ -265,3 +265,30 @@ fn message_excerpts_keep_400_utf16_units_including_split_surrogate() {
         }
     }
 }
+
+/// With `pacer-classify` off TypeScript's guard has no opinion: the deny list decides alone and no
+/// decision is logged.
+#[test]
+fn the_guard_asks_no_classifier_while_pacer_classify_is_off() {
+    let input = r#"{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","prompt":"implement it"}}"#;
+    for (plugins, logged) in [
+        ("", true),
+        ("plugins:\n  disabled: [pacer-classify]\n", false),
+    ] {
+        let (_dir, ctx) = ctx();
+        std::fs::write(ctx.pacer_home.join("strategy.yaml"), format!("planner: claude-code\naccounts:\n  claude: {{kind: claude}}\nrunners:\n  claude-code: {{}}\nrouting:\n  - default: [claude-code]\n{plugins}")).unwrap();
+        let answer = guard::run_with(
+            &ctx,
+            "claude-code",
+            input,
+            &pacer_routing::classify::Adapters::new(),
+            || Ok(denying_status()),
+        );
+        assert!(answer.contains("deny"), "{plugins}: {answer}");
+        assert_eq!(
+            ctx.pacer_home.join("decisions.jsonl").exists(),
+            logged,
+            "{plugins}"
+        );
+    }
+}
