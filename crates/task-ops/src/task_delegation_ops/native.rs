@@ -353,18 +353,13 @@ fn retry_request(
         qa.push(json!({"q": task["question"]["text"], "a": text}));
         brief["qa"] = Value::Array(qa);
         if let Some(path) = &recorded {
-            let head = std::process::Command::new("git")
-                .args(["-C", path, "rev-parse", "--verify", "HEAD"])
-                .output();
-            match head {
-                Ok(o)
-                    if o.status.success()
-                        && o.stdout.len() >= 40
-                        && String::from_utf8_lossy(&o.stdout[..40])
-                            .bytes()
-                            .all(|b| b.is_ascii_hexdigit()) =>
-                {
-                    answer_base = Some(String::from_utf8_lossy(&o.stdout[..40]).into_owned());
+            // The clean locks are held: a git that never answers must not keep them.
+            let argv = ["git", "-C", path, "rev-parse", "--verify", "HEAD"];
+            let head = pacer_repos::run(&argv, None, std::time::Duration::from_secs(10));
+            let sha = head.stdout.trim();
+            match head.code {
+                0 if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                    answer_base = Some(sha.to_owned());
                 }
                 _ if task["run"]["host"].is_null() && !std::path::Path::new(path).exists() => {
                     return Err(CoreError::new(

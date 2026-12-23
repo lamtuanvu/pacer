@@ -732,3 +732,28 @@ fn only_a_retry_verdict_on_a_runs_task_starts_from_the_run_branch() {
         );
     }
 }
+
+/// A git that never answers: `HEAD` of the asker's worktree is a pipe nobody writes to.
+#[test]
+fn an_answer_gives_a_git_that_hangs_ten_seconds_and_frees_the_clean_lock() {
+    let asked = json!({"text": "Which?"});
+    let task =
+        Stopped::new(json!({"state": "needs_input", "question": asked, "executor": "codex"}));
+    let head = task.repo.join(format!(".git/worktrees/{MISSING}/HEAD"));
+    std::fs::remove_file(&head).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&head).status();
+    assert!(made.unwrap().success());
+    let started = std::time::Instant::now();
+    let params = json!({"id": MISSING, "text": "This one"});
+    let error = admit(&task.ctx, "task.answer", &params).unwrap_err();
+    let took = started.elapsed().as_secs();
+    assert_eq!(
+        error.message,
+        "cannot read the asking executor's worktree head"
+    );
+    assert!((9..20).contains(&took), "{took} s");
+    let locks = [MISSING.to_owned()];
+    assert!(pacer_cleanup::with_clean_locks(&task.ctx, &locks, || ()).is_ok());
+    assert!(store_task(&task.ctx, MISSING)["retriedBy"].is_null());
+    assert_eq!(tasks(&task.ctx), 1);
+}
