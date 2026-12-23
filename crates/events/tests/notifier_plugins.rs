@@ -1,0 +1,226 @@
+//! EXT1: `deliverWithPlugins`. The plugins are a fake host; the bundled notifier runs a stub command
+//! found through its own search path.
+#![allow(clippy::unwrap_used, clippy::result_large_err)]
+use pacer_events::{
+    Notifier, OsNotifier, PluginNotifier,
+    notifier::{Message, dispatch},
+    notifier_os::Platform,
+};
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+};
+use pacer_plugin_ops::{
+    consumers::{AskError, ConsumerGuard, ConsumerPlugins, UsageAnswer, UsageAsk, set_provider},
+    public::Entry,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    os::unix::fs::PermissionsExt,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+/// Each notifier's answer; `None` is a failed call. Every ask and warning is kept in order.
+struct Fake {
+    rows: Option<Vec<(&'static str, &'static str)>>,
+    answers: HashMap<&'static str, bool>,
+    seen: Mutex<Vec<String>>,
+    sent: Mutex<Vec<Value>>,
+}
+
+impl ConsumerPlugins for Fake {
+    fn entries(&self, _: &Ctx) -> Result<Vec<Entry>, CoreError> {
+        let rows = self
+            .rows
+            .as_ref()
+            .ok_or_else(|| CoreError::new(Code::Internal, "unreadable"))?;
+        Ok(rows
+            .iter()
+            .map(|(id, state)| {
+                serde_json::from_value(json!({
+                    "id": id, "manifest": {"contributes": {"notifier": {}}},
+                    "bundled": *id == "pacer-notify", "grant": {}, "state": state, "error": null,
+                    "pid": null, "served": [], "protocol": null, "restarts": 0,
+                }))
+                .unwrap()
+            })
+            .collect())
+    }
+    fn usage<'a>(&'a self, _: &'a Ctx, _: &'a str, _: UsageAsk) -> UsageAnswer<'a> {
+        unreachable!()
+    }
+    fn notify(&self, _: &Ctx, id: &str, message: Value) -> Result<bool, AskError> {
+        self.seen.lock().unwrap().push(id.into());
+        self.sent.lock().unwrap().push(message);
+        let answer = self.answers.get(id).copied();
+        answer.ok_or_else(|| AskError::Plugin("secret detail".into()))
+    }
+    fn observe(&self, _: &Ctx, _: Vec<(String, Value)>, _: Duration) -> Vec<Option<Value>> {
+        unreachable!()
+    }
+    fn warn(&self, id: &str, line: &str) {
+        self.seen.lock().unwrap().push(format!("{id}: {line}"));
+    }
+}
+
+struct World {
+    dir: tempfile::TempDir,
+    ctx: Ctx,
+    fake: Arc<Fake>,
+    notifier: Arc<dyn Notifier>,
+    _guard: ConsumerGuard,
+}
+
+/// `command` is the exit code of the platform's command, or `None` when it is not installed.
+fn world(
+    rows: Option<Vec<(&'static str, &'static str)>>,
+    answers: &[(&'static str, bool)],
+    command: Option<i32>,
+) -> World {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_path_buf();
+    std::fs::write(
+        home.join("strategy.yaml"),
+        "planner: claude-code\naccounts: {claude: {kind: claude}}\n",
+    )
+    .unwrap();
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    if let Some(code) = command {
+        let path = bin.join("notify-send");
+        let script = format!(
+            "#!/bin/sh\necho ran >> '{}'\nexit {code}\n",
+            home.join("os.log").display()
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let ctx = Ctx::with(home.clone(), home.clone(), HashMap::new(), 1200.0);
+    let fake = Arc::new(Fake {
+        rows,
+        answers: answers.iter().copied().collect(),
+        seen: Mutex::default(),
+        sent: Mutex::default(),
+    });
+    let os = OsNotifier::with_platform(Platform::Linux).with_search_path(bin.as_os_str());
+    World {
+        _guard: set_provider(&home, fake.clone()),
+        dir,
+        ctx,
+        fake,
+        notifier: Arc::new(PluginNotifier::new(os)),
+    }
+}
+
+impl World {
+    fn deliver(&self) -> bool {
+        let message = Message {
+            key: "k".into(),
+            title: "T".into(),
+            body: "B".into(),
+            url: "/app/#/".into(),
+        };
+        self.notifier.deliver(&self.ctx, &message).unwrap()
+    }
+    fn seen(&self) -> Vec<String> {
+        self.fake.seen.lock().unwrap().clone()
+    }
+    fn os_runs(&self) -> usize {
+        std::fs::read_to_string(self.dir.path().join("os.log"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+}
+
+const ON: &str = "ready";
+
+/// Id order, not bundled first, and the first that delivers ends it: nobody shows it twice.
+#[test]
+fn the_first_notifier_in_id_order_that_delivers_is_the_only_one() {
+    let w = world(
+        Some(vec![
+            ("pacer-notify", ON),
+            ("zz", ON),
+            ("bb", ON),
+            ("aa", "idle"),
+            ("a-off", "disabled"),
+        ]),
+        &[("aa", false), ("bb", true), ("zz", true)],
+        Some(0),
+    );
+    assert!(w.deliver());
+    assert_eq!(w.seen(), ["aa", "bb"]);
+    assert_eq!(w.os_runs(), 0);
+    let told = json!({"key": "k", "title": "T", "body": "B", "url": "/app/#/"});
+    assert_eq!(*w.fake.sent.lock().unwrap(), [told.clone(), told]);
+}
+
+/// A failed call is a fixed line in that plugin's log, without what it said, and the next is asked.
+#[test]
+fn a_failing_notifier_is_logged_and_the_os_one_still_shows_it() {
+    let w = world(
+        Some(vec![("pacer-notify", ON), ("fx", ON), ("zz", ON)]),
+        &[("zz", true)],
+        Some(0),
+    );
+    assert!(w.deliver());
+    assert_eq!(w.seen(), ["fx", "fx: notifier.deliver failed"]);
+    assert_eq!(w.os_runs(), 1);
+    // The command failing is "not delivered", so the ones after it are asked.
+    let w = world(
+        Some(vec![("pacer-notify", ON), ("zz", ON)]),
+        &[("zz", true)],
+        Some(1),
+    );
+    assert!(w.deliver());
+    assert_eq!((w.seen(), w.os_runs()), (vec!["zz".to_owned()], 1));
+}
+
+#[test]
+fn unreadable_plugins_deliver_nothing_and_say_so() {
+    let w = world(None, &[], Some(0));
+    assert!(w.notifier.available(&w.ctx));
+    assert!(!w.deliver());
+    assert_eq!(w.seen(), ["pacer-notify: notifier discovery failed"]);
+    assert_eq!(w.os_runs(), 0);
+}
+
+/// An installed notifier is enough where the platform has no command, and it has its own full time.
+#[test]
+fn availability_and_time_count_the_installed_ones() {
+    let bundled = world(Some(vec![("pacer-notify", ON)]), &[], None);
+    assert!(!bundled.notifier.available(&bundled.ctx));
+    assert_eq!(bundled.notifier.bound(&bundled.ctx), Duration::from_secs(6));
+    let more = world(
+        Some(vec![("pacer-notify", ON), ("fx", ON), ("zz", ON)]),
+        &[],
+        None,
+    );
+    assert!(more.notifier.available(&more.ctx));
+    assert_eq!(more.notifier.bound(&more.ctx), Duration::from_secs(16));
+}
+
+/// Through `dispatch`: a declined notification stays pending, a delivered one is never sent again.
+#[test]
+fn a_delivered_notification_is_recorded_once_and_a_declined_one_is_retried() {
+    let items = [json!({"id":"update:x","kind":"update","severity":"decide",
+        "title":"Update ready","detail":"v2","actions":[],"since":1000,"notify":"important"})];
+    for (delivers, asked) in [(true, 1), (false, 2)] {
+        let w = world(Some(vec![("fx", ON)]), &[("fx", delivers)], None);
+        for _ in 0..2 {
+            let mut acknowledged = false;
+            dispatch(&w.ctx, &items, &[], &w.notifier, || acknowledged = true);
+            assert_eq!(acknowledged, delivers);
+        }
+        assert_eq!(w.seen().len(), asked);
+        let sent = w.fake.sent.lock().unwrap()[0].clone();
+        assert_eq!(
+            sent,
+            json!({"key": "update:x:1000", "title": "Update ready", "body": "v2",
+            "url": "/app/#/settings/updates"})
+        );
+    }
+}
