@@ -406,10 +406,20 @@ fn s4_3_10_a_typescript_snapshot_with_fractional_times_survives_restart() {
     let home = sb.home().to_string_lossy().into_owned();
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../test/fixtures/install/ts-undo-fractional");
+    // Recorded on 2026-12-10; undo is kept 7 days, so the snapshot is dated now, with its fraction.
+    const RECORDED: &str = "1796892701.434";
+    let taken = format!(
+        "{}.434",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+            - 60
+    );
     let read = |name: &str| {
-        fs::read_to_string(fixtures.join(name))
-            .unwrap_or_else(|e| panic!("{name}: {e}"))
-            .replace("$HOME", &home)
+        let text =
+            fs::read_to_string(fixtures.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(text.contains(RECORDED), name.ends_with(".json"), "{name}");
+        text.replace("$HOME", &home).replace(RECORDED, &taken)
     };
     let dir = sb.pacer_home().join("undo/claude-code");
     fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));

@@ -431,6 +431,42 @@ fn an_answer_to_managed_work_never_becomes_a_plain_retry() {
     assert_eq!(tasks(&ctx), 1);
 }
 
+/// The admission goldens with a `messaging` override (written from the TypeScript schemas), at the
+/// layer that checks it: `task.delegate` refuses an override, or the brief parser below it refuses
+/// the rest of the row, exactly where TypeScript refused the row.
+#[test]
+fn every_messaging_golden_is_refused_or_accepted_as_typescript_does() {
+    let (_dir, ctx) = ctx_with(&[]);
+    let (mut by_override, mut by_brief, mut accepted) = (0, 0, 0);
+    for file in [
+        include_str!("../../../../test/fixtures/task-admission/brief-goldens.json"),
+        include_str!("../../../../test/fixtures/task-admission/numeric-goldens.json"),
+        include_str!("../../../../test/fixtures/task-admission/string-length-goldens.json"),
+    ] {
+        for row in serde_json::from_str::<Vec<Value>>(file).unwrap() {
+            let Some(messaging) = row["raw"].get("messaging") else {
+                continue;
+            };
+            // The repository does not exist, so a good override is refused for that instead.
+            let params = json!({"goal": "work", "repo": "/nonexistent", "messaging": messaging});
+            let refusal = admit(&ctx, "task.delegate", &params).unwrap_err();
+            let here = refusal.message.contains("messaging");
+            if here {
+                assert_eq!(refusal.code, Code::InvalidInput, "{}", row["id"]);
+            }
+            let below = pacer_lifecycle::parse_delegate_brief(&row["raw"], "/r").is_err();
+            let refused = row.get("error").is_some() || row["accept"] == false;
+            assert_eq!(here || below, refused, "{}: {}", row["id"], refusal.message);
+            match (here, below) {
+                (true, _) => by_override += 1,
+                (_, true) => by_brief += 1,
+                _ => accepted += 1,
+            }
+        }
+    }
+    assert_eq!((by_override, by_brief, accepted), (69, 8, 48));
+}
+
 type Hook = Box<dyn FnOnce()>;
 thread_local! {
     static BEFORE_CLEAN_LOCKS: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
