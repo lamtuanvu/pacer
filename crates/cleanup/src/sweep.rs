@@ -141,9 +141,7 @@ fn decide(ctx: &Ctx, store: &mut TaskStore, t: &Value, o: CleanOpts) -> Result<O
         .or_else(|| text(t, "/run/workdir"))
         .or_else(|| text(t, "/brief/repo"))
         .unwrap_or("");
-    if pacer_sessions::agents::agent_checks_pending(ctx, tid)
-        || pacer_sessions::agents::agent_workspace_busy(ctx, Path::new(busy_path), None)
-    {
+    if crate::settle::agents_hold(ctx, Some(tid), Path::new(busy_path)) {
         return Ok(Outcome::Kept(BUSY.to_owned()));
     }
     if truthy(t.pointer("/run/host")) || truthy(t.pointer("/run/remoteWorktree")) {
@@ -204,9 +202,7 @@ fn decide(ctx: &Ctx, store: &mut TaskStore, t: &Value, o: CleanOpts) -> Result<O
     {
         return Ok(Outcome::Kept(reason));
     }
-    if shared_with_other(store, t, &path)
-        || pacer_sessions::agents::agent_workspace_busy(ctx, &path, None)
-    {
+    if shared_with_other(store, t, &path) || crate::settle::agents_hold(ctx, None, &path) {
         return Ok(Outcome::Kept(SHARED.to_owned()));
     }
     let Some(top) = top else {

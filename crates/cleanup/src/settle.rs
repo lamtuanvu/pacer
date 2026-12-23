@@ -199,6 +199,15 @@ fn leftover_files(worktree: &Path) -> Option<Vec<String>> {
     })
 }
 
+/// An added agent, or the checks of `task` or another after one, hold `path`. Reservations that cannot
+/// be read hold everything: nothing is deleted on a guess.
+pub(crate) fn agents_hold(ctx: &Ctx, task: Option<&str>, path: &Path) -> bool {
+    use pacer_sessions::agents::{agent_workspace_busy, pending_agent_checks};
+    pending_agent_checks(ctx).map_or(true, |checks| {
+        checks.iter().any(|c| Some(c.task.as_str()) == task)
+    }) || agent_workspace_busy(ctx, path, None).unwrap_or(true)
+}
+
 fn state(t: &Value) -> &str {
     t.get("state").and_then(Value::as_str).unwrap_or("")
 }
@@ -374,8 +383,7 @@ fn settle_task_locked(
             &owned_holders
         }
     };
-    if pacer_sessions::agents::agent_checks_pending(ctx, id(&t))
-        || pacer_sessions::agents::agent_workspace_busy(ctx, &root, None)
+    if agents_hold(ctx, Some(id(&t)), &root)
         || used_by_other_task(&t, &root.to_string_lossy(), holders)
     {
         return Ok(None);
@@ -623,4 +631,33 @@ pub fn prune_run_logs(ctx: &Ctx, days: u64, max: u64) -> Vec<String> {
         }
     }
     pruned
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod agent_tests {
+    use super::*;
+
+    #[test]
+    fn reservations_that_cannot_be_read_hold_every_checkout() {
+        let home = tempfile::tempdir().unwrap();
+        let ctx = Ctx::with(
+            home.path().into(),
+            home.path().into(),
+            Default::default(),
+            1.0,
+        );
+        let path = home.path().join("tree");
+        // No database: no agents.
+        assert!(!agents_hold(&ctx, Some("t"), &path));
+        let mut store = TaskStore::open(home.path()).unwrap();
+        let db = store.connection().unwrap();
+        db.execute_batch("CREATE TABLE agent_sessions(id TEXT PRIMARY KEY, record TEXT)")
+            .unwrap();
+        assert!(!agents_hold(&ctx, Some("t"), &path));
+        db.execute("INSERT INTO agent_sessions VALUES ('a', '{')", [])
+            .unwrap();
+        assert!(agents_hold(&ctx, Some("t"), &path));
+        assert!(agents_hold(&ctx, None, &path));
+    }
 }

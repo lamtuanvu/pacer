@@ -41,6 +41,9 @@ pub struct StoredAgentSession {
     pub model: Option<Value>,
 }
 
+/// How long a read waits for a writer: as long as every other reader of the store.
+const READ_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn conflict(message: &str) -> CoreError {
     CoreError::new(Code::Conflict, message)
 }
@@ -140,6 +143,49 @@ fn probe_sessions(
     observed
 }
 
+/// `None` when there is no database yet, which is no agents; one that cannot be read is an error.
+fn reservations(ctx: &Ctx) -> Result<Option<ReadOnlyConnection>, CoreError> {
+    let conn = open_store(&ctx.pacer_home, true)?;
+    if let Some(conn) = &conn {
+        conn.db.busy_timeout(READ_WAIT).map_err(unreadable)?;
+    }
+    Ok(conn)
+}
+
+fn unreadable(_: rusqlite::Error) -> CoreError {
+    conflict("Session reservations could not be read")
+}
+
+/// The live added agents, for a decision: a row or a database that cannot be read is an error, never
+/// "no agents". [`active_agent_sessions`] is the same list for a view.
+pub fn reserved_agent_sessions(ctx: &Ctx) -> Result<Vec<StoredAgentSession>, CoreError> {
+    let Some(conn) = reservations(ctx)? else {
+        return Ok(Vec::new());
+    };
+    if !conn.tables.contains("agent_sessions") {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn
+        .db
+        .prepare("SELECT record FROM agent_sessions ORDER BY id")
+        .map_err(unreadable)?;
+    let records = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(unreadable)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(unreadable)?;
+    let mut sessions = records
+        .iter()
+        .map(|record| parse_session(record))
+        .collect::<Result<Vec<_>, _>>()?;
+    sessions.retain(|s| s.state != "ended");
+    Ok(probe_sessions(ctx, &mut sessions)
+        .into_iter()
+        .filter(|(session, alive)| session.state == "starting" || *alive)
+        .map(|(session, _)| session)
+        .collect())
+}
+
 pub fn active_agent_sessions(ctx: &Ctx) -> Vec<StoredAgentSession> {
     with_session_store(ctx, |conn| {
         if !conn.tables.contains("agent_sessions") {
@@ -205,48 +251,68 @@ fn task_checkout(task: &Value) -> Option<&str> {
     own.or_else(|| in_place.then(|| text("/brief/repo")).flatten())
 }
 
-pub fn agent_workspace_busy(ctx: &Ctx, path: &Path, except_task: Option<&str>) -> bool {
-    if active_agent_sessions(ctx)
+/// Whether an added agent, or a task's checks after one, holds `path`. What cannot be read is an
+/// error: the caller refuses or keeps the checkout.
+pub fn agent_workspace_busy(
+    ctx: &Ctx,
+    path: &Path,
+    except_task: Option<&str>,
+) -> Result<bool, CoreError> {
+    if reserved_agent_sessions(ctx)?
         .iter()
         .any(|s| except_task != Some(s.task_id.as_str()) && paths_overlap(&s.cwd, path))
     {
-        return true;
+        return Ok(true);
     }
-    let pending = pending_agent_checks(ctx);
-    pending.iter().any(|check| {
-        if check.task == except_task.unwrap_or("") {
-            return false;
+    for check in pending_agent_checks(ctx)? {
+        if except_task == Some(check.task.as_str()) {
+            continue;
         }
-        if let Some(ws) = &check.workspace {
-            return paths_overlap(Path::new(ws), path);
+        if let Some(own) = &check.workspace {
+            if paths_overlap(Path::new(own), path) {
+                return Ok(true);
+            }
+            continue;
         }
-        let Ok(mut store) = TaskStore::open(&ctx.pacer_home) else {
-            return false;
-        };
-        store.read(&check.task).ok().flatten().is_some_and(|task| {
-            let own = ["/worktree", "/run/workdir", "/brief/repo"]
+        let task = open_tasks(ctx)?
+            .read(&check.task)
+            .map_err(task_unreadable)?;
+        let own = task.as_ref().and_then(|task| {
+            ["/worktree", "/run/workdir", "/brief/repo"]
                 .iter()
-                .find_map(|pointer| task.pointer(pointer).and_then(Value::as_str));
-            own.is_some_and(|own| paths_overlap(Path::new(own), path))
-        })
-    })
+                .find_map(|pointer| task.pointer(pointer).and_then(Value::as_str))
+        });
+        if own.is_some_and(|own| paths_overlap(Path::new(own), path)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-pub fn workspace_busy(ctx: &Ctx, path: &Path, except_task: Option<&str>) -> bool {
-    if agent_workspace_busy(ctx, path, except_task) {
-        return true;
+fn open_tasks(ctx: &Ctx) -> Result<TaskStore, CoreError> {
+    TaskStore::open(&ctx.pacer_home).map_err(task_unreadable)
+}
+
+fn task_unreadable(error: pacer_store::StoreError) -> CoreError {
+    CoreError::new(Code::Internal, error.to_string())
+}
+
+pub fn workspace_busy(
+    ctx: &Ctx,
+    path: &Path,
+    except_task: Option<&str>,
+) -> Result<bool, CoreError> {
+    if agent_workspace_busy(ctx, path, except_task)? {
+        return Ok(true);
     }
-    let Ok(mut store) = TaskStore::open(&ctx.pacer_home) else {
-        return false;
-    };
     let states = ["queued", "running", "needs_input"];
-    let tasks = store
+    let tasks = open_tasks(ctx)?
         .list(&pacer_store::TaskFilter {
             states: Some(&states),
             ..Default::default()
         })
-        .unwrap_or_default();
-    tasks.iter().any(|task| {
+        .map_err(task_unreadable)?;
+    Ok(tasks.iter().any(|task| {
         let id = task["id"].as_str().unwrap_or_default();
         if except_task == Some(id) {
             return false;
@@ -257,7 +323,7 @@ pub fn workspace_busy(ctx: &Ctx, path: &Path, except_task: Option<&str>) -> bool
             return false;
         }
         task_checkout(task).is_some_and(|own| paths_overlap(Path::new(own), path))
-    })
+    }))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -269,38 +335,40 @@ pub struct AgentCheck {
     pub workspace: Option<String>,
 }
 
-pub fn pending_agent_checks(ctx: &Ctx) -> Vec<AgentCheck> {
-    with_session_store(ctx, |conn| {
-        if !conn.tables.contains("agent_session_checks") {
-            return Vec::new();
-        }
-        let sql = "SELECT task, generation, verified, checking, workspace FROM agent_session_checks WHERE generation>verified";
-        let Some(db) = Some(&conn.db) else {
-            return Vec::new();
-        };
-        let mut stmt = match db.prepare(sql) {
-            Ok(s) => s,
-            Err(_) => return Vec::new(),
-        };
-        let rows = match stmt.query_map([], |row| {
-            Ok(AgentCheck {
-                task: row.get(0)?,
-                generation: row.get(1)?,
-                verified: row.get(2)?,
-                checking: row.get(3)?,
-                workspace: row.get(4)?,
-            })
-        }) {
-            Ok(r) => r,
-            Err(_) => return Vec::new(),
-        };
-        rows.filter_map(Result::ok).collect()
+/// The tasks to check again. What cannot be read is an error, never "nothing to check".
+pub fn pending_agent_checks(ctx: &Ctx) -> Result<Vec<AgentCheck>, CoreError> {
+    let Some(conn) = reservations(ctx)? else {
+        return Ok(Vec::new());
+    };
+    if !conn.tables.contains("agent_session_checks") {
+        return Ok(Vec::new());
+    }
+    // A table of an earlier version has no workspace.
+    let workspace: bool = conn
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_session_checks') WHERE name='workspace')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(unreadable)?;
+    let sql = format!(
+        "SELECT task, generation, verified, checking, {} FROM agent_session_checks WHERE generation>verified",
+        if workspace { "workspace" } else { "NULL" }
+    );
+    let mut stmt = conn.db.prepare(&sql).map_err(unreadable)?;
+    stmt.query_map([], |row| {
+        Ok(AgentCheck {
+            task: row.get(0)?,
+            generation: row.get(1)?,
+            verified: row.get(2)?,
+            checking: row.get(3)?,
+            workspace: row.get(4)?,
+        })
     })
-    .unwrap_or_default()
-}
-
-pub fn agent_checks_pending(ctx: &Ctx, task: &str) -> bool {
-    pending_agent_checks(ctx).iter().any(|c| c.task == task)
+    .map_err(unreadable)?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(unreadable)
 }
 
 pub fn add_agent_session_slots(ctx: &Ctx, mut used: Value, except_session: Option<&str>) -> Value {

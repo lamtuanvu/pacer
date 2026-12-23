@@ -14,7 +14,9 @@ use pacer_foundation::{
 };
 use pacer_session_host::run_dir::{RunSpec, SessionMode, start_run, stop_run};
 use pacer_sessions::{
-    agents::{AgentCheck, active_agent_sessions, canonical, pending_agent_checks, workspace_busy},
+    agents::{
+        AgentCheck, canonical, pending_agent_checks, reserved_agent_sessions, workspace_busy,
+    },
     run::read_run,
 };
 use pacer_store::{StoreError, TaskStore, transition::Transition};
@@ -265,7 +267,7 @@ fn now_ms() -> f64 {
 
 /// Checks every task whose added sessions have all ended (`settleAgentSessionChecks`).
 pub fn settle(ctx: &Ctx) -> Result<(), CoreError> {
-    for check in pending_agent_checks(ctx) {
+    for check in pending_agent_checks(ctx)? {
         with_lock(ctx, &format!("clean-{}", check.task), locks(), || {
             settle_one(ctx, &check)
         })
@@ -280,7 +282,11 @@ fn settle_one(ctx: &Ctx, check: &AgentCheck) -> Result<(), CoreError> {
     let Some(task) = store.read(id).map_err(internal)? else {
         return Ok(());
     };
-    if !terminal(&task) || active_agent_sessions(ctx).iter().any(|s| s.task_id == id) {
+    if !terminal(&task)
+        || reserved_agent_sessions(ctx)?
+            .iter()
+            .any(|s| s.task_id == id)
+    {
         return Ok(());
     }
     let here = workspace(&task);
@@ -296,7 +302,7 @@ fn settle_one(ctx: &Ctx, check: &AgentCheck) -> Result<(), CoreError> {
         with_lock(ctx, "session-create", locks(), || {
             let same = store.read(id).map_err(internal)?.map(|t| t["rev"].clone())
                 == Some(task["rev"].clone());
-            if !same || workspace_busy(ctx, &here, Some(id)) {
+            if !same || workspace_busy(ctx, &here, Some(id))? {
                 return Ok(false);
             }
             // `checking` left by a service that died is taken over: the run folder is the same.
@@ -416,7 +422,7 @@ fn publish(
 pub fn supervise(ctx: &Ctx) {
     static RUNNING: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
     let running = || RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-    if pending_agent_checks(ctx).is_empty()
+    if pending_agent_checks(ctx).is_ok_and(|checks| checks.is_empty())
         || !running()
             .get_or_insert_default()
             .insert(ctx.pacer_home.clone())
@@ -441,7 +447,7 @@ pub fn supervise(ctx: &Ctx) {
 pub(crate) async fn stop(ctx: &Ctx, task: &str) -> Result<(), CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     schema(store.connection().map_err(internal)?).map_err(internal)?;
-    for check in pending_agent_checks(ctx)
+    for check in pending_agent_checks(ctx)?
         .into_iter()
         .filter(|c| c.task == task)
     {

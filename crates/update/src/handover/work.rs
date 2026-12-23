@@ -257,7 +257,7 @@ pub fn running_work(ctx: &Ctx, current: &str) -> RunningWork {
             });
         }
     }
-    for check in pending_agent_checks(ctx) {
+    for check in pending_agent_checks(ctx).unwrap_or_default() {
         let dir = home
             .join("agent-checks")
             .join(&check.task)

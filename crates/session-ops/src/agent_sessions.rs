@@ -24,7 +24,7 @@ use pacer_routing::{
 use pacer_session_host::run_dir::start_run;
 use pacer_sessions::{
     agents::{
-        StoredAgentSession, active_agent_sessions, canonical, get_agent_session, workspace_busy,
+        StoredAgentSession, canonical, get_agent_session, reserved_agent_sessions, workspace_busy,
     },
     run::read_run,
 };
@@ -263,7 +263,7 @@ fn slot_reason(
         })
         .map_err(internal)?;
     let mut used = SlotUse::from_tasks(&tasks);
-    for s in active_agent_sessions(ctx) {
+    for s in reserved_agent_sessions(ctx)? {
         if except != Some(s.id.as_str()) {
             *used.by_executor.entry(s.executor).or_default() += 1;
             used.local += 1;
@@ -298,14 +298,14 @@ fn admissible(ctx: &Ctx, task: &Value, cwd: &Path, verb: &str) -> Result<(), Cor
             "Task checks are running; wait before {verb} session"
         )));
     }
-    if workspace_busy(ctx, cwd, task["id"].as_str()) {
+    if workspace_busy(ctx, cwd, task["id"].as_str())? {
         return Err(conflict("Another task owns this checkout"));
     }
     Ok(())
 }
 
 fn too_many(ctx: &Ctx) -> Result<(), CoreError> {
-    if active_agent_sessions(ctx).len() >= MAX_ACTIVE {
+    if reserved_agent_sessions(ctx)?.len() >= MAX_ACTIVE {
         return Err(refused(
             "Too many active agent sessions; end one before starting another",
         ));

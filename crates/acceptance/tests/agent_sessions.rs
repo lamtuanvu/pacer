@@ -309,6 +309,42 @@ fn stopping_a_task_ends_its_added_agents() {
     assert_eq!(task(&sb, TASK)["state"], "stopped");
 }
 
+/// A session row that cannot be read may be an agent at work: nothing starts, nothing is checked and
+/// no checkout is given back until it can be.
+#[test]
+fn an_unreadable_session_row_holds_everything() {
+    let sb = sandbox("");
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    settled_task(&sb, TASK, "true");
+    let first = ok(&sb, &service, "session.agent.create", agent("one"));
+    started(&sb, &agent_dir(&sb, &first));
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let record: String = db
+        .query_row("SELECT record FROM agent_sessions", [], |r| r.get(0))
+        .unwrap();
+    db.execute("UPDATE agent_sessions SET record = '{'", [])
+        .unwrap();
+    // Two passes of the service's checks.
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(
+        task(&sb, TASK)["result"].get("acceptance").is_none(),
+        "checked beside a live agent"
+    );
+    let (code, message) = refused(&sb, &service, "session.agent.create", agent("two"));
+    assert_eq!(
+        (code.as_str(), message.as_str()),
+        ("conflict", "Session reservations could not be read")
+    );
+    db.execute("UPDATE agent_sessions SET record = ?", [&record])
+        .unwrap();
+    ok(&sb, &service, "session.agent.end", change(&first));
+    assert!(sb.wait_until(WAIT, || {
+        task(&sb, TASK)["result"]["acceptance"]["passed"] == true
+    }));
+}
+
 #[test]
 fn an_added_agent_is_refused_where_it_would_collide() {
     let mut sb = sandbox("");

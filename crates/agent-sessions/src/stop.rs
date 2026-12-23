@@ -9,7 +9,7 @@ use crate::{
 use pacer_foundation::{Ctx, api::CoreError};
 use pacer_session_host::run_dir::stop_run_recovered;
 use pacer_sessions::{
-    agents::{StoredAgentSession, active_agent_sessions, agent_checks_pending},
+    agents::{StoredAgentSession, pending_agent_checks, reserved_agent_sessions},
     run::read_run,
 };
 use pacer_store::TaskStore;
@@ -55,14 +55,18 @@ pub async fn finish(
 }
 
 /// Whether stopping `task` has to end added sessions or their checks.
-pub fn held(ctx: &Ctx, task: &str) -> bool {
-    agent_checks_pending(ctx, task) || active_agent_sessions(ctx).iter().any(|s| s.task_id == task)
+/// Reservations that cannot be read are an error: "none" would free a checkout somebody works in.
+pub fn held(ctx: &Ctx, task: &str) -> Result<bool, CoreError> {
+    Ok(pending_agent_checks(ctx)?.iter().any(|c| c.task == task)
+        || reserved_agent_sessions(ctx)?
+            .iter()
+            .any(|s| s.task_id == task))
 }
 
 async fn release(ctx: &Ctx, task: &str) -> Result<(), CoreError> {
     locked(ctx, "agent-sessions", || async {
         let mut store = open(ctx)?;
-        for mut s in active_agent_sessions(ctx) {
+        for mut s in reserved_agent_sessions(ctx)? {
             if s.task_id == task {
                 finish(ctx, &mut store, &mut s).await?;
             }
@@ -77,7 +81,7 @@ async fn release(ctx: &Ctx, task: &str) -> Result<(), CoreError> {
 /// stop of the task itself is recorded. A task that had settled becomes stopped and is returned;
 /// the processes are ended beside the caller.
 pub fn task_stopped(ctx: &Ctx, task: &str) -> Result<Option<Value>, CoreError> {
-    if !held(ctx, task) {
+    if !held(ctx, task)? {
         return Ok(None);
     }
     let mut store = open(ctx)?;
