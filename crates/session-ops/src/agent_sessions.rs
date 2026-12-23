@@ -148,6 +148,12 @@ impl Admission {
         Ok(admission)
     }
 
+    /// The task's revision when it was asked about. The write that starts the attempt names it, so a
+    /// change after the last look refuses the start as well.
+    fn rev(&self) -> i64 {
+        self.context[0]["rev"].as_i64().unwrap_or(0)
+    }
+
     fn revalidate(&self, ctx: &Ctx) -> Result<(), CoreError> {
         if self
             .folders
@@ -415,7 +421,7 @@ pub async fn create(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
                         admissible(ctx, &current, &s.cwd, "starting another")?;
                         too_many(ctx)?;
                         slot_reason(ctx, store, &s.executor, None)?;
-                        checks::invalidate(ctx, store, task_id)?;
+                        checks::invalidate(ctx, store, task_id, admission.rev())?;
                         let record = serde_json::to_string(s).map_err(internal)?;
                         store
                             .connection()
@@ -510,7 +516,7 @@ pub async fn change(ctx: &Ctx, params: &Value, action: &str) -> Result<Value, Co
                         }
                         s.native_id = native_id(ctx, s);
                         note_attempt(s);
-                        checks::invalidate(ctx, store, task_id)?;
+                        checks::invalidate(ctx, store, task_id, admission.rev())?;
                         s.native_id = next.native_id.clone();
                         s.attempt += 1;
                         s.rev += 1;

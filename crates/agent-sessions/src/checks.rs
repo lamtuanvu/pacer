@@ -114,14 +114,14 @@ fn terminal(task: &Value) -> bool {
 
 /// Any new attempt invalidates the older checks and the review. The caller owns the registry and
 /// the task's clean lock.
-pub fn invalidate(ctx: &Ctx, store: &mut TaskStore, id: &str) -> Result<(), CoreError> {
+/// `rev` is the revision the start was decided about: a task that changed since refuses it.
+pub fn invalidate(ctx: &Ctx, store: &mut TaskStore, id: &str, rev: i64) -> Result<(), CoreError> {
     schema(store.connection().map_err(internal)?).map_err(internal)?;
     let task = store
         .read(id)
         .map_err(internal)?
         .ok_or_else(|| CoreError::new(Code::UnknownTask, format!("unknown task {id}")))?;
     let workspace = workspace(&task).display().to_string();
-    let rev = task["rev"].as_i64().unwrap_or(0);
     store
         .update_admitted(id, rev, ctx.now, |db, t| {
             if row(db, id).map_err(sql)?.is_some_and(|r| r.checking != 0) {
@@ -491,4 +491,41 @@ pub(crate) async fn stop(ctx: &Ctx, task: &str) -> Result<(), CoreError> {
         .map_err(internal)??;
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_that_changed_since_it_was_asked_about_keeps_its_review() {
+        let home = tempfile::tempdir().unwrap();
+        let ctx = Ctx::with(
+            home.path().into(),
+            home.path().into(),
+            Default::default(),
+            5.0,
+        );
+        let id = "t-20261223-120000-abcd";
+        let mut store = TaskStore::open(home.path()).unwrap();
+        store
+            .insert(
+                &json!({"id": id, "rev": 1, "state": "done", "createdAt": 1, "attempts": [],
+                    "brief": {"goal": "g", "repo": "/r"}, "review": {"accepted": true}}),
+                1.0,
+            )
+            .unwrap();
+        let asked = store.read(id).unwrap().unwrap()["rev"].as_i64().unwrap();
+        store
+            .update(id, asked, 2.0, |t| t["title"] = json!("changed"))
+            .unwrap();
+        let error = invalidate(&ctx, &mut store, id, asked).unwrap_err();
+        assert_eq!(error.code, Code::Conflict);
+        assert!(store.read(id).unwrap().unwrap()["review"].is_object());
+        assert!(pending_agent_checks(&ctx).unwrap().is_empty());
+        invalidate(&ctx, &mut store, id, asked + 1).unwrap();
+        assert!(store.read(id).unwrap().unwrap().get("review").is_none());
+        assert_eq!(pending_agent_checks(&ctx).unwrap().len(), 1);
+    }
 }
