@@ -555,3 +555,60 @@ fn a_plugin_engines_answer_is_judged_as_run_decision_judges_it() {
     let pending = crate::begin(oracle["request"].clone()).unwrap();
     assert_eq!(pending.budget_ms(11.0), 0.0);
 }
+
+/// `collectObservations`: what an adapter answers is one `error` row unless every row is well formed,
+/// and a row about something else is an `error` row in its place.
+#[test]
+fn an_adapters_answer_is_checked_row_by_row() {
+    let scope = json!({"runner": "codex", "account": "codex"});
+    let row = |change: Value| {
+        let mut row = json!({"source": "plugin:fx", "scope": scope, "method": "health", "state": "known",
+            "observedAt": 90.0, "expiresAt": 200.0, "value": {"healthy": true}});
+        for (key, value) in change.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        row
+    };
+    let states = |answer: Option<Value>| -> Vec<String> {
+        let rows = observation_rows("plugin:fx", &scope, "health", answer.as_ref(), 100.0);
+        assert!(
+            rows.iter()
+                .all(|r| r["source"] == "plugin:fx" && r["scope"] == scope)
+        );
+        rows.iter()
+            .map(|r| r["state"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let ok = row(json!({}));
+    assert_eq!(states(None), ["error"]);
+    assert_eq!(states(Some(json!([]))), Vec::<String>::new());
+    assert_eq!(states(Some(json!({}))), ["error"]);
+    assert_eq!(
+        states(Some(json!([ok.clone(), {"source": "plugin:fx"}]))),
+        ["error"]
+    );
+    assert_eq!(states(Some(json!(vec![ok.clone(); 64]))).len(), 64);
+    assert_eq!(states(Some(json!(vec![ok.clone(); 65]))), ["error"]);
+    for change in [
+        json!({"method": "usage"}),
+        json!({"scope": {"runner": "other", "account": "codex"}}),
+        json!({"scope": {"runner": "codex", "account": "codex", "binding": {"kind": "exact", "id": "m"}}}),
+        json!({"observedAt": 101.0}),
+        json!({"observedAt": 95.0, "expiresAt": 94.0}),
+    ] {
+        assert_eq!(
+            states(Some(json!([ok.clone(), row(change.clone())]))),
+            ["known", "error"],
+            "{change}"
+        );
+    }
+    let old = observation_rows(
+        "plugin:fx",
+        &scope,
+        "health",
+        Some(&json!([row(json!({"expiresAt": 95.0}))])),
+        100.0,
+    );
+    assert_eq!(old[0]["state"], "unknown");
+    assert!(old[0].get("value").is_none());
+}

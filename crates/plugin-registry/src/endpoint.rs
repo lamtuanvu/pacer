@@ -46,7 +46,7 @@ pub fn plugins(host: &Arc<Host>, runtime: tokio::runtime::Handle) -> Arc<dyn End
 }
 
 /// The first file named `program` on `path` a person could run, or the bare name when there is none.
-fn which(path: &str, program: &str) -> String {
+pub(crate) fn which(path: &str, program: &str) -> String {
     use std::os::unix::fs::PermissionsExt as _;
     path.split(':')
         .map(Path::new)

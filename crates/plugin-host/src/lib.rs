@@ -26,7 +26,8 @@ pub use admission::{AdmissionError, CallAdmission};
 pub use authority::{
     AuthorityError, CallAuthority, CallResources, CommandResource, ExecutorClaimResource,
     HostOperationResource, HttpResource, ORCA_PROVIDER, OrcaAttemptResource, OrcaLiveResource,
-    ReadResource, ScopeRoots, WorktreeResource, WriteResource, normalize_path, valid_path,
+    ReadResource, ScopeRoots, WorktreeResource, WriteResource, is_session_log, normalize_path,
+    valid_path,
 };
 pub use config::{PluginGrant, PluginsConfig};
 pub use credentials::{CredentialBindings, valid_reference};

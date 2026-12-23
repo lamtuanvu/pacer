@@ -254,7 +254,10 @@ impl CallAuthority {
         self.resources
             .reads
             .iter()
-            .find(|r| r.path == path && r.kind == "file")
+            .find(|r| {
+                (r.path == path && r.kind == "file")
+                    || (r.kind == "codex-logs" && is_session_log(&r.path, path))
+            })
             .ok_or_else(|| AuthorityError::Denied("read path was not issued".into()))
     }
     pub fn read_directory(&self, path: &str) -> Result<&ReadResource, AuthorityError> {
@@ -500,6 +503,23 @@ pub fn valid_path(path: &str) -> Result<(), AuthorityError> {
     Ok(())
 }
 
+/// `path` is a Codex session log (`/^rollout-.*\.jsonl$/`) at any depth below the issued folder `root`.
+pub fn is_session_log(root: &str, path: &str) -> bool {
+    let (root, path) = (normalize_path(root), normalize_path(path));
+    let Ok(relative) = Path::new(&path).strip_prefix(&root) else {
+        return false;
+    };
+    relative
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.len() >= "rollout-.jsonl".len()
+                && name.starts_with("rollout-")
+                && name.ends_with(".jsonl")
+                && !name.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+        })
+}
+
 pub fn normalize_path(path: &str) -> String {
     Path::new(path)
         .components()
@@ -579,6 +599,22 @@ impl ScopeRoots {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    #[test]
+    fn a_session_log_is_a_rollout_file_below_the_issued_folder() {
+        for (path, ok) in [
+            ("/a/sessions/rollout-1.jsonl", true),
+            ("/a/sessions/2026/01/rollout-1.jsonl", true),
+            ("/a/sessions/2026/01/notes.jsonl", false),
+            ("/a/sessions/rollout-1.json", false),
+            ("/a/sessions/rollout-.json\nl.jsonl", false),
+            ("/a/sessions", false),
+            ("/a/sessions-old/rollout-1.jsonl", false),
+            ("/a/rollout-1.jsonl", false),
+        ] {
+            assert_eq!(is_session_log("/a/sessions/", path), ok, "{path}");
+        }
+    }
+
     #[test]
     fn scopes_expand_only_known_anchored_roots() {
         let roots = ScopeRoots {

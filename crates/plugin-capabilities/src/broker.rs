@@ -277,8 +277,16 @@ impl CapabilityBroker {
             }
             "capability.fs.read" | "capability.fs.stat" | "capability.fs.readRange" => {
                 let path = field("path")?;
-                self.authority.read(path)?;
-                if !self.scope_roots.declares_path(&scopes, path)? {
+                // The issued folder itself may be looked at, never read as a file.
+                let declared = if method == "capability.fs.stat"
+                    && self.authority.read_directory(path).is_ok()
+                {
+                    self.scope_roots.declares_directory(&scopes, path)?
+                } else {
+                    self.authority.read(path)?;
+                    self.scope_roots.declares_path(&scopes, path)?
+                };
+                if !declared {
                     return Err(AuthorityError::Denied("undeclared read scope".into()).into());
                 }
             }

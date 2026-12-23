@@ -116,9 +116,9 @@ fn availability_needs_the_command_on_the_search_path() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("l");
     let with = OsNotifier::with_platform(Platform::Linux).with_search_path(dir.path().as_os_str());
-    assert!(!with.available());
+    assert!(!with.available(&ctx(dir.path())));
     fake(dir.path(), "notify-send", &log, 0, "");
-    assert!(with.available());
+    assert!(with.available(&ctx(dir.path())));
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn an_unknown_platform_spawns_nothing() {
         );
     }
     let notifier = OsNotifier::with_platform(Platform::Other).with_search_path(bin.as_os_str());
-    assert!(!notifier.available());
+    assert!(!notifier.available(&ctx(dir.path())));
     assert_eq!(
         notifier.deliver(&ctx(dir.path()), &message("t", "b")),
         Ok(false)

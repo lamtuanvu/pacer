@@ -138,7 +138,7 @@ fn is_executable(path: &std::path::Path) -> bool {
 }
 
 impl Notifier for OsNotifier {
-    fn available(&self) -> bool {
+    fn available(&self, _: &Ctx) -> bool {
         match argv(self.platform, "", "") {
             Some(argv) => self.resolve(&argv[0]).is_some(),
             None => false,

@@ -2,7 +2,8 @@
 //! cooldown per id) and the two ways a notification leaves. With a presenter client registered
 //! the pump publishes a `notify` entity and the client shows it. Otherwise the [`Notifier`]
 //! delivers it, bounded to 5 s, title 256 and body 2048 characters. The real OS notifier is
-//! [`crate::notifier_os::OsNotifier`] (S2.4); [`NullNotifier`] delivers nothing, and tests use
+//! [`crate::notifier_os::OsNotifier`] (S2.4), and [`crate::notifier_plugins::PluginNotifier`] adds the
+//! installed ones; [`NullNotifier`] delivers nothing, and tests use
 //! [`RecordingNotifier`]. The delivery ledger is read and written under the `notifications` lock,
 //! but a notifier is never called while that lock is held.
 use pacer_foundation::{
@@ -48,8 +49,14 @@ pub trait Notifier: Send + Sync {
     /// False when this notifier can never show anything on this machine (no platform command,
     /// nothing installed). Such candidates are not retried and do not keep recovered
     /// notifications pending; a presenter client or a later start with a notifier picks up new ones.
-    fn available(&self) -> bool {
+    fn available(&self, _: &Ctx) -> bool {
         true
+    }
+    /// A pass over the waiting notifications begins.
+    fn begin_pass(&self) {}
+    /// The longest one delivery may take. A notifier must end within it by itself.
+    fn bound(&self, _: &Ctx) -> Duration {
+        DELIVER_BOUND
     }
 }
 
@@ -59,7 +66,7 @@ impl Notifier for NullNotifier {
     fn deliver(&self, _: &Ctx, _: &Message) -> Result<bool, String> {
         Ok(false)
     }
-    fn available(&self) -> bool {
+    fn available(&self, _: &Ctx) -> bool {
         false
     }
 }
@@ -168,7 +175,7 @@ fn lock_options() -> LockOptions {
 ///
 /// Three steps, so the OS call never runs under the `notifications` lock: decide and publish
 /// to presenters under the lock; deliver through the notifier without it (each call bounded by
-/// [`DELIVER_BOUND`]); record the deliveries under the lock again.
+/// [`Notifier::bound`]); record the deliveries under the lock again.
 ///
 /// Precondition: one caller at a time per home (the pump, which the scheduler ticks serially and
 /// `run/runtime.lock` admits once per home). Nothing else stops two callers from delivering the
@@ -232,7 +239,7 @@ pub fn dispatch_with_diagnostic(
             let presenters = presenters(ctx);
             let mut data = candidate.data.clone();
             if !notify::assign_presenters(&mut data, &presenters) {
-                if notifier.available() {
+                if notifier.available(ctx) {
                     queued.insert(candidate.key.clone());
                     queued.extend(candidate.ack_keys.iter().flatten().cloned());
                     pending.push(Pending {
@@ -264,10 +271,11 @@ pub fn dispatch_with_diagnostic(
     let (sent, pending, mut failed) = decided?;
     // No lock is held here: a slow or hung notifier cannot stall other writers of the ledger.
     let asked = pending.len();
+    notifier.begin_pass();
     let delivered: Vec<Candidate> = pending
         .into_iter()
         .filter_map(|p| {
-            deliver_bounded(ctx, notifier, p.message, DELIVER_BOUND).then_some(p.candidate)
+            deliver_bounded(ctx, notifier, p.message, notifier.bound(ctx)).then_some(p.candidate)
         })
         .collect();
     if !delivered.is_empty() {
