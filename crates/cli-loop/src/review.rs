@@ -264,26 +264,95 @@ pub fn answer(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
         inv.call("question.answer", Value::Object(params))
             .map_err(service_hint)?
     } else {
-        let mut params = Map::new();
-        params.insert("id".into(), json!(target));
-        params.insert("text".into(), json!(answer));
-        gate(inv, "task.answer", &params)?;
-        // The person at a terminal answers as `human`, so a forward keeps `from: human`.
-        let human = local_human_here(inv);
-        let client = inv
-            .client_for("task.answer")
-            .map_err(map("answering a task"))?;
-        let called = if human {
-            client.call_as_human("task.answer", Value::Object(params))
-        } else {
-            client.call("task.answer", Value::Object(params))
-        };
-        called.map_err(map("answering a task"))?
+        answer_task(inv, &target, &answer).map_err(map("answering a task"))?
     };
     // The answer is always the JSON; `--json` only indents it.
     let indent = inv.args.has("json").then_some(2);
     inv.io.line(&stringify(&result, indent));
     Ok(0)
+}
+
+/// How often an answer is sent again because the task changed while its question stayed open.
+const ANSWER_TRIES: usize = 3;
+
+/// `task.answer` for the question the task shows, by the revision it was read at (`--expect-rev`, or as it
+/// is now), so an answer sent twice at once is given once. Another write that leaves the question open does
+/// not refuse the person; words this run was just told do not answer its next question unasked.
+fn answer_task(inv: &mut Invocation<'_>, id: &str, answer: &str) -> Result<Value, CliError> {
+    let mut params = Map::new();
+    params.insert("id".into(), json!(id));
+    params.insert("text".into(), json!(answer));
+    let named = inv
+        .args
+        .flag("expect-rev")
+        .and_then(|r| r.parse::<i64>().ok());
+    if let Some(rev) = named {
+        params.insert("expect_rev".into(), json!(rev));
+    }
+    gate(inv, "task.answer", &params)?;
+    // The person at a terminal answers as `human`, so a forward keeps `from: human`.
+    let human = local_human_here(inv);
+    let client = inv.client_for("task.answer")?;
+    // A caller that may answer but not read the task sends what it has.
+    let read = || client.call("task.get", json!({"id": id})).ok();
+    let shown = if named.is_some() { None } else { read() };
+    if let Some(task) = &shown
+        && task["question"]["lastAnswer"] == answer
+    {
+        return Err(CliError::new(
+            Code::Conflict,
+            format!(
+                "\u{201c}{answer}\u{201d} was just given to another question. The task now asks: {}",
+                text(&task["question"]["text"])
+            ),
+        )
+        .hint(format!(
+            "To give the same answer again: pacer answer {id} --expect-rev {} -- <answer>",
+            task["rev"]
+        )));
+    }
+    answer_shown(shown, read, |rev| {
+        if let Some(rev) = rev {
+            params.insert("expect_rev".into(), rev.clone());
+        }
+        let sent = Value::Object(params.clone());
+        if human {
+            client.call_as_human("task.answer", sent)
+        } else {
+            client.call("task.answer", sent)
+        }
+    })
+}
+
+/// Sends the answer by the revision of `shown`, and again while only the revision moved.
+fn answer_shown(
+    mut shown: Option<Value>,
+    read: impl Fn() -> Option<Value>,
+    mut send: impl FnMut(Option<&Value>) -> Result<Value, CliError>,
+) -> Result<Value, CliError> {
+    let question = |t: &Value| (t["question"]["text"].clone(), t["question"]["at"].clone());
+    let mut left = ANSWER_TRIES;
+    loop {
+        left -= 1;
+        let error = match send(shown.as_ref().map(|t| &t["rev"])) {
+            Ok(result) => return Ok(result),
+            Err(error) => error,
+        };
+        // Refused for the revision, before anything was saved or sent.
+        let stale =
+            error.message == "task changed" || error.message.starts_with("Work revision changed");
+        let was = shown.take().filter(|_| stale && left > 0);
+        shown = was.and_then(|was| {
+            read().filter(|now| {
+                now["rev"] != was["rev"]
+                    && question(now) == question(&was)
+                    && now["question"]["answer"].is_null()
+            })
+        });
+        if shown.is_none() {
+            return Err(error);
+        }
+    }
 }
 
 pub fn send(inv: &mut Invocation<'_>) -> Result<i32, CliError> {

@@ -868,3 +868,190 @@ fn d13_dispatch_answer_reaches_the_live_attempt_of_managed_work() {
     drop(service);
     quiet(&sb);
 }
+
+/// Asks both questions at once, waits for the second one's answer and then long enough for the first's.
+fn asks_two_at_once() -> Vec<Act> {
+    let input = |q: &str| json!({"questions": [{"question": q}]});
+    vec![
+        Act::Emit(
+            json!({"type": "control_request", "request_id": "first", "request": {
+            "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "tool_use_id": "tu-first",
+            "input": input("First question?")}}),
+        ),
+        Act::Sleep(3000),
+        Act::tool("AskUserQuestion", input("Second question?")),
+        Act::Sleep(8000),
+        Act::text("going on"),
+        Act::ok("finished after both answers"),
+    ]
+}
+
+fn shows(sb: &Sandbox, id: &str, words: &str) -> Value {
+    let open = |t: &Value| {
+        let q = &t["question"];
+        q["answer"].is_null() && q["text"].as_str().is_some_and(|q| q.contains(words))
+    };
+    assert!(
+        sb.wait_until(WAIT, || open(&stored(sb, id))),
+        "{words}: {}\n{}",
+        stored(sb, id),
+        service_logs(sb)
+    );
+    stored(sb, id)
+}
+
+/// The request each answer went to: what pacer wrote to the agent.
+fn given(sb: &Sandbox, id: &str, request: &str) -> String {
+    let answers = journal(sb, id, 1);
+    let to = |l: &&str| l.contains("control_response") && l.contains(request);
+    answers
+        .lines()
+        .filter(to)
+        .filter(|l| l.contains("answer-"))
+        .collect()
+}
+
+/// Two questions are open at once. Each answer goes to the one the person saw, and the task then shows
+/// the one that is left.
+#[test]
+fn w1_with_two_open_questions_each_answer_goes_to_the_one_the_task_showed() {
+    let sb = setup();
+    let turns = vec![asks_two_at_once()];
+    claude(
+        &sb,
+        &Scenario {
+            turns,
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "ask twice at once");
+    let first = shows(&sb, &id, "First")["question"].clone();
+    shows(&sb, &id, "Second");
+    let answer = |text: &str| {
+        let params = json!({"id": id, "text": text});
+        let reply = http_json(&sb, &service, "task.answer", params);
+        assert!(reply.get("error").is_none(), "{reply}");
+    };
+    // A person who still sees the first question answers that one, not the newest.
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    let second = stored(&sb, &id)["question"].clone();
+    let show = |t: &mut Value, q: &Value| {
+        t["question"] = q.clone();
+        Ok(())
+    };
+    store.update_current(&id, 1.0, |t| show(t, &first)).unwrap();
+    answer("answer-one");
+    assert!(sb.wait_until(WAIT, || given(&sb, &id, "\"first\"").contains("answer-one")));
+    assert!(!given(&sb, &id, "\"req-1\"").contains("answer-one"));
+    assert_eq!(shows(&sb, &id, "Second")["question"]["at"], second["at"]);
+    answer("answer-two");
+    assert!(given(&sb, &id, "\"req-1\"").contains("answer-two"));
+    let task = settled(&sb, &id);
+    assert_eq!(task["state"], "done", "{task}");
+    drop(service);
+    quiet(&sb);
+}
+
+/// An answer to a message goes to the open question the message asks, and to no other.
+#[test]
+fn w1_an_answer_message_goes_to_the_question_it_replies_to() {
+    let sb = setup();
+    let turns = vec![asks_two_at_once()];
+    claude(
+        &sb,
+        &Scenario {
+            turns,
+            ..Scenario::default()
+        },
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "ask twice at once");
+    let first = shows(&sb, &id, "First")["question"]["text"].clone();
+    shows(&sb, &id, "Second");
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    let node = format!("task:{id}");
+    let mut message = |body: &str| {
+        let new = pacer_store::messages::NewMessage {
+            task_id: Some(&id),
+            root_id: &node,
+            from: &node,
+            to: "human",
+            kind: "question",
+            body,
+            reply_to: None,
+            request_id: None,
+            held: false,
+        };
+        let sent = pacer_store::messages::insert(&mut store, &new, 1_000.0).unwrap();
+        sent.0["id"].clone()
+    };
+    let other = message("Something else?");
+    let asked = message(first.as_str().unwrap());
+    for (to, text) in [(other, "answer-other"), (asked, "answer-first")] {
+        let params = json!({"to": node, "body": text, "kind": "answer", "reply_to": to});
+        let reply = http_json(&sb, &service, "msg.send", params);
+        assert!(reply.get("error").is_none(), "{reply}");
+    }
+    assert!(sb.wait_until(WAIT, || {
+        given(&sb, &id, "\"first\"").contains("answer-first")
+    }));
+    assert!(!given(&sb, &id, "\"req-1\"").contains("answer-"));
+    assert!(!given(&sb, &id, "\"first\"").contains("answer-other"));
+    let reply = http_json(&sb, &service, "task.stop", json!({"id": id}));
+    assert!(reply.get("error").is_none(), "{reply}");
+    settled(&sb, &id);
+    drop(service);
+    quiet(&sb);
+}
+
+/// The same answer sent twice in a row: the agent asks its next question in between, and the repeat does
+/// not answer it, over HTTP or from the command line. With the revision of the new question it does.
+#[test]
+fn w1_the_same_answer_twice_never_answers_the_next_question() {
+    let mut sb = setup();
+    let ask = |q: &str| Act::tool("AskUserQuestion", json!({"questions": [{"question": q}]}));
+    let turn = vec![
+        ask("First question?"),
+        ask("Second question?"),
+        ask("Third question?"),
+        Act::ok("finished after every answer"),
+    ];
+    let scenario = Scenario {
+        turns: vec![turn],
+        ..Scenario::default()
+    };
+    claude(&sb, &scenario);
+    let service = sb.serve();
+    sb.set_env("PACER_PORT", &service.port.to_string());
+    let id = delegate(&sb, &service, "ask in a row");
+    shows(&sb, &id, "First");
+    let same = json!({"id": id, "text": "answer-yes"});
+    let reply = http_json(&sb, &service, "task.answer", same.clone());
+    assert!(reply.get("error").is_none(), "{reply}");
+    let second = shows(&sb, &id, "Second");
+    assert_eq!(second["question"]["lastAnswer"], "answer-yes");
+    let reply = http_json(&sb, &service, "task.answer", same);
+    assert_eq!(code(&reply), "conflict", "{reply}");
+    let out = sb.cli(&["answer", &id, "answer-yes"]);
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("Second question?"), "{}", out.stderr);
+    assert!(out.stderr.contains("--expect-rev"), "{}", out.stderr);
+    assert_eq!(given(&sb, &id, "\"req-2\""), "");
+    assert_eq!(shows(&sb, &id, "Second")["question"], second["question"]);
+    // Named, it is meant.
+    let rev = stored(&sb, &id)["rev"].to_string();
+    let out = sb.cli(&["answer", &id, "answer-yes", "--expect-rev", &rev]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    shows(&sb, &id, "Third");
+    assert!(given(&sb, &id, "\"req-2\"").contains("answer-yes"));
+    // Another answer needs no revision; a stale one is refused from the command line too.
+    let stale = sb.cli(&["answer", &id, "answer-no", "--expect-rev", "1"]);
+    assert_eq!(stale.code, 2, "{}{}", stale.stdout, stale.stderr);
+    let out = sb.cli(&["answer", &id, "answer-no"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let task = settled(&sb, &id);
+    assert_eq!(task["state"], "done", "{task}");
+    drop(service);
+    quiet(&sb);
+}
