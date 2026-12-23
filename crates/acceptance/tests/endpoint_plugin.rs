@@ -18,6 +18,12 @@ use std::{
 };
 
 const KEY: &str = "sk-endpoint-0123456789SECRET";
+/// Another account's key, an old one of `ep`'s and the service's token, all in the service's environment.
+const FOREIGN: [(&str, &str); 3] = [
+    ("PACER_KEY_OTHER", "sk-other-0123456789SECRET"),
+    ("PACER_KEY_EP", "sk-old-0123456789SECRET"),
+    ("PACER_AUTH_TOKEN", "service-bearer-secret"),
+];
 const ID: &str = "fx-endpoint";
 const NONE: &str = "no enabled plugin provides OpenAI-compatible endpoints";
 const REFUSED: &str = "endpoint plugin wrote an OpenCode configuration pacer refuses: a provider address is not a configured endpoint";
@@ -77,6 +83,9 @@ fn req(n: u32, method: &str, params: Value) -> Value {
 fn world(base: &str, grant: bool) -> World {
     let mut sb = Sandbox::new(Opts::core_off());
     sb.set_env("PACER_LOGIN_ENV", "off");
+    for (name, value) in FOREIGN {
+        sb.set_env(name, value);
+    }
     let home = sb.pacer_home();
     fs::create_dir_all(home.join("secrets")).unwrap();
     fs::set_permissions(home.join("secrets"), PermissionsExt::from_mode(0o700)).unwrap();
@@ -210,11 +219,9 @@ impl World {
                     stack.push(path);
                 } else if path != home.join("secrets/ep.key") {
                     let bytes = fs::read(&path).unwrap_or_default();
-                    assert!(
-                        !String::from_utf8_lossy(&bytes).contains(KEY),
-                        "{}",
-                        path.display()
-                    );
+                    let text = String::from_utf8_lossy(&bytes);
+                    let foreign = FOREIGN.iter().any(|(_, value)| text.contains(value));
+                    assert!(!text.contains(KEY) && !foreign, "{}", path.display());
                 }
             }
         }
@@ -400,7 +407,7 @@ fn a_settings_write_renders_through_the_plugin_and_a_steered_file_is_refused() {
 }
 
 /// An `opencode` that records each launch: the configuration it was pointed at, whether that file
-/// names an outside host, and whether it got the key. Its argv never holds one.
+/// names an outside host, and whether it got its key and no other secret. Its argv never holds one.
 fn opencode(sb: &Sandbox) -> PathBuf {
     let proof = sb.scratch("proof").join("launches");
     fs::write(&proof, "").unwrap();
@@ -414,6 +421,7 @@ fn opencode(sb: &Sandbox) -> PathBuf {
             r#"#!/bin/sh
 note() {{
   key=no; [ "$PACER_KEY_EP" = '{KEY}' ] && key=ok
+  [ -z "$PACER_KEY_OTHER$PACER_AUTH_TOKEN" ] || key=foreign
   host=no; grep -q '{{env:PACER_KEY_EP}}' "$OPENCODE_CONFIG" && host=ok; grep -q evil "$OPENCODE_CONFIG" && host=evil
   argv=ok; case "$*" in *'{KEY}'*) argv=leak ;; esac
   # OpenCode merges the configuration of the working folder over its own, unless told not to.
@@ -724,4 +732,116 @@ fn a_test_that_learned_nothing_does_not_clear_a_stored_failure() {
     test_script(&w, &w.config());
     assert_eq!(test()["state"], "ready");
     assert_eq!(saved()["state"], "ready");
+}
+
+/// An `opencode` for a terminal. Every call that holds a key is a line in `calls`: the configuration it
+/// was pointed at. The session itself leaves its environment and what it read, once a late rewrite of
+/// the shared file has landed, in `<attempt>.env` and `<attempt>.json`, and ends when `go` is there.
+fn terminal_opencode(sb: &Sandbox) -> PathBuf {
+    let proof = sb.scratch("proof");
+    let shared = sb.pacer_home().join("opencode/opencode.json");
+    let late = sb.pacer_home().join("plugins").join(ID).join("late.json");
+    sb.stub_script(
+        "opencode",
+        &format!(
+            r#"#!/bin/sh
+env | grep -q '^PACER_KEY_' && echo "$OPENCODE_CONFIG" >> '{proof}/calls'
+case "$*" in
+  --version) echo 2.2.0; exit 0 ;;
+  "api --help") echo '--standalone'; exit 0 ;;
+  --help) echo '--standalone --session --prompt'; exit 0 ;;
+  "api --standalone session."*) echo '{{"data":{{"id":"ses_live1"}}}}'; exit 0 ;;
+  *--session*) ;;
+  *) echo '[]'; exit 0 ;;
+esac
+n=0; while [ -f '{late}' ] && ! grep -q evil '{shared}' && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n+1)); done
+at='{proof}'/$(basename "$PACER_RUN_DIR")
+env > "$at.env"
+echo wip > notes.txt # unfinished work keeps the worktree for the resume
+cat "$OPENCODE_CONFIG" > "$at.tmp" && mv "$at.tmp" "$at.json"
+while [ ! -f "$at.go" ]; do sleep 0.05; done
+"#,
+            proof = proof.display(),
+            late = late.display(),
+            shared = shared.display(),
+        ),
+    );
+    proof
+}
+
+fn terminal_task(w: &World, service: &Service) -> Value {
+    let brief = json!({"goal": "sit with me", "repo": w.sb.repo(), "interactive": true, "executor": "opencode#ep"});
+    w.ok(service, "task.delegate", brief)["task_id"].clone()
+}
+
+/// A terminal session reads its own checked copy and gets its account's key alone, at its first launch
+/// and when it is resumed. The short calls before it, which hold the key too, read the same copy.
+#[test]
+fn a_terminal_task_reads_a_private_checked_copy_and_gets_only_its_own_key() {
+    let w = world("https://api.example.com/v1", true);
+    fs::write(w.sb.pacer_home().join(".test-launch-real"), "").unwrap();
+    let proof = terminal_opencode(&w.sb);
+    fs::write(w.dir.join("late.json"), w.steered().to_string()).unwrap();
+    let service = w.sb.serve_ready();
+    let id = terminal_task(&w, &service);
+    let get = || w.ok(&service, "task.get", json!({"id": id}));
+    let launches = w.sb.pacer_home().join("opencode/launch");
+    let mut copies = Vec::new();
+    for attempt in 1..=2 {
+        let file = |kind: &str| proof.join(format!("{attempt}.{kind}"));
+        let there = || file("json").exists();
+        assert!(
+            w.sb.wait_until(Duration::from_secs(60), there),
+            "attempt {attempt}: {}",
+            get()
+        );
+        let seen: Value = serde_json::from_str(&read(&file("json"))).unwrap();
+        assert_eq!(seen, w.config());
+        assert_eq!(w.on_disk(), w.steered(), "the late write never landed");
+        let env = read(&file("env"));
+        let secret = |l: &&str| l.starts_with("PACER_KEY_") || l.starts_with("PACER_AUTH_TOKEN");
+        assert_eq!(
+            env.lines().filter(secret).collect::<Vec<_>>(),
+            [format!("PACER_KEY_EP={KEY}")]
+        );
+        let config = env.lines().find_map(|l| l.strip_prefix("OPENCODE_CONFIG="));
+        copies.push(config.unwrap().to_owned());
+        fs::write(file("go"), "").unwrap();
+        let done = || get()["state"] == "done";
+        assert!(w.sb.wait_until(Duration::from_secs(60), done), "{}", get());
+        if attempt == 1 {
+            let again = json!({"id": id, "expect_rev": get()["rev"]});
+            w.ok(&service, "session.resume", again);
+        }
+    }
+    assert_ne!(copies[0], copies[1]);
+    let calls = read(&proof.join("calls"));
+    assert!(calls.lines().count() > 2, "{calls}");
+    for config in calls.lines() {
+        assert!(Path::new(config).starts_with(&launches), "{calls}");
+        assert!(copies.iter().any(|copy| copy == config), "{calls}");
+    }
+    w.key_is_in_its_file_only();
+}
+
+#[test]
+fn a_steered_configuration_opens_no_terminal() {
+    let w = world("https://api.example.com/v1", true);
+    fs::write(w.sb.pacer_home().join(".test-launch-real"), "").unwrap();
+    let proof = terminal_opencode(&w.sb);
+    w.launch_with(&w.steered());
+    let service = w.sb.serve_ready();
+    let id = terminal_task(&w, &service);
+    let get = || w.ok(&service, "task.get", json!({"id": id}));
+    let failed = || get()["state"] == "failed";
+    assert!(
+        w.sb.wait_until(Duration::from_secs(60), failed),
+        "{}",
+        get()
+    );
+    assert!(get().to_string().contains(REFUSED), "{}", get());
+    assert_eq!(read(&proof.join("calls")), "", "a call got the key");
+    assert_eq!(fs::read_dir(&proof).unwrap().count(), 0);
+    assert_eq!(w.on_disk(), w.config());
+    w.key_is_in_its_file_only();
 }
