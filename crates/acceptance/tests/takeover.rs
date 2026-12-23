@@ -791,3 +791,37 @@ fn native_takeover_cli_automatically_attaches_to_the_pty() {
     assert!(viewer.child.wait().unwrap().success());
     assert!(sb.wait_until(WAIT, || task(&sb, &id)["state"] == "stopped"));
 }
+
+/// A write between the hand-back's settlement and its verification turn (a clean-up, a slot release)
+/// does not refuse the hand-back; the turn is queued once.
+#[test]
+fn another_write_does_not_refuse_a_hand_back() {
+    let sb = setup();
+    let s = sb.serve();
+    let id = delegate(&sb, &s);
+    let _hosts = Hosts(sb.pacer_home().join("runs"));
+    result(&sb, &s, "task.takeover", json!({"id":id}));
+    let pressure = r#"{"pressure":4,"load_per_core":1000}"#;
+    fs::write(sb.pacer_home().join(".test-machine.json"), pressure).unwrap();
+    let pause = sb.pacer_home().join(".test-takeover-pause");
+    fs::write(&pause, "after-partial").unwrap();
+    let reply = std::thread::scope(|scope| {
+        let request = scope.spawn(|| sb.http(&s, "task.hand_back", json!({"id":id})));
+        let paused = sb.pacer_home().join(".test-takeover-paused");
+        let there = || fs::read_to_string(&paused).is_ok_and(|p| p == "after-partial");
+        assert!(sb.wait_until(WAIT, there));
+        let mut store = TaskStore::open(sb.pacer_home()).unwrap();
+        let write = |t: &mut Value| {
+            t["resolutionCheckedAt"] = json!(4.0);
+            Ok(())
+        };
+        store.update_current(&id, 4.0, write).unwrap();
+        fs::remove_file(&pause).unwrap();
+        request.join().unwrap()
+    });
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let after = task(&sb, &id);
+    assert_eq!(after["state"], "queued", "{after}");
+    assert_eq!(after["resumeTurn"]["kind"], "feedback");
+    assert_eq!(after["takeover"]["state"], "ended", "{after}");
+}

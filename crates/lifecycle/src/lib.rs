@@ -97,6 +97,7 @@ pub use record_review::{RecordReviewError, TASK_KINDS, record_review_verdict};
 pub use record_stop::{RecordStopError, record_task_stop, record_task_stop_native};
 pub use request_review::{RequestReviewError, request_review};
 pub use resume::{ResumeError, Turn, last_executor, resumable_session, resume_turn};
+pub mod unnamed;
 pub use wait_settled::task_wait_settled;
 pub use work_review::record_work_review;
 pub mod work_grants;

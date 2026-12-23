@@ -557,26 +557,38 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         Ok::<(), CoreError>(())
     }
     .await;
-    let updated = store
-        .update(
-            id,
-            stopping["rev"].as_i64().unwrap_or(0),
-            ctx.now,
-            |t| match &outcome {
-                Ok(()) => {
-                    t["conversation"]["activity"] = json!("ended");
-                    t["conversation"]["stopPending"] = json!(false);
-                    if let Some(c) = t["conversation"].as_object_mut() {
-                        c.remove("stopError");
-                    }
+    #[cfg(feature = "test-seams")]
+    if std::fs::remove_file(ctx.pacer_home.join(".test-session-end-other-write")).is_ok() {
+        let _ = store.update_current(id, ctx.now, |t| {
+            t["resolutionCheckedAt"] = json!(ctx.now);
+            Ok(())
+        });
+    }
+    // The person's revision was checked above. A liveness pass may have written since, even this very
+    // end: the outcome goes on the record as it is, unless it is there already.
+    let updated = store.update_current(id, ctx.now, |t| {
+        if t["conversation"]["stopPending"] != true {
+            return Err(StoreError::Unchanged);
+        }
+        match &outcome {
+            Ok(()) => {
+                t["conversation"]["activity"] = json!("ended");
+                t["conversation"]["stopPending"] = json!(false);
+                if let Some(c) = t["conversation"].as_object_mut() {
+                    c.remove("stopError");
                 }
-                Err(error) => {
-                    t["conversation"]["activity"] = json!("stop-failed");
-                    t["conversation"]["stopError"] = json!(error.message);
-                }
-            },
-        )
-        .map_err(store_error)?;
+            }
+            Err(error) => {
+                t["conversation"]["activity"] = json!("stop-failed");
+                t["conversation"]["stopError"] = json!(error.message);
+            }
+        }
+        Ok(())
+    });
+    let updated = match updated {
+        Err(StoreError::Unchanged) => store.read(id).map_err(internal)?.unwrap_or(stopping),
+        other => other.map_err(store_error)?,
+    };
     outcome?;
     Ok(updated)
 }

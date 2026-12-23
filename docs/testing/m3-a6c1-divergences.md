@@ -54,6 +54,15 @@ The launcher has a second kind, the reporting run: a task of kind `orchestrate` 
 | Orca | Not in this build | An interactive lane may run on Orca | Orca was dropped | accepted |
 | Real agents | Stub agents only | | A real agent needs a real account | UNVERIFIED |
 
+## A person's write that names no revision
+
+`expect_rev` left out means "the task as it is": another write, such as the tracker's, never refuses it.
+
+| Area | Native | TypeScript | Why | Status |
+| --- | --- | --- | --- | --- |
+| An answer typed into a terminal, a dismissal, the end of a session | Read and saved under the task lock; only a revision the caller named can be stale. An answer never goes to another question or run than the one it was read for | The same | Native had saved by a revision read before the lock | fixed |
+| An answer that continues or retries a settled task, a retry, a workflow answer, the verification turn of a hand-back | Decided again on the changed task, three tries at most (`pacer_lifecycle::unnamed`); an answer only while the same question is open | Refused when the task changes while a retry is prepared (`Task changed during retry admission`) | A change the person did not make is no reason to refuse | better |
+
 ## Endpoint keys (SEC-2)
 
 | Area | Native | TypeScript | Why | Status |

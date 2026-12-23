@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Reads the fault files the acceptance suites leave in a sandbox home.
+test-seams = []
+
 [dependencies]
 nix = { version = "0.31", features = ["signal"] }
 regex = "1"

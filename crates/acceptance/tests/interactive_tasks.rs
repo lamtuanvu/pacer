@@ -1011,3 +1011,40 @@ fn i12_a_planner_turn_in_a_terminal_works_unattended_and_ends_with_its_report() 
     assert!(text.contains("the plan is clear"), "{text}");
     assert!(!seat.host_alive());
 }
+
+/// The tracker writes the task between the read of a person's answer and its save. The answer is typed
+/// once; one that names the revision it saw is refused.
+#[test]
+fn i18_a_trackers_write_does_not_refuse_an_answer() {
+    let sb = sandbox();
+    let service = sb.serve_ready();
+    let id = delegate(&sb, &service, json!({}));
+    let seat = seat(&sb, &id, 1);
+    seat.says("running");
+    let env = [("PACER_ROLE", "executor"), ("PACER_TASK_ID", id.as_str())];
+    let out = sb.cli_with_env(&env, &["ask", "left or right?"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    wait_for(&sb, &id, "asked", |t| t["question"].is_object());
+    let between = sb.pacer_home().join(".test-answer-tracker-write");
+    // The task moves on its own too, so the read may be stale before the seam runs: ask again then.
+    assert!(sb.wait_until(WAIT, || {
+        fs::write(&between, "").unwrap();
+        let named = json!({"id": id, "text": "no", "expect_rev": task(&sb, &id)["rev"]});
+        let refused = error(&sb, &service, "task.answer", named);
+        assert_eq!(refused["code"], "conflict", "{refused}");
+        !between.exists()
+    }));
+    assert!(task(&sb, &id)["question"].get("answer").is_none());
+    fs::write(&between, "").unwrap();
+    let answer = json!({"id": id, "text": "left, please"});
+    call(&sb, &service, "task.answer", answer);
+    assert!(!between.exists(), "nothing was written in between");
+    assert!(sb.wait_until(WAIT, || seat.text("typed.log").contains("left, please")));
+    std::thread::sleep(Duration::from_secs(1));
+    let typed = seat.text("typed.log");
+    assert_eq!(typed.matches("left, please").count(), 1, "{typed}");
+    assert!(!typed.contains("no\n"), "{typed}");
+    assert_eq!(task(&sb, &id)["question"]["answer"], "left, please");
+    seat.finish(0);
+    wait_for(&sb, &id, "finished", |t| t["state"] == "done");
+}

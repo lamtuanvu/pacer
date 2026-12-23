@@ -473,6 +473,9 @@ fn blocking_executor_delivery_refuses_early_then_resumes_its_session() {
         )
         .unwrap();
     std::fs::write(sb.pacer_home().join(".test-question-resume-crash"), "").unwrap();
+    // Another write lands between the read of the asker and its resume: it refuses nothing.
+    let other = sb.pacer_home().join(".test-question-other-write");
+    std::fs::write(&other, "").unwrap();
     let failed = sb.http(
         &s,
         "question.answer",
@@ -480,6 +483,7 @@ fn blocking_executor_delivery_refuses_early_then_resumes_its_session() {
     );
     assert_eq!(failed.status, 500, "{}", failed.body);
     assert!(failed.body.contains("crash after queued answer delivery"));
+    assert!(!other.exists());
     assert_eq!(ok(&sb, &s, "question.get", json!({"id":q["id"]})), q);
     let queued = store.read(task).unwrap().unwrap();
     assert_eq!(queued["state"], "queued");
