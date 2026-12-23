@@ -152,6 +152,8 @@ fn is_task_worktree(s: &Start<'_>) -> bool {
 /// fast agent finds its attempt and a crash never loses the run.
 pub(super) fn start(mut s: Start<'_>) -> Result<(), NotStarted> {
     let mut env = std::mem::take(&mut s.env);
+    // The task's own endpoint key, and no other one the service may hold (SEC-2).
+    env.retain(|name, _| !name.starts_with("PACER_KEY_"));
     env.extend(s.account.secrets.clone());
     let command = command_of(s.agent);
     let path = env.get("PATH").cloned().unwrap_or_default();

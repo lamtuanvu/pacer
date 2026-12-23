@@ -724,6 +724,64 @@ fn i11_a_cli_that_cannot_run_a_terminal_session_passes_the_task_to_the_next_runn
     wait_for(&sb, &id, "finished", |t| t["state"] == "done");
 }
 
+/// An endpoint account's key reaches the agent's environment and nothing that stays: no argument,
+/// no file of the home but its own, and not the recording of a terminal that prints it.
+#[test]
+fn i13_an_endpoint_key_reaches_only_the_agent() {
+    const KEY: &str = "sk-endpoint-0123456789SECRET";
+    let strategy = "planner: codex\naccounts:\n  codex: {kind: codex}\n  ep:\n    kind: endpoint\n    usage: unmetered\n    connection:\n      api: openai-compatible\n      base_url: https://example.test/v1\n      key: file\n      models: [{id: m1, context: 1000, output: 100, tools: true}]\nrunners:\n  \"opencode#ep\": {model: pacer-ep/m1}\nrouting:\n  - default: [\"opencode#ep\"]\n";
+    let mut sb = sandbox_with(strategy);
+    sb.set_env("PACER_KEY_OTHER", "sk-another-accounts-key-000");
+    let secrets = sb.pacer_home().join("secrets");
+    fs::create_dir_all(&secrets).unwrap();
+    fs::set_permissions(&secrets, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(secrets.join("ep.key"), KEY).unwrap();
+    fs::set_permissions(secrets.join("ep.key"), fs::Permissions::from_mode(0o600)).unwrap();
+    let proof = sb.scratch("proof").join("key");
+    sb.stub_script(
+        "opencode",
+        &format!(
+            r#"#!/bin/sh
+case "$*" in
+  --version) echo 2.2.0; exit 0 ;;
+  "api --help") echo '--standalone'; exit 0 ;;
+  --help) echo '--standalone --session --prompt'; exit 0 ;;
+  "api --standalone session.create"*) echo '{{"data":{{"id":"ses_live1"}}}}'; exit 0 ;;
+  *"--prompt"*) ;;
+  *) echo '[]'; exit 0 ;;
+esac
+printf '%s|%s|%s\n' "$PACER_KEY_EP" "$PACER_KEY_OTHER" "$OPENCODE_CONFIG_CONTENT" > '{}'
+printf '%s\n' "$@" > "$PACER_RUN_DIR/stub.argv"
+echo "my key is $PACER_KEY_EP"
+: > "$PACER_RUN_DIR/stub.ready"
+while [ ! -f "$PACER_RUN_DIR/go" ]; do /bin/sleep 0.05; done
+exit 0
+"#,
+            proof.display()
+        ),
+    );
+    let service = sb.serve_ready();
+    let id = delegate(&sb, &service, json!({}));
+    let seat = seat(&sb, &id, 1);
+    let got = fs::read_to_string(&proof).unwrap();
+    assert!(got.starts_with(&format!("{KEY}||")), "{got}");
+    assert!(
+        got.contains("report-plugin") && got.contains("pacer-ep/m1"),
+        "{got}"
+    );
+    assert!(seat.text("stub.argv").contains("--session\nses_live1\n"));
+    seat.finish(0);
+    wait_for(&sb, &id, "finished", |t| t["state"] == "done");
+    assert!(seat.text("stdout").contains("my key is"));
+    let found = std::process::Command::new("/usr/bin/grep")
+        .args(["-rlaF", KEY])
+        .arg(sb.pacer_home())
+        .output()
+        .unwrap();
+    let files = String::from_utf8_lossy(&found.stdout).into_owned();
+    assert_eq!(files.trim(), secrets.join("ep.key").display().to_string());
+}
+
 /// The planner's side is A6c2: it still asks for headless turns, so the record of one waiting
 /// turn is switched by hand. Everything after that is the launcher A6c2 will use.
 #[test]
