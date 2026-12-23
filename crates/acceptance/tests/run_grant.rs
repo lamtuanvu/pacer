@@ -729,3 +729,102 @@ fn child_owned_planner_turn_uses_runner_grant_for_run_operation() {
     assert_eq!(stored, child);
     assert!(!sb.marker_present());
 }
+
+/// A task that runs its first attempt, with a work node under `parent`.
+fn running_task(sb: &Sandbox, id: &str, parent: Option<&str>) {
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    store
+        .insert(
+            &json!({"id":id,"rev":1,"state":"running","kind":"debug","brief":{"repo":sb.repo(),"goal":"work"},"createdAt":1,"attempts":[],"worktree":sb.repo(),"executor":"codex"}),
+            1.0,
+        )
+        .unwrap();
+    pacer_lifecycle::AdmissionState::open(sb.pacer_home()).unwrap();
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    db.execute(
+        "INSERT INTO work_nodes(task_id,parent_id,root_id,depth,options,dependencies) VALUES(?1,?2,?3,?4,'{\"allowDelegation\":true}','[]')",
+        rusqlite::params![id, parent, parent.unwrap_or(id), i64::from(parent.is_some())],
+    )
+    .unwrap();
+}
+
+/// A live work grant waits for, reads the log of and diffs the task it is bound to and that task's
+/// children, as TypeScript's `authorizeWorkOperation` allows. Any other task is a refusal, and a
+/// dead grant answers nothing.
+#[test]
+fn a_work_grant_reads_the_log_and_diff_of_its_own_tree_only() {
+    let mut sb = Sandbox::new(Opts::core_off());
+    let service = sb.serve();
+    assert_eq!(sb.http(&service, "run.list", json!({})).status, 200);
+    let (own, child, other) = (
+        "t-20261223-000000-aaaa",
+        "t-20261223-000001-bbbb",
+        "t-20261223-000002-cccc",
+    );
+    running_task(&sb, own, None);
+    running_task(&sb, child, Some(own));
+    running_task(&sb, other, None);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let mut store = pacer_store::TaskStore::open(sb.pacer_home()).unwrap();
+    let mut grant = |task: &str| {
+        pacer_lifecycle::work_grants::issue_work_grant(store.connection().unwrap(), task, 1, now)
+            .unwrap()
+    };
+    let (live, expired, revoked) = (grant(own), grant(own), grant(own));
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    let hash = |token: &str| format!("{:x}", Sha256::digest(token.as_bytes()));
+    // Issuing a grant may revoke the earlier ones of the attempt: only `live` stays live.
+    db.execute("UPDATE work_grants SET revoked = 0", [])
+        .unwrap();
+    db.execute(
+        "UPDATE work_grants SET expires = 1 WHERE hash = ?",
+        [hash(&expired)],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE work_grants SET revoked = 1 WHERE hash = ?",
+        [hash(&revoked)],
+    )
+    .unwrap();
+    let params = |op: &str, id: &str| match op {
+        "task.wait" => json!({"id":id,"timeout_s":1}),
+        _ => json!({"id":id}),
+    };
+    for op in ["task.wait", "task.log", "task.diff"] {
+        for id in [own, child] {
+            let reply = sb.http_with_token(&service, &live, op, params(op, id));
+            assert_eq!(reply.status, 200, "{op} {id}: {}", reply.body);
+        }
+        let reply = sb.http_with_token(&service, &live, op, params(op, other));
+        assert_eq!(reply.status, 403, "{op}: {}", reply.body);
+        assert!(reply.body.contains("outside the delegated subtree"));
+        for (name, token) in [("expired", &expired), ("revoked", &revoked)] {
+            let reply = sb.http_with_token(&service, token, op, params(op, own));
+            assert_eq!(reply.status, 401, "{name} {op}: {}", reply.body);
+        }
+        let reply = sb.http_with_token(&service, &live, op, json!({}));
+        assert_eq!(reply.status, 400, "{op} without an id: {}", reply.body);
+    }
+    // The same grant in the environment of a stdio session.
+    let ask = |sb: &mut Sandbox, token: &str, op: &str, id: &str| {
+        sb.set_env("PACER_ROLE", "executor");
+        sb.set_env("PACER_TASK_ID", own);
+        sb.set_env("PACER_WORK_GRANT", token);
+        let mut rpc = sb.stdio();
+        rpc.call("hello", json!({"protocol":3}));
+        let reply = rpc.call(op, params(op, id));
+        reply["error"]["data"]["code"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned()
+    };
+    for op in ["task.wait", "task.log", "task.diff"] {
+        assert_eq!(ask(&mut sb, &live, op, own), "", "{op}");
+        assert_eq!(ask(&mut sb, &live, op, other), "not_allowed", "{op}");
+        assert_eq!(ask(&mut sb, &expired, op, own), "not_allowed", "{op}");
+        assert_eq!(ask(&mut sb, &revoked, op, own), "not_allowed", "{op}");
+    }
+}
