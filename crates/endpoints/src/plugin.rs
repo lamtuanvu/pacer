@@ -201,7 +201,7 @@ fn settle(ctx: &Ctx, accounts: &[EndpointAccount]) -> Result<String, CoreError> 
     let judged = match read_config(&path) {
         Ok(None) => return Err(refuse("there is none")),
         Ok(Some(raw)) => check(&raw, accounts).map(|config| (raw, config)),
-        Err(why) => Err(why),
+        Err(why) => Err(why.to_owned()),
     };
     match judged {
         Ok((raw, config)) => {
@@ -216,7 +216,7 @@ fn settle(ctx: &Ctx, accounts: &[EndpointAccount]) -> Result<String, CoreError> 
                 &render_text(accounts)
                     .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?,
             )?;
-            Err(refuse(why))
+            Err(refuse(&why))
         }
     }
 }

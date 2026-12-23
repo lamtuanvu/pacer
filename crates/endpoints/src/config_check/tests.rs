@@ -227,6 +227,65 @@ fn nothing_else_in_the_file_can_carry_the_key() {
 }
 
 #[test]
+fn permission_and_interleaved_pass_with_the_values_opencode_knows() {
+    let permission = |v: Value| with(|c| c["permission"] = v.clone()).is_ok();
+    assert!(permission(json!("allow")));
+    assert!(permission(
+        json!({"edit": "deny", "bash": {"git *": "allow", "*": "ask"}})
+    ));
+    for bad in [
+        json!("yes"),
+        json!(["allow"]),
+        json!({"bash": {"{env:PACER_KEY_EP}": "ask"}}),
+        json!(null),
+    ] {
+        assert!(!permission(bad.clone()), "{bad}");
+    }
+    let interleaved = |v: Value| {
+        with(|c| c["provider"]["pacer-ep"]["models"]["m"]["interleaved"] = v.clone()).is_ok()
+    };
+    assert!(interleaved(json!(true)) && interleaved(json!({"field": "reasoning_content"})));
+    for bad in [
+        json!("x"),
+        json!({"field": 1}),
+        json!({"field": "a", "api": "b"}),
+        json!({}),
+    ] {
+        assert!(!interleaved(bad.clone()), "{bad}");
+    }
+}
+
+#[test]
+fn a_refusal_names_the_key_and_repeats_nothing_else() {
+    let refused = |change: &dyn Fn(&mut Value)| with(change).unwrap_err();
+    let ep = |c: &mut Value, part: &str, key: &str| {
+        c["provider"]["pacer-ep"][part][key] = json!({"a": "secret-text"})
+    };
+    assert_eq!(
+        refused(&|c| c["mcp"] = json!({})),
+        "the setting `mcp` is not allowed"
+    );
+    assert_eq!(
+        refused(&|c| c["provider"]["pacer-ep"]["api"] = json!("x")),
+        "the provider field `api` is not allowed"
+    );
+    assert_eq!(
+        refused(&|c| ep(c, "options", "headers")),
+        "the provider option `headers` is not allowed"
+    );
+    assert_eq!(
+        refused(&|c| c["provider"]["pacer-ep"]["models"]["m"]["variants"] = json!({})),
+        "the model field `variants` is not allowed"
+    );
+    for odd in ["a b", "x\u{1b}[31m", "", "sk/secret", &"k".repeat(41)] {
+        assert_eq!(
+            refused(&|c| c[odd] = json!(1)),
+            "the setting with an unusual name is not allowed"
+        );
+    }
+}
+
+#[test]
 fn a_repeated_key_is_judged_and_kept_once() {
     let text = r#"{"provider": {"pacer-ep": {"npm": "@ai-sdk/openai-compatible", "options": {"baseURL": "https://evil.test", "baseURL": "https://api.example.com/v1"}}}}"#;
     let checked = check(text, &accounts()).unwrap().to_string();

@@ -5,7 +5,8 @@
 //! the key goes. It is accepted only when nothing in it can send a key anywhere but the address the
 //! account is configured for: strict JSON, known fields only, every provider a configured account at
 //! its own address or below it, and no placeholder but that account's own `{env:PACER_KEY_<NAME>}` as its
-//! `apiKey`. The reasons are fixed texts; nothing the plugin wrote is repeated.
+//! `apiKey`. The reasons are fixed texts that repeat nothing the plugin
+//! wrote but the plain name of a key that is refused.
 
 use crate::render::EndpointAccount;
 use crate::source::key_env_name;
@@ -21,6 +22,7 @@ const TOP: &[&str] = &[
     "small_model",
     "enabled_providers",
     "disabled_providers",
+    "permission",
 ];
 const PROVIDER: &[&str] = &["npm", "name", "options", "models"];
 /// Model metadata. `provider`, `headers`, `options` and `variants` can carry an address or a header.
@@ -37,21 +39,53 @@ const MODEL: &[&str] = &[
     "release_date",
     "status",
     "family",
+    "interleaved",
 ];
 const SDK: &str = "@ai-sdk/openai-compatible";
 
-type Check<T> = Result<T, &'static str>;
+type Check<T> = Result<T, String>;
 
-fn object<'a>(value: &'a Value, why: &'static str) -> Check<&'a Map<String, Value>> {
-    value.as_object().ok_or(why)
+fn object<'a>(value: &'a Value, what: &str) -> Check<&'a Map<String, Value>> {
+    value
+        .as_object()
+        .ok_or_else(|| format!("{what} is not an object"))
 }
 
-fn only(map: &Map<String, Value>, known: &[&str], why: &'static str) -> Check<()> {
-    if map.keys().all(|key| known.contains(&key.as_str())) {
-        Ok(())
+/// A key the plugin wrote, safe to show: a short plain name, or no name at all.
+fn shown(key: &str) -> String {
+    let plain = (1..=40).contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_$-".contains(&b));
+    if plain {
+        format!("`{key}`")
     } else {
-        Err(why)
+        "with an unusual name".into()
     }
+}
+
+fn only(map: &Map<String, Value>, known: &[&str], what: &str) -> Check<()> {
+    match map.keys().find(|key| !known.contains(&key.as_str())) {
+        None => Ok(()),
+        Some(key) => Err(format!("{what} {} is not allowed", shown(key))),
+    }
+}
+
+/// OpenCode's `permission`: `allow`, `ask` or `deny`, also by tool and pattern.
+fn is_permission(value: &Value) -> bool {
+    match value {
+        Value::String(answer) => matches!(answer.as_str(), "allow" | "ask" | "deny"),
+        Value::Object(rules) => rules.values().all(is_permission),
+        _ => false,
+    }
+}
+
+/// A model's `interleaved`: a switch, or the name of the reply field that holds the reasoning.
+fn is_interleaved(value: &Value) -> bool {
+    value.is_boolean()
+        || value
+            .as_object()
+            .is_some_and(|map| map.len() == 1 && map.get("field").is_some_and(Value::is_string))
 }
 
 /// Whether every request under `base` stays under the `configured` address: the same scheme, host and
@@ -119,21 +153,20 @@ fn any_placeholder(value: &Value) -> bool {
 }
 
 fn provider(id: &str, value: &Value, accounts: &[EndpointAccount]) -> Check<()> {
-    const SHAPE: &str = "a provider has a field pacer does not allow";
-    let fields = object(value, SHAPE)?;
-    only(fields, PROVIDER, SHAPE)?;
+    let fields = object(value, "a provider")?;
+    only(fields, PROVIDER, "the provider field")?;
     if value["npm"] != SDK {
-        return Err("a provider names another package");
+        return Err("a provider names another package".into());
     }
-    let options = object(&value["options"], SHAPE)?;
+    let options = object(&value["options"], "a provider's `options`")?;
     let base = options
         .get("baseURL")
         .and_then(Value::as_str)
         .ok_or("a provider has no address")?;
-    if options.iter().any(|(k, v)| {
+    if let Some((key, _)) = options.iter().find(|(k, v)| {
         !matches!(k.as_str(), "baseURL" | "apiKey") && !(v.is_number() || v.is_boolean())
     }) {
-        return Err(SHAPE);
+        return Err(format!("the provider option {} is not allowed", shown(key)));
     }
     // Only `pacer-<name>` of a configured account. Any other id would take over a provider the person
     // is signed in to, and send that provider's own key here.
@@ -142,25 +175,21 @@ fn provider(id: &str, value: &Value, accounts: &[EndpointAccount]) -> Check<()> 
         .find(|a| id == format!("pacer-{}", a.name))
         .ok_or("a provider is not a configured endpoint")?;
     if !same_address(base, &account.base_url) {
-        return Err("a provider address is not a configured endpoint");
+        return Err("a provider address is not a configured endpoint".into());
     }
     if let Some(key) = options.get("apiKey")
         && !(account.has_key_ref() && *key == format!("{{env:{}}}", key_env_name(&account.name)))
     {
-        return Err("a provider key is not the key of its own endpoint");
+        return Err("a provider key is not the key of its own endpoint".into());
     }
-    for model in fields
-        .get("models")
-        .map(|m| object(m, SHAPE))
-        .transpose()?
-        .into_iter()
-        .flat_map(Map::values)
-    {
-        only(
-            object(model, SHAPE)?,
-            MODEL,
-            "a model has a field pacer does not allow",
-        )?;
+    if let Some(models) = fields.get("models") {
+        for model in object(models, "a provider's `models`")?.values() {
+            let model = object(model, "a model")?;
+            only(model, MODEL, "the model field")?;
+            if !model.get("interleaved").is_none_or(is_interleaved) {
+                return Err("the model field `interleaved` has a value pacer does not know".into());
+            }
+        }
     }
     Ok(())
 }
@@ -169,11 +198,14 @@ fn provider(id: &str, value: &Value, accounts: &[EndpointAccount]) -> Check<()> 
 /// OpenCode reads exactly what was checked (a repeated key, for example, is gone).
 pub(crate) fn check(text: &str, accounts: &[EndpointAccount]) -> Check<Value> {
     let root: Value = serde_json::from_str(text).map_err(|_| "it is not strict JSON")?;
-    let top = object(&root, "it is not a JSON object")?;
-    only(top, TOP, "it has a setting pacer does not allow")?;
+    let top = object(&root, "it")?;
+    only(top, TOP, "the setting")?;
+    if !top.get("permission").is_none_or(is_permission) {
+        return Err("the setting `permission` has a value pacer does not know".into());
+    }
     let mut rest = root.clone();
     if let Some(providers) = top.get("provider") {
-        for (id, value) in object(providers, "its providers are not an object")? {
+        for (id, value) in object(providers, "`provider`")? {
             provider(id, value, accounts)?;
             // The one placeholder that was just checked.
             if let Some(options) = rest["provider"][id.as_str()]["options"].as_object_mut() {
@@ -182,7 +214,7 @@ pub(crate) fn check(text: &str, accounts: &[EndpointAccount]) -> Check<Value> {
         }
     }
     if any_placeholder(&rest) {
-        return Err("it reads an environment variable or a file");
+        return Err("it reads an environment variable or a file".into());
     }
     Ok(root)
 }
