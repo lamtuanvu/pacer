@@ -312,6 +312,22 @@ pub async fn deliver_door_requests<F, Fut>(
     }
 }
 
+/// Aborts its call when dropped.
+pub struct EndsWithCaller(tokio::task::AbortHandle);
+
+impl Drop for EndsWithCaller {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// A tool or command call ends with the request that asked for it (`ctx.operation.signal`), so the plugin
+/// is told to stop. Every other plugin operation finishes whether or not its caller waits.
+pub fn ends_with_caller<T>(op: &str, call: &tokio::task::JoinHandle<T>) -> Option<EndsWithCaller> {
+    matches!(op, "plugin.tool.call" | "plugin.command.run")
+        .then(|| EndsWithCaller(call.abort_handle()))
+}
+
 struct ActionGuard {
     set: Arc<Mutex<HashSet<String>>>,
     key: String,
