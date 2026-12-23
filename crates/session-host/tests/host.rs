@@ -81,6 +81,34 @@ async fn conversation_children_receive_no_host_or_delegation_authority() {
     assert!(output.contains("PACER_ROLE=executor"));
 }
 
+#[tokio::test]
+async fn a_delegated_conversation_keeps_its_tasks_credentials_and_no_host_ones() {
+    let root = tempdir().unwrap();
+    let home = root.path().join("home");
+    let pacer_home = root.path().join("pacer");
+    let work = root.path().join("work");
+    let dir = pacer_home.join("runs/t-20261211-010203-abcd/1");
+    for path in [&home, &work] {
+        fs::create_dir_all(path).unwrap();
+    }
+    write_launch(
+        &dir,
+        &json!({"interactive":true,"interactionMode":"conversation","delegated":true,
+        "argv":["/usr/bin/env"],"cwd":work,"pacerHome":pacer_home}),
+    );
+    let mut env = base_env(&home, &pacer_home);
+    env.insert("PACER_TASK_ID".into(), "t-20261211-010203-abcd".into());
+    env.insert("PACER_HOST_LAUNCH_MARK".into(), "x".into());
+    let code = session_host(dir.to_str().unwrap(), env, "0.2.3").await;
+    assert_eq!(code, 0);
+    let output = fs::read_to_string(dir.join("stdout")).unwrap();
+    assert!(
+        output.contains("PACER_TASK_ID=t-20261211-010203-abcd"),
+        "{output}"
+    );
+    assert!(!output.contains("PACER_ADMISSION"), "{output}");
+}
+
 fn write_launch(dir: &Path, launch: &Value) {
     fs::create_dir_all(dir).unwrap();
     fs::write(
