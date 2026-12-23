@@ -3568,6 +3568,7 @@ dependencies = [
  "pacer-hooks",
  "pacer-js-json",
  "pacer-lifecycle",
+ "pacer-messaging-ops",
  "pacer-plugin-ops",
  "pacer-plugin-registry",
  "pacer-read-model",

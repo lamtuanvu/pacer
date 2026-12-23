@@ -92,23 +92,72 @@ pub(crate) fn person(ctx: &Ctx) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// `assertRunReader`: the person, a live run grant, or a verified run participant.
+/// A credential that is never the person's.
+fn credentialed(ctx: &Ctx) -> bool {
+    [
+        "PACER_WORK_GRANT",
+        "PACER_ENFORCEMENT_TOKEN",
+        "PACER_ASSISTANT_GRANT",
+    ]
+    .iter()
+    .any(|name| set(ctx, name))
+}
+
+/// [`person`] for an operation a credential never reaches (`authorizeWorkOperation` refuses it
+/// before the handler), so a door that skips its caller table still refuses.
+fn plain_person(ctx: &Ctx) -> Result<(), CoreError> {
+    person(ctx)?;
+    if credentialed(ctx) {
+        return Err(refuse(WORKFLOW_OPS_REFUSAL));
+    }
+    Ok(())
+}
+
+/// `assertRunReader`: the person, a live run grant, or a verified run participant. A work grant
+/// or an enforcement token names its task itself, with or without `PACER_TASK_ID`.
 fn reader(ctx: &Ctx) -> Result<(), CoreError> {
     if set(ctx, "PACER_RUN_GRANT") {
         crate::grant::authorize(ctx, "run.list", &Value::Null)?;
         return Ok(());
     }
-    if set(ctx, "PACER_TASK_ID") {
+    if set(ctx, "PACER_TASK_ID") || credentialed(ctx) {
         let db = crate::db::open(ctx)?;
         if crate::participant::caller(ctx, &db)?.is_some() {
             return Ok(());
         }
     }
-    person(ctx)?;
-    if set(ctx, "PACER_WORK_GRANT") || set(ctx, "PACER_ENFORCEMENT_TOKEN") {
-        return Err(refuse(WORKFLOW_OPS_REFUSAL));
-    }
-    Ok(())
+    plain_person(ctx)
+}
+
+/// The definition operations of `pacer-workflow` with TypeScript's caller checks:
+/// `assertRunReader` for the reads, `assertPersonCaller` for `workflow.add`.
+pub const DEFINITION_OPS: [NativeOp; 3] = [
+    NativeOp {
+        name: "workflow.validate",
+        call: |ctx, p| pacer_workflow::ops::validate(ctx, p, reader),
+    },
+    NativeOp {
+        name: "workflow.add",
+        call: |ctx, p| pacer_workflow::ops::add(ctx, p, plain_person),
+    },
+    NativeOp {
+        name: "workflow.list",
+        call: |ctx, p| pacer_workflow::ops::list(ctx, p, reader),
+    },
+];
+
+/// The run's origin (`startRunForCaller`): the person, an identified or unknown external
+/// participant, and anything else as `unknown:<id>`. It comes from who the caller is, never from
+/// the request. `terminal` is a local terminal the caller sits at (`localHuman`).
+fn origin(ctx: &Ctx, terminal: bool) -> Result<String, CoreError> {
+    let marked = ["CURSOR_AGENT", "OPENCODE", "AI_AGENT"];
+    let caller = pacer_messaging_ops::msg_ops::participant(ctx)?;
+    Ok(match caller.as_str() {
+        "external:local" if terminal && !marked.iter().any(|name| set(ctx, name)) => "human".into(),
+        "human" => caller,
+        id if id.starts_with("external:") => caller,
+        id => format!("unknown:{id}"),
+    })
 }
 
 /// `requireStepWorker`: the calling executor's own step task, proven by its credential
@@ -238,9 +287,11 @@ pub fn start_repo(repo: &str, cwd: &std::path::Path, service: bool) -> Result<St
 fn start(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = checked(params::START, &params)?;
-        person(ctx)?;
+        plain_person(ctx)?;
         let cwd = std::env::current_dir().unwrap_or_default();
-        let repo = start_repo(&owned(&p, "repo"), &cwd, deps::is_service_process())?;
+        let service = deps::is_service_process();
+        let repo = start_repo(&owned(&p, "repo"), &cwd, service)?;
+        let terminal = !service && std::io::IsTerminal::is_terminal(&std::io::stdin());
         let input = service::StartInput {
             workflow: owned(&p, "workflow"),
             repo,
@@ -248,7 +299,7 @@ fn start(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             title: params::text(&p, "title").map(str::to_owned),
             priority: params::text(&p, "priority").map(str::to_owned),
             publish: params::text(&p, "publish").map(str::to_owned),
-            origin: Some("human".into()),
+            origin: Some(origin(ctx, terminal)?),
             ..Default::default()
         };
         blocking(ctx, move |ctx| {
@@ -369,10 +420,7 @@ fn skip_or_retry(ctx: &Ctx, params: Value, retry: bool) -> OpFuture<'_> {
         } else {
             person(ctx)?;
         }
-        if set(ctx, "PACER_WORK_GRANT")
-            || set(ctx, "PACER_ENFORCEMENT_TOKEN")
-            || set(ctx, "PACER_ASSISTANT_GRANT")
-        {
+        if credentialed(ctx) {
             return Err(refuse(format!(
                 "step.{kind} is for the person and the run's planner"
             )));
@@ -572,13 +620,7 @@ fn cleanup(ctx: &Ctx, params: Value) -> OpFuture<'_> {
 fn retry_orchestrator(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = checked(params::STOP, &params)?;
-        person(ctx)?;
-        if set(ctx, "PACER_WORK_GRANT")
-            || set(ctx, "PACER_ENFORCEMENT_TOKEN")
-            || set(ctx, "PACER_ASSISTANT_GRANT")
-        {
-            return Err(refuse(WORKFLOW_OPS_REFUSAL));
-        }
+        plain_person(ctx)?;
         let id = owned(&p, "id");
         let rev = params::int(&p, "expect_rev").unwrap_or(0);
         blocking(ctx, move |ctx| {

@@ -127,3 +127,227 @@ fn question_ask_rejects_changed_attempt_and_branch_at_the_operation_itself() {
         );
     }
 }
+
+mod callers {
+    use crate::engine::tests::{Fx, run_id};
+    use pacer_foundation::{
+        Ctx,
+        api::{Code, CoreError},
+    };
+    use serde_json::{Value, json};
+
+    const WORKER: &str = "id: worker\nversion: 1\nsteps:\n  a:\n    type: agent\n    kind: research\n    prompt: work\n  done:\n    type: end\nedges:\n  - [a, done]\n";
+    const ADDED: &str = "id: added\nversion: 1\nentry: a\nsteps:\n  a:\n    type: end\nedges: []\n";
+
+    fn with(ctx: &Ctx, env: &[(&str, &str)]) -> Ctx {
+        let mut ctx = ctx.clone();
+        for (name, value) in env {
+            ctx.env.insert((*name).into(), (*value).into());
+        }
+        ctx
+    }
+
+    async fn call(ctx: &Ctx, op: &str) -> Result<Value, CoreError> {
+        let params = if op == "workflow.list" {
+            json!({})
+        } else {
+            json!({"source": ADDED})
+        };
+        let op = super::super::DEFINITION_OPS
+            .iter()
+            .find(|o| o.name == op)
+            .unwrap();
+        (op.call)(ctx, params).await
+    }
+
+    fn stored(fx: &Fx) -> i64 {
+        fx.conn()
+            .query_row(
+                "SELECT count(*) FROM workflow_defs WHERE id = 'added'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    /// A running step task of a live run, the task, and a live work grant for it.
+    fn participant(fx: &Fx) -> (String, String) {
+        fx.add(WORKER);
+        let run = run_id(&fx.start("worker").unwrap());
+        let task = fx.step(&run, "a").task_id.unwrap();
+        pacer_lifecycle::AdmissionState::open(&fx.ctx.pacer_home).unwrap();
+        let mut store = pacer_store::TaskStore::open(&fx.ctx.pacer_home).unwrap();
+        let rev = fx.task(&task)["rev"].as_i64().unwrap();
+        store
+            .transition(
+                &task,
+                rev,
+                fx.ctx.now,
+                pacer_store::Transition::Reserve,
+                |t| t["state"] = json!("running"),
+            )
+            .unwrap();
+        fx.conn()
+            .execute(
+                "INSERT OR REPLACE INTO work_nodes(task_id,parent_id,root_id,depth,options,dependencies) VALUES(?1,NULL,?1,0,?2,'[]')",
+                rusqlite::params![task, json!({"allowDelegation": true}).to_string()],
+            )
+            .unwrap();
+        let attempt = fx.task(&task)["attempts"].as_array().map_or(0, Vec::len) as i64 + 1;
+        let token = pacer_lifecycle::work_grants::issue_work_grant(
+            store.connection().unwrap(),
+            &task,
+            attempt,
+            fx.ctx.now,
+        )
+        .unwrap();
+        (task, token)
+    }
+
+    #[tokio::test]
+    async fn the_definition_reads_answer_a_person_and_a_run_participant() {
+        let fx = Fx::new();
+        let (task, grant) = participant(&fx);
+        for env in [
+            vec![],
+            vec![("PACER_TASK_ID", "t-20261211-000000-ffff")],
+            vec![("PACER_ROLE", "executor"), ("PACER_TASK_ID", task.as_str())],
+            // The grant names its task: no ambient id is needed (`callerRunParticipant`).
+            vec![
+                ("PACER_ROLE", "executor"),
+                ("PACER_WORK_GRANT", grant.as_str()),
+            ],
+        ] {
+            let ctx = with(&fx.ctx, &env);
+            for op in ["workflow.list", "workflow.validate"] {
+                call(&ctx, op)
+                    .await
+                    .unwrap_or_else(|e| panic!("{op} {env:?}: {e:?}"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_definition_reads_refuse_every_other_caller() {
+        let fx = Fx::new();
+        let (task, grant) = participant(&fx);
+        let dead = format!("prg_{}", "aa".repeat(32));
+        let unknown = format!("pwg_{}", "aa".repeat(32));
+        for env in [
+            vec![("PACER_ROLE", "executor")],
+            vec![
+                ("PACER_ROLE", "executor"),
+                ("PACER_TASK_ID", "t-20261211-000000-ffff"),
+            ],
+            vec![("PACER_ROLE", "orchestrator")],
+            vec![("PACER_RUN_GRANT", dead.as_str())],
+            // A dead credential never falls back to the ambient task.
+            vec![
+                ("PACER_WORK_GRANT", unknown.as_str()),
+                ("PACER_TASK_ID", task.as_str()),
+            ],
+            // Nor does a live one that names another task.
+            vec![
+                ("PACER_WORK_GRANT", grant.as_str()),
+                ("PACER_TASK_ID", "t-20261211-000000-ffff"),
+            ],
+            vec![("PACER_ENFORCEMENT_TOKEN", "pet_x")],
+            vec![("PACER_ASSISTANT_GRANT", "pag_x")],
+        ] {
+            let ctx = with(&fx.ctx, &env);
+            for op in ["workflow.list", "workflow.validate"] {
+                let refused = call(&ctx, op).await;
+                assert_eq!(
+                    refused.map_err(|e| e.code).err(),
+                    Some(Code::NotAllowed),
+                    "{op} {env:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_person_adds_a_definition() {
+        let fx = Fx::new();
+        let (task, grant) = participant(&fx);
+        for env in [
+            vec![("PACER_ROLE", "executor"), ("PACER_TASK_ID", task.as_str())],
+            vec![("PACER_ROLE", "orchestrator")],
+            vec![("PACER_RUN_GRANT", "prg_x")],
+            vec![("PACER_WORK_GRANT", grant.as_str())],
+            vec![("PACER_ENFORCEMENT_TOKEN", "pet_x")],
+            vec![("PACER_ASSISTANT_GRANT", "pag_x")],
+        ] {
+            let refused = call(&with(&fx.ctx, &env), "workflow.add").await;
+            assert_eq!(
+                refused.map_err(|e| e.code).err(),
+                Some(Code::NotAllowed),
+                "{env:?}"
+            );
+            assert_eq!(stored(&fx), 0, "{env:?}");
+        }
+        call(&fx.ctx, "workflow.add").await.unwrap();
+        assert_eq!(stored(&fx), 1);
+    }
+
+    #[test]
+    fn a_run_belongs_to_the_caller_that_started_it() {
+        let auth = pacer_messaging_ops::msg_ops::CALLER_AUTH_ENV;
+        let fx = Fx::new();
+        for (env, terminal, want) in [
+            (vec![], false, "external:local"),
+            (vec![], true, "human"),
+            (vec![("AI_AGENT", "1")], true, "external:local"),
+            (vec![("CURSOR_AGENT", "1")], true, "external:local"),
+            (vec![("OPENCODE", "1")], true, "external:local"),
+            (vec![(auth, "app")], false, "human"),
+            (vec![(auth, "session")], false, "human"),
+            (vec![("CLAUDECODE", "1")], true, "external:claude-code"),
+            (
+                vec![("PACER_PLANNER_SESSION", "codex:abc")],
+                false,
+                "external:codex:abc",
+            ),
+            (
+                vec![("PACER_ROLE", "executor"), ("PACER_TASK_ID", "t-1")],
+                true,
+                "unknown:task:t-1",
+            ),
+        ] {
+            let ctx = with(&fx.ctx, &env);
+            assert_eq!(
+                super::super::origin(&ctx, terminal).unwrap(),
+                want,
+                "{env:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn no_agent_credential_or_role_starts_a_run() {
+        let fx = Fx::new();
+        let (task, grant) = participant(&fx);
+        let before = crate::db::list_runs(&fx.conn(), None).unwrap().len();
+        for env in [
+            vec![("PACER_ROLE", "executor"), ("PACER_TASK_ID", task.as_str())],
+            vec![("PACER_ROLE", "orchestrator")],
+            vec![("PACER_RUN_GRANT", "prg_x")],
+            vec![("PACER_WORK_GRANT", grant.as_str())],
+            vec![("PACER_ENFORCEMENT_TOKEN", "pet_x")],
+            vec![("PACER_ASSISTANT_GRANT", "pag_x")],
+        ] {
+            let refused = super::super::start(
+                &with(&fx.ctx, &env),
+                json!({"workflow": "worker", "repo": "/repo", "brief": "b"}),
+            )
+            .await;
+            assert_eq!(
+                refused.map_err(|e| e.code).err(),
+                Some(Code::NotAllowed),
+                "{env:?}"
+            );
+        }
+        let after = crate::db::list_runs(&fx.conn(), None).unwrap().len();
+        assert_eq!(after, before);
+    }
+}

@@ -93,6 +93,17 @@ impl From<CoreError> for SetupError {
         Self::Operation(error)
     }
 }
+fn preview(
+    ctx: &Ctx,
+    registry: &pacer_agent_connect::ops::Registry,
+    agent: &str,
+) -> Result<Value, CoreError> {
+    pacer_agent_connect::ops::run_effect(
+        ctx,
+        registry,
+        &json!({"kind": "preview", "params": {"agent": agent}}),
+    )
+}
 fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, SetupError> {
     let tty = !flags.json && std::io::stdin().is_terminal();
     let path = ctx.env.get("PATH").map_or("", String::as_str);
@@ -125,6 +136,22 @@ fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, SetupError> {
     } else {
         None
     };
+    let chosen: Vec<&str> = detected
+        .iter()
+        .copied()
+        .filter(|id| {
+            flags
+                .agents
+                .as_ref()
+                .is_none_or(|ids| ids.iter().any(|a| a == id))
+        })
+        .collect();
+    // As TypeScript, every agent is previewed before anything is asked or written: one that no
+    // planner plugin serves refuses the setup with the strategy and the login service untouched.
+    let registry = pacer_planner_host::cli::registry(ctx)?;
+    for agent in &chosen {
+        preview(ctx, &registry, agent)?;
+    }
     let current = existing.as_ref().map(pacer_engine_planner);
     let mut planner = flags.planner.clone().or(current).unwrap_or_else(|| {
         detected
@@ -271,14 +298,8 @@ fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, SetupError> {
         .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
         service = true;
     }
-    let registry = pacer_planner_host::cli::registry(ctx)?;
     let mut agents = Vec::new();
-    for agent in detected.into_iter().filter(|id| {
-        flags
-            .agents
-            .as_ref()
-            .is_none_or(|ids| ids.iter().any(|a| a == id))
-    }) {
+    for agent in chosen {
         let name = match agent {
             "claude-code" => "Claude Code",
             "codex" => "Codex",
@@ -299,11 +320,8 @@ fn apply(ctx: &Ctx, flags: Flags) -> Result<Value, SetupError> {
         };
         let key = target.key;
         let installed = records.iter().any(|(k, _)| k == &key);
-        let preview = pacer_agent_connect::ops::run_effect(
-            ctx,
-            &registry,
-            &json!({"kind": "preview", "params": {"agent": agent}}),
-        )?;
+        // Again: the folder follows the planner account the strategy names now.
+        let preview = preview(ctx, &registry, agent)?;
         if tty && !installed {
             println!(
                 "{name}:\n{}\nUndo: pacer uninstall {key}\nNo MCP servers will be added.",

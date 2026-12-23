@@ -22,6 +22,7 @@ pacer-config = { path = "../config" }
 pacer-foundation = { path = "../foundation" }
 pacer-hooks = { path = "../hooks" }
 pacer-lifecycle = { path = "../lifecycle" }
+pacer-messaging-ops = { path = "../messaging-ops" }
 pacer-plugin-registry = { path = "../plugin-registry" }
 pacer-repos = { path = "../repos" }
 pacer-store = { path = "../store" }

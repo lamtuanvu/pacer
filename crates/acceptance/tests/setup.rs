@@ -419,3 +419,63 @@ fn setup_json_counts_only_eligible_policy_plugins() {
     let value: Value = serde_json::from_str(&reply.stdout).unwrap();
     assert_eq!(value["policy"], json!({"mode":"closed","plugins":1}));
 }
+
+/// `pacer-planners` off: setup previews the agents first, as TypeScript, so it refuses before it
+/// rewrites the planner, asks for the login service or touches an agent folder.
+#[test]
+fn setup_with_the_planner_plugin_off_changes_nothing() {
+    let strategy = "planner: codex\naccounts:\n  codex: {kind: codex}\n  claude: {kind: claude}\nrouting: []\n";
+    let off = format!("{strategy}plugins:\n  disabled: [pacer-planners]\n");
+    let args = [
+        "setup",
+        "--planner",
+        "claude-code",
+        "--agents",
+        "claude-code",
+        "--json",
+        "--no-dashboard",
+    ];
+    let run = |text: &str, extra: &[&str]| {
+        let mut sb = world(Some(text));
+        let calls = sb.scratch("service-manager").join("calls");
+        for bin in ["launchctl", "systemctl", "loginctl"] {
+            sb.stub_script(
+                bin,
+                &format!(
+                    "#!/bin/sh\necho \"{bin} $*\" >> '{}'\nexit 1\n",
+                    calls.display()
+                ),
+            );
+        }
+        sb.stub_script("claude", "#!/bin/sh\nexit 0\n");
+        sb.stub_script("pacer", "#!/bin/sh\nexit 0\n");
+        sb.set_env("PACER_BIN", sb.stubs_dir().join("pacer").to_str().unwrap());
+        let out = sb.cli(&[&args[..], extra].concat());
+        let after = std::fs::read_to_string(sb.pacer_home().join("strategy.yaml")).unwrap();
+        (
+            sb,
+            out,
+            after,
+            std::fs::read_to_string(calls).unwrap_or_default(),
+        )
+    };
+    // The same request with the plugin on does the work.
+    let (sb, out, after, _) = run(strategy, &[]);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(after.contains("planner: claude"), "{after}");
+    assert!(sb.home().join(".claude").exists());
+    for extra in [&[][..], &["--service"], &["--yes"]] {
+        let (sb, out, after, calls) = run(&off, extra);
+        assert_eq!(out.code, 1, "{extra:?}: {out:?}");
+        assert!(
+            out.stderr
+                .contains("planner plugin unavailable: claude-code"),
+            "{extra:?}: {out:?}"
+        );
+        assert_eq!(after, off, "{extra:?}");
+        for made in [".claude", ".config/systemd", "Library/LaunchAgents"] {
+            assert!(!sb.home().join(made).exists(), "{extra:?}: {made}");
+        }
+        assert_eq!(calls, "", "{extra:?}: the service manager was asked");
+    }
+}

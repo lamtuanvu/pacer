@@ -1,9 +1,10 @@
-//! `workflow.validate`, `workflow.add` and `workflow.list`.
+//! `workflow.validate`, `workflow.add` and `workflow.list`. Who may call them is decided by the
+//! crate that owns the run grants (`pacer-workflow-run`), which passes its check as a [`Guard`].
 use crate::defs;
 use crate::validate::check_source;
 use pacer_foundation::{
     Ctx,
-    api::{Code, CoreError, NativeOp, OpFuture},
+    api::{Code, CoreError, OpFuture},
 };
 use serde_json::{Map, Value, json};
 
@@ -22,12 +23,15 @@ fn set(ctx: &Ctx, name: &str) -> bool {
     ctx.env.get(name).is_some_and(|v| !v.is_empty())
 }
 
-/// Whether a request needs the TypeScript core: a caller that is not a plain person (a
-/// grant, the orchestrator or executor role, an executor's working directory, or an ambient
-/// task id for the reads a run participant may make). Their authorisation is the run
-/// grant's, which the workflow engine pieces take over.
+/// The caller check of an operation. It runs after the params are checked, as in TypeScript.
+pub type Guard = fn(&Ctx) -> Result<(), CoreError>;
+
+/// Whether a request goes to the TypeScript core while it runs: a caller that is not a plain
+/// person (a grant, the orchestrator or executor role, an executor's working directory, or an
+/// ambient task id for the reads a run participant may make). With the core off every caller is
+/// answered here, by the operation's [`Guard`].
 pub fn workflow_defs_stay_forwarded(ctx: &Ctx, op: &str) -> bool {
-    if !OPS.contains(&op) {
+    if !OPS.contains(&op) || pacer_foundation::core_off::is_off() {
         return false;
     }
     if CREDENTIALS.iter().any(|name| set(ctx, name)) {
@@ -129,17 +133,19 @@ fn error_list(errors: &[crate::shape::WorkflowError]) -> Value {
     )
 }
 
-fn validate<'a>(_ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
+pub fn validate(ctx: &Ctx, params: Value, allowed: Guard) -> OpFuture<'_> {
     Box::pin(async move {
         let source = source_param(&params)?;
+        allowed(ctx)?;
         let checked = check_source(&source);
         Ok(json!({"ok": checked.errors.is_empty(), "errors": error_list(&checked.errors)}))
     })
 }
 
-fn add<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
+pub fn add(ctx: &Ctx, params: Value, allowed: Guard) -> OpFuture<'_> {
     Box::pin(async move {
         let source = source_param(&params)?;
+        allowed(ctx)?;
         let checked = check_source(&source);
         let Some(def) = checked.def.filter(|_| checked.errors.is_empty()) else {
             let shown = checked
@@ -164,31 +170,12 @@ fn add<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
     })
 }
 
-fn list<'a>(ctx: &'a Ctx, params: Value) -> OpFuture<'a> {
+pub fn list(ctx: &Ctx, params: Value, allowed: Guard) -> OpFuture<'_> {
     Box::pin(async move {
         empty_param(&params)?;
+        allowed(ctx)?;
         let mut rows = defs::with_store(ctx, |db| defs::list_definitions(db))?;
         crate::plugins::show_bundled_off(ctx, &mut rows);
         Ok(Value::Array(rows))
     })
 }
-
-/// The definition operations (S6.W1); the run operations are in `pacer-workflow-run`.
-pub fn ops() -> &'static [NativeOp] {
-    &DEFINITION_OPS
-}
-
-const DEFINITION_OPS: [NativeOp; 3] = [
-    NativeOp {
-        name: "workflow.validate",
-        call: validate,
-    },
-    NativeOp {
-        name: "workflow.add",
-        call: add,
-    },
-    NativeOp {
-        name: "workflow.list",
-        call: list,
-    },
-];

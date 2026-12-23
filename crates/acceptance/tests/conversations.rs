@@ -1604,3 +1604,52 @@ fn session_prepare_fails_as_the_plugin_call_does_while_pacer_agent_session_is_of
         );
     }
 }
+
+/// `pacer-agent-session` off: a new conversation and an attachment for a live one are refused, and
+/// the agent is not launched.
+#[test]
+fn no_conversation_is_launched_while_pacer_agent_session_is_off() {
+    let sb = sandbox();
+    let service = sb.serve();
+    let created = create(&sb, &service, "attachment delivery");
+    let id = created["task_id"].as_str().unwrap().to_owned();
+    let current = task(&sb, &id);
+    let _guard = HostGuard(PathBuf::from(current["run"]["dir"].as_str().unwrap()));
+    let (status, file) = upload(
+        &service,
+        current["sessionDraftId"].as_str().unwrap(),
+        b"evidence",
+    );
+    assert_eq!(status, 201, "{file}");
+    let runs = sb.pacer_home().join("runs");
+    let count = || fs::read_dir(&runs).map_or(0, Iterator::count);
+    let before = count();
+    assert!(before > 0, "the first conversation has a run");
+    let _ = result(
+        &sb,
+        &service,
+        "plugin.disable",
+        json!({"id": "pacer-agent-session"}),
+    );
+    let draft = result(&sb, &service, "session.draft.create", json!({}));
+    for (op, params) in [
+        (
+            "session.attachment.prepare",
+            json!({"id": id, "attachmentId": file["id"]}),
+        ),
+        (
+            "session.create",
+            json!({"request_id":"conversation-two","draftId":draft["id"],"request":"second request","repo":sb.repo(),"executor":"claude-code","workspace":{"mode":"current","path":sb.repo()},"attachments":[]}),
+        ),
+    ] {
+        let reply = sb.http(&service, op, params);
+        assert_eq!(reply.status, 503, "{op}: {}", reply.body);
+        let error = reply.json()["error"].clone();
+        assert_eq!(error["code"], "plugin_unavailable", "{op}: {error}");
+        assert_eq!(
+            error["message"], "plugin pacer-agent-session is disabled",
+            "{op}: {error}"
+        );
+    }
+    assert_eq!(count(), before, "a run directory was created");
+}

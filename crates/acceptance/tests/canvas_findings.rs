@@ -693,3 +693,26 @@ fn close_during_final_check_discards_its_writes_and_publication() {
         );
     }
 }
+
+/// A bare `pacer api --stdio` process owns no plugin, so with the core off a design check asked there is
+/// a fixed refusal (SW6-7); the CLI and the MCP server ask the service, which runs it.
+#[test]
+fn a_design_check_over_stdio_is_the_services_to_run() {
+    let sb = sandbox();
+    let dir = plugin(&sb, "fx-good", false);
+    let s = sb.serve();
+    let id = open(&sb, &s)["project"]["id"].clone();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol":3}));
+    let reply = rpc.call("canvas.check.run", json!({"id":id}));
+    assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
+    assert_eq!(
+        reply["error"]["message"], "canvas checks need the service",
+        "{reply}"
+    );
+    assert!(!dir.join("calls.txt").exists(), "a plugin ran");
+    assert_eq!(
+        ok(&sb, &s, "canvas.check.run", json!({"id":id}))["checked"],
+        1
+    );
+}

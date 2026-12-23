@@ -1,6 +1,7 @@
 //! The validation corpus: every source was answered by the TypeScript `workflow.validate`
 //! (`tests/oracle/corpus.ts` regenerates it), and the Rust operation must answer the same
 //! errors, in the same order and text, and store the same definition.
+#![allow(clippy::result_large_err)]
 use pacer_foundation::Ctx;
 use pacer_workflow::{
     WorkflowError, definition_json, ops, schema::WorkflowDef, validate::check_source,
@@ -61,8 +62,7 @@ fn run_op(ctx: &Ctx, source: &str) -> Result<Value, (String, String)> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap_or_else(|e| panic!("{e}"));
-    let call = ops()[0].call;
-    rt.block_on(call(ctx, json!({"source": source})))
+    rt.block_on(ops::validate(ctx, json!({"source": source}), |_| Ok(())))
         .map_err(|e| (format!("{:?}", e.code), e.message))
 }
 

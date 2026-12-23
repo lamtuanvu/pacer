@@ -374,7 +374,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
         let ctx = if crate::native::msg_ops::is_msg_caller_op(op.name)
             || crate::native::plugins::is_tool_op(op.name)
             || op.name.starts_with("canvas.")
-            || matches!(op.name, "task.review" | "dispatch.review")
+            || matches!(op.name, "task.review" | "dispatch.review" | "run.start")
             || op.name == "account.signin"
         {
             let human_session = auth == auth::AuthKind::Bearer
@@ -987,7 +987,13 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                     CoreError::new(Code::NotAllowed, "Expired or revoked grant").body(),
                 );
             }
-            Some(Err(error)) if op.starts_with("client.") => return native_error(error),
+            // With the core off the table's refusal is the answer; no core is there to give it.
+            Some(Err(error))
+                if op.starts_with("client.")
+                    || (pacer_foundation::core_off::is_off() && error.code == Code::NotAllowed) =>
+            {
+                return native_error(error);
+            }
             _ => {}
         }
     }
