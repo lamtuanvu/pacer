@@ -265,15 +265,41 @@ impl NativeRead {
         Ok(json!({"files":files,"complete":total <= limit}))
     }
 
+    /// The image a request for `path` falls under and the folders between its root and the file: an
+    /// exact file, or a session log below an issued folder.
+    fn issued(&self, path: &str) -> Option<(&Image, PathBuf)> {
+        if let Some(image) = self.images.iter().find(|i| i.path == path) {
+            return Some((image, PathBuf::new()));
+        }
+        let normal = crate::normalize_path(path);
+        self.directories
+            .iter()
+            .filter(|i| pacer_plugin_host::is_session_log(&i.path, path))
+            .find_map(|i| {
+                let relative = Path::new(&normal).strip_prefix(&i.path).ok()?;
+                Some((i, relative.parent()?.to_path_buf()))
+            })
+    }
+
     pub fn answer(&mut self, method: &str, params: &Value) -> Result<Value, BrokerError> {
         let path = params
             .get("path")
             .and_then(Value::as_str)
             .ok_or(BrokerError::Invalid("path"))?;
-        let image = self
-            .images
-            .iter_mut()
-            .find(|i| i.path == path)
+        if method == "capability.fs.stat"
+            && let normal = crate::normalize_path(path)
+            && let Some(image) = self.directories.iter().find(|i| i.path == normal)
+        {
+            let Some(parent) = &image.parent else {
+                return Ok(json!({"missing":true}));
+            };
+            check_root(image)?;
+            let meta = fs::symlink_metadata(parent)
+                .map_err(|_| BrokerError::Invalid("read root changed"))?;
+            return Ok(json!({"info":info(path, &meta)}));
+        }
+        let (image, below) = self
+            .issued(path)
             .ok_or(BrokerError::Invalid("read path was not issued"))?;
         let Some(parent) = image.parent.as_ref() else {
             return Ok(json!({"missing":true}));
@@ -292,13 +318,27 @@ impl NativeRead {
         let name = named
             .file_name()
             .ok_or(BrokerError::Invalid("read file name"))?;
-        let root_dir = open_directory(parent)?;
+        let anchor = open_directory(parent)?;
         if !image.parent_identity.as_ref().is_some_and(|old| {
-            fstat(&root_dir)
+            fstat(&anchor)
                 .is_ok_and(|now| device_id(now.st_dev) == old.dev() && now.st_ino == old.ino())
         }) {
             return Err(BrokerError::Invalid("read root changed"));
         }
+        // Walk down without following a link, one folder at a time.
+        let mut root_dir = Dir::openat(&anchor, ".", directory_flags(), Mode::empty())
+            .map_err(|_| BrokerError::Invalid("read directory unavailable"))?;
+        for part in below.iter() {
+            root_dir = match Dir::openat(&root_dir, part, directory_flags(), Mode::empty()) {
+                Ok(next) => next,
+                Err(nix::errno::Errno::ENOENT) => return Ok(json!({"missing":true})),
+                Err(_) => return Err(BrokerError::Invalid("read directory changed")),
+            };
+        }
+        let settled = || {
+            check_root(image)?;
+            check_descendant(&anchor, &below, &root_dir)
+        };
         let current = match fstatat(&root_dir, name, AtFlags::AT_SYMLINK_NOFOLLOW) {
             Ok(current) => current,
             Err(nix::errno::Errno::ENOENT) => {
@@ -326,11 +366,11 @@ impl NativeRead {
         }
         let info = info(path, &before);
         if method == "capability.fs.stat" {
-            check_root(image)?;
+            settled()?;
             return Ok(json!({"info":info}));
         }
         if method == "capability.fs.read" && before.len() > CHUNK {
-            check_root(image)?;
+            settled()?;
             return Ok(json!({"ranged":info}));
         }
         let (offset, length) = if method == "capability.fs.readRange" {
@@ -368,7 +408,7 @@ impl NativeRead {
         if !same(&after, &before) || !same_stat_meta(&named_after, &before) {
             return Err(BrokerError::Invalid("read changed"));
         }
-        check_root(image)?;
+        settled()?;
         if method == "capability.fs.readRange" {
             Ok(json!({"base64":STANDARD.encode(bytes),"info":info}))
         } else {
