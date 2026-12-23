@@ -188,32 +188,12 @@ pub fn find(ctx: &Ctx, host: &Host, kind: &str) -> Result<KindPlugin, CoreError>
 
 /// The absolute folder a project's design system source lives in (`linkedSourcePath`), or `None`.
 fn linked_source(root: &str, repo: Option<&str>) -> Option<String> {
-    let repo = std::fs::canonicalize(repo?).ok()?;
-    let root = std::fs::canonicalize(root).ok()?;
-    let index = pacer_canvas::files::index(&root).ok()?;
-    let source = index["system"]["source"]
-        .as_str()
-        .filter(|s| !s.is_empty() && !s.contains('\0'))?;
-    let path = Path::new(source);
-    let below = if path.is_absolute() {
-        path.strip_prefix(&repo).ok()?.to_owned()
-    } else {
-        path.to_owned()
+    let source = |root: &Path| {
+        let index = pacer_canvas::files::index(root).ok()?;
+        index["system"]["source"].as_str().map(str::to_owned)
     };
-    let mut parts: Vec<&std::ffi::OsStr> = vec![];
-    for part in below.components() {
-        match part {
-            std::path::Component::Normal(p) => parts.push(p),
-            std::path::Component::CurDir => {}
-            _ => return None,
-        }
-    }
-    if parts.is_empty() {
-        return None;
-    }
-    let target =
-        std::fs::canonicalize(parts.iter().fold(repo.clone(), |p, part| p.join(part))).ok()?;
-    (target != repo && target.starts_with(&repo)).then(|| target.to_string_lossy().into_owned())
+    let folder = pacer_canvas_grant::linked_source(root, repo, &source)?;
+    Some(folder.to_string_lossy().into_owned())
 }
 
 /// `previewKind`: what turning the kind on would do, changing nothing.

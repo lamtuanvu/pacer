@@ -1885,10 +1885,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-canvas-grant"
+version = "0.0.0"
+dependencies = [
+ "nix 0.31.4",
+ "pacer-foundation",
+ "pacer-plugin-registry",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "pacer-canvas-kinds"
 version = "0.0.0"
 dependencies = [
  "pacer-canvas",
+ "pacer-canvas-grant",
  "pacer-canvas-protocol",
  "pacer-foundation",
  "pacer-messaging-ops",
@@ -2180,6 +2192,20 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "pacer-design"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "pacer-foundation",
+ "pacer-js-json",
+ "pacer-plugin-ops",
+ "regex",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]
@@ -2668,6 +2694,7 @@ name = "pacer-planners"
 version = "0.0.0"
 dependencies = [
  "hex",
+ "libc",
  "pacer-account-ops",
  "pacer-agent-connect",
  "pacer-config",
@@ -3184,11 +3211,13 @@ dependencies = [
  "pacer-agents",
  "pacer-assistant-ops",
  "pacer-canvas",
+ "pacer-canvas-grant",
  "pacer-canvas-kinds",
  "pacer-cleanup",
  "pacer-config",
  "pacer-config-ops",
  "pacer-core-bridge",
+ "pacer-design",
  "pacer-desktop-update",
  "pacer-discovery-ops",
  "pacer-dispatch-ops",

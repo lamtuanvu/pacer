@@ -29,6 +29,8 @@ pub enum PluginCaller {
     Executor {
         task_id: String,
         workdir: String,
+        /// The worktree pacer made for the task; `None` when it works in a folder it did not make.
+        worktree: Option<String>,
         repo: Option<String>,
         /// The task runs on another machine, so its folder means nothing here.
         remote: bool,
@@ -157,6 +159,7 @@ fn executor(ctx: &Ctx, token: &str) -> Result<PluginCaller, CoreError> {
     Ok(PluginCaller::Executor {
         task_id,
         workdir: workdir.to_owned(),
+        worktree: record["worktree"].as_str().map(str::to_owned),
         repo,
         remote,
     })

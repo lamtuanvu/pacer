@@ -33,5 +33,5 @@ These calls were already native, but answered differently from TypeScript:
 | MCP1-3 | `pacer mcp` run by a person at a terminal is the person's | Always a planner's | A client talks over a pipe. The planner sees less, never more |
 | MCP1-4 | With `PACER_ASSISTANT_GRANT` set outside `--assistant`, the session is a planner's | It has no tool at all | Existing native choice |
 | MCP1-5 | The token file is read whatever its mode, and the health probe waits 300 ms before a call | An unsafe token file is refused, and the probe waits up to 1.5 s, three times | Shared with every other native service call |
-| MCP1-6 | `pacer-design` tools work | They are listed once the design kind is on, and a call answers `isError` | N6c1 ports the plugin |
+| MCP1-6 | `pacer-design` tools work | Closed by N6c1, but `check`, `handoff` and `verify` still answer `isError` | N6c2 and N6c3 port those three |
 | MCP1-7 | A plugin error text is cut at 2,000 UTF-16 units | At 2,000 characters | Existing |

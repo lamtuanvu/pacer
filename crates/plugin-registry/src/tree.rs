@@ -78,6 +78,35 @@ fn invalid<T>(message: impl Into<String>) -> Result<T, TreeError> {
     Err(err("invalid_input", message))
 }
 
+/// `issue` (`src/plugins/tree-grant.ts`): the grant of `below` (a path an agent or a file may have chosen)
+/// under `root`, a real folder the host recorded, or why it may not be granted. No link is followed.
+pub fn issue(
+    home: &Path,
+    pacer_home: &Path,
+    name: &str,
+    (root, below): (&Path, &str),
+    mode: TreeMode,
+) -> Result<TreeGrant, TreeError> {
+    let parts = parts(below)?;
+    if !std::fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
+        return denied(format!(
+            "cannot grant {}: it is a link or not a directory",
+            root.display()
+        ));
+    }
+    let grant = TreeGrant {
+        name: name.to_owned(),
+        path: parts
+            .iter()
+            .fold(root.to_path_buf(), |p, part| p.join(part)),
+        mode,
+    };
+    // The checks of the call itself, made now so that a folder that may not be granted can be left out.
+    let soon = Instant::now() + std::time::Duration::from_secs(60);
+    TreeBroker::prepare(home, pacer_home, std::slice::from_ref(&grant), soon)?;
+    Ok(grant)
+}
+
 struct Tree {
     handle: String,
     grant: TreeGrant,

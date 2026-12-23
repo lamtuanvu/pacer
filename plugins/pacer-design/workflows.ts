@@ -3,11 +3,11 @@
 import dataMarkersMd from "../pacer-dev/prompts/data-markers.md" with { type: "text" };
 import openPrMd from "../pacer-dev/prompts/open-pr.md" with { type: "text" };
 import questionsMd from "../pacer-dev/prompts/questions.md" with { type: "text" };
-import reviseMd from "./prompts/revise.md" with { type: "text" };
-import systemMd from "./prompts/system.md" with { type: "text" };
-import variantMd from "./prompts/variant.md" with { type: "text" };
-import critiqueMd from "./prompts/critique.md" with { type: "text" };
-import designYaml from "./workflows/design.yaml" with { type: "text" };
+import reviseMd from "../../crates/design/assets/prompts/revise.md" with { type: "text" };
+import systemMd from "../../crates/design/assets/prompts/system.md" with { type: "text" };
+import variantMd from "../../crates/design/assets/prompts/variant.md" with { type: "text" };
+import critiqueMd from "../../crates/design/assets/prompts/critique.md" with { type: "text" };
+import designYaml from "../../crates/design/assets/workflows/design.yaml" with { type: "text" };
 
 export type WorkflowPage = { name: string; version: number; source: string; prompts: Record<string, string> };
 

@@ -28,6 +28,7 @@ pub mod install_apply_sync;
 pub use pacer_machine_ops::client_ops;
 use pacer_machine_ops::machine_identity;
 pub use pacer_task_ops::session_lifecycle_ops;
+pub mod canvas_grant;
 mod local_lists;
 mod meta_ops;
 pub mod op_slice;

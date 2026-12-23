@@ -1278,6 +1278,7 @@ pub async fn run_serve(
         .map(pacer_plugin_registry::policy::register);
     if let Some(host) = &plugin_registry {
         pacer_canvas::check::bind(&ctx, host);
+        crate::native::canvas_grant::bind(host);
     }
     // Run operations here answer HTTP callers: no caller directory to resolve a path against.
     pacer_workflow_run::mark_service_process();

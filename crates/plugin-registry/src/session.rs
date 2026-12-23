@@ -62,6 +62,10 @@ pub const BROKERED: &[&str] = &[
     "capability.secrets.check",
 ];
 
+/// Why `canvas.projects` cannot report a built screen: the renderer is not ported.
+const NO_BROWSER: &str =
+    "This build of pacer cannot load a built screen yet. Compare it with the board yourself.";
+
 /// Most refusals recorded in the activity log for one call.
 const MAX_RECORDS: usize = 10;
 
@@ -140,6 +144,8 @@ pub struct Session {
     command_guard: Option<CommandGuard>,
     /// This call was issued a folder of logs, so it may list it.
     lists: bool,
+    /// This call names a canvas project the caller may use.
+    canvas: bool,
 }
 
 /// What lets this call observe: the source and the checks made once, at opening.
@@ -372,6 +378,7 @@ impl Session {
             delegate: seal.delegate.clone(),
             command_guard: seal.endpoint_test.clone(),
             lists: resources.reads.iter().any(|r| r.kind == "codex-logs"),
+            canvas: seal.canvas.is_some(),
         })
     }
 
@@ -468,6 +475,9 @@ impl Session {
             || method.starts_with("capability.usage.state.")
         {
             return self.scoped(method, &params).await;
+        }
+        if method.starts_with("capability.canvas.") {
+            return self.canvas(method).await;
         }
         if method == "capability.identity.sign" {
             return self.identity_sign(params).await;
@@ -644,6 +654,40 @@ impl Session {
                 Err(rpc(&code, message))
             }
         }
+    }
+
+    /// `canvas.projects` (`src/plugins/capability-canvas.ts`), for the project the call names. The two
+    /// methods need pacer's own browser to load the built screen, which this build does not have: the
+    /// report says so as TypeScript does with no browser installed, and a result is recorded only for a
+    /// report of the same call.
+    async fn canvas(&mut self, method: &str) -> Result<Value, Value> {
+        let has = |names: &[String]| names.iter().any(|n| n == "canvas.projects");
+        let refusal = if !has(&self.declared) || !has(&self.granted) {
+            Some(format!("capability is not granted: {}", printable(method)))
+        } else if !self.canvas {
+            Some("this call names no canvas project".to_owned())
+        } else {
+            None
+        };
+        if let Some(why) = refusal {
+            self.record(method, &why).await;
+            return Err(rpc("capability_denied", why));
+        }
+        Err(match method {
+            "capability.canvas.urlReport" => {
+                let mut error = rpc("unavailable", "no_renderer");
+                error["data"]["hint"] = json!(NO_BROWSER);
+                error
+            }
+            "capability.canvas.verifyRecord" => rpc(
+                "not_allowed",
+                "no built screen was reported for this board in this call; a result is recorded only for one the host reported",
+            ),
+            _ => rpc(
+                "unknown_op",
+                format!("unknown host method {}", printable(method)),
+            ),
+        })
     }
 
     /// `fs.tree` and `usage.state`: declared, granted, issued to this call, then answered.

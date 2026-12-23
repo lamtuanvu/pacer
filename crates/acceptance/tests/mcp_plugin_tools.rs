@@ -421,8 +421,8 @@ fn no_other_session_reaches_a_plugin() {
     assert_eq!(rpc.finish(), Some(0));
 }
 
-/// The bundled `pacer-design` is listed like an installed one once its canvas kind is on. (Its calls are
-/// answered when its own piece lands.)
+/// The bundled `pacer-design` is listed and answers like an installed one once its canvas kind is on (what
+/// its tools do is `pacer_design.rs`).
 #[test]
 fn a_bundled_plugins_tools_are_listed_and_asked_the_same_way() {
     let w = world();
@@ -437,6 +437,8 @@ fn a_bundled_plugins_tools_are_listed_and_asked_the_same_way() {
     assert!(names.contains(&name.to_owned()));
     let asked = tool(&mut rpc, name, json!({}));
     assert_eq!(asked["_meta"]["pacer/plugin"], "pacer-design", "{asked}");
+    let rubric = tool(&mut rpc, "plugin__pacer-design__critique-rubric", json!({}));
+    assert_eq!(rubric["isError"], false, "{rubric}");
     assert_eq!(rpc.finish(), Some(0));
 }
 

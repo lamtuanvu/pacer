@@ -20,6 +20,7 @@ pacer-plugin-ops = { path = "../plugin-ops" }
 serde_json.workspace = true
 sha2 = "0.10"
 hex = "0.4"
+libc = "0.2"
 tokio.workspace = true
 toml = "0.8"
 

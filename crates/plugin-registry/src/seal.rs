@@ -99,6 +99,19 @@ pub struct FeatureCall {
     pub(crate) usage: bool,
 }
 
+/// The canvas project a call names, for a plugin that declares `canvas.projects`: checked for the caller
+/// before the plugin is asked anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasScope {
+    pub project: String,
+    /// The view the call acts in: `base`, or the executor's own task view.
+    pub view: String,
+    /// The real folder of that view.
+    pub root: PathBuf,
+    /// Where the host puts the report of a built screen: the call's read-only tree `built`.
+    pub built: PathBuf,
+}
+
 /// What one call is issued. The default issues nothing: a plugin then gets `config.get`,
 /// `log` and chunked results, and every other capability is denied.
 #[derive(Default)]
@@ -129,6 +142,8 @@ pub struct CallSeal {
     pub endpoint_test: Option<CommandGuard>,
     /// Set only for the host's own usage and notifier calls.
     pub feature: Option<FeatureCall>,
+    /// The project whose built screens `canvas.projects` may report and record.
+    pub canvas: Option<CanvasScope>,
     /// The account folder `${ACCOUNT_HOME}` stands for in the plugin's declared scopes.
     pub account_home: Option<PathBuf>,
 }
@@ -156,6 +171,7 @@ impl fmt::Debug for CallSeal {
             .field("delegate", &self.delegate.is_some())
             .field("endpoint_test", &self.endpoint_test.is_some())
             .field("feature", &self.feature)
+            .field("canvas", &self.canvas)
             .field("account_home", &self.account_home)
             .finish()
     }
@@ -452,6 +468,7 @@ impl Sealer for FileSealer {
             delegate: None,
             endpoint_test: None,
             feature: None,
+            canvas: None,
             account_home: None,
         }
     }

@@ -55,3 +55,22 @@ pub trait Observations: Send + Sync {
         cursor: u64,
     ) -> Result<pacer_plugin_host::EventBatch, String>;
 }
+
+/// The skill files of enabled plugins in the connected harnesses (`syncPluginSkills`). The planner crates
+/// are beside this one, so the process that has them sets it.
+pub trait SkillFollow: Send + Sync {
+    /// Plugin `id` was enabled (`taking`), disabled or removed: bring the harnesses in line. The lines are
+    /// what the person should know. Blocks.
+    fn follow(&self, ctx: &pacer_foundation::Ctx, id: &str, taking: bool) -> Vec<String>;
+}
+
+static SKILLS: std::sync::OnceLock<std::sync::Arc<dyn SkillFollow>> = std::sync::OnceLock::new();
+
+/// Set once per process; a later call is ignored.
+pub fn set_skill_follow(follow: std::sync::Arc<dyn SkillFollow>) {
+    let _ = SKILLS.set(follow);
+}
+
+pub(crate) fn skill_follow() -> Option<std::sync::Arc<dyn SkillFollow>> {
+    SKILLS.get().cloned()
+}
