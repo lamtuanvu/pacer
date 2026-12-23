@@ -453,6 +453,48 @@ mod tests {
         assert!(CallSeal::none(Caller::System).validate().is_ok());
     }
 
+    /// Only pacer's own endpoint test issues `PACER_ROLE` (plain) and `PACER_KEY_*` (secret), and it
+    /// issues no other refused name.
+    #[test]
+    fn only_the_endpoint_test_issues_a_key_or_a_role() {
+        let issue = |test: bool, plain: &str, secret: &str| {
+            let mut c = command(&["/usr/bin/true"]);
+            let pair = |name: &str, value: &str| {
+                (!name.is_empty()).then(|| HashMap::from([(name.to_owned(), value.to_owned())]))
+            };
+            c.env = pair(plain, "x");
+            c.secret_env = pair(secret, "endpoint:ep");
+            let mut seal = CallSeal::none(Caller::System);
+            seal.resources.commands.push(c);
+            if !secret.is_empty() {
+                seal.credentials.insert("endpoint:ep".into(), "k".into());
+            }
+            if test {
+                seal.endpoint_test = Some(Arc::new(|_| Ok(())));
+            }
+            seal.validate()
+        };
+        for (plain, secret) in [("PACER_ROLE", ""), ("", "PACER_KEY_EP")] {
+            let error = issue(false, plain, secret).unwrap_err();
+            assert!(error.contains("cannot be issued"), "{error}");
+            assert_eq!(issue(true, plain, secret), Ok(()));
+        }
+        for (plain, secret) in [
+            ("PACER_KEY_EP", ""),
+            ("LD_PRELOAD", ""),
+            ("PACER_HOME", ""),
+            ("", "PACER_ROLE"),
+            ("", "PACER_TOKEN"),
+            ("", "LD_PRELOAD"),
+        ] {
+            let error = issue(true, plain, secret).unwrap_err();
+            assert!(
+                error.contains("cannot be issued"),
+                "{plain}{secret}: {error}"
+            );
+        }
+    }
+
     #[test]
     fn reads_must_be_exact_absolute_files() {
         for (path, kind, ok) in [
