@@ -10,7 +10,10 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
-use pacer_lifecycle::policy::{PolicyGate, PolicyOutcome, PolicyPoint, PolicyRefusal, gate};
+use pacer_lifecycle::policy::{
+    POLICY_UNASKED, POLICY_UNASKED_HINT, PolicyGate, PolicyOutcome, PolicyPoint, PolicyRefusal,
+    gate,
+};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -71,6 +74,10 @@ pub(crate) async fn admit(ctx: &Ctx, asked: Asked<'_>, amend: Amend) -> Result<S
             .await
             .map_err(internal)?
     };
+    // Nothing asks again once the session runs, so an open policy refuses here as a closed one does.
+    if gate.unasked() {
+        return Err(CoreError::new(Code::Unavailable, POLICY_UNASKED).hint(POLICY_UNASKED_HINT));
+    }
     let input = json!({"goal": asked.goal, "repo": asked.repo, "kind": asked.kind,
         "requestedExecutor": asked.executor, "placement": asked.placement});
     let deadline = Instant::now() + DEADLINE;

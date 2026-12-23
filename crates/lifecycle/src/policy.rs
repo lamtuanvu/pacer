@@ -23,6 +23,12 @@ use std::{
 /// The message of every closed-mode refusal for a policy nothing can run.
 pub const POLICY_UNAVAILABLE: &str = "policy plugin unavailable in this build";
 
+/// The refusal of a request a policy plugin could veto, in a process that cannot ask it. An open
+/// policy must not read as no policy.
+pub const POLICY_UNASKED: &str = "A policy plugin is enabled and no service answers: this process does not run policy plugins itself, so the request is refused rather than admitted unasked.";
+pub const POLICY_UNASKED_HINT: &str =
+    "Start pacer serve (the service asks the plugin), or disable the policy plugin.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PolicyMode {
     Open,
@@ -169,6 +175,15 @@ pub struct PolicyGate {
 impl PolicyGate {
     pub fn new(snapshot: PolicySnapshot, hooks: Vec<Arc<dyn PolicyHook>>) -> Self {
         Self { snapshot, hooks }
+    }
+
+    /// An installed policy nothing in this process can ask: the gate was made without a plugin
+    /// owner. `apply` only notes it in open mode; a caller nobody asks again must refuse.
+    pub fn unasked(&self) -> bool {
+        self.snapshot
+            .installed
+            .iter()
+            .any(|id| !self.hooks.iter().any(|hook| hook.id() == id))
     }
 
     /// `applyPolicy`. Runs outside every task lock; the caller re-checks its context after.

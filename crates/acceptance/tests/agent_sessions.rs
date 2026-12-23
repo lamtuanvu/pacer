@@ -664,6 +664,66 @@ fn a_policy_decides_about_a_conversation_before_a_task_exists() {
     assert_eq!(conversations(&sb), count);
 }
 
+/// A bare `pacer api --stdio` runs no plugins. It refuses to start anything a policy could veto, in
+/// open mode as in closed, and says so; the running service is not consulted either way.
+#[test]
+fn a_policy_that_cannot_be_asked_over_stdio_starts_nothing() {
+    for mode in ["open", "closed"] {
+        let (sb, service, dir) = policy_world(mode);
+        let _release = Release(sb.pacer_home());
+        let allow = json!({"verdict": "allow"});
+        verdicts(&dir, &allow, &allow);
+        let agent_session = ok(&sb, &service, "session.agent.create", agent("one"));
+        started(&sb, &agent_dir(&sb, &agent_session));
+        let ended = ok(&sb, &service, "session.agent.end", change(&agent_session));
+        checked(&sb);
+        let params = conversation(&sb, &service, "first", "claude-code");
+        let talk = ok(&sb, &service, "session.create", params);
+        let id = talk["task_id"].as_str().unwrap();
+        let run = PathBuf::from(task(&sb, id)["run"]["dir"].as_str().unwrap());
+        started(&sb, &run);
+        fs::write(run.join("go"), "").unwrap();
+        assert!(sb.wait_until(WAIT, || task(&sb, id)["state"] == "done"));
+
+        verdicts(&dir, &json!({"verdict": "veto", "reason": "never"}), &allow);
+        let _ = fs::remove_file(dir.join("calls.txt"));
+        let second = conversation(&sb, &service, "second", "claude-code");
+        let talk = task(&sb, id);
+        let count = conversations(&sb);
+        let before = task(&sb, TASK);
+        let mut rpc = sb.stdio();
+        rpc.call("hello", json!({"protocol": 3}));
+        for (op, params) in [
+            ("session.create", second),
+            (
+                "session.resume",
+                json!({"id": id, "expect_rev": talk["rev"]}),
+            ),
+            ("session.agent.create", agent("two")),
+            ("session.agent.retry", change(&ended)),
+            ("session.agent.resume", change(&ended)),
+        ] {
+            let reply = rpc.call(op, params);
+            let error = &reply["error"];
+            assert_eq!(error["data"]["code"], "unavailable", "{mode} {op}: {reply}");
+            let text = error["message"].as_str().unwrap();
+            assert!(
+                text.contains("rather than admitted unasked"),
+                "{mode} {op}: {text}"
+            );
+        }
+        drop(rpc);
+        assert!(
+            !dir.join("calls.txt").exists(),
+            "{mode}: the plugin was asked"
+        );
+        assert_eq!((conversations(&sb), task(&sb, id)), (count, talk), "{mode}");
+        assert_eq!(task(&sb, TASK), before, "{mode}");
+        assert_eq!(sessions(&sb, &service).len(), 1, "{mode}");
+        assert_eq!(sessions(&sb, &service)[0]["attempt"], 1, "{mode}");
+    }
+}
+
 // ---- accounts ----
 
 /// An endpoint account: the agent gets the rendered configuration and the key, nothing on disk
