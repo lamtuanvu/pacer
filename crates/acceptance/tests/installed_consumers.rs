@@ -343,3 +343,108 @@ fn a_declining_notifier_falls_back_to_the_desktop_command_or_leaves_it_owed() {
     assert!(w.sb.wait_until(Duration::from_secs(40), || !handoff.exists()));
     drop(service);
 }
+
+/// A plugins folder pacer will not list (writable by the group, a link, a file, unreadable) takes only the
+/// installed plugins away. What pacer does itself goes on as with none installed, one activity line says
+/// why, and a policy plugin that cannot be read any more still refuses new work.
+#[test]
+fn an_unusable_plugins_folder_leaves_pacers_own_features_and_closes_a_closed_policy() {
+    for case in ["writable by the group", "a link", "a file", "unreadable"] {
+        let w = world("", true);
+        let home = w.sb.pacer_home();
+        let strategy = home.join("strategy.yaml");
+        let text = fs::read_to_string(&strategy).unwrap();
+        let grant =
+            "    fx-policy: {version: 1.0.0, capabilities: [log], mcpTools: [], policy: true}\n";
+        let closed = text.replace(
+            "  installed:\n",
+            &format!("  policy: {{mode: closed}}\n  installed:\n{grant}"),
+        );
+        assert_ne!(closed, text);
+        fs::write(&strategy, closed).unwrap();
+        let policy = home.join("plugins/fx-policy");
+        fs::create_dir(&policy).unwrap();
+        fs::set_permissions(&policy, PermissionsExt::from_mode(0o755)).unwrap();
+        let manifest = json!({"id": "fx-policy", "version": "1.0.0", "publisher": "fixture", "host": ">=1.13.0",
+            "tier": "free", "reentrant": false, "entry": "run.sh", "capabilities": [{"name": "log"}],
+            "contributes": {"policy": {}}});
+        fs::write(policy.join("pacer-plugin.json"), manifest.to_string()).unwrap();
+        fs::set_permissions(
+            policy.join("pacer-plugin.json"),
+            PermissionsExt::from_mode(0o644),
+        )
+        .unwrap();
+        fs::write(policy.join("run.sh"), DRIVER).unwrap();
+        fs::set_permissions(policy.join("run.sh"), PermissionsExt::from_mode(0o755)).unwrap();
+
+        let sessions = w.sb.home().join(".codex/sessions/2026/12");
+        fs::create_dir_all(&sessions).unwrap();
+        let date = std::process::Command::new("date")
+            .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
+            .output()
+            .unwrap();
+        let at = String::from_utf8(date.stdout).unwrap().trim().to_owned();
+        let event = json!({"timestamp": at, "payload": {"rate_limits": {"primary":
+            {"used_percent": 12.0, "window_minutes": 10080, "resets_at": now() + 90_000.0}}}});
+        fs::write(sessions.join("rollout-a.jsonl"), format!("{event}\n")).unwrap();
+        let log = w.sb.scratch("os").join("ran");
+        for name in ["osascript", "notify-send"] {
+            w.sb.stub_script(name, &format!("echo \"$*\" >> '{}'", log.display()));
+        }
+        let handoff = w.owe_notification();
+
+        let root = home.join("plugins");
+        let aside = home.join("aside");
+        match case {
+            "writable by the group" => {
+                fs::set_permissions(&root, PermissionsExt::from_mode(0o775)).unwrap();
+            }
+            "unreadable" => fs::set_permissions(&root, PermissionsExt::from_mode(0o000)).unwrap(),
+            _ => {
+                fs::rename(&root, &aside).unwrap();
+                if case == "a link" {
+                    std::os::unix::fs::symlink(&aside, &root).unwrap();
+                } else {
+                    fs::write(&root, "not a folder").unwrap();
+                }
+            }
+        }
+        let service = w.sb.serve_ready();
+        let codex = w.codex(&service);
+        assert_eq!(codex["windows"][0]["usedPct"], 12.0, "{case}: {codex}");
+        for _ in 0..2 {
+            let out = w.ok(&service, "dispatch.refresh", json!({"force": true}));
+            assert_eq!(out["state"], "ok", "{case}: {out}");
+        }
+        assert!(
+            w.sb.wait_until(Duration::from_secs(40), || !handoff.exists()),
+            "{case}"
+        );
+        let shown = fs::read_to_string(&log).unwrap();
+        assert!(shown.contains("Task failed Fix it"), "{case}: {shown}");
+        let activity = fs::read_to_string(home.join("state/activity.jsonl")).unwrap();
+        let why = "Installed plugins are not used: the plugins folder ";
+        assert_eq!(activity.matches(why).count(), 1, "{case}: {activity}");
+
+        let brief = json!({"goal": "x", "repo": w.sb.repo(), "difficulty": "simple"});
+        let refused = w.sb.http(&service, "task.delegate", brief);
+        assert_ne!(refused.status, 200, "{case}: {}", refused.body);
+        assert!(
+            refused
+                .body
+                .contains("Granted plugin fx-policy cannot be verified"),
+            "{case}: {}",
+            refused.body
+        );
+        let tasks = w.ok(&service, "task.list", json!({}));
+        assert_eq!(tasks["tasks"], json!([]), "{case}");
+        drop(service);
+        if case == "unreadable" {
+            fs::set_permissions(&root, PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        assert!(
+            !root.join(ID).join("env.txt").exists(),
+            "{case}: a plugin was started"
+        );
+    }
+}

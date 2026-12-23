@@ -28,6 +28,8 @@ struct Fake {
     answers: HashMap<&'static str, bool>,
     seen: Mutex<Vec<String>>,
     sent: Mutex<Vec<Value>>,
+    /// Every ask passes its deadline.
+    hangs: std::sync::atomic::AtomicBool,
 }
 
 impl ConsumerPlugins for Fake {
@@ -54,6 +56,9 @@ impl ConsumerPlugins for Fake {
     fn notify(&self, _: &Ctx, id: &str, message: Value) -> Result<bool, AskError> {
         self.seen.lock().unwrap().push(id.into());
         self.sent.lock().unwrap().push(message);
+        if self.hangs.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(AskError::Pacer(CoreError::new(Code::PluginTimeout, "late")));
+        }
         let answer = self.answers.get(id).copied();
         answer.ok_or_else(|| AskError::Plugin("secret detail".into()))
     }
@@ -103,6 +108,7 @@ fn world(
         answers: answers.iter().copied().collect(),
         seen: Mutex::default(),
         sent: Mutex::default(),
+        hangs: Default::default(),
     });
     let os = OsNotifier::with_platform(Platform::Linux).with_search_path(bin.as_os_str());
     World {
@@ -179,13 +185,50 @@ fn a_failing_notifier_is_logged_and_the_os_one_still_shows_it() {
     assert_eq!((w.seen(), w.os_runs()), (vec!["zz".to_owned()], 1));
 }
 
+/// Plugins that cannot be listed never silence pacer's own notifier. It reads the same configuration
+/// itself, so one that is switched off, or cannot be read, still shows nothing.
 #[test]
-fn unreadable_plugins_deliver_nothing_and_say_so() {
+fn with_plugins_unreadable_the_desktop_notifier_still_decides_for_itself() {
     let w = world(None, &[], Some(0));
     assert!(w.notifier.available(&w.ctx));
-    assert!(!w.deliver());
+    assert!(w.deliver());
     assert_eq!(w.seen(), ["pacer-notify: notifier discovery failed"]);
-    assert_eq!(w.os_runs(), 0);
+    assert_eq!(w.os_runs(), 1);
+    let strategy = w.dir.path().join("strategy.yaml");
+    let base = std::fs::read_to_string(&strategy).unwrap();
+    for text in [
+        format!("{base}plugins: {{disabled: [pacer-notify]}}\n"),
+        "a: [".to_owned(),
+    ] {
+        std::fs::write(&strategy, text).unwrap();
+        assert!(!w.deliver());
+    }
+    assert_eq!(w.os_runs(), 1);
+}
+
+/// A notifier that hangs is waited for once in a pass, however many notifications wait; the desktop one
+/// shows them all, and the next pass asks it again.
+#[test]
+fn a_hung_notifier_is_asked_once_in_a_pass() {
+    let item = |n: u32| {
+        json!({"id": format!("update:{n}"), "kind": "update", "severity": "decide", "title": "T",
+            "detail": "v2", "actions": [], "since": 1000, "notify": "important"})
+    };
+    let w = world(Some(vec![("fx", ON), ("pacer-notify", ON)]), &[], Some(0));
+    w.fake
+        .hangs
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let pass = |items: &[Value]| {
+        let mut acknowledged = false;
+        dispatch(&w.ctx, items, &[], &w.notifier, || acknowledged = true);
+        acknowledged
+    };
+    assert!(pass(&[item(1), item(2), item(3)]));
+    assert_eq!(w.seen(), ["fx", "fx: notifier.deliver failed"]);
+    assert_eq!(w.os_runs(), 3);
+    assert!(pass(&[item(4)]));
+    assert_eq!(w.seen().len(), 4);
+    assert_eq!(w.os_runs(), 4);
 }
 
 /// An installed notifier is enough where the platform has no command, and it has its own full time.

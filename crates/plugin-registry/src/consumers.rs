@@ -6,6 +6,7 @@
 
 use crate::{
     CallError, Host,
+    discover::list_root,
     endpoint::which,
     seal::{CallSeal, Caller, FeatureCall},
     usage_state::{StateStore, StoreKind},
@@ -23,7 +24,7 @@ use pacer_plugin_ops::{
     },
     public::Entry,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -88,6 +89,8 @@ impl Admission {
 struct Asker {
     host: Arc<Host>,
     admission: Admission,
+    /// Why the plugins folder cannot be used, once it was reported.
+    reported: Mutex<Option<String>>,
 }
 
 struct PluginConsumers {
@@ -103,6 +106,7 @@ pub(crate) fn register(host: &Arc<Host>, runtime: tokio::runtime::Handle) -> Con
             asker: Arc::new(Asker {
                 host: host.clone(),
                 admission: Admission::new(),
+                reported: Mutex::default(),
             }),
             runtime,
         }),
@@ -119,6 +123,38 @@ fn own_reply(id: &str, text: &str) -> Option<String> {
 }
 
 impl Asker {
+    /// The registry's rows. With a plugins folder that cannot be listed there is no installed plugin to
+    /// ask, and the bundled rows remain: pacer's own readers and notifier need nothing from that folder.
+    /// Only these features may read it so; a policy that cannot be read still refuses.
+    fn entries(&self, ctx: &Ctx) -> Result<Vec<Entry>, CoreError> {
+        let listed = self.host.snapshot(ctx);
+        let problem = match &listed {
+            Ok(_) => None,
+            Err(_) => list_root(&self.host.config().pacer_home).err(),
+        };
+        self.report(ctx, problem.as_deref());
+        if problem.is_none() {
+            return listed;
+        }
+        let (config, _) = self.host.grants(ctx)?;
+        Ok(self.host.bundled_rows(ctx, &config))
+    }
+
+    /// One activity line when the folder becomes unusable or the reason changes, not one per call.
+    fn report(&self, ctx: &Ctx, problem: Option<&str>) {
+        let mut reported = self.reported.lock().unwrap_or_else(|e| e.into_inner());
+        if reported.as_deref() == problem {
+            return;
+        }
+        *reported = problem.map(str::to_owned);
+        drop(reported);
+        if let Some(problem) = problem {
+            let text = format!("Installed plugins are not used: {problem}");
+            let line = json!({"kind": "plugin_state", "level": "warn", "text": text});
+            let _ = pacer_store::append_activity(ctx, line);
+        }
+    }
+
     /// One call within `deadline`: admission, start and handshake included.
     async fn ask(
         &self,
@@ -174,7 +210,7 @@ fn pin(ctx: &Ctx, commands: &mut [CommandResource]) {
 
 /// `usageCallSpec`'s resources (built by `pacer-status`) as a seal.
 fn usage_seal(ctx: &Ctx, ask: &UsageAsk) -> Option<CallSeal> {
-    let mut resources: CallResources = serde_json::from_value(serde_json::json!({
+    let mut resources: CallResources = serde_json::from_value(json!({
         "reads": ask.resources["reads"], "commands": ask.resources["commands"],
     }))
     .ok()?;
@@ -236,7 +272,7 @@ fn notify_command(platform: &str, title: &str, body: &str) -> Vec<CommandResourc
 
 impl ConsumerPlugins for PluginConsumers {
     fn entries(&self, ctx: &Ctx) -> Result<Vec<Entry>, CoreError> {
-        self.asker.host.snapshot(ctx)
+        self.asker.entries(ctx)
     }
 
     fn usage<'a>(&'a self, ctx: &'a Ctx, id: &'a str, ask: UsageAsk) -> UsageAnswer<'a> {

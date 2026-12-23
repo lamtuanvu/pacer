@@ -52,6 +52,8 @@ pub trait Notifier: Send + Sync {
     fn available(&self, _: &Ctx) -> bool {
         true
     }
+    /// A pass over the waiting notifications begins.
+    fn begin_pass(&self) {}
     /// The longest one delivery may take. A notifier must end within it by itself.
     fn bound(&self, _: &Ctx) -> Duration {
         DELIVER_BOUND
@@ -269,6 +271,7 @@ pub fn dispatch_with_diagnostic(
     let (sent, pending, mut failed) = decided?;
     // No lock is held here: a slow or hung notifier cannot stall other writers of the ledger.
     let asked = pending.len();
+    notifier.begin_pass();
     let delivered: Vec<Candidate> = pending
         .into_iter()
         .filter_map(|p| {

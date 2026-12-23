@@ -40,7 +40,8 @@ pub type UsageAnswer<'a> = Pin<Box<dyn Future<Output = Result<Value, AskError>> 
 /// What a plugin host offers these features. Only an installed (folder) plugin is asked through it:
 /// a bundled one is code of the feature itself.
 pub trait ConsumerPlugins: Send + Sync {
-    /// The registry's rows, bundled and installed. Starts nothing.
+    /// The registry's rows, bundled and installed. Starts nothing. An installed plugins folder that
+    /// cannot be listed holds none; an error means the plugin configuration cannot be read.
     fn entries(&self, ctx: &Ctx) -> Result<Vec<Entry>, CoreError>;
     /// `usage.read` of plugin `id`, within the method's 10 s; the reading is checked.
     fn usage<'a>(&'a self, ctx: &'a Ctx, id: &'a str, ask: UsageAsk) -> UsageAnswer<'a>;
