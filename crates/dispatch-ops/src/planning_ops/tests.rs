@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::result_large_err)]
 use super::*;
 use std::collections::HashMap;
 
@@ -224,4 +224,132 @@ fn the_schedule_reads_as_typescript_reads_it() {
     );
     std::fs::remove_file(&path).unwrap();
     assert_eq!(read_schedule_js(&ctx).1, json!({}));
+}
+
+/// Installed observation plugins, faked: `answer` gives each ask's result, and the waits are kept.
+struct Observers {
+    rows: Vec<(&'static str, &'static str)>,
+    answer: fn(&str, &Value) -> Option<Value>,
+    asked: std::sync::Mutex<Vec<(String, Value, Duration)>>,
+}
+
+impl pacer_plugin_ops::consumers::ConsumerPlugins for Observers {
+    fn entries(&self, _: &Ctx) -> Result<Vec<pacer_plugin_ops::public::Entry>, CoreError> {
+        let row = |(id, state): &(&str, &str)| {
+            serde_json::from_value(json!({
+                "id": id, "manifest": {"contributes": {"observation": {}}}, "bundled": false,
+                "grant": {}, "state": state, "error": null, "pid": null, "served": [],
+                "protocol": null, "restarts": 0,
+            }))
+            .unwrap()
+        };
+        Ok(self.rows.iter().map(row).collect())
+    }
+    fn usage<'a>(
+        &'a self,
+        _: &'a Ctx,
+        _: &'a str,
+        _: pacer_plugin_ops::consumers::UsageAsk,
+    ) -> pacer_plugin_ops::consumers::UsageAnswer<'a> {
+        unreachable!()
+    }
+    fn notify(
+        &self,
+        _: &Ctx,
+        _: &str,
+        _: Value,
+    ) -> Result<bool, pacer_plugin_ops::consumers::AskError> {
+        unreachable!()
+    }
+    fn observe(&self, ctx: &Ctx, asks: Vec<(String, Value)>, wait: Duration) -> Vec<Option<Value>> {
+        // Nothing of the store is held while plugins answer: another writer gets in.
+        let mut other = open(ctx).unwrap();
+        let db = other.tasks.connection().unwrap();
+        db.execute_batch("BEGIN IMMEDIATE; COMMIT;").unwrap();
+        let mut asked = self.asked.lock().unwrap();
+        asks.into_iter()
+            .map(|(id, params)| {
+                let answer = (self.answer)(&id, &params);
+                asked.push((id, params, wait));
+                answer
+            })
+            .collect()
+    }
+    fn warn(&self, _: &str, _: &str) {}
+}
+
+/// The rows of `ask` as a plugin would write them, naming another source.
+fn told(ask: &Value, value: Value) -> Value {
+    json!([{"source": "status-cache", "scope": ask["scope"], "method": ask["method"],
+        "state": "known", "observedAt": 1.0, "expiresAt": 4e9, "value": value}])
+}
+
+#[tokio::test]
+async fn observation_plugins_are_asked_after_the_status_and_feed_the_models() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path(), &[]);
+    seed(
+        &ctx,
+        "planner: codex\naccounts: {codex: {kind: codex}}\nrunners: {codex: {models: [{id: gpt-5, tier: medium}]}}\ndispatch: {timeoutMs: 2500}\n",
+        &[],
+    );
+    let status = json!({"generatedAt": 1_700_000_000.0, "accounts": [{"name": "codex", "capturedAt": null}],
+        "providers": [{"id": "codex", "account": "codex", "installed": true, "stale": false, "usage": "unmetered", "windows": []}]});
+    let plain = refresh_observations(&ctx, &status, None, true).unwrap();
+    let fake = std::sync::Arc::new(Observers {
+        rows: vec![("fx-b", "idle"), ("fx-off", "disabled"), ("fx-a", "ready")],
+        answer: |id, ask| match (id, ask["method"].as_str().unwrap()) {
+            ("fx-b", _) => Some(json!([])),
+            (_, "models") => Some(told(
+                ask,
+                json!({"models": [{"id": "gpt-5"}, {"id": "o9"}]}),
+            )),
+            (_, "capabilities") => Some(told(ask, json!({"tools": true}))),
+            (_, "usage") => None,
+            (_, "health") => Some(json!({"not": "a list"})),
+            _ => Some(json!([])),
+        },
+        asked: std::sync::Mutex::default(),
+    });
+    let _guard = pacer_plugin_ops::consumers::set_provider(&ctx.pacer_home, fake.clone());
+    let out = refresh_observations(&ctx, &status, None, true).unwrap();
+    // Two scopes (the runner, and its model), two plugins, five methods; one wait for all.
+    let asked = std::mem::take(&mut *fake.asked.lock().unwrap());
+    assert_eq!(asked.len(), 20);
+    let ids: Vec<&str> = asked[..10].iter().map(|(id, ..)| id.as_str()).collect();
+    assert_eq!(ids, [vec!["fx-a"; 5], vec!["fx-b"; 5]].concat());
+    assert_eq!(asked[0].1["method"], "models");
+    assert!(
+        asked
+            .iter()
+            .all(|(.., wait)| *wait == Duration::from_millis(2500))
+    );
+    assert!(
+        asked[0].1["scope"].get("binding").is_none()
+            && asked[10].1["scope"].get("binding").is_some()
+    );
+    // Per scope: two rows, two failures. An empty answer adds nothing.
+    assert_eq!(
+        out["observations"].as_u64(),
+        Some(plain["observations"].as_u64().unwrap() + 8)
+    );
+    assert_eq!(
+        (out["state"].as_str(), out["errors"].as_u64()),
+        (Some("partial"), Some(4))
+    );
+    assert_eq!(
+        out["known"].as_u64(),
+        Some(plain["known"].as_u64().unwrap() + 4)
+    );
+    assert_eq!(
+        out["retryAt"],
+        json!(1_700_000_060.123),
+        "30 s doubled once"
+    );
+    // What they know reaches the inventory routing reads, under the plugin's own name.
+    let models = dispatch_models(&ctx, json!({})).await.unwrap();
+    let sources: Vec<&str> = (models["advertised"].as_array().unwrap().iter())
+        .map(|m| m["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(sources, ["plugin:fx-a"; 4], "{models}");
 }

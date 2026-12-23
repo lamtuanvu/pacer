@@ -22,6 +22,7 @@ pacer-plugin-protocol = { path = "../plugin-protocol" }
 pacer-plugin-runtime = { path = "../plugin-runtime" }
 pacer-store = { path = "../store" }
 base64 = "0.22"
+futures = "0.3"
 nix = { version = "0.31", features = ["dir", "fs", "signal", "user"] }
 libc = "0.2"
 uuid = { version = "1", features = ["v4"] }

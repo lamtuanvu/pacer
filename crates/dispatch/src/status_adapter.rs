@@ -9,6 +9,8 @@ use crate::observation::{METHODS, parse_observation};
 
 /// The adapter id, which is every observation's `source`.
 pub const STATUS_SOURCE: &str = "status-cache";
+/// Most rows one adapter may answer for one scope and method.
+const MAX_ROWS: usize = 64;
 
 fn find<'a>(list: Option<&'a Value>, key: &str, value: Option<&Value>) -> Option<&'a Value> {
     list.and_then(Value::as_array)?
@@ -103,51 +105,74 @@ fn observe(status: &Value, scope: &Value, method: &str, now: f64) -> Result<Vec<
     Ok(vec![out])
 }
 
+/// The one row `collectObservations` gives when an adapter has no usable answer: `source`'s own row in
+/// `state` at `now`.
+fn empty(source: &str, scope: &Value, method: &str, state: &str, now: f64) -> Object {
+    let value = json!({"source": source, "scope": scope, "method": method,
+        "state": state, "observedAt": num(now), "expiresAt": num(now)});
+    value.as_object().cloned().unwrap_or_default()
+}
+
+/// What `collectObservations` keeps of adapter `source`'s answer for one scope and method. `None`
+/// stands for a thrown error or a timeout: like an answer that is no list, is over 64 rows or has a
+/// malformed row, it is one `error` row. A row about another source, scope or method, or with
+/// impossible times, is an `error` row in its place; a known one already expired is `unknown`.
+pub fn observation_rows(
+    source: &str,
+    scope: &Value,
+    method: &str,
+    answer: Option<&Value>,
+    now: f64,
+) -> Vec<Object> {
+    let error = || empty(source, scope, method, "error", now);
+    let parsed: Option<Vec<Object>> = answer
+        .and_then(Value::as_array)
+        .filter(|rows| rows.len() <= MAX_ROWS)
+        .and_then(|rows| rows.iter().map(parse_observation).collect());
+    let Some(parsed) = parsed else {
+        return vec![error()];
+    };
+    parsed
+        .into_iter()
+        .map(|mut o| {
+            let field = |key: &str| o["scope"].get(key);
+            if o["source"] != source
+                || o["method"] != method
+                || field("runner") != scope.get("runner")
+                || field("account") != scope.get("account")
+                || !same_json(field("binding"), scope.get("binding"))
+                || at(&o, "observedAt") > now
+                || at(&o, "expiresAt") < at(&o, "observedAt")
+            {
+                return error();
+            }
+            if at(&o, "expiresAt") <= now && o["state"] == "known" {
+                o.insert("state".into(), json!("unknown"));
+                o.remove("value");
+            }
+            o
+        })
+        .collect()
+}
+
 /// `collectObservations(ctx, [statusObservationAdapter(status)], scopes)`: for each
-/// scope and method, `unsupported` for methods the adapter lacks, `error` for
-/// malformed or inconsistent output, and `unknown` for a known reading that has
-/// already expired.
+/// scope and method, `unsupported` for methods the adapter lacks, else its checked rows.
 pub fn status_observations(status: &Value, scopes: &[Value], now: f64) -> Vec<Object> {
     let mut out = Vec::new();
     for scope in scopes {
         for method in METHODS {
-            let empty = |state: &str| {
-                let value = json!({"source": STATUS_SOURCE, "scope": scope, "method": method,
-                    "state": state, "observedAt": num(now), "expiresAt": num(now)});
-                value.as_object().cloned().unwrap_or_default()
-            };
             if !matches!(*method, "health" | "usage") {
-                out.push(empty("unsupported"));
+                out.push(empty(STATUS_SOURCE, scope, method, "unsupported", now));
                 continue;
             }
-            let Ok(raw) = observe(status, scope, method, now) else {
-                out.push(empty("error"));
-                continue;
-            };
-            let parsed: Option<Vec<Object>> = raw.iter().map(parse_observation).collect();
-            let Some(parsed) = parsed else {
-                out.push(empty("error"));
-                continue;
-            };
-            for mut o in parsed {
-                let field = |key: &str| o["scope"].get(key);
-                if o["source"] != STATUS_SOURCE
-                    || o["method"] != *method
-                    || field("runner") != scope.get("runner")
-                    || field("account") != scope.get("account")
-                    || !same_json(field("binding"), scope.get("binding"))
-                    || at(&o, "observedAt") > now
-                    || at(&o, "expiresAt") < at(&o, "observedAt")
-                {
-                    out.push(empty("error"));
-                    continue;
-                }
-                if at(&o, "expiresAt") <= now && o["state"] == "known" {
-                    o.insert("state".into(), json!("unknown"));
-                    o.remove("value");
-                }
-                out.push(o);
-            }
+            let answer = observe(status, scope, method, now).ok().map(Value::Array);
+            out.extend(observation_rows(
+                STATUS_SOURCE,
+                scope,
+                method,
+                answer.as_ref(),
+                now,
+            ));
         }
     }
     out

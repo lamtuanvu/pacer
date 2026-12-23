@@ -254,16 +254,25 @@ pub fn load(dir: &Path, id: &str) -> Result<Loaded, String> {
     Ok(Loaded { manifest, entry })
 }
 
-/// Every folder under `<pacer_home>/plugins`, in name order. A missing folder is none;
-/// a plugins folder that is itself unsafe is an error (nothing under it can be trusted).
-pub fn scan(pacer_home: &Path) -> Result<Vec<Found>, String> {
+/// The plugins folder's listing, `None` when it is missing. A folder that is itself unsafe is an
+/// error: nothing under it can be trusted.
+pub(crate) fn list_root(pacer_home: &Path) -> Result<Option<fs::ReadDir>, String> {
     let root = guard::plugins_root(pacer_home);
     let listing = match fs::read_dir(&root) {
         Ok(listing) => listing,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("the plugins folder cannot be read: {e}")),
     };
     guard::check_dir(&root).map_err(|e| format!("the plugins folder is unsafe: {e}"))?;
+    Ok(Some(listing))
+}
+
+/// Every folder under `<pacer_home>/plugins`, in name order ([`list_root`]'s rules).
+pub fn scan(pacer_home: &Path) -> Result<Vec<Found>, String> {
+    let root = guard::plugins_root(pacer_home);
+    let Some(listing) = list_root(pacer_home)? else {
+        return Ok(Vec::new());
+    };
     let mut names: Vec<String> = listing
         .filter_map(Result::ok)
         .filter_map(|e| e.file_name().into_string().ok())

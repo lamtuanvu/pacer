@@ -32,6 +32,7 @@ use pacer_lifecycle::policy::{
     ProviderGuard, set_provider,
 };
 use pacer_plugin_host::PolicyPrivacy;
+use pacer_plugin_ops::consumers::ConsumerGuard;
 use pacer_routing::classifier::{ClassifierGuard, set_classifier_provider};
 use serde_json::{Value, json};
 use std::{
@@ -64,10 +65,16 @@ pub struct PluginPolicy {
     runtime: tokio::runtime::Handle,
 }
 
-/// What a service registers for its home: policy answers, decision engines, classifier adapters and
-/// endpoint plugins.
+/// What a service registers for its home: policy answers, decision engines, classifier adapters,
+/// endpoint plugins, and the usage readers, notifiers and observation sources.
 #[allow(dead_code)] // held for their `Drop`
-pub struct Providers(ProviderGuard, EngineGuard, ClassifierGuard, EndpointGuard);
+pub struct Providers(
+    ProviderGuard,
+    EngineGuard,
+    ClassifierGuard,
+    EndpointGuard,
+    ConsumerGuard,
+);
 
 /// Make the plugins of `host` answer policy decisions (and dispatch decision engines) until
 /// the guard drops. Call from the service's runtime.
@@ -91,6 +98,7 @@ pub fn register(host: &Arc<Host>) -> Providers {
         engines,
         classifiers,
         endpoints,
+        crate::consumers::register(host, tokio::runtime::Handle::current()),
     )
 }
 

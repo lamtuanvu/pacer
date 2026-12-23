@@ -90,6 +90,15 @@ pub type LazyCredential = std::sync::Arc<dyn Fn() -> Result<Option<String>, Stri
 /// its own value in place of the one it issued, or why the command may not run.
 pub type CommandGuard = Arc<dyn Fn(&str) -> Result<Option<(String, String)>, String> + Send + Sync>;
 
+/// Marks a call the registry itself makes for a usage reader or a notifier ([`crate::consumers`]), whose
+/// fixed commands TypeScript issues by bare name: one that is not installed answers 127, and the
+/// child gets the minimal environment of that program. Only the registry can make one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FeatureCall {
+    /// `usage.read`: the call may also be issued the account's Codex logs and one live Codex read.
+    pub(crate) usage: bool,
+}
+
 /// What one call is issued. The default issues nothing: a plugin then gets `config.get`,
 /// `log` and chunked results, and every other capability is denied.
 #[derive(Default)]
@@ -118,6 +127,8 @@ pub struct CallSeal {
     /// account's `PACER_KEY_<NAME>`, as TypeScript issues them. A program named without a path was
     /// not found: running it answers 127.
     pub endpoint_test: Option<CommandGuard>,
+    /// Set only for the host's own usage and notifier calls.
+    pub feature: Option<FeatureCall>,
     /// The account folder `${ACCOUNT_HOME}` stands for in the plugin's declared scopes.
     pub account_home: Option<PathBuf>,
 }
@@ -144,6 +155,7 @@ impl fmt::Debug for CallSeal {
             )
             .field("delegate", &self.delegate.is_some())
             .field("endpoint_test", &self.endpoint_test.is_some())
+            .field("feature", &self.feature)
             .field("account_home", &self.account_home)
             .finish()
     }
@@ -227,8 +239,14 @@ impl CallSeal {
         {
             return Err("too many issued commands or credentials".into());
         }
+        let usage = self.feature.is_some_and(|f| f.usage);
+        // `codex-logs` is a whole folder: only the sessions of the account the call is for.
+        let sessions = self.account_home.as_ref().map(|home| home.join("sessions"));
         for read in &r.reads {
-            if read.kind != "file" {
+            let logs = usage
+                && read.kind == "codex-logs"
+                && sessions.as_deref() == Some(Path::new(&read.path));
+            if read.kind != "file" && !logs {
                 return Err(format!("read kind {} cannot be issued", read.kind));
             }
             valid_path(&read.path).map_err(|e| e.to_string())?;
@@ -261,7 +279,8 @@ impl CallSeal {
                 .argv
                 .first()
                 .ok_or("an issued command has no argv")?;
-            let absent = self.endpoint_test.is_some() && !exe.contains('/');
+            let absent =
+                (self.endpoint_test.is_some() || self.feature.is_some()) && !exe.contains('/');
             if !absent && (!Path::new(exe).is_absolute() || valid_path(exe).is_err()) {
                 return Err("an issued command needs an absolute executable path".into());
             }
@@ -272,7 +291,9 @@ impl CallSeal {
             if pinned.insert(name, exe).is_some_and(|other| other != exe) {
                 return Err(format!("two executables named {name} were issued"));
             }
-            if command.mode.is_some()
+            // The broker checks the exact argv, account folder and time of a live read.
+            let live = usage && command.mode == Some(pacer_plugin_host::SpawnMode::CodexLive);
+            if (command.mode.is_some() && !live)
                 || command.capture.is_some()
                 || command.suppress_output
                 || command.input.is_some()
@@ -430,6 +451,7 @@ impl Sealer for FileSealer {
                 .collect(),
             delegate: None,
             endpoint_test: None,
+            feature: None,
             account_home: None,
         }
     }

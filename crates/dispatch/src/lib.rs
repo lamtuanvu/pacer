@@ -37,7 +37,7 @@ pub use learning::apply_learned_fit;
 pub use observation::{METHODS, parse_observation, stored_observations};
 pub use readonly::{ReadOnlyStore, Reservation};
 pub use reasons::{exclusion_reason, reason};
-pub use status_adapter::{STATUS_SOURCE, status_observations};
+pub use status_adapter::{STATUS_SOURCE, observation_rows, status_observations};
 pub use tier_select::{
     SelectOptions, TierChoice, TierReason, Tiered, select_model, target_tier, tier_buckets,
 };
