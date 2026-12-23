@@ -58,7 +58,7 @@ impl ConsumerPlugins for Fake {
     fn notify(&self, _: &Ctx, id: &str, message: Value) -> Result<bool, AskError> {
         self.seen.lock().unwrap().push(id.into());
         let title = message["title"].as_str().unwrap_or_default();
-        let hangs = self.hangs_for.lock().unwrap().iter().any(|t| *t == title);
+        let hangs = self.hangs_for.lock().unwrap().contains(&title);
         self.sent.lock().unwrap().push(message);
         if hangs || self.hangs.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(AskError::Pacer(CoreError::new(Code::PluginTimeout, "late")));
