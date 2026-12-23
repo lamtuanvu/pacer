@@ -56,6 +56,13 @@ fn optional_timeout_s(params: &Map<String, Value>) -> Result<(), CoreError> {
     }
 }
 
+/// `taskWait` returns: the task has ended, and so have its added agents and the checks after them.
+/// Reservations that cannot be read are waited out; the caller's deadline still holds.
+pub(crate) fn wait_over(ctx: &Ctx, task: &Value) -> bool {
+    let id = task["id"].as_str().unwrap_or_default();
+    task_wait_settled(task, false, false) && !pacer_agent_sessions::held(ctx, id).unwrap_or(true)
+}
+
 pub fn task_wait(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         let p = object(&params)?;
@@ -72,7 +79,7 @@ pub fn task_wait(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                 format!("unknown task {id}"),
             ));
         };
-        if !task_wait_settled(&task, false, false) {
+        if !wait_over(ctx, &task) {
             return Err(CoreError::new(
                 Code::Unavailable,
                 "task wait requires supervision while the task is active",
@@ -110,7 +117,7 @@ pub fn task_wait_native(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                 let task = store.read(&id).map_err(|e| internal(&e))?.ok_or_else(|| {
                     CoreError::new(Code::UnknownTask, format!("unknown task {id}"))
                 })?;
-                if task_wait_settled(&task, false, false) || std::time::Instant::now() >= deadline {
+                if wait_over(ctx, &task) || std::time::Instant::now() >= deadline {
                     return Ok(summarize_api_task(&task));
                 }
             } else if std::time::Instant::now() >= deadline {

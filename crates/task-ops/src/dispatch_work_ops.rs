@@ -29,7 +29,7 @@ use pacer_lifecycle::work_grants::{
 use pacer_lifecycle::work_restart::{Restart, RestartRequest, restart_work};
 use pacer_lifecycle::{
     AdmissionState, RecordStopError, project_selection, read_project_strategies,
-    record_task_stop_native, record_work_review, task_wait_settled,
+    record_task_stop_native, record_work_review,
 };
 use pacer_store::TaskFilter;
 use serde_json::{Map, Value, json};
@@ -480,7 +480,7 @@ pub fn dispatch_wait(ctx: &Ctx, p: Value) -> OpFuture<'_> {
                 Err(e) => break Err(e),
                 Ok(None) => break Err(err(Code::UnknownTask, format!("unknown task {id}"))),
                 Ok(Some(task)) => {
-                    if task_wait_settled(&task, false, false) {
+                    if crate::task_wait_ops::wait_over(ctx, &task) {
                         break Ok(summary(&task));
                     }
                     if started.elapsed().as_secs_f64() >= timeout {

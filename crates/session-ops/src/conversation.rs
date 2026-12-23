@@ -291,18 +291,7 @@ async fn create_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         {
             return Err(invalid("Choose an existing checkout of this repository"));
         }
-        if store
-            .list(&pacer_store::TaskFilter {
-                states: Some(&["queued", "running"]),
-                ..Default::default()
-            })
-            .map_err(internal)?
-            .iter()
-            .any(|t| {
-                (t["placement"]["requested"] == "current" || t["placement"]["mode"] == "current")
-                    && std::fs::canonicalize(text(t, "worktree")).ok().as_ref() == Some(&chosen)
-            })
-        {
+        if pacer_sessions::agents::workspace_busy(ctx, &chosen, None)? {
             return Err(CoreError::new(
                 Code::Conflict,
                 "Another session owns this checkout",

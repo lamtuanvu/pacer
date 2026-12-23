@@ -476,6 +476,86 @@ fn a_conversation_and_a_workflow_run_end_their_added_agents() {
     );
 }
 
+/// Until a task's added agents and the checks after them are done it is not finished: a verdict is
+/// refused, a wait goes on, and its checkout is not handed to a retry or a conversation.
+#[test]
+fn a_task_with_a_live_added_agent_is_not_finished() {
+    let sb = sandbox("");
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    settled_task(&sb, TASK, "sleep 2");
+    let node = "t-20261223-120005-abcd";
+    settled_task(&sb, node, "true");
+    pacer_lifecycle::AdmissionState::open(sb.pacer_home()).unwrap();
+    rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO work_nodes(task_id,parent_id,root_id,depth,options,dependencies) VALUES(?1,NULL,?1,0,'{}','[]')",
+            [TASK],
+        )
+        .unwrap();
+    let session = ok(&sb, &service, "session.agent.create", agent("one"));
+    started(&sb, &agent_dir(&sb, &session));
+    let before = task(&sb, TASK);
+    let want = "agent sessions and wait for its checks before reviewing its result";
+    let waits = |op: &str| {
+        let at = std::time::Instant::now();
+        ok(&sb, &service, op, json!({"id": TASK, "timeout_s": 2}));
+        at.elapsed() >= Duration::from_millis(1900)
+    };
+    let held = || {
+        for (op, params) in [
+            ("task.review", json!({"id": TASK, "verdict": "accept"})),
+            ("task.review", json!({"id": TASK, "verdict": "reject"})),
+            (
+                "task.review",
+                json!({"id": TASK, "verdict": "retry", "executor": "claude-code"}),
+            ),
+            (
+                "dispatch.review",
+                json!({"id": TASK, "accepted": true, "expect_rev": before["rev"]}),
+            ),
+        ] {
+            let (code, message) = refused(&sb, &service, op, params);
+            assert_eq!(code, "conflict", "{op}: {message}");
+            assert!(message.contains(want), "{op}: {message}");
+        }
+        assert_eq!(task(&sb, TASK), before);
+    };
+    held();
+    assert!(
+        waits("task.wait") && waits("dispatch.wait"),
+        "a wait did not see the agent"
+    );
+    for (op, params) in [
+        ("task.retry", json!({"id": node})),
+        (
+            "session.create",
+            conversation(&sb, &service, "beside", "claude-code"),
+        ),
+    ] {
+        let (code, message) = refused(&sb, &service, op, params);
+        assert_eq!(code, "conflict", "{op}: {message}");
+        assert!(message.contains("owns"), "{op}: {message}");
+    }
+    ok(&sb, &service, "session.agent.end", change(&session));
+    // The agent is gone; its task is not checked yet.
+    held();
+    let waited = ok(
+        &sb,
+        &service,
+        "task.wait",
+        json!({"id": TASK, "timeout_s": 30}),
+    );
+    assert_eq!(waited["result"]["acceptance"]["passed"], true, "{waited}");
+    ok(
+        &sb,
+        &service,
+        "task.review",
+        json!({"id": TASK, "verdict": "accept"}),
+    );
+}
+
 /// While an update is reserved no agent starts and no task is checked, and what the task had stays.
 /// Afterwards the checks that waited run.
 #[test]

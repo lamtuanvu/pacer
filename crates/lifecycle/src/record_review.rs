@@ -47,6 +47,10 @@ impl From<StoreError> for RecordReviewError {
                 message: "task changed".into(),
                 task: Value::Null,
             },
+            StoreError::Admission(message) => Self::Conflict {
+                message,
+                task: Value::Null,
+            },
             other => Self::Store(other),
         }
     }

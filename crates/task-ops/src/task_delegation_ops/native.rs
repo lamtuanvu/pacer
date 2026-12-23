@@ -387,6 +387,13 @@ fn retry_request(
             recorded.filter(|p| task["run"]["host"].is_null() && std::path::Path::new(p).is_dir());
         match reuse {
             Some(path) => {
+                // `commitDelegate`: a live agent, a check or another task in it keeps the checkout.
+                if pacer_sessions::agents::workspace_busy(ctx, std::path::Path::new(&path), None)? {
+                    return Err(CoreError::new(
+                        Code::Conflict,
+                        "Another task owns the retained checkout",
+                    ));
+                }
                 input["reuseWorktree"] = json!(path);
                 input["baseBranch"] = task["baseBranch"].clone();
                 input["baseSha"] = task["baseSha"].clone();
