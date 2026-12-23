@@ -3,10 +3,11 @@
 //! `running`, in one compare-and-swap on the revision the decision read. The attempt runner
 //! (S1.9b) continues from `run.state: reserved`.
 use super::{
+    DrainHost,
     decide::{Pick, Routed, SlotInputs, apply_route_decision, no_project_executor, pick},
     epoch::{Check, Epoch},
+    error::DrainError,
     hold::{self, Written},
-    host::{DrainError, DrainHost},
     managed::{Dispatched, release, reserve_dispatch, strict_interactive_refusal},
     strict::Root,
 };

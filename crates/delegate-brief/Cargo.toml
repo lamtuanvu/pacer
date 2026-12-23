@@ -1,0 +1,18 @@
+[package]
+name = "pacer-delegate-brief"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true, features = ["raw_value", "float_roundtrip"] }
+thiserror.workspace = true
+ryu-js = "1"
+rusqlite = { version = "0.41", features = ["bundled"] }
+pacer-foundation = { path = "../foundation" }
+pacer-store = { path = "../store" }
+
+[lints]
+workspace = true

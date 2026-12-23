@@ -173,3 +173,48 @@ fn only_a_person_at_a_terminal_answers_as_the_human() {
         assert!(!local_human(&env(&[marked]), cwd, true), "{marked:?}");
     }
 }
+
+/// The task as each read finds it, and what each send by a revision answers.
+fn answered(reads: Vec<Value>, current: i64) -> (Result<Value, CliError>, Vec<Value>) {
+    let mut reads = reads.into_iter();
+    let shown = reads.next();
+    let reads = std::cell::RefCell::new(reads);
+    let mut sent = vec![];
+    let result = answer_shown(
+        shown,
+        || reads.borrow_mut().next(),
+        |rev| {
+            sent.push(json!(rev));
+            if rev == Some(&json!(current)) {
+                Ok(json!("given"))
+            } else {
+                Err(CliError::new(Code::Conflict, "task changed"))
+            }
+        },
+    );
+    (result, sent)
+}
+
+#[test]
+fn an_answer_follows_the_revision_only_while_its_question_is_open() {
+    let at = |rev: i64, asks: &str| json!({"rev": rev, "question": {"text": asks, "at": 1.5}});
+    let (given, sent) = answered(vec![at(4, "a?"), at(5, "a?")], 5);
+    assert_eq!(given.unwrap(), "given");
+    assert_eq!(sent, [json!(4), json!(5)]);
+    let mut again = at(5, "a?");
+    again["question"]["at"] = json!(2.5);
+    let mut taken = at(5, "a?");
+    taken["question"]["answer"] = json!("no");
+    for other in [at(5, "b?"), again, taken, json!({"rev": 5}), at(4, "a?")] {
+        let (refused, sent) = answered(vec![at(4, "a?"), other.clone()], 5);
+        assert_eq!(refused.unwrap_err().message, "task changed", "{other}");
+        assert_eq!(sent.len(), 1, "{other}");
+    }
+    // A task that never rests is refused in the end; one that could not be read is sent once.
+    let (refused, sent) = answered((1..9).map(|n| at(n, "a?")).collect(), 99);
+    assert!(refused.is_err());
+    assert_eq!(sent.len(), ANSWER_TRIES);
+    let (refused, sent) = answered(vec![], 1);
+    assert!(refused.is_err());
+    assert_eq!(sent, [Value::Null]);
+}

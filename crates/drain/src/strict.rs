@@ -3,9 +3,9 @@
 //! launched, with its three outcomes (certified, waiting, unmanaged), and the human root that
 //! no runner can run strictly, which runs as plain work instead of waiting forever.
 use super::{
-    Drain, Step,
+    Drain, DrainHost, Step,
+    error::DrainError,
     hold::{self, Written},
-    host::{DrainError, DrainHost},
     managed::release,
 };
 use pacer_foundation::Ctx;

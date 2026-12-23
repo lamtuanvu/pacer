@@ -183,6 +183,8 @@ layer = 4
 layer = 5
 [crates.pacer-task-files]
 layer = 5
+[crates.pacer-delegate-brief]
+layer = 3
 [crates.pacer-lifecycle]
 layer = 6
 [crates.pacer-dispatch]
@@ -267,6 +269,11 @@ forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 
 [crates.pacer-runner]
 layer = 7
+forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
+
+# On top of the runner: the attempts and supervision never call back into the queue.
+[crates.pacer-drain]
+layer = 8
 forbid = ["pacer-core-bridge", "pacer-plugin-runtime"]
 
 [crates.pacer-cleanup]

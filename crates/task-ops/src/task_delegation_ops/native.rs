@@ -780,6 +780,10 @@ pub(super) fn answer(ctx: &Ctx, p: &Object) -> Result<Value, CoreError> {
         ));
     }
     if !input_available(&task) && live_question(&task) {
+        if expect_rev.is_none() && task["question"]["lastAnswer"] == text {
+            return Err(CoreError::new(Code::Conflict, REPEATED)
+                .hint("To give the same answer to the new question, name the task's revision."));
+        }
         let task = answer_live_question(ctx, &mut store, &task, text)?;
         return Ok(continued(&summary(&task)));
     }
@@ -859,6 +863,9 @@ pub(crate) fn live_question(task: &Value) -> bool {
         && task["run"]["pid"].as_i64().is_some()
 }
 
+const REPEATED: &str =
+    "this answer was just given to another question; the agent has asked a new one since";
+
 /// How long a live answer waits for the attempt's tracker to deliver it.
 const LIVE_DELIVERY: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -871,16 +878,17 @@ pub(crate) fn answer_live_question(
     task: &Value,
     text: &str,
 ) -> Result<Value, CoreError> {
-    use pacer_runner::answer::{AnswerError, answer_live};
+    use pacer_runner::answer::{AnswerError, Asked, answer_live};
     let id = task["id"].as_str().unwrap_or_default();
     let dir = std::path::PathBuf::from(task["run"]["dir"].as_str().unwrap_or_default());
     let pid = task["run"]["pid"]
         .as_i64()
         .and_then(|p| i32::try_from(p).ok());
     let delivered = pid
+        .zip(Asked::of(&task["question"]))
         .ok_or_else(|| CoreError::new(Code::Conflict, "task is not waiting for a live answer"))
-        .and_then(|pid| {
-            answer_live(&dir, pid, text, ctx.now, LIVE_DELIVERY).map_err(|e| match e {
+        .and_then(|(pid, asked)| {
+            answer_live(&dir, pid, asked, text, ctx.now, LIVE_DELIVERY).map_err(|e| match e {
                 AnswerError::NoQuestion => {
                     CoreError::new(Code::Conflict, "task is not waiting for a live answer")
                 }

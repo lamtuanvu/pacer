@@ -299,6 +299,17 @@ fn s5_s7_file_boundaries_refuse_escape_and_symlinks() {
     assert_eq!(stopped["conversation"]["endReason"], "user");
     assert_eq!(stopped["conversation"]["activity"], "ended");
     assert!(sb.wait_until(Duration::from_secs(10), || dir.join("exit").exists()));
+    // The liveness pass finds the session gone while its host fails the stop: it ended, so no error.
+    fs::write(&other, "ended").unwrap();
+    let gone = result(
+        &sb,
+        &service,
+        "session.end",
+        json!({"id":id,"expect_rev":task(&sb, id)["rev"]}),
+    );
+    assert!(!other.exists());
+    assert_eq!(gone["conversation"]["activity"], "ended");
+    assert!(gone["conversation"]["stopError"].is_null(), "{gone}");
 }
 #[test]
 fn s2_executor_cannot_create_a_conversation() {

@@ -4,30 +4,6 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path};
 
-impl From<StoreError> for AdmissionError {
-    fn from(value: StoreError) -> Self {
-        match value {
-            StoreError::Conflict => Self::conflict("task changed"),
-            other => Self(other.to_string()),
-        }
-    }
-}
-impl From<rusqlite::Error> for AdmissionError {
-    fn from(value: rusqlite::Error) -> Self {
-        Self(value.to_string())
-    }
-}
-impl From<std::io::Error> for AdmissionError {
-    fn from(value: std::io::Error) -> Self {
-        Self(value.to_string())
-    }
-}
-impl From<serde_json::Error> for AdmissionError {
-    fn from(value: serde_json::Error) -> Self {
-        Self(value.to_string())
-    }
-}
-
 /// `work_requests` is created lazily, as in TypeScript.
 pub const WORK_REQUESTS: &str = "CREATE TABLE IF NOT EXISTS work_requests(scope TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, task_id TEXT NOT NULL, PRIMARY KEY(scope,key))";
 
@@ -253,10 +229,4 @@ pub(crate) fn dependencies(db: &Connection, id: &str) -> Result<Vec<String>, Adm
         }
     }
     Ok(pending)
-}
-
-impl From<pacer_foundation::lock::LockError> for AdmissionError {
-    fn from(value: pacer_foundation::lock::LockError) -> Self {
-        Self(value.to_string())
-    }
 }

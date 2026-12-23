@@ -7,7 +7,7 @@
 //! `systemctl` stubs first on `PATH`, with a temporary `HOME` and `PACER_HOME`.
 //!
 //! Not covered black-box: priority order (a plain delegate has no work node; unit-tested in
-//! `pacer-runner`), R6 (needs a step task with `needs`; unit-tested) and P5 (needs S1.13/S1.15
+//! `pacer-drain`), R6 (needs a step task with `needs`; unit-tested) and P5 (needs S1.13/S1.15
 //! for 10 concurrent delegates over both doors).
 use pacer_acceptance::{Opts, Recipe, Sandbox, Service};
 use serde_json::{Value, json};

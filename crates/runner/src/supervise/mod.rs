@@ -23,6 +23,8 @@ use std::{
 };
 
 pub(crate) use plan::{Facts, Plan, decide};
+#[doc(hidden)] // `pacer-drain`'s tests requeue as recovery does.
+pub use recover::requeue;
 
 /// The wait before a leaked runtime-directory entry may be swept: a launch that is still
 /// preparing owns a socket path it has not bound yet.
@@ -71,8 +73,8 @@ impl AttemptRunner {
 
     /// Recovery of one task record, whether or not the store holds it (a test seam for a
     /// failed commit).
-    #[cfg(test)]
-    pub(crate) fn recover_one(&self, ctx: &Ctx, task: &Value) -> Report {
+    #[doc(hidden)] // Called only by the tests of `pacer-drain`.
+    pub fn recover_one(&self, ctx: &Ctx, task: &Value) -> Report {
         let mut report = Report::default();
         recover::task(self, ctx, task, &mut report);
         report

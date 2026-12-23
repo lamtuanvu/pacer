@@ -1,7 +1,7 @@
 //! Writes to a waiting task that are not a reservation: refusals, holds and the refreshed
 //! reason of a capacity wait. Every one is guarded: the task must still be `queued` with a
 //! `queue` entry, so a stop, a retry or a settle that landed first is never overwritten.
-use super::{epoch::stopped, host::DrainError};
+use super::{epoch::stopped, error::DrainError};
 use pacer_lifecycle::AdmissionState;
 use pacer_routing::capacity::Block;
 use pacer_store::{StoreError, Transition};
@@ -74,7 +74,7 @@ pub(super) fn refuse(
             map.remove("queue");
         }
         t["result"] = result;
-        crate::attempt::settle::end_conversation(t, "failure");
+        pacer_runner::attempt::end_conversation(t, "failure");
         extra(t);
         Ok(())
     };

@@ -1,6 +1,6 @@
 //! Launch order (R30, FIX11): priority first, then age, then id. The queue positions people
 //! see are the same order.
-use super::host::DrainError;
+use super::error::DrainError;
 use pacer_lifecycle::AdmissionState;
 use pacer_store::{StoreError, TaskFilter};
 use serde_json::{Value, json};

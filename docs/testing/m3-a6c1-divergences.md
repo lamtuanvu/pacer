@@ -2,7 +2,7 @@
 
 ## A new plain task that no runner can take (RC5-1)
 
-A TypeScript delegate started a runner at once; when that runner found nobody it ended the task (the end of `runTaskOnce`, `src/tasks/runner.ts`). The native drain left such a task `queued` with no reason. It now ends it (`crates/runner/src/drain/nobody.rs`): `failed`, or `limit` when a runner is out of budget, with `no executor available (<runner>: <reason>, ...)`, the requested runner's own text, or `executor not working: <reason>` for a broken one.
+A TypeScript delegate started a runner at once; when that runner found nobody it ended the task (the end of `runTaskOnce`, `src/tasks/runner.ts`). The native drain left such a task `queued` with no reason. It now ends it (`crates/drain/src/nobody.rs`): `failed`, or `limit` when a runner is out of budget, with `no executor available (<runner>: <reason>, ...)`, the requested runner's own text, or `executor not working: <reason>` for a broken one.
 
 | Area | Native | TypeScript | Why | Status |
 | --- | --- | --- | --- | --- |
@@ -60,8 +60,8 @@ The launcher has a second kind, the reporting run: a task of kind `orchestrate` 
 
 | Area | Native | TypeScript | Why | Status |
 | --- | --- | --- | --- | --- |
-| An answer typed into a terminal, a dismissal, the end of a session | Read and saved under the task lock; only a revision the caller named can be stale. An answer never goes to another question or run than the one it was read for | The same | Native had saved by a revision read before the lock | fixed |
-| An answer that continues or retries a settled task, a retry, a workflow answer, the verification turn of a hand-back | Decided again on the changed task, three tries at most (`pacer_lifecycle::unnamed`); an answer only while the same question is open | Refused when the task changes while a retry is prepared (`Task changed during retry admission`) | A change the person did not make is no reason to refuse | better |
+| An answer typed into a terminal, a dismissal, the end of a session | Read and saved under the task lock; only a revision the caller named can be stale. An answer never goes to another question than the one it was read for; once that one is closed or its run is over, a live answer is refused | The same | Native had saved by a revision read before the lock | fixed |
+| An answer that continues or retries a settled task, a retry, a workflow answer, the verification turn of a hand-back | Decided again on the changed task, three tries at most (`pacer_lifecycle::unnamed`), and only while the task's verdict is what it was; an answer only while the same question is open, whether in the same run or, when its session went on meanwhile, in the next | Refused when the task changes while a retry is prepared (`Task changed during retry admission`) | A change the person did not make is no reason to refuse | better |
 
 ## Endpoint keys (SEC-2)
 

@@ -849,7 +849,7 @@ fn an_answer_gives_a_git_that_hangs_ten_seconds_and_frees_the_clean_lock() {
 }
 
 /// Runs what a test puts between a person's write being decided and saved, at every try.
-pub(super) fn before_save() {
+pub(crate) fn before_save() {
     BEFORE_SAVE.with(|slot| {
         if let Some(hook) = slot.borrow_mut().as_mut() {
             hook();
@@ -913,7 +913,10 @@ fn an_answer_that_names_no_revision_outlives_another_write() {
 #[test]
 fn an_answer_is_refused_for_a_named_revision_another_question_and_a_task_that_never_rests() {
     type Case = (usize, fn(&mut Value), bool);
-    let cases: [Case; 5] = [
+    let accepted = |t: &mut Value| t["review"] = json!({"accepted": true});
+    let cases: [Case; 6] = [
+        // Another person gave a verdict meanwhile.
+        (1, accepted, false),
         (1, |_| {}, true),
         (
             1,
@@ -960,6 +963,23 @@ fn a_retry_that_names_no_revision_outlives_another_write() {
     assert_eq!(error.code, Code::Conflict);
     assert_eq!(tasks(&task.ctx), 1);
 
+    // A verdict given in between is not retried away.
+    for managed_work in [false, true] {
+        let task = Stopped::new(json!({}));
+        let (_dir, other) = ctx_with(&[]);
+        let ctx = if managed_work { &other } else { &task.ctx };
+        if managed_work {
+            let failed = json!({"origin": "human", "state": "failed"});
+            managed(ctx, MISSING, None, failed);
+        }
+        changes_before_save(ctx, 1, |t| t["review"] = json!({"accepted": true}));
+        let error = admit(ctx, "task.retry", &json!({"id": MISSING})).unwrap_err();
+        assert_eq!(error.code, Code::Conflict);
+        assert_eq!(store_task(ctx, MISSING)["review"]["accepted"], true);
+        assert!(store_task(ctx, MISSING)["retriedBy"].is_null());
+        assert_eq!(tasks(ctx), 1);
+    }
+
     // Managed work restarts in place, once.
     for named in [false, true] {
         let (_dir, ctx) = ctx_with(&[]);
@@ -979,5 +999,45 @@ fn a_retry_that_names_no_revision_outlives_another_write() {
         let state = if named { "failed" } else { "queued" };
         assert_eq!(store_task(&ctx, MISSING)["state"], state);
         assert_eq!(tasks(&ctx), 1);
+    }
+}
+
+/// The new task of a `retry` verdict runs before the verdict is saved: neither a clean-up's write nor
+/// another person's verdict in between turns that into an error.
+#[test]
+fn a_verdict_that_retries_outlives_another_write_once_the_retry_runs() {
+    for other_verdict in [false, true] {
+        let task = Stopped::new(json!({}));
+        let ctx = task.ctx.clone();
+        let hook = move || {
+            // Only once the retry exists.
+            let of = store_task(&ctx, MISSING);
+            if of["retriedBy"].is_null() || !of["resolutionCheckedAt"].is_null() {
+                return;
+            }
+            let write = |t: &mut Value| {
+                t["resolutionCheckedAt"] = json!(9.0);
+                if other_verdict {
+                    t["review"] = json!({"accepted": true, "note": "mine", "at": 9.0});
+                }
+                Ok(())
+            };
+            let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+            store.update_current(MISSING, 9.0, write).unwrap();
+        };
+        BEFORE_SAVE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        let params =
+            json!({"id": MISSING, "verdict": "retry", "executor": "codex", "note": "again"});
+        let reply = crate::task_review_native::review(&task.ctx, &params).unwrap();
+        let of = store_task(&task.ctx, MISSING);
+        assert_eq!(
+            of["resolutionCheckedAt"], 9.0,
+            "nothing was written in between"
+        );
+        let note = if other_verdict { "mine" } else { "again" };
+        assert_eq!(of["review"]["note"], note, "{of}");
+        assert_eq!(of["review"]["accepted"], other_verdict);
+        task.linked(&reply["retry"]);
+        assert_eq!(tasks(&task.ctx), 2);
     }
 }

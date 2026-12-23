@@ -1,5 +1,5 @@
 //! The queue drain as a scheduler loop (S1.9a): `drain`, 500 ms, in the intake phase. The drain
-//! itself, its routing and its reservation are `pacer_runner::drain`; this file is the host it
+//! itself, its routing and its reservation are `pacer-drain`; this file is the host it
 //! asks for configuration, status and local guards.
 //!
 //! Registered for every `serve` with the core off (the TypeScript worker drains while the core
@@ -8,15 +8,13 @@
 //! starts nothing, unless the home has `.test-launch-real` (S1.9b).
 use super::status_loops::StatusParts;
 use pacer_config::strategy::load_strategy;
+use pacer_drain::{Drain, DrainHost, Launcher, Resolve};
 use pacer_foundation::{Ctx, api::CoreError, lock::LockOptions};
 use pacer_lifecycle::{
     AdmissionError, AdmissionState, policy::PolicyGate, read_project_strategies,
 };
 use pacer_routing::machine::{Signals, system_signals};
-use pacer_runner::{
-    attempt::AttemptRunner,
-    drain::{Drain, DrainHost, Launcher, Resolve},
-};
+use pacer_runner::attempt::AttemptRunner;
 use pacer_runtime::{Loop, LoopError, LoopName, Schedule, StopPhase, TickCx, TickReport};
 use pacer_status::marks::{read_blocked, read_broken};
 use serde_json::Value;
@@ -161,13 +159,13 @@ impl Launcher for SeamLauncher {
         ctx: &Ctx,
         task: &Value,
         lease: &str,
-    ) -> Result<Option<u32>, pacer_runner::drain::LaunchError> {
+    ) -> Result<Option<u32>, pacer_drain::LaunchError> {
         use std::io::Write;
         if ctx.env.get("PACER_TEST_LAUNCH").map(String::as_str) == Some("fail")
             || std::env::var("PACER_TEST_LAUNCH").as_deref() == Ok("fail")
             || ctx.pacer_home.join(".test-launch-fails").exists()
         {
-            return Err(pacer_runner::drain::LaunchError(
+            return Err(pacer_drain::LaunchError(
                 "launch refused by the test seam".into(),
             ));
         }
@@ -177,8 +175,8 @@ impl Launcher for SeamLauncher {
             .create(true)
             .append(true)
             .open(ctx.pacer_home.join(".test-launches.jsonl"))
-            .map_err(|e| pacer_runner::drain::LaunchError(e.to_string()))?;
-        writeln!(file, "{line}").map_err(|e| pacer_runner::drain::LaunchError(e.to_string()))?;
+            .map_err(|e| pacer_drain::LaunchError(e.to_string()))?;
+        writeln!(file, "{line}").map_err(|e| pacer_drain::LaunchError(e.to_string()))?;
         Ok(None)
     }
 }

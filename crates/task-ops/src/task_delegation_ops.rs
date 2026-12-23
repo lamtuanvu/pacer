@@ -565,7 +565,7 @@ pub fn task_delegation_stub<'a>(_: &'a Ctx, _: Value) -> OpFuture<'a> {
 
 #[cfg(test)]
 #[path = "task_delegation_ops/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// Internal submission of the fixed onboarding exercise, using ordinary admission and policy.
 /// The caller has already created the scratch repository; the source is fixed here.

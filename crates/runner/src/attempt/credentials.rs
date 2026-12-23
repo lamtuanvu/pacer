@@ -18,7 +18,7 @@ pub fn install(issuer: Arc<dyn WorkflowCredentials>) {
         .unwrap_or_else(|e| e.into_inner()) = Some(issuer);
 }
 
-pub(crate) fn planner_ready(ctx: &Ctx, task: &Value) -> Result<bool, CoreError> {
+pub fn planner_ready(ctx: &Ctx, task: &Value) -> Result<bool, CoreError> {
     let issuer = ISSUER
         .get_or_init(Default::default)
         .read()

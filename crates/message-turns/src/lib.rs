@@ -466,8 +466,8 @@ fn live(
     }
 }
 
-/// The answer reaches the agent's open question request (the runner's answer mailbox). `None`
-/// when the agent asks nothing now, so the answer goes out as a turn instead.
+/// The answer reaches the agent's open request that asks what the message replies to (the runner's
+/// answer mailbox). `None` when no open request does, so the answer goes out as a turn instead.
 fn live_answer(
     ctx: &Ctx,
     store: &mut TaskStore,
@@ -477,7 +477,18 @@ fn live_answer(
     m: &Value,
 ) -> Result<Option<Value>, CoreError> {
     let body = text(m, "body").unwrap_or_default();
-    match pacer_runner::answer::answer_live(dir, pid, body, ctx.now, LIVE_WAIT) {
+    let question = match text(m, "replyTo") {
+        Some(id) => messages::get(store, id).map_err(store_error)?,
+        None => None,
+    };
+    let Some(asked) = question.as_ref().and_then(|q| text(q, "body")) else {
+        return Ok(None);
+    };
+    let asked = pacer_runner::answer::Asked {
+        text: asked,
+        at: None,
+    };
+    match pacer_runner::answer::answer_live(dir, pid, asked, body, ctx.now, LIVE_WAIT) {
         Ok(_) => {
             let attempt = store
                 .read(id)

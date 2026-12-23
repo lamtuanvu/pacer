@@ -32,6 +32,8 @@ pub(crate) struct Seen {
     pub resume_refused: Option<String>,
     pub model: Option<String>,
     pub open: Vec<String>,
+    /// The questions among them, oldest first; the task shows the newest.
+    pub questions: Vec<Question>,
     pub timed_out: bool,
     pub stopped: bool,
     pub question_secs: f64,
@@ -41,6 +43,13 @@ pub(crate) struct Seen {
     pub unverified: bool,
     /// An interactive attempt (`attempt::interactive`): how its terminal ended.
     pub terminal: Option<super::interactive::Terminal>,
+}
+
+/// A question the agent waits on.
+pub(crate) struct Question {
+    key: String,
+    text: String,
+    at: f64,
 }
 
 /// How the tracker came to its attempt.
@@ -684,6 +693,21 @@ fn send_first(inner: &Inner, r: &Ready, driver: &dyn AgentDriver, client: &mut A
     let _ = driver.send_turn(client, &SessionRef { id }, &TurnInput { text });
 }
 
+/// Puts `q` on the task, unless what is there `stays`. `lastAnswer` is what the run was just told: the
+/// same words sent again are a repeat, not the answer to this one.
+fn show_question(inner: &Inner, r: &Ready, now: f64, q: &Question, stays: impl Fn(&Value) -> bool) {
+    let given = crate::answer::last_given(&r.dir);
+    store::update(&inner.home, &r.id, now, |t| {
+        if !is_this_attempt(t, r.attempt) || stays(&t["question"]) {
+            return;
+        }
+        t["question"] = json!({"text": q.text, "at": q.at});
+        if let Some(given) = &given {
+            t["question"]["lastAnswer"] = json!(given);
+        }
+    });
+}
+
 pub(crate) fn handle(
     inner: &Inner,
     r: &Ready,
@@ -723,34 +747,51 @@ pub(crate) fn handle(
             *question_since = Instant::now()
                 .checked_sub(ago)
                 .or_else(|| Some(Instant::now()));
+            let asked = Question {
+                key: id.0.to_string(),
+                text: summary.clone(),
+                at: line_at,
+            };
+            // The same question again, by a replay or beside its twin, stays as it is shown.
+            let twins: Vec<f64> = seen
+                .questions
+                .iter()
+                .filter(|q| q.text == *summary)
+                .map(|q| q.at)
+                .chain([line_at])
+                .collect();
+            show_question(inner, r, now, &asked, |shown| {
+                shown["text"] == json!(summary)
+                    && shown["at"].as_f64().is_some_and(|at| twins.contains(&at))
+            });
+            seen.questions.push(asked);
+        }
+        AgentEvent::RequestResolved { id } => {
+            let key = id.0.to_string();
+            seen.open.retain(|o| *o != key);
+            let before = seen.questions.len();
+            seen.questions.retain(|q| q.key != key);
+            if seen.questions.len() == before {
+                return;
+            }
+            if let Some(waits) = seen.questions.last() {
+                show_question(inner, r, now, waits, |shown| {
+                    shown["text"] == json!(waits.text) && shown["at"] == json!(waits.at)
+                });
+                return;
+            }
+            if let Some(since) = question_since.take() {
+                seen.question_secs += since.elapsed().saturating_sub(ago).as_secs_f64();
+            }
             let attempt = r.attempt;
             store::update(&inner.home, &r.id, now, |t| {
                 if !is_this_attempt(t, attempt) {
                     return;
                 }
-                // Replaying keeps the first time the question was asked.
-                if t["question"]["text"] != json!(summary) {
-                    t["question"] = json!({"text": summary, "at": line_at});
+                if let Some(m) = t.as_object_mut() {
+                    m.remove("question");
                 }
             });
-        }
-        AgentEvent::RequestResolved { id } => {
-            let key = id.0.to_string();
-            seen.open.retain(|o| *o != key);
-            if seen.open.is_empty() {
-                if let Some(since) = question_since.take() {
-                    seen.question_secs += since.elapsed().saturating_sub(ago).as_secs_f64();
-                }
-                let attempt = r.attempt;
-                store::update(&inner.home, &r.id, now, |t| {
-                    if !is_this_attempt(t, attempt) {
-                        return;
-                    }
-                    if let Some(m) = t.as_object_mut() {
-                        m.remove("question");
-                    }
-                });
-            }
         }
         AgentEvent::Retry { category, .. } => {
             if matches!(category.as_str(), "rate_limit" | "billing_error") {
