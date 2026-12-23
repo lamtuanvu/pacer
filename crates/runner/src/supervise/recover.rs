@@ -116,6 +116,7 @@ fn ready_from(
             .or_else(|| run["pid"].as_i64().map(|p| p as i32))
             .unwrap_or(0),
         timeout_s: task["timeoutS"].as_f64().unwrap_or(1800.0),
+        terminal: None,
     })
 }
 
@@ -152,7 +153,7 @@ fn offline_seen(runner: &AttemptRunner, ready: &Ready, driver: &dyn AgentDriver)
 
 /// A lease for an attempt whose original lease belonged to an earlier service life. It is the
 /// same guard the launch holds: the desktop updater cannot swap the binary under the attempt.
-fn lease_for(home: &Path, id: &str, dir: &Path) -> Option<WorkLease> {
+pub(crate) fn lease_for(home: &Path, id: &str, dir: &Path) -> Option<WorkLease> {
     let lease = begin_work(
         home,
         Blocker {

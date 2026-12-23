@@ -34,6 +34,10 @@ pub(super) fn queued(state: &mut AdmissionState) -> Result<Vec<Queued>, DrainErr
     })?;
     let mut out = Vec::with_capacity(waiting.len());
     for task in waiting {
+        // A chat (`session.create`) is started and followed by the session operations.
+        if task["interactionMode"] == "conversation" && task["interactive"] != true {
+            continue;
+        }
         let priority = state
             .work(task["id"].as_str().unwrap_or(""))?
             .and_then(|w| w["options"]["priority"].as_f64())

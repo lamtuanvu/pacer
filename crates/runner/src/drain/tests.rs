@@ -2045,7 +2045,10 @@ fn a_new_plain_task_whose_runners_are_out_of_budget_ends_as_limit() {
     let task = f.task(A);
     assert_eq!(task["state"], "limit", "{task}");
     let report = task["result"]["report"].as_str().unwrap();
-    assert!(report.starts_with("no executor available (codex: "), "{report}");
+    assert!(
+        report.starts_with("no executor available (codex: "),
+        "{report}"
+    );
 }
 
 #[test]
@@ -2133,9 +2136,45 @@ fn a_new_conversation_waits_for_the_runner_the_person_chose() {
         t.as_object_mut().unwrap().remove("queue");
         t["requestedExecutor"] = json!("codex");
         t["interactionMode"] = json!("conversation");
+        t["interactive"] = json!(true);
     });
     f.tick(10.0);
     let task = f.task(A);
     assert_eq!(task["state"], "queued");
     assert_eq!(task["queue"]["detail"], "Blocked by you");
+}
+
+#[test]
+fn a_chat_is_left_to_the_session_operations() {
+    let f = Fixture::new();
+    f.create(A, 1.0, |t| {
+        t.as_object_mut().unwrap().remove("queue");
+        t["interactionMode"] = json!("conversation");
+    });
+    assert_eq!(f.tick(10.0), Report::default());
+    assert_eq!(f.task(A)["state"], "queued");
+}
+
+#[test]
+fn a_conversation_may_use_the_planners_account_and_a_runner_no_rule_names() {
+    let f = Fixture::new();
+    {
+        let mut s = f.host.strategy.lock().unwrap();
+        s["planner"] = json!({"agent": "codex", "account": "codex"});
+        s["routing"] = json!([{"kinds": null, "executors": ["opencode"]}]);
+    }
+    let ask = |id: &str, interactive: bool| {
+        f.create(id, 1.0, |t| {
+            t.as_object_mut().unwrap().remove("queue");
+            t["brief"]["goal"] = json!(id);
+            t["requestedExecutor"] = json!("codex");
+            if interactive {
+                t["interactionMode"] = json!("conversation");
+                t["interactive"] = json!(true);
+            }
+        });
+    };
+    ask(A, true);
+    assert_eq!(f.tick(10.0).launched, [A]);
+    assert_eq!(f.task(A)["executor"], "codex");
 }

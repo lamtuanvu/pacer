@@ -93,13 +93,17 @@ pub(super) fn route(input: &Inputs<'_>) -> Result<Routed, Refusal> {
         &dispatch["tierTargets"],
         None,
     );
+    let conversation = input.task["interactionMode"] == "conversation";
     let ranking = rank(&RankRequest {
         strategy: input.strategy,
         statuses: &statuses,
         kind: input.kind,
         selection: input.selection,
-        include_planner: input.allow_delegation || input.task["kind"] == "orchestrate",
+        include_planner: input.allow_delegation
+            || conversation
+            || input.task["kind"] == "orchestrate",
         target_tier: tier,
+        conversation: request.filter(|_| conversation),
     });
     let mut ranked = ranking;
     let mut candidates = ranked.ranked_ids();

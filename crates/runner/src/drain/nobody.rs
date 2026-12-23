@@ -132,9 +132,7 @@ pub(super) fn settle(
     }
     let broken = pacer_exec::broken::read_broken(&n.ctx.pacer_home, n.ctx.now as i64)
         .into_iter()
-        .find(|(id, _)| {
-            requested.is_none_or(|r| r == id) && left.iter().any(|l| l.id == *id)
-        });
+        .find(|(id, _)| requested.is_none_or(|r| r == id) && left.iter().any(|l| l.id == *id));
     let refused = requested.and_then(|r| {
         why(r)
             .filter(|reason| budget_refusal(reason))

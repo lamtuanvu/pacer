@@ -39,6 +39,8 @@ pub(crate) struct Seen {
     pub lost: bool,
     /// A stop was requested and the cleanup could not be confirmed (R46).
     pub unverified: bool,
+    /// An interactive attempt (`attempt::interactive`): how its terminal ended.
+    pub terminal: Option<super::interactive::Terminal>,
 }
 
 /// How the tracker came to its attempt.
@@ -96,6 +98,8 @@ pub(crate) const TIMED_OUT: &str = "timed-out";
 pub(crate) enum Ended {
     /// The outcome is committed: the slot and lease may be released.
     Committed,
+    /// Committed, but the agent could not be confirmed gone (R46).
+    Unconfirmed,
     /// The wrapper could not be confirmed gone or the settle write failed: the task stays as it
     /// is, with its slot, and supervision takes it up again.
     Kept,
@@ -355,7 +359,7 @@ fn no_progress_after(inner: &Inner, ctx: &Ctx) -> Option<Duration> {
 
 /// A progress write only stamps the attempt it belongs to, and only while it is running: a late
 /// write cannot touch a finished task or the next attempt.
-fn is_this_attempt(t: &Value, attempt: usize) -> bool {
+pub(super) fn is_this_attempt(t: &Value, attempt: usize) -> bool {
     // A record without `run.attempt` is attempt 1, as recovery reads it.
     t["state"] == "running" && t["run"]["attempt"].as_u64().unwrap_or(1) == attempt as u64
 }
@@ -780,48 +784,4 @@ pub(crate) fn handle(
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
-    use super::*;
-
-    #[test]
-    fn a_progress_write_only_stamps_its_own_running_attempt() {
-        let running = json!({"state": "running", "run": {"attempt": 2}});
-        assert!(is_this_attempt(&running, 2));
-        // The next attempt, or a finished task: a late write changes nothing.
-        assert!(!is_this_attempt(&running, 1));
-        let done = json!({"state": "done", "run": {"attempt": 2}});
-        assert!(!is_this_attempt(&done, 2));
-        let queued = json!({"state": "queued"});
-        assert!(!is_this_attempt(&queued, 1));
-    }
-
-    #[test]
-    fn a_confirmed_stop_closes_the_receipt_without_replacing_a_real_one() {
-        use std::os::unix::fs::PermissionsExt;
-        let tmp = tempfile::tempdir().unwrap();
-        let killed = tmp.path().join("killed");
-        std::fs::create_dir(&killed).unwrap();
-        close_receipt(&killed);
-        assert_eq!(std::fs::read_to_string(killed.join("exit")).unwrap(), "137");
-        let mode = std::fs::metadata(killed.join("exit"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
-        // Atomic: the temporary file the receipt was linked from is gone.
-        let names: Vec<String> = std::fs::read_dir(&killed)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(names, vec!["exit".to_owned()]);
-        let finished = tmp.path().join("finished");
-        std::fs::create_dir(&finished).unwrap();
-        std::fs::write(finished.join("exit"), "0").unwrap();
-        close_receipt(&finished);
-        assert_eq!(std::fs::read_to_string(finished.join("exit")).unwrap(), "0");
-        // A run directory that is gone stays gone.
-        close_receipt(&tmp.path().join("archived"));
-        assert!(!tmp.path().join("archived").exists());
-    }
-}
+mod tests;

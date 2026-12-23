@@ -44,6 +44,8 @@ pub(crate) struct Ready {
     pub started_at: f64,
     pub pid: i32,
     pub timeout_s: f64,
+    /// The attempt runs in a terminal (`attempt::interactive`).
+    pub terminal: Option<pacer_interactive::Kind>,
 }
 
 /// Why no wrapper could be started. The attempt is recorded as an exit with this text, as TS
@@ -121,7 +123,7 @@ fn workspace_busy(inner: &Inner, id: &str, path: &str) -> bool {
     running.iter().any(|t| {
         t["id"] != id
             && t["placement"]["mode"] == "current"
-            && matches!(t["run"]["state"].as_str(), Some("spawned"))
+            && (t["run"]["state"] == "spawned" || t["interactionMode"] == "conversation")
             && {
                 let other = real(
                     t["worktree"]
@@ -265,6 +267,9 @@ fn place(inner: &Inner, ctx: &Ctx, task: &Value, strategy: &Value) -> Result<Pla
     if placement.mode == Mode::New
         && let Err(error) = &git
     {
+        if task["interactionMode"] == "conversation" {
+            return Err(format!("Cannot create an isolated conversation: {error}"));
+        }
         note = format!("ran in place: {error}\n\n");
         placement.mode = Mode::Current;
     }
@@ -382,6 +387,11 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
             }
             Err(Refused::Failed(text)) => return Err(refuse(text, 1, None)),
         };
+    let terminal = super::interactive::kind_of(task);
+    // The certificate covers headless launches only: no terminal ever runs strict work.
+    if strict.is_some() && terminal.is_some() {
+        return Err(refuse(super::interactive::STRICT.into(), 1, None));
+    }
     // A managed task runs the model its decision selected, and records the tier it was chosen under.
     let managed = crate::drain::selected(&inner.home, task);
     let model = match &managed {
@@ -392,13 +402,17 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
             .map(str::to_owned),
     };
     let tier = managed.and_then(|selected| selected.tier);
-    let driver_id = driver_of(&agent).ok_or_else(|| {
-        refuse(
-            format!("{agent} has no structured agent protocol; not available in this build"),
-            1,
-            model.clone(),
-        )
-    })?;
+    let driver_id = if terminal.is_some() {
+        super::interactive::DRIVER
+    } else {
+        driver_of(&agent).ok_or_else(|| {
+            refuse(
+                format!("{agent} has no structured agent protocol; not available in this build"),
+                1,
+                model.clone(),
+            )
+        })?
+    };
     let account = account_env(ctx, &strategy, &runner).map_err(|e| refuse(e, 1, model.clone()))?;
     let placed = place(inner, ctx, task, &strategy).map_err(|e| refuse(e, 1, model.clone()))?;
     // Every local attempt is owned by the bundled `pacer-exec-direct` plugin: with its row off the
@@ -420,7 +434,12 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         t["placement"]["mode"] = json!(placed.mode.as_str());
         t["placement"]["why"] = json!(placed.why);
         t["worktree"] = json!(text(&placed.workdir));
-        t["executorProvider"] = json!("pacer-exec-direct");
+        // As in TypeScript, a conversation belongs to no provider: it is never taken over.
+        if terminal.is_none() {
+            t["executorProvider"] = json!("pacer-exec-direct");
+        } else if let Some(m) = t.as_object_mut() {
+            m.remove("executorProvider");
+        }
         t["attemptStartedAt"] = json!(ctx.now);
         t["pendingAttempt"] = json!({"model": model,
             "usageAtStart": {"account": account.name, "usedPct": null, "window": null,
@@ -487,6 +506,9 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         .collect::<Vec<_>>()
         .join("\n\n"),
         (None, Some((_, turn))) if driver_id != pacer_agents::acp::DRIVER_ID => turn.to_owned(),
+        (None, _) if terminal == Some(pacer_interactive::Kind::Conversation) => {
+            super::prompt::conversation(&task["brief"])
+        }
         (None, _) if task["kind"] == "orchestrate" => task["brief"]["goal"]
             .as_str()
             .unwrap_or_default()
@@ -514,6 +536,54 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         pacer_exec::build_cache::build_cache_configured(&ctx.pacer_home),
         task["brief"]["repo"].as_str(),
     ));
+    let ready = |pid| Ready {
+        id: id.clone(),
+        attempt,
+        dir: dir.clone(),
+        executor: executor.clone(),
+        agent: agent.clone(),
+        driver: driver_id.to_owned(),
+        model: model.clone(),
+        account: account.name.clone(),
+        workdir: placed.workdir.clone(),
+        mode: placed.mode,
+        started_at,
+        pid,
+        timeout_s: task["timeoutS"].as_f64().unwrap_or(1800.0),
+        terminal,
+    };
+    if let Some(kind) = terminal {
+        use super::interactive::{NotStarted, Start, start};
+        pause(inner, ctx, "prepared");
+        let started = start(Start {
+            inner,
+            ctx,
+            task,
+            kind,
+            attempt,
+            dir: &dir,
+            executor: &executor,
+            agent: &agent,
+            model: model.as_deref(),
+            strategy: &strategy,
+            account: &account,
+            workdir: &placed.workdir,
+            mode: placed.mode,
+            note: &placed.note,
+            started_at,
+            built: &built,
+            env,
+            prompt,
+        });
+        return match started {
+            Ok(()) => Ok(ready(0)),
+            Err(NotStarted::Failed(text, code)) => Err(refuse(text, code, model.clone())),
+            Err(NotStarted::Stopped) => Err(Refusal {
+                stopped: true,
+                ..refuse("stopped before an executor ran".into(), 143, model.clone())
+            }),
+        };
+    }
     let drivers = pacer_agents::registry();
     let driver = drivers.get(driver_id).ok_or_else(|| {
         refuse(
@@ -663,21 +733,7 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
             model.clone(),
         ));
     }
-    Ok(Ready {
-        id,
-        attempt,
-        dir,
-        executor,
-        agent,
-        driver: driver_id.to_owned(),
-        model,
-        account: account.name,
-        workdir: placed.workdir,
-        mode: placed.mode,
-        started_at,
-        pid: started.pid,
-        timeout_s: task["timeoutS"].as_f64().unwrap_or(1800.0),
-    })
+    Ok(ready(started.pid))
 }
 
 /// Test seam: holds the launch at a write-ahead step (`reserve`, `prepared` or `spawned`) so a

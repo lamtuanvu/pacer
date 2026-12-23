@@ -64,6 +64,23 @@ pub fn build_prompt(brief: &Value, task_id: &str, repo: &str) -> String {
     parts.join("\n\n")
 }
 
+/// A conversation gets the request alone, without the executor contract. A retry's review feedback
+/// and an answer given after the session ended are added: nothing else would tell the agent.
+pub fn conversation(brief: &Value) -> String {
+    let mut parts = vec![brief["goal"].as_str().unwrap_or_default().to_owned()];
+    for entry in brief["qa"].as_array().into_iter().flatten() {
+        parts.push(format!(
+            "Q: {}\nA: {}",
+            entry["q"].as_str().unwrap_or(""),
+            entry["a"].as_str().unwrap_or("")
+        ));
+    }
+    if let Some(value) = text(brief, "feedback") {
+        parts.push(format!("Review feedback: {value}"));
+    }
+    parts.join("\n\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,6 +93,14 @@ mod tests {
         assert!(p.contains("# Task t1") && p.contains("## Goal\nfix it"));
         assert!(p.contains("`test -f out.txt` passes.") && p.contains("## Scope\nsrc"));
         assert!(p.contains(NO_COMMIT) && !p.contains("## Context"));
+    }
+
+    #[test]
+    fn a_conversation_gets_the_request_and_what_was_answered_since() {
+        assert_eq!(conversation(&json!({"goal": "talk"})), "talk");
+        let brief = json!({"goal": "talk", "qa": [{"q": "a?", "a": "b"}], "feedback": " again "});
+        let p = conversation(&brief);
+        assert_eq!(p, "talk\n\nQ: a?\nA: b\n\nReview feedback: again");
     }
 
     #[test]

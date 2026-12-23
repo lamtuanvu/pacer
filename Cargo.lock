@@ -2427,6 +2427,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-interactive"
+version = "0.0.0"
+dependencies = [
+ "pacer-exec",
+ "pacer-foundation",
+ "pacer-screen",
+ "pacer-session-host",
+ "pacer-sessions",
+ "pacer-store",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "pacer-issues"
 version = "0.0.0"
 dependencies = [
@@ -2977,17 +2993,22 @@ dependencies = [
  "pacer-exec",
  "pacer-foundation",
  "pacer-hooks",
+ "pacer-interactive",
  "pacer-lifecycle",
  "pacer-plugin-ops",
  "pacer-repos",
  "pacer-routing",
+ "pacer-session-host",
+ "pacer-sessions",
  "pacer-store",
  "rand 0.9.5",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -3389,6 +3410,7 @@ dependencies = [
  "pacer-engine",
  "pacer-exec",
  "pacer-foundation",
+ "pacer-interactive",
  "pacer-js-json",
  "pacer-lifecycle",
  "pacer-messaging-ops",
