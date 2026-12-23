@@ -8,7 +8,7 @@ fn off() -> Sandbox {
     Sandbox::new(Opts::core_off())
 }
 
-/// The one child a core-off service may have: listing the bundled plugins asks the assistant
+/// The first of the two children a core-off service may have: listing the bundled plugins asks the assistant
 /// binary beside it for its version, as TypeScript does.
 fn version_check(pacer: &std::path::Path) -> String {
     let assistant = pacer.with_file_name("pacer-assistant-pacer");
@@ -18,11 +18,26 @@ fn version_check(pacer: &std::path::Path) -> String {
 /// How macOS `ps` shows that check while it starts or exits: its name alone, cut to 16 bytes.
 const CHECK_WITHOUT_ARGUMENTS: &str = "(pacer-assistant-)";
 
-/// The processes of a service's group that are neither the service nor its one version check.
+/// The second, on macOS: the service asks `ps` for the start time it writes into its lock files
+/// (`probe_ps` in pacer-foundation's `lock.rs`), once, whichever lock comes first.
+fn is_lock_probe(command: &str) -> bool {
+    command == "(ps)"
+        || command
+            .strip_prefix("/bin/ps -o stat=,lstart= -p ")
+            .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The processes of a service's group that are none of these: the service, its one version check
+/// and its one lock probe.
 fn unexpected(group: &[String], service: &str, check: &str) -> Vec<String> {
     let mut group = group.to_vec();
-    for allowed in [&[service][..], &[check, CHECK_WITHOUT_ARGUMENTS]] {
-        if let Some(at) = group.iter().position(|c| allowed.contains(&c.as_str())) {
+    let allowed: [&dyn Fn(&str) -> bool; 3] = [
+        &|command| command == service,
+        &|command| command == check || command == CHECK_WITHOUT_ARGUMENTS,
+        &is_lock_probe,
+    ];
+    for allowed in allowed {
+        if let Some(at) = group.iter().position(|command| allowed(command)) {
             group.remove(at);
         }
     }
@@ -30,7 +45,7 @@ fn unexpected(group: &[String], service: &str, check: &str) -> Vec<String> {
 }
 
 /// The service ends up alone in its group: no core child, no node, no bun. Until then nothing but
-/// the version check may appear beside it, and that check ends within its own 5 s limit.
+/// the version check, which ends within its own 5 s limit, and the lock probe may appear beside it.
 fn only_the_service(sb: &Sandbox, service: &pacer_acceptance::Service) {
     let serve = format!("{} serve --port 0", sb.pacer_bin().display());
     let check = version_check(sb.pacer_bin());
@@ -45,18 +60,21 @@ fn only_the_service(sb: &Sandbox, service: &pacer_acceptance::Service) {
 }
 
 #[test]
-fn only_the_assistant_version_check_is_excused() {
+fn only_the_assistant_version_check_and_the_lock_probe_are_excused() {
     let (serve, check) = (
         "/x/pacer serve --port 0",
         "/x/pacer-assistant-pacer --version",
     );
+    let probe = "/bin/ps -o stat=,lstart= -p 4242";
     let extra = |command: &str| {
-        let group = [serve, check, command].map(str::to_owned);
+        let group = [serve, check, probe, command].map(str::to_owned);
         unexpected(&group, serve, check)
     };
     let group = [serve, check].map(str::to_owned);
     assert!(unexpected(&group, serve, check).is_empty());
-    let ending = [serve, CHECK_WITHOUT_ARGUMENTS].map(str::to_owned);
+    let group = [serve, check, probe].map(str::to_owned);
+    assert!(unexpected(&group, serve, check).is_empty());
+    let ending = [serve, CHECK_WITHOUT_ARGUMENTS, "(ps)"].map(str::to_owned);
     assert!(unexpected(&ending, serve, check).is_empty());
     for command in [
         "/usr/local/bin/bun /x/src/cli.ts serve",
@@ -73,8 +91,34 @@ fn only_the_assistant_version_check_is_excused() {
         serve,
         check,
         CHECK_WITHOUT_ARGUMENTS,
+        // A second probe.
+        probe,
+        "(ps)",
     ] {
         assert_eq!(extra(command), [command], "{command} was excused");
+    }
+    // Not the probe: judged with no probe beside them that could take its place.
+    for command in [
+        "/bin/ps",
+        "/bin/ps -A -o pid=,command=",
+        "/bin/ps -o stat=,lstart= -p",
+        "/bin/ps -o stat=,lstart= -p ",
+        "/bin/ps -o stat=,lstart= -p 4242 -A",
+        "/bin/ps -o stat=,lstart= -p 42,43",
+        "/bin/ps -o stat=,lstart= -p x",
+        "/bin/ps -o command= -p 4242",
+        "/tmp/ps -o stat=,lstart= -p 4242",
+        "ps -o stat=,lstart= -p 4242",
+        "(psx)",
+        "(bun)",
+        "(pacer-core)",
+    ] {
+        let group = [serve, command].map(str::to_owned);
+        assert_eq!(
+            unexpected(&group, serve, check),
+            [command],
+            "{command} was excused"
+        );
     }
 }
 
