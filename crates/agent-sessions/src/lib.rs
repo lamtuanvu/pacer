@@ -10,6 +10,7 @@ pub mod liveness;
 pub mod registry;
 mod stop;
 
+use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_work};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
@@ -51,4 +52,30 @@ pub async fn locked<T, F: Future<Output = Result<T, CoreError>>>(
     with_lock_async(ctx, name, locks(), f)
         .await
         .map_err(internal)?
+}
+
+/// One operation's hold on the installed version (`withWork`): an update waits for it, and it is
+/// refused while an update is reserved. Nothing may be written before it is held.
+pub struct Work(WorkLease);
+
+impl Work {
+    pub fn begin(ctx: &Ctx, id: &str, label: &str) -> Result<Self, CoreError> {
+        let lease = begin_work(
+            &ctx.pacer_home,
+            Blocker {
+                kind: BlockerKind::Operation,
+                id: id.into(),
+                label: label.into(),
+            },
+        )
+        .map_err(|e| conflict(e.to_string()))?;
+        lease.claim().map_err(|e| conflict(e.to_string()))?;
+        Ok(Self(lease))
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = self.0.finish();
+    }
 }

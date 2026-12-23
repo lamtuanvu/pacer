@@ -5,7 +5,7 @@
 //! settled, the service runs the acceptance again, in a run folder of its own so that a restarted
 //! service finds the same run, and publishes the outcome with the diff. Until then the checkout
 //! stays reserved for the task.
-use crate::{internal, locks};
+use crate::{Work, internal, locks};
 use pacer_exec::verify::{ExecResult, ExecSpec, verify_repo_with};
 use pacer_foundation::{
     Ctx,
@@ -268,6 +268,11 @@ fn now_ms() -> f64 {
 /// Checks every task whose added sessions have all ended (`settleAgentSessionChecks`).
 pub fn settle(ctx: &Ctx) -> Result<(), CoreError> {
     for check in pending_agent_checks(ctx)? {
+        // A reserved update runs no checks: they stay pending for the pass after it.
+        let id = format!("agent-check-{}", check.task);
+        let Ok(_work) = Work::begin(ctx, &id, "Checking task after agent sessions") else {
+            return Ok(());
+        };
         with_lock(ctx, &format!("clean-{}", check.task), locks(), || {
             settle_one(ctx, &check)
         })

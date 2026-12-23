@@ -476,6 +476,63 @@ fn a_conversation_and_a_workflow_run_end_their_added_agents() {
     );
 }
 
+/// While an update is reserved no agent starts and no task is checked, and what the task had stays.
+/// Afterwards the checks that waited run.
+#[test]
+fn a_reserved_update_starts_no_agent_and_leaves_the_task_alone() {
+    let sb = sandbox("");
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    settled_task(&sb, TASK, "true");
+    let first = ok(&sb, &service, "session.agent.create", agent("one"));
+    started(&sb, &agent_dir(&sb, &first));
+    let ended = ok(&sb, &service, "session.agent.end", change(&first));
+    checked(&sb);
+    let ready = conversation(&sb, &service, "talk", "claude-code");
+    let mut store = TaskStore::open(sb.pacer_home()).unwrap();
+    let rev = task(&sb, TASK)["rev"].as_i64().unwrap();
+    store
+        .update(TASK, rev, 5.0, |t| {
+            t["review"] = json!({"accepted": true, "kind": null, "note": null, "at": 5});
+        })
+        .unwrap();
+    let home = sb.pacer_home();
+    let update = "11111111-1111-4111-8111-111111111111";
+    // The runs that just ended may still be giving their leases back.
+    assert!(sb.wait_until(WAIT, || {
+        pacer_admission::reserve(&home, update, &[]).is_ok()
+            && pacer_admission::has_reservation(&home, update).unwrap()
+    }));
+    let before = task(&sb, TASK);
+    for (op, params) in [
+        ("session.agent.create", agent("two")),
+        ("session.agent.retry", change(&ended)),
+        ("session.agent.resume", change(&ended)),
+        ("session.create", ready),
+    ] {
+        let (code, message) = refused(&sb, &service, op, params);
+        assert_eq!(code, "conflict", "{op}: {message}");
+        assert_eq!(task(&sb, TASK), before, "{op}");
+    }
+    assert_eq!(sessions(&sb, &service).len(), 1);
+    assert_eq!(conversations(&sb), 0);
+    // A check that became due just before waits for the update to be over.
+    let db = rusqlite::Connection::open(home.join("state/tasks.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute(
+        "UPDATE agent_session_checks SET generation = generation + 1",
+        [],
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(task(&sb, TASK), before);
+    pacer_admission::release(&home, update).unwrap();
+    checked(&sb);
+    let owner = task(&sb, TASK);
+    assert_eq!(owner["state"], "done", "{owner}");
+    assert_eq!(owner["result"]["acceptance"]["passed"], true, "{owner}");
+}
+
 /// A session row that cannot be read may be an agent at work: nothing starts, nothing is checked and
 /// no checkout is given back until it can be.
 #[test]

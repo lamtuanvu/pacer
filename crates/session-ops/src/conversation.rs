@@ -6,6 +6,7 @@ use crate::{
     conversation_prepare::{self as preparation, Need},
     session_policy::{self, Amend, Asked},
 };
+use pacer_agent_sessions::Work;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
@@ -121,6 +122,11 @@ async fn call(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
             text(&params, "reference"),
         ),
         "session.create" => {
+            let _work = Work::begin(
+                ctx,
+                text(&params, "request_id"),
+                "Starting interactive session",
+            )?;
             with_lock_async(ctx, "session-create", LockOptions::default(), || async {
                 create_inner(ctx, &params).await
             })
@@ -129,6 +135,9 @@ async fn call(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
         }
         _ => {
             let id = text(&params, "id");
+            let _work = (op == "session.resume")
+                .then(|| Work::begin(ctx, id, "Resuming interactive session"))
+                .transpose()?;
             with_lock_async(
                 ctx,
                 &format!("conversation-{id}"),

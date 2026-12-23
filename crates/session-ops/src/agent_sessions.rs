@@ -12,7 +12,7 @@ use crate::{
     session_policy::{self, Amend, Asked},
 };
 use pacer_agent_sessions::{
-    checks, conflict, finish, locked,
+    Work, checks, conflict, finish, locked,
     registry::{native_id, note_attempt, open, owner, parse, private_dir, run_dir, save, stored},
 };
 use pacer_foundation::{Ctx, api::CoreError};
@@ -350,6 +350,7 @@ pub async fn create(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         return Err(invalid("A request and request ID are required"));
     }
     let payload = sha(&json!([task_id, executor, request]).to_string());
+    let _work = Work::begin(ctx, request_id, "Starting task agent session")?;
     locked(ctx, "agent-admission", || async {
         let mut store = open(ctx)?;
         let task = owner(&mut store, task_id)?;
@@ -438,6 +439,7 @@ pub async fn change(ctx: &Ctx, params: &Value, action: &str) -> Result<Value, Co
     let expected = params["expect_rev"].as_u64();
     let changed = || conflict("Session changed; refresh and try again");
     let resume = action == "resume";
+    let _work = Work::begin(ctx, id, "Updating agent session")?;
     locked(ctx, "agent-admission", || async {
         let mut store = open(ctx)?;
         let mut next = stored(&mut store, task_id, id)?;
