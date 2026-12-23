@@ -363,6 +363,9 @@ mod tests {
     use super::*;
     #[test]
     fn renders_typescript_hook_fixtures() {
+        if super::super::tests::ran_in_utc("text::tests::renders_typescript_hook_fixtures") {
+            return;
+        }
         let fixture: Value = serde_json::from_str(include_str!("render-fixtures.json")).unwrap();
         for case in fixture["cases"].as_array().unwrap() {
             assert_eq!(render(&case["status"]), case["text"].as_str().unwrap());

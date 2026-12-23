@@ -349,34 +349,43 @@ fn hello_keeps_work_grant_snapshot_and_subscribe_scoped() {
     }
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let cli = repo.join("src/cli.ts").to_string_lossy().into_owned();
-    let home = tempfile::tempdir().unwrap();
-    let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":{\"protocol\":3}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"snapshot\"}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"subscribe\"}\n".to_vec();
-    let mut direct = Command::new("bun");
-    direct
-        .args([&cli, "api", "--stdio"])
-        .env("PACER_HOME", home.path())
-        .env("PACER_WORK_GRANT", "invalid-but-present")
-        .env(
-            "PATH",
-            keychain_stub::keychain_stub_path(home.path(), "bun"),
-        );
-    let expected = exchange(direct, input.clone());
-    let mut root = proxy(&["bun".into(), cli], home.path());
-    root.env("PACER_WORK_GRANT", "invalid-but-present");
-    let actual = exchange(root, input);
-    assert!(expected.status.success());
-    assert!(actual.status.success());
-    let parse = |bytes: &[u8]| -> Vec<serde_json::Value> {
-        bytes
-            .split(|b| *b == b'\n')
-            .filter(|line| !line.is_empty())
-            .map(|line| serde_json::from_slice(line).unwrap())
-            .collect()
-    };
-    let actual = parse(&actual.stdout);
-    assert_eq!(actual, parse(&expected.stdout));
-    assert_eq!(actual[1]["error"]["data"]["code"], "not_allowed");
-    assert_eq!(actual[2]["error"]["data"]["code"], "not_allowed");
+    // The grant alone, and with a role under which the core also refuses its other verbs.
+    for role in [None, Some(("PACER_ROLE", "orchestrator"))] {
+        let home = tempfile::tempdir().unwrap();
+        let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":{\"protocol\":3}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"snapshot\"}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"subscribe\"}\n".to_vec();
+        let mut direct = Command::new("bun");
+        direct
+            .args([&cli, "api", "--stdio"])
+            .env("PACER_HOME", home.path())
+            .env("PACER_WORK_GRANT", "invalid-but-present")
+            .env(
+                "PATH",
+                keychain_stub::keychain_stub_path(home.path(), "bun"),
+            );
+        direct.envs(role);
+        let expected = exchange(direct, input.clone());
+        let mut root = proxy(&["bun".into(), cli.clone()], home.path());
+        root.env("PACER_WORK_GRANT", "invalid-but-present")
+            .envs(role);
+        let actual = exchange(root, input.clone());
+        assert!(expected.status.success());
+        assert!(actual.status.success());
+        let stderr = String::from_utf8_lossy(&actual.stderr).into_owned();
+        assert!(!stderr.contains("descriptor unavailable"), "{stderr}");
+        let parse = |bytes: &[u8]| -> Vec<serde_json::Value> {
+            bytes
+                .split(|b| *b == b'\n')
+                .filter(|line| !line.is_empty())
+                .map(|line| serde_json::from_slice(line).unwrap())
+                .collect()
+        };
+        let mut actual = parse(&actual.stdout);
+        assert_eq!(strip_native_only_ops(&mut actual), 1);
+        assert_eq!(actual, parse(&expected.stdout));
+        assert!(actual[0]["result"]["coreBuild"].is_object(), "{actual:?}");
+        assert_eq!(actual[1]["error"]["data"]["code"], "not_allowed");
+        assert_eq!(actual[2]["error"]["data"]["code"], "not_allowed");
+    }
 }
 
 #[test]

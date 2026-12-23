@@ -386,8 +386,8 @@ impl Sandbox {
         &self.pacer
     }
     /// Run this sandbox from an owned copy of the already guarded build. Self-update
-    /// scenarios may replace this copy, never the shared Cargo output or another install.
-    #[cfg(feature = "test-seams")]
+    /// scenarios may replace this copy, never the shared Cargo output or another install. It has
+    /// no `pacer-assistant-pacer` beside it, whatever a workspace build left beside the original.
     pub fn use_install_copy(&mut self) -> PathBuf {
         let install = self.scratch("install").join("pacer");
         std::fs::copy(&self.pacer, &install)

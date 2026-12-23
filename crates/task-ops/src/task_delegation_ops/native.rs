@@ -4,8 +4,7 @@
 //! repositories, pause, ids and the policy snapshot.
 //!
 //! What stays outside until a later piece: the drain that starts a queued task (S1.9a), a
-//! live-worker answer and `task.send` (S1.11), worktree restore for a retry whose checkout was
-//! cleaned (S1.7), managed-dispatch roots (S1.14).
+//! live-worker answer and `task.send` (S1.11), managed-dispatch roots (S1.14).
 use crate::dispatch_work_ops::{executor_usable, restart};
 use crate::lifecycle_ops::project_api_task as project;
 use pacer_config::strategy::load_strategy;
@@ -242,19 +241,26 @@ fn active(task: &Value) -> bool {
     matches!(task["state"].as_str(), Some("queued" | "running"))
 }
 
-/// The brief a retry starts from, and the placement it keeps.
-struct Retried {
-    request: DelegateRequest<'static>,
+/// What the caller of a retry asked for.
+#[derive(Clone, Copy, Default)]
+struct Ask<'a> {
+    expect_rev: Option<f64>,
+    executor: Option<&'a str>,
+    from_panel: bool,
+    answer: Option<&'a str>,
+    feedback: Option<&'a str>,
+    /// Set by a review only; without `feedback` that is its `retry` verdict.
+    cancel: Option<&'a crate::task_review_native::Cancellation>,
 }
 
+/// The brief a retry starts from, and the placement it keeps. The caller holds the clean locks of
+/// `locks`, the task and its retry ancestors.
 fn retry_request(
     ctx: &Ctx,
     task: &Value,
-    executor: Option<&str>,
-    from_panel: bool,
-    answer: Option<&str>,
-    feedback: Option<&str>,
-) -> Result<Retried, CoreError> {
+    ask: Ask,
+    locks: &[String],
+) -> Result<DelegateRequest<'static>, CoreError> {
     let id = task["id"].as_str().unwrap_or_default().to_owned();
     if task["kind"] == "orchestrate" {
         return Err(CoreError::new(
@@ -298,7 +304,7 @@ fn retry_request(
     .find(|p| p.starts_with('/'))
     .map(str::to_owned);
     let mut brief = task["brief"].clone();
-    if let Some(note) = feedback.map(str::trim).filter(|n| !n.is_empty()) {
+    if let Some(note) = ask.feedback.map(str::trim).filter(|n| !n.is_empty()) {
         let merged = [brief["feedback"].as_str().unwrap_or(""), note]
             .into_iter()
             .filter(|s| !s.is_empty())
@@ -312,9 +318,9 @@ fn retry_request(
         .iter()
         .find(|v| task["placement"]["requested"] == **v)
         .map(|v| json!(v));
-    let mut executor_id = executor.map(str::to_owned);
+    let mut executor_id = ask.executor.map(str::to_owned);
     let mut answer_base: Option<String> = None;
-    if let Some(text) = answer {
+    if let Some(text) = ask.answer {
         let waiting = task["state"] == "needs_input"
             && task["question"].is_object()
             && task["question"].get("answer").is_none()
@@ -347,18 +353,13 @@ fn retry_request(
         qa.push(json!({"q": task["question"]["text"], "a": text}));
         brief["qa"] = Value::Array(qa);
         if let Some(path) = &recorded {
-            let head = std::process::Command::new("git")
-                .args(["-C", path, "rev-parse", "--verify", "HEAD"])
-                .output();
-            match head {
-                Ok(o)
-                    if o.status.success()
-                        && o.stdout.len() >= 40
-                        && String::from_utf8_lossy(&o.stdout[..40])
-                            .bytes()
-                            .all(|b| b.is_ascii_hexdigit()) =>
-                {
-                    answer_base = Some(String::from_utf8_lossy(&o.stdout[..40]).into_owned());
+            // The clean locks are held: a git that never answers must not keep them.
+            let argv = ["git", "-C", path, "rev-parse", "--verify", "HEAD"];
+            let head = pacer_repos::run(&argv, None, std::time::Duration::from_secs(10));
+            let sha = head.stdout.trim();
+            match head.code {
+                0 if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                    answer_base = Some(sha.to_owned());
                 }
                 _ if task["run"]["host"].is_null() && !std::path::Path::new(path).exists() => {
                     return Err(CoreError::new(
@@ -382,35 +383,32 @@ fn retry_request(
         if task["placement"]["mode"] == "new" || task["run"]["mode"] == "new" {
             placement = Some(json!("new"));
         }
-    } else {
-        let reuse =
-            recorded.filter(|p| task["run"]["host"].is_null() && std::path::Path::new(p).is_dir());
-        match reuse {
-            Some(path) => {
-                // `commitDelegate`: a live agent, a check or another task in it keeps the checkout.
-                if pacer_sessions::agents::workspace_busy(ctx, std::path::Path::new(&path), None)? {
-                    return Err(CoreError::new(
-                        Code::Conflict,
-                        "Another task owns the retained checkout",
-                    ));
-                }
-                input["reuseWorktree"] = json!(path);
-                input["baseBranch"] = task["baseBranch"].clone();
-                input["baseSha"] = task["baseSha"].clone();
-            }
-            None if task["result"]["worktree"].is_string() || task["worktree"].is_string() => {
-                // The checkout is gone and S1.7 restores branches: start a fresh one.
-                placement = Some(json!("new"));
-                worktree_reason =
-                    json!("previous worktree and branch are gone; creating a new worktree");
-            }
-            None => {}
-        }
     }
-    if answer.is_none()
-        && let Some(base) = crate::workflow_step_ops::retry_base(ctx, &id)?
-    {
-        brief["base"] = json!(base);
+    if ask.answer.is_none() {
+        let run_base = crate::workflow_step_ops::retry_base(ctx, &id)?;
+        // A `retry` verdict on a run's task starts from the run branch (`freshFromRunBranch`).
+        let from_run = run_base.is_some() && ask.cancel.is_some() && ask.feedback.is_none();
+        let (checkout, afresh) = if from_run {
+            (
+                None,
+                Some("run-branch retry starts from the current run branch tip"),
+            )
+        } else {
+            pacer_cleanup::retry_checkout(ctx, task, recorded.as_deref(), locks)
+                .map_err(|e| CoreError::new(Code::Conflict, e))?
+        };
+        if let Some(reason) = afresh {
+            placement = Some(json!("new"));
+            worktree_reason = json!(reason);
+        }
+        if let Some(path) = checkout {
+            input["reuseWorktree"] = json!(path);
+            input["baseBranch"] = task["baseBranch"].clone();
+            input["baseSha"] = task["baseSha"].clone();
+        }
+        if let Some(base) = run_base {
+            brief["base"] = json!(base);
+        }
     }
     input["brief"] = brief;
     input["title"] = json!(
@@ -449,10 +447,10 @@ fn retry_request(
     request.force = task["force"] == true;
     request.retry_of = Some(id);
     request.origin = task["origin"].as_str().map(str::to_owned);
-    if from_panel {
+    if ask.from_panel {
         request.extra.insert("fromPanel".into(), json!(true));
     }
-    Ok(Retried { request })
+    Ok(request)
 }
 
 fn open_task(ctx: &Ctx, id: &str) -> Result<(TaskStore, Value), CoreError> {
@@ -489,9 +487,14 @@ pub(super) fn retry_one(
     from_panel: bool,
     answer: Option<&str>,
 ) -> Result<(Value, Value), CoreError> {
-    retry_inner(
-        ctx, id, expect_rev, executor, from_panel, answer, None, None,
-    )
+    let ask = Ask {
+        expect_rev,
+        executor,
+        from_panel,
+        answer,
+        ..Default::default()
+    };
+    retry_inner(ctx, id, ask)
 }
 
 /// `send_back` and `retry` of a review: another task with the reviewer's note in its brief.
@@ -503,34 +506,40 @@ pub(crate) fn retry_with_feedback(
     feedback: Option<&str>,
     cancel: &crate::task_review_native::Cancellation,
 ) -> Result<(Value, Value), CoreError> {
-    retry_inner(
-        ctx,
-        id,
+    let ask = Ask {
         expect_rev,
         executor,
-        false,
-        None,
         feedback,
-        Some(cancel.clone()),
-    )
+        cancel: Some(cancel),
+        ..Default::default()
+    };
+    retry_inner(ctx, id, ask)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn retry_inner(
+fn retry_inner(ctx: &Ctx, id: &str, ask: Ask) -> Result<(Value, Value), CoreError> {
+    ask.cancel.map_or(Ok(()), |c| c.check())?;
+    open_task(ctx, id)?;
+    // The checkout may be an ancestor's: hold their clean locks from before it is chosen until the
+    // successor is linked, or a clean-up in progress deletes the checkout the retry just chose.
+    let locks = pacer_cleanup::retry_lock_ids(ctx, id);
+    #[cfg(test)]
+    super::tests::before_clean_locks();
+    let retried =
+        pacer_cleanup::with_clean_locks(ctx, &locks, || retry_locked(ctx, id, ask, &locks));
+    let unlocked = |e| format!("could not lock {id} for retry: {e}");
+    retried.map_err(|e| CoreError::new(Code::Unavailable, unlocked(e)))?
+}
+
+/// The retry itself. The caller holds the clean locks of `locks`: the task and its retry ancestors.
+fn retry_locked(
     ctx: &Ctx,
     id: &str,
-    expect_rev: Option<f64>,
-    executor: Option<&str>,
-    from_panel: bool,
-    answer: Option<&str>,
-    feedback: Option<&str>,
-    cancel: Option<crate::task_review_native::Cancellation>,
+    ask: Ask,
+    locks: &[String],
 ) -> Result<(Value, Value), CoreError> {
-    if let Some(cancel) = &cancel {
-        cancel.check()?;
-    }
     let (mut store, task) = open_task(ctx, id)?;
-    if expect_rev.is_some_and(|rev| task["rev"].as_f64() != Some(rev)) {
+    let expected = ask.expect_rev;
+    if expected.is_some_and(|rev| task["rev"].as_f64() != Some(rev)) {
         return Err(changed(ctx, &task));
     }
     if let Some(prior) = task["retriedBy"].as_str()
@@ -553,13 +562,15 @@ fn retry_inner(
             "retrying an interactive task, or managed work as a new task, is not available",
         ));
     }
-    let Retried { mut request } =
-        retry_request(ctx, &task, executor, from_panel, answer, feedback)?;
+    let mut request = retry_request(ctx, &task, ask, locks)?;
     let rev = task["rev"].clone();
     let owned = id.to_owned();
-    let answer_text = answer.map(str::to_owned);
-    let own_ctx = ctx.clone();
-    let before_cancel = cancel.clone();
+    let answer_text = ask.answer.map(str::to_owned);
+    let before_cancel = ask.cancel.cloned();
+    let reused = request.raw["reuseWorktree"]
+        .as_str()
+        .map(std::path::PathBuf::from);
+    let busy_ctx = ctx.clone();
     request.before_create = Some(Box::new(move |state: &mut AdmissionState| {
         if let Some(cancel) = &before_cancel {
             cancel
@@ -572,7 +583,16 @@ fn retry_inner(
                 "Task changed during retry admission",
             ));
         }
-        let _ = &own_ctx;
+        // `commitDelegate`: a live added agent, a check or another active task keeps the checkout.
+        // Asked here, under the clean locks and `session-create`, which every start in it takes.
+        if let Some(path) = &reused
+            && pacer_sessions::agents::workspace_busy(&busy_ctx, path, None)
+                .map_err(|e| AdmissionError::conflict(e.message))?
+        {
+            return Err(AdmissionError::conflict(
+                "Another task owns the retained checkout",
+            ));
+        }
         Ok(())
     }));
     let owned = id.to_owned();
@@ -602,24 +622,11 @@ fn retry_inner(
             Ok(())
         },
     ));
-    let host = Host { ctx };
-    // The checkout may be an ancestor's: hold their clean locks until the successor is linked.
-    let locks = pacer_cleanup::retry_lock_ids(ctx, id);
-    let (admission, retry) = pacer_cleanup::with_clean_locks(ctx, &locks, || {
-        if let Some(cancel) = &cancel {
-            cancel.check()?;
-        }
-        let mut admission = state(ctx)?;
-        let admitted = admit(ctx, &mut admission, &host, request).map_err(core_error)?;
-        Ok::<_, CoreError>((admission, admitted.task))
-    })
-    .map_err(|e| {
-        CoreError::new(
-            Code::Unavailable,
-            format!("could not lock {id} for retry: {e}"),
-        )
-    })??;
-    let mut admission = admission;
+    ask.cancel.map_or(Ok(()), |c| c.check())?;
+    let mut admission = state(ctx)?;
+    let retry = admit(ctx, &mut admission, &Host { ctx }, request)
+        .map_err(core_error)?
+        .task;
     let of = admission
         .read(id)
         .map_err(|e| store_error(e.0))?

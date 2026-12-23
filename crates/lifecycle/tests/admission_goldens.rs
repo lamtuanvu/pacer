@@ -23,6 +23,16 @@ fn check(input: &Value) -> Vec<String> {
     )
 }
 
+/// `task.delegate` checks its `messaging` override before it builds the brief, so this parser takes
+/// one as it is: a golden refused for its override alone is refused there, and pacer-task-ops'
+/// `every_messaging_golden_is_refused_or_accepted_as_typescript_does` holds it to that. Here the
+/// override must change nothing: the row is judged as the same row without it.
+fn refused_without_messaging(raw: &Value, default_repo: &str) -> Option<bool> {
+    let mut raw = raw.clone();
+    raw.as_object_mut()?.remove("messaging")?;
+    Some(parse_delegate_brief(&raw, default_repo).is_err())
+}
+
 #[test]
 fn brief_goldens() {
     let cases: Vec<Value> = serde_json::from_str(include_str!(
@@ -41,7 +51,11 @@ fn brief_goldens() {
                 "{id}"
             );
         }
-        if let Some(error) = case.get("error").and_then(Value::as_str) {
+        if case.get("error").is_some()
+            && let Some(refused) = refused_without_messaging(&case["raw"], "$REPO")
+        {
+            assert_eq!(actual.is_err(), refused, "{id}");
+        } else if let Some(error) = case.get("error").and_then(Value::as_str) {
             assert!(actual.unwrap_err().to_string().contains(error), "{id}");
         } else {
             let actual = actual.unwrap();
@@ -262,7 +276,8 @@ fn trim_and_numeric_goldens() {
                     );
                 }
                 if row["accept"] == false {
-                    assert!(actual.is_err(), "{id}");
+                    let refused = refused_without_messaging(raw, "/tmp").unwrap_or(true);
+                    assert_eq!(actual.is_err(), refused, "{id}");
                 } else {
                     let parsed = actual.unwrap();
                     if let Some(title) = row.get("title") {

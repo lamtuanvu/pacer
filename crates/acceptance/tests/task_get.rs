@@ -418,10 +418,13 @@ fn a_hung_path_is_not_asked_again() {
     sb.stub_script(
         "git",
         &format!(
-            "#!/bin/sh\necho x >> '{}'\ntrap '' TERM INT\nsleep 60\n",
+            "#!/bin/sh\n[ \"$1\" = --warm-up ] && exit 0\necho x >> '{}'\ntrap '' TERM INT\nsleep 60\n",
             count.display()
         ),
     );
+    // macOS checks a new script for longer than the 250 ms branch read when it first runs.
+    assert_eq!(sb.run_on_path("git", &["--warm-up"]).code, 0);
+    assert!(!count.exists());
     let service = sb.serve();
     let spawns = || fs::read_to_string(&count).map_or(0, |t| t.lines().count());
     get(&sb, &service, &id(11));

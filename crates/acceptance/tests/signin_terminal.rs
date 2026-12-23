@@ -28,6 +28,8 @@ fn sandbox() -> Sandbox {
     // No real terminal app or tmux: both fail until a scenario installs a recorder.
     for name in ["x-terminal-emulator", "tmux", "open"] {
         sb.stub_script(name, "#!/bin/sh\nexit 97\n");
+        // The stub is what the service's PATH finds, not `/usr/bin/open` and the real Terminal.
+        assert_eq!(sb.run_on_path(name, &[]).code, 97, "{name} is not the stub");
     }
     sb
 }
@@ -249,19 +251,28 @@ fn s3_interactive_flows_run_the_pacer_command_in_the_builtin_terminal() {
     no_core_reach(&sb);
 }
 
-/// The terminal app target (Linux: `x-terminal-emulator -e <launch script>`): the stub terminal
-/// runs the private launch script, which runs the login with its folder in the environment.
+/// The terminal app target (Linux: `x-terminal-emulator -e <launch script>`, macOS: `open -a
+/// Terminal <launch script>`): the stub terminal runs the private launch script, which runs the
+/// login with its folder in the environment.
 #[test]
 fn s4_the_terminal_app_runs_the_launch_script() {
-    let sb = sandbox();
+    let (terminal, before): (_, &[&str]) = if cfg!(target_os = "macos") {
+        ("open", &["-a", "Terminal"])
+    } else {
+        ("x-terminal-emulator", &["-e"])
+    };
+    let mut sb = sandbox();
+    // Otherwise a Mac with iTerm or Ghostty picks that.
+    sb.set_env("TERM_PROGRAM", "Apple_Terminal");
     let (env, argv) = login_stub(&sb, "");
     let seen = root(&sb).join("terminal.argv");
     put(
         &sb,
-        "x-terminal-emulator",
+        terminal,
         &format!(
-            "printf '%s\\n' \"$@\" > '{}'\nshift\nexec \"$@\"\n",
-            seen.display()
+            "printf '%s\\n' \"$@\" > '{}'\nshift {}\nexec \"$@\"\n",
+            seen.display(),
+            before.len()
         ),
     );
     let service = sb.serve();
@@ -283,8 +294,8 @@ fn s4_the_terminal_app_runs_the_launch_script() {
     }
     let words = fs::read_to_string(&seen).unwrap();
     let lines: Vec<&str> = words.lines().collect();
-    assert_eq!(lines[0], "-e", "{words}");
-    let script = PathBuf::from(lines[1]);
+    assert_eq!(lines[..before.len()], *before, "{words}");
+    let script = PathBuf::from(lines[before.len()]);
     assert!(
         script.starts_with(sb.pacer_home().join("terminal")),
         "{script:?}"

@@ -70,7 +70,7 @@ fn settled_task(sb: &Sandbox, id: &str, acceptance: &str) {
     let mut store = TaskStore::open(sb.pacer_home()).unwrap();
     store
         .insert(
-            &json!({"id": id, "rev": 1, "state": "done", "kind": "debug", "createdAt": 1, "settledAt": 2,
+            &json!({"id": id, "rev": 1, "title": "Parent", "state": "done", "kind": "debug", "createdAt": 1, "settledAt": 2,
                 "brief": {"repo": sb.repo(), "goal": "Parent", "acceptance": acceptance}, "attempts": [],
                 "worktree": sb.repo(), "executor": "claude-code", "backend": "direct",
                 "result": {"status": "done", "report": "ok", "files": "", "backend": "direct",
@@ -653,6 +653,90 @@ fn a_result_is_tested_once_the_agent_beside_the_attempt_has_ended() {
         task(&sb, &id)["result"]["acceptance"]["passed"] == true
     }));
     assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 1);
+}
+
+/// The checkout of an ended task stays with the agent beside it; once the task is stopped a retry
+/// sent at once gets it back, with the commit in it, whatever the clean-up does meanwhile.
+#[test]
+fn a_retry_gets_the_checkout_back_only_after_the_agent_beside_it() {
+    let sb = sandbox("");
+    attempts(
+        &sb,
+        vec![Act::Sleep(5000), Act::Text("done".into()), Act::ok("done")],
+    );
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    let id = delegate(&sb, &service, json!({}));
+    let mut params = agent("beside");
+    params["task_id"] = json!(id);
+    let mut added = Value::Null;
+    assert!(
+        sb.wait_until(WAIT, || {
+            let reply = sb.http(&service, "session.agent.create", params.clone());
+            added = reply.json();
+            reply.status == 200
+        }),
+        "{added}"
+    );
+    let dir = agent_dir(&sb, &added["result"]);
+    started(&sb, &dir);
+    let tree = PathBuf::from(task(&sb, &id)["worktree"].as_str().unwrap());
+    fs::write(tree.join("kept.txt"), "work").unwrap();
+    let git = |at: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(at)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&tree, &["add", "kept.txt"]);
+    git(&tree, &["commit", "-qm", "work"]);
+    assert!(sb.wait_until(WAIT, || task(&sb, &id)["state"] == "done"));
+
+    let before = task(&sb, &id);
+    let (code, message) = refused(&sb, &service, "task.retry", json!({"id": id}));
+    assert_eq!(
+        (code.as_str(), message.as_str()),
+        ("conflict", "Another task owns the retained checkout")
+    );
+    assert_eq!(task(&sb, &id), before);
+    assert!(!dir.join("exit").exists() && tree.join("kept.txt").exists());
+
+    ok(&sb, &service, "task.stop", json!({"id": id}));
+    assert!(
+        dir.join("exit").exists(),
+        "the stop answered before the agent ended"
+    );
+    let reply = ok(&sb, &service, "task.retry", json!({"id": id}));
+    let next = reply["retry"]["id"]
+        .as_str()
+        .or(reply["retry"]["task_id"].as_str())
+        .unwrap_or_else(|| panic!("{reply}"))
+        .to_owned();
+    assert!(
+        sb.wait_until(WAIT, || task(&sb, &next)["state"] == "done"),
+        "{}",
+        task(&sb, &next)
+    );
+    let ran = task(&sb, &next);
+    assert_eq!(
+        ran["worktree"].as_str().map(PathBuf::from),
+        Some(tree),
+        "{ran}"
+    );
+    let kept = git(&sb.repo(), &["show", &format!("pacer/{id}:kept.txt")]);
+    assert_eq!(kept, "work");
+    let own = git(&sb.repo(), &["branch", "--list", &format!("pacer/{next}")]);
+    assert_eq!(own, "", "the retry started from a branch of its own");
 }
 
 /// While an update is reserved no agent starts and no task is checked, and what the task had stays.
