@@ -2,7 +2,10 @@
 #![allow(clippy::unwrap_used, clippy::result_large_err)]
 use pacer_foundation::api::Code;
 use pacer_lifecycle::AdmissionState;
-use pacer_lifecycle::work_restart::{Restart, RestartRequest, restart_work};
+use pacer_lifecycle::work_restart::{
+    Restart, RestartRequest, restart_work, task_answer_continues, task_answer_params,
+    task_retry_params,
+};
 use serde_json::{Value, json};
 
 const ID: &str = "t-20261211-000000-aaaa";
@@ -62,10 +65,14 @@ fn rev(state: &mut AdmissionState) -> i64 {
 
 #[test]
 fn failed_work_requeues_as_a_waiting_retry() {
-    let (_d, mut state) = seed(json!({"delegationEnforcement": "strict"}), |_| {});
+    // It failed on a fallback; the retry is a run of its own, so nothing counts as tried.
+    let (_d, mut state) = seed(json!({"delegationEnforcement": "strict"}), |t| {
+        t["fallbackPending"] = json!(true);
+    });
     let r = rev(&mut state);
     let task = retry(&mut state, "r1", r, &json!({"id": ID})).unwrap();
     assert_eq!(task["state"], "queued");
+    assert!(task.get("fallbackPending").is_none());
     assert_eq!(task["queue"]["reason"], "waiting_retry");
 }
 
@@ -268,4 +275,89 @@ fn a_resume_marks_the_restart_so_a_refusal_can_fall_back_once() {
     )
     .unwrap();
     assert_eq!(task["restartResume"], true);
+}
+
+#[test]
+fn task_retry_restarts_only_a_root_a_person_started() {
+    let task = |origin: &str| json!({"id": ID, "rev": 7, "origin": origin});
+    let root = json!({"parentId": null});
+    let params = |task: &Value, work: &Value, rev, executor| {
+        task_retry_params(task, work, rev, executor, "refused")
+    };
+    assert_eq!(
+        params(&task("human"), &root, None, None).unwrap(),
+        json!({"id": ID, "expect_rev": 7, "requestId": format!("retry-{ID}-7")})
+    );
+    // The caller's revision names the request, so a repeated click is one retry.
+    assert_eq!(
+        params(&task("human"), &root, Some(5), None).unwrap()["requestId"],
+        format!("retry-{ID}-5")
+    );
+    for (task, work) in [
+        (task("external:local"), root.clone()),
+        (task("agent"), root.clone()),
+        (json!({"id": ID, "rev": 7}), root.clone()),
+        (task("human"), json!({"parentId": "t-20261211-000000-bbbb"})),
+    ] {
+        let error = params(&task, &work, None, None).unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (Code::NotAllowed, "refused"),
+            "{task} {work}"
+        );
+    }
+    let error = params(&task("human"), &root, None, Some("codex")).unwrap_err();
+    assert_eq!(
+        (error.code, error.message.as_str()),
+        (
+            Code::InvalidInput,
+            "Executor overrides are not yet supported for managed retry"
+        )
+    );
+}
+
+#[test]
+fn task_answer_continues_a_session_or_names_dispatch_answer() {
+    let task = json!({"id": ID, "rev": 7, "state": "needs_input", "harnessSession": "s-1",
+        "requestedExecutor": "codex", "question": {"text": "which?"}});
+    let with = |key: &str, value: Value| {
+        let mut task = task.clone();
+        task[key] = value;
+        task
+    };
+    assert!(task_answer_continues(&task, false).is_ok());
+    let none = with("harnessSession", Value::Null);
+    assert!(
+        task_answer_continues(&none, true).is_ok(),
+        "a live question"
+    );
+    let error = task_answer_continues(&none, false).unwrap_err();
+    assert_eq!(
+        (error.code, error.message.as_str()),
+        (
+            Code::NotAllowed,
+            "Use dispatch.answer with a requestId and revision for managed work"
+        )
+    );
+    assert!(task_answer_continues(&with("interactionMode", json!("conversation")), true).is_err());
+    assert_eq!(
+        task_answer_params(&task, "a", &|e| e == "codex").unwrap(),
+        json!({"id": ID, "expect_rev": 7, "requestId": format!("answer-{ID}-7"), "text": "a"})
+    );
+    let error = task_answer_params(&task, "a", &|_| false).unwrap_err();
+    assert_eq!(error.code, Code::Conflict);
+    assert!(
+        error.message.contains("use dispatch.answer"),
+        "{}",
+        error.message
+    );
+    for waiting_no_more in [
+        with("state", json!("failed")),
+        with("question", json!({"text": "which?", "answer": "that"})),
+        with("question", Value::Null),
+        with("retriedBy", json!("t-20261211-000000-bbbb")),
+    ] {
+        let error = task_answer_params(&waiting_no_more, "a", &|_| true).unwrap_err();
+        assert_eq!(error.message, "task is not waiting for an answer");
+    }
 }

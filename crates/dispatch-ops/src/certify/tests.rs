@@ -201,6 +201,12 @@ fn a_certificate_whose_evidence_cannot_be_read_certifies_nothing() {
             "{forged}"
         );
     }
+    // A column the database cannot give as text is unreadable evidence too, not a refusal: the
+    // runner stays certified and a person's root waits for it.
+    db.execute("UPDATE enforcement_certificates SET evidence=x'00ff'", [])
+        .unwrap();
+    let reason = certificate_evidence(&ctx, db, &strategy, "claude-code", &repo).unwrap_err();
+    assert_eq!(reason, pacer_routing::enforcement::EVIDENCE_UNREADABLE);
     // No evidence row at all certifies nothing either.
     db.execute("DELETE FROM enforcement_certificates", [])
         .unwrap();

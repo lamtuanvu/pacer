@@ -442,9 +442,7 @@ fn retry_all(ctx: &Ctx, p: &Map<String, Value>) -> Result<Admission, CoreError> 
 fn answer(ctx: &Ctx, p: &Map<String, Value>) -> Result<Admission, CoreError> {
     let id = p["id"].as_str().unwrap_or_default();
     // The handler's managed-work refusal comes before every refusal below.
-    if unmanaged(ctx, id) != Some(true) {
-        return proceed(ctx, "task.answer", p);
-    }
+    native::answer_refusal(ctx, id)?;
     if is_executor(ctx) {
         return Err(not_allowed("executors cannot delegate onward"));
     }

@@ -74,7 +74,7 @@ impl AdmissionState {
         context: impl FnMut() -> Result<Value, AdmissionError>,
         task: impl FnOnce(&Value) -> Result<Value, AdmissionError>,
     ) -> Result<Value, AdmissionError> {
-        let options = receipt.work_options();
+        let options = receipt.work_options(receipt.input()["workParent"].is_string());
         let home = self.tasks.home_path().to_path_buf();
         let ctx = Ctx::with(home.clone(), home, Default::default(), now);
         with_lock(&ctx, "project-strategies", LockOptions::default(), || {

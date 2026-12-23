@@ -198,7 +198,7 @@ fn archive_closed(dir: &Path, now: f64) {
     }
 }
 
-fn requeue(home: &Path, id: &str, now: f64) -> Result<(), String> {
+pub(crate) fn requeue(home: &Path, id: &str, now: f64) -> Result<(), String> {
     store::try_update(home, id, now, |t| {
         if t["state"] != "running" {
             return;

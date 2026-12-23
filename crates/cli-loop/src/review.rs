@@ -189,7 +189,7 @@ pub fn review(inv: &mut Invocation<'_>) -> Result<i32, CliError> {
 }
 
 /// Whether the person at a terminal runs this command (`localHuman`).
-fn local_human_here(inv: &Invocation<'_>) -> bool {
+pub(crate) fn local_human_here(inv: &Invocation<'_>) -> bool {
     let cwd = std::env::current_dir().unwrap_or_default();
     caller_policy::local_human(inv.env, &cwd, std::io::stdin().is_terminal())
 }

@@ -260,3 +260,173 @@ fn ask_admits_a_running_task_and_refuses_a_settled_one() {
         "task is not running"
     );
 }
+
+const CHILD: &str = "t-20261119-000000-cccc";
+
+/// Settled strict work `id` of `origin`, under `parent` when given.
+fn managed(ctx: &Ctx, id: &str, parent: Option<&str>, patch: Value) {
+    let mut state = pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).unwrap();
+    let task = json!({
+        "id": id, "rev": 1, "brief": {"goal": "g", "repo": "/r"}, "state": "queued",
+        "createdAt": 1.0, "attempts": [], "timeoutS": 60, "requestedExecutor": null,
+    });
+    let options = json!({"delegationEnforcement": "strict", "allowDelegation": true});
+    state.create(&task, Some(&options), parent, 1.0).unwrap();
+    for patch in [json!({"state": "running"}), patch] {
+        let write = |t: &mut Value| {
+            for (key, value) in patch.as_object().unwrap() {
+                t[key] = value.clone();
+            }
+            Ok(())
+        };
+        state.tasks.update_current(id, 2.0, write).unwrap();
+    }
+}
+
+fn store_task(ctx: &Ctx, id: &str) -> Value {
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    store.read(id).unwrap().unwrap()
+}
+
+fn tasks(ctx: &Ctx) -> i64 {
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    let db = store.connection().unwrap();
+    db.query_row("SELECT count(*) FROM tasks", [], |r| r.get(0))
+        .unwrap()
+}
+
+fn strict_node(ctx: &Ctx, id: &str) -> bool {
+    let mut state = pacer_lifecycle::AdmissionState::open(&ctx.pacer_home).unwrap();
+    state
+        .work(id)
+        .unwrap()
+        .is_some_and(|work| work["options"]["delegationEnforcement"] == "strict")
+}
+
+fn native(ctx: &Ctx, op: &str, params: Value) -> Value {
+    match admit(ctx, op, &params).unwrap() {
+        Admission::Native(reply) => reply,
+        Admission::Core => panic!("{op} went to the core"),
+    }
+}
+
+#[test]
+fn a_persons_managed_root_retries_in_place_and_stays_strict() {
+    for op in ["task.retry", "task.retry_all"] {
+        let (_dir, ctx) = ctx_with(&[]);
+        managed(
+            &ctx,
+            MISSING,
+            None,
+            json!({"origin": "human", "state": "failed"}),
+        );
+        let rev = store_task(&ctx, MISSING)["rev"].clone();
+        let reply = if op == "task.retry" {
+            native(&ctx, op, json!({"id": MISSING, "expect_rev": rev}))
+        } else {
+            native(&ctx, op, json!({"ids": [MISSING]}))["retried"][0].clone()
+        };
+        assert_eq!(reply["retry"]["task_id"], MISSING, "{reply}");
+        assert_eq!(reply["of"], reply["retry"]);
+        assert_eq!(store_task(&ctx, MISSING)["state"], "queued");
+        assert!(strict_node(&ctx, MISSING), "the policy is kept");
+        assert_eq!(tasks(&ctx), 1, "no plain copy was made");
+        if op == "task.retry" {
+            // The same click again is the same request.
+            let again = native(&ctx, op, json!({"id": MISSING, "expect_rev": rev}));
+            assert_eq!(again["retry"]["task_id"], MISSING);
+        }
+        let again = native(&ctx, "task.retry_all", json!({"ids": [MISSING]}));
+        assert_eq!(again["skipped"][0]["reason"], "retry already running");
+    }
+}
+
+#[test]
+fn other_managed_work_is_not_retried_as_a_task() {
+    let (_dir, ctx) = ctx_with(&[]);
+    managed(&ctx, MISSING, None, json!({"origin": "external:local"}));
+    // A child, even one that carries a human origin.
+    managed(
+        &ctx,
+        CHILD,
+        Some(MISSING),
+        json!({"origin": "human", "state": "failed"}),
+    );
+    // Only a running parent takes a child, so the root settles after it.
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    let settle = |t: &mut Value| {
+        t["state"] = json!("failed");
+        Ok(())
+    };
+    store.update_current(MISSING, 3.0, settle).unwrap();
+    for id in [MISSING, CHILD] {
+        assert_eq!(
+            message(&ctx, "task.retry", json!({"id": id})),
+            "Use dispatch.retry with a requestId and revision for managed work"
+        );
+        let all = native(&ctx, "task.retry_all", json!({"ids": [id]}));
+        assert_eq!(
+            all["skipped"][0]["reason"],
+            "Use dispatch.submit for a new work root; task.retry does not preserve delegation policy"
+        );
+        assert_eq!(store_task(&ctx, id)["state"], "failed");
+    }
+    assert_eq!(tasks(&ctx), 2);
+}
+
+#[test]
+fn an_executor_neither_retries_nor_answers_a_persons_managed_root() {
+    let (_dir, ctx) = ctx_with(&[("PACER_ROLE", "executor")]);
+    let patch = json!({"origin": "human", "state": "needs_input", "harnessSession": "s-1",
+        "requestedExecutor": "codex", "question": {"text": "which?"}});
+    managed(&ctx, MISSING, None, patch);
+    let before = store_task(&ctx, MISSING);
+    for (op, params, want) in [
+        (
+            "task.retry",
+            json!({"id": MISSING}),
+            EXECUTOR_DELEGATE_ERROR,
+        ),
+        (
+            "task.retry_all",
+            json!({"ids": [MISSING]}),
+            EXECUTOR_DELEGATE_ERROR,
+        ),
+        (
+            "task.answer",
+            json!({"id": MISSING, "text": "a"}),
+            "executors cannot delegate onward",
+        ),
+    ] {
+        assert_eq!(message(&ctx, op, params), want);
+    }
+    assert_eq!(store_task(&ctx, MISSING), before, "nothing was written");
+}
+
+#[test]
+fn an_answer_to_managed_work_never_becomes_a_plain_retry() {
+    let (_dir, ctx) = ctx_with(&[]);
+    let patch = json!({"origin": "human", "state": "needs_input", "question": {"text": "which?"}});
+    managed(&ctx, MISSING, None, patch);
+    let params = json!({"id": MISSING, "text": "that one"});
+    // No session: the client answers through `dispatch.answer`.
+    assert_eq!(
+        message(&ctx, "task.answer", params.clone()),
+        "Use dispatch.answer with a requestId and revision for managed work"
+    );
+    // A session whose executor cannot take work now (none is configured here).
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    store
+        .update_current(MISSING, 2.0, |t| {
+            t["harnessSession"] = json!("s-1");
+            t["requestedExecutor"] = json!("codex");
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        message(&ctx, "task.answer", params),
+        "The work could not continue its session; use dispatch.answer with a requestId and revision"
+    );
+    assert_eq!(store_task(&ctx, MISSING)["state"], "needs_input");
+    assert_eq!(tasks(&ctx), 1);
+}

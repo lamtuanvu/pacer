@@ -11,7 +11,7 @@ fn fixture() -> (tempfile::TempDir, Ctx, TaskStore) {
         100.0,
     );
     let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
-    store.insert(&json!({"id": ID,"rev":1,"state":"done","createdAt":10,"brief":{"repo":"fixture","goal":"review","feedback":"earlier"},"kind":"tests","harnessSession":"fixture-session","result":{"executor":"fixture","text":"done","worktree":"fixture-tree"},"attempts":[]}),10.0).unwrap();
+    store.insert(&json!({"id": ID,"rev":1,"state":"done","createdAt":10,"brief":{"repo":"fixture","goal":"review","feedback":"earlier"},"kind":"tests","harnessSession":"fixture-session","result":{"executor":"fixture","text":"done","worktree":"fixture-tree"},"attempts":[],"fallbackPending":true}),10.0).unwrap();
     (dir, ctx, store)
 }
 

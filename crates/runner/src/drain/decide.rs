@@ -28,6 +28,9 @@ pub(super) struct Routed {
     pub ranking: Ranking,
     pub statuses: Map<String, Value>,
     pub candidates: Vec<String>,
+    /// The whole ranking, before the tool needs, the request and the filter narrow it
+    /// (`routableCandidates`): what a person's root is judged on.
+    pub routable: Vec<String>,
     pub tool: Option<ToolRoute>,
 }
 
@@ -94,6 +97,7 @@ pub(super) fn route(input: &Inputs<'_>) -> Result<Routed, Refusal> {
     });
     let mut ranked = ranking;
     let mut candidates = ranked.ranked_ids();
+    let routable = candidates.clone();
     let tool =
         (!input.needs.is_empty()).then(|| route_by_runner_tools(input.needs, input.strategy));
     let mut qualified: Option<Vec<String>> = None;
@@ -124,6 +128,7 @@ pub(super) fn route(input: &Inputs<'_>) -> Result<Routed, Refusal> {
         ranking: ranked,
         statuses,
         candidates,
+        routable,
         tool,
     })
 }

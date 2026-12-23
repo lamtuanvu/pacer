@@ -52,22 +52,23 @@ fn request_bytes(
     out
 }
 
-fn read_head(reader: &mut BufReader<TcpStream>) -> (u16, Vec<(String, String)>) {
+/// `what` names the request (method and path) in every failure.
+fn read_head(reader: &mut BufReader<TcpStream>, what: &str) -> (u16, Vec<(String, String)>) {
     let mut status_line = String::new();
     reader
         .read_line(&mut status_line)
-        .unwrap_or_else(|error| panic!("no HTTP status line: {error}"));
+        .unwrap_or_else(|error| panic!("{what}: no HTTP status line: {error}"));
     let status = status_line
         .split_whitespace()
         .nth(1)
         .and_then(|code| code.parse().ok())
-        .unwrap_or_else(|| panic!("bad HTTP status line: {status_line:?}"));
+        .unwrap_or_else(|| panic!("{what}: bad HTTP status line: {status_line:?}"));
     let mut headers = Vec::new();
     loop {
         let mut line = String::new();
         reader
             .read_line(&mut line)
-            .unwrap_or_else(|error| panic!("bad HTTP header: {error}"));
+            .unwrap_or_else(|error| panic!("{what}: bad HTTP header: {error}"));
         let line = line.trim_end();
         if line.is_empty() {
             return (status, headers);
@@ -78,12 +79,12 @@ fn read_head(reader: &mut BufReader<TcpStream>) -> (u16, Vec<(String, String)>) 
     }
 }
 
-fn connect(port: u16, timeout: Duration) -> TcpStream {
+fn connect(port: u16, timeout: Duration, what: &str) -> TcpStream {
     let stream = TcpStream::connect(("127.0.0.1", port))
-        .unwrap_or_else(|error| panic!("cannot connect to 127.0.0.1:{port}: {error}"));
+        .unwrap_or_else(|error| panic!("{what}: cannot connect to 127.0.0.1:{port}: {error}"));
     stream
         .set_read_timeout(Some(timeout))
-        .unwrap_or_else(|error| panic!("cannot set a read timeout: {error}"));
+        .unwrap_or_else(|error| panic!("{what}: cannot set a read timeout: {error}"));
     stream
 }
 
@@ -106,16 +107,17 @@ pub(crate) fn send_with(
     extra: &[(&str, &str)],
     body: Option<&[u8]>,
 ) -> HttpReply {
-    let mut stream = connect(target.2, Duration::from_secs(30));
+    let what = format!("{} {}", target.0, target.1);
+    let mut stream = connect(target.2, Duration::from_secs(30), &what);
     stream
         .write_all(&request_bytes(target, extra, body))
-        .unwrap_or_else(|error| panic!("cannot send the request: {error}"));
+        .unwrap_or_else(|error| panic!("{what}: cannot send the request: {error}"));
     let mut reader = BufReader::new(stream);
-    let (status, headers) = read_head(&mut reader);
+    let (status, headers) = read_head(&mut reader, &what);
     let mut raw = Vec::new();
     reader
         .read_to_end(&mut raw)
-        .unwrap_or_else(|error| panic!("cannot read the reply body: {error}"));
+        .unwrap_or_else(|error| panic!("{what}: cannot read the reply body: {error}"));
     let chunked = headers
         .iter()
         .any(|(k, v)| k.eq_ignore_ascii_case("transfer-encoding") && v.contains("chunked"));
@@ -164,12 +166,13 @@ pub struct SseReader {
 
 impl SseReader {
     pub(crate) fn open(port: u16, token: &str, path: &str) -> Self {
-        let mut stream = connect(port, Duration::from_secs(5));
+        let what = format!("GET {path}");
+        let mut stream = connect(port, Duration::from_secs(5), &what);
         stream
             .write_all(&request_bytes(("GET", path, port, token), &[], None))
-            .unwrap_or_else(|error| panic!("cannot open the event stream: {error}"));
+            .unwrap_or_else(|error| panic!("{what}: cannot open the event stream: {error}"));
         let mut reader = BufReader::new(stream);
-        let (status, headers) = read_head(&mut reader);
+        let (status, headers) = read_head(&mut reader, &what);
         Self {
             reader,
             status,
@@ -230,5 +233,41 @@ impl SseReader {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    fn failure(action: impl FnOnce() + std::panic::UnwindSafe) -> String {
+        let panic = std::panic::catch_unwind(action).expect_err("the request fails");
+        *panic.downcast::<String>().expect("a message")
+    }
+
+    #[test]
+    fn a_failed_request_is_named() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        // Accepted by the kernel and never answered: the read times out.
+        let why = failure(move || {
+            let what = "POST /v3/ops/plugin.enable";
+            let stream = connect(port, Duration::from_millis(50), what);
+            read_head(&mut BufReader::new(stream), what);
+        });
+        assert!(
+            why.starts_with("POST /v3/ops/plugin.enable: no HTTP status line"),
+            "{why}"
+        );
+        // Closed without a reply: the public door names the request too.
+        let closed = std::thread::spawn(move || drop(listener));
+        closed.join().expect("closed");
+        let why = failure(move || {
+            send("GET", "/health", port, "secret", None);
+        });
+        assert!(why.starts_with("GET /health: "), "{why}");
+        assert!(!why.contains("secret"), "{why}");
     }
 }

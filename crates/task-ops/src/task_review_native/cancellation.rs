@@ -145,6 +145,7 @@ pub(super) fn resume_feedback_cancellable(
                         "progress",
                         "executor",
                         "backend",
+                        "fallbackPending",
                         "stopPending",
                     ] {
                         m.remove(field);
