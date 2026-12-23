@@ -82,6 +82,11 @@ fn checks_pending(inner: &Inner, id: &str) -> bool {
         .unwrap_or(true)
 }
 
+/// How long the acceptance may run: the brief's `acceptance_timeout_min`, else ten minutes.
+fn acceptance_limit(brief: &Value) -> Duration {
+    Duration::from_secs_f64(brief["acceptanceTimeoutMin"].as_f64().unwrap_or(10.0) * 60.0)
+}
+
 /// Settles the attempt. Returns true once the outcome is committed; false leaves the task as
 /// it is (the lease stays held) so nothing is freed while the record still says `running`.
 pub(crate) fn settle(
@@ -126,8 +131,8 @@ pub(crate) fn settle(
         &r.workdir.to_string_lossy(),
         accept,
         &env,
-        Duration::from_secs_f64(task["acceptanceTimeoutMin"].as_f64().unwrap_or(10.0) * 60.0),
-        task["pipefail"].as_bool().unwrap_or(false),
+        acceptance_limit(&task["brief"]),
+        task["brief"]["pipefail"] == true,
     );
     let files_changed = changed(&verification.files);
     let acceptance_failed = verification.acceptance.as_ref().is_some_and(|a| !a.passed);
@@ -599,6 +604,18 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use pacer_lifecycle::AdmissionState;
+
+    #[test]
+    fn the_acceptance_limit_is_the_one_of_the_stored_brief() {
+        let raw = json!({"goal": "g", "repo": "/r", "acceptance_timeout_min": 45, "acceptance_pipefail": true});
+        let parsed = pacer_lifecycle::parse_delegate_brief(&raw, "/r").unwrap();
+        assert_eq!(
+            acceptance_limit(&parsed["brief"]),
+            Duration::from_secs(45 * 60)
+        );
+        assert_eq!(parsed["brief"]["pipefail"], true);
+        assert_eq!(acceptance_limit(&json!({})), Duration::from_secs(600));
+    }
 
     #[test]
     fn only_a_protocol_journal_failure_is_reported_as_the_reason() {
