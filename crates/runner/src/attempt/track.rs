@@ -146,7 +146,10 @@ pub(crate) fn run(
     if exit.is_none() {
         write_phase(&inner, &ready, "lost-contact", None);
     }
-    if !ensure_stopped(&inner, &ready) || !stop_agent_group(&inner, &ready.dir, ready.pid) {
+    if !ensure_stopped(&inner, &ready)
+        || !stop_agent_group(&inner, &ready.dir, ready.pid)
+        || fault.as_deref() == Some("unconfirmed")
+    {
         stuck(&inner, &ctx, &ready);
         return Ended::Kept;
     }

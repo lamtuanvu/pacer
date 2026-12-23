@@ -479,7 +479,12 @@ fn settle_gone(
         _ => read_exit(dir).unwrap_or(137),
     };
     let current = store::read(&inner.home, &id).unwrap_or_else(|| task.clone());
-    let ok = settle::settle(inner, ctx, &current, &ready, seen, code, failure.as_deref());
+    // A stop that landed before the agent was given any work: no executor ran (FIX16).
+    let ok = if seen.stopped && !seen.unverified && !track::journal_has_turn(dir) {
+        settle::settle_stopped_without_run(&inner.home, &id, Some(&ready.executor)).is_ok()
+    } else {
+        settle::settle(inner, ctx, &current, &ready, seen, code, failure.as_deref())
+    };
     // After the commit only, and never for an unverified stop (R46; see `close_receipt`).
     if ok && plan != Plan::Unverified {
         track::close_receipt(dir);
