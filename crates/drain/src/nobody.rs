@@ -6,8 +6,8 @@
 use super::{
     decide::{Routed, apply_route_decision},
     epoch::Epoch,
+    error::DrainError,
     hold::{self, Written},
-    host::DrainError,
 };
 use pacer_foundation::Ctx;
 use pacer_lifecycle::AdmissionState;

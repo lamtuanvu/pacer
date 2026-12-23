@@ -1088,9 +1088,9 @@ fn r46_an_unverified_stop_with_a_live_process_keeps_its_lease_across_supervise_t
             [state.to_string()],
         )
         .unwrap();
-    let runner = crate::attempt::AttemptRunner::new(
+    let runner = pacer_runner::attempt::AttemptRunner::new(
         home.clone(),
-        crate::attempt::AttemptConfig {
+        pacer_runner::attempt::AttemptConfig {
             exe: "/nonexistent/pacer".into(),
             version: "0.0.0-test".into(),
             hooks: pacer_hooks::Hooks::default(),
@@ -1140,9 +1140,9 @@ fn an_archived_run_is_closed_even_when_the_requeue_commit_fails() {
             .reserved,
         "the unfinished run blocks before recovery"
     );
-    let runner = crate::attempt::AttemptRunner::new(
+    let runner = pacer_runner::attempt::AttemptRunner::new(
         home.clone(),
-        crate::attempt::AttemptConfig {
+        pacer_runner::attempt::AttemptConfig {
             exe: "/nonexistent/pacer".into(),
             version: "0.0.0-test".into(),
             hooks: pacer_hooks::Hooks::default(),
@@ -1423,7 +1423,7 @@ fn reservations_share_a_pool_and_a_node_limit_holds_a_candidate() {
     let blind = json!({"id": "c", "runner": "codex", "poolIds": [], "headroom": null});
     assert!(!managed::reserve_dispatch(&mut state, &ctx, A, &blind, &decision).unwrap());
     // The selected model and tier are read back for the launch.
-    let selected = managed::selected(f.dir.path(), &f.task(B)).unwrap();
+    let selected = pacer_runner::drain::selected(f.dir.path(), &f.task(B)).unwrap();
     assert_eq!(selected.model.as_deref(), Some("m"));
     let tier = selected.tier.unwrap();
     assert_eq!(tier["selectedTier"], "frontier");
@@ -1773,7 +1773,7 @@ fn a_fallback_requeued_by_recovery_waits_out_a_machine_hold() {
     let f = Fixture::new();
     human_fallback(&f);
     assert_eq!(f.tick(10.0).launched, [A]);
-    crate::supervise::recover::requeue(&f.ctx(11.0).pacer_home, A, 11.0).unwrap();
+    pacer_runner::supervise::requeue(&f.ctx(11.0).pacer_home, A, 11.0).unwrap();
     assert_eq!(f.task(A)["fallbackPending"], true);
     f.create(B, 1.0, |_| {});
     assert_eq!(f.tick(12.0).launched, [B]);
@@ -2261,9 +2261,9 @@ fn the_launcher_itself_refuses_strict_work_in_a_terminal() {
     f.create_with(A, 1.0, strict(), conversation);
     assert_eq!(f.tick(10.0).launched, [A]);
     let lease = f.recorder.launched.lock().unwrap()[0].1.clone();
-    let runner = crate::attempt::AttemptRunner::new(
+    let runner = pacer_runner::attempt::AttemptRunner::new(
         f.dir.path().to_path_buf(),
-        crate::attempt::AttemptConfig {
+        pacer_runner::attempt::AttemptConfig {
             exe: "/nonexistent/pacer".into(),
             version: "0.0.0-test".into(),
             hooks: pacer_hooks::Hooks::default(),

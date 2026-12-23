@@ -1,7 +1,7 @@
 //! The inputs a routing decision was made from (`route-admission.ts`). A decision is stored
 //! only while a fresh read gives the same epoch; a mismatch means "read again" (DROP5 bounds
 //! the retries), and a stop is never overwritten.
-use super::host::{DrainError, DrainHost};
+use super::{DrainHost, error::DrainError};
 use pacer_lifecycle::AdmissionState;
 use pacer_routing::project::{Selection, project_selection};
 use serde_json::{Value, json};

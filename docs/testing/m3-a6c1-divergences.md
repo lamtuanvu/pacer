@@ -2,7 +2,7 @@
 
 ## A new plain task that no runner can take (RC5-1)
 
-A TypeScript delegate started a runner at once; when that runner found nobody it ended the task (the end of `runTaskOnce`, `src/tasks/runner.ts`). The native drain left such a task `queued` with no reason. It now ends it (`crates/runner/src/drain/nobody.rs`): `failed`, or `limit` when a runner is out of budget, with `no executor available (<runner>: <reason>, ...)`, the requested runner's own text, or `executor not working: <reason>` for a broken one.
+A TypeScript delegate started a runner at once; when that runner found nobody it ended the task (the end of `runTaskOnce`, `src/tasks/runner.ts`). The native drain left such a task `queued` with no reason. It now ends it (`crates/drain/src/nobody.rs`): `failed`, or `limit` when a runner is out of budget, with `no executor available (<runner>: <reason>, ...)`, the requested runner's own text, or `executor not working: <reason>` for a broken one.
 
 | Area | Native | TypeScript | Why | Status |
 | --- | --- | --- | --- | --- |

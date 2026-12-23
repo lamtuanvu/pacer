@@ -94,6 +94,7 @@ fn s1_crates_never_depend_on_the_core_bridge_or_the_plugin_runtime() {
         "pacer-agents",
         "pacer-routing",
         "pacer-runner",
+        "pacer-drain",
         "pacer-cleanup",
         "pacer-events",
     ] {
@@ -112,6 +113,7 @@ fn s1_crates_never_depend_on_the_core_bridge_or_the_plugin_runtime() {
         ("pacer-runner", "pacer-routing"),
         ("pacer-runner", "pacer-agents"),
         ("pacer-runner", "pacer-lifecycle"),
+        ("pacer-drain", "pacer-runner"),
         ("pacer-events", "pacer-status"),
         ("pacer-runtime", "pacer-runner"),
         ("pacer-runtime", "pacer-cleanup"),

@@ -11,6 +11,7 @@ pub(crate) mod track;
 mod usage;
 
 pub(crate) use prepare::Ready;
+pub use settle::end_conversation;
 
 use crate::drain::{DrainHost, LaunchError, Launcher};
 use pacer_admission::{Blocker, BlockerKind, WorkLease, begin_work};

@@ -1,7 +1,7 @@
 //! Task admission contracts, safe store-only lifecycle ops, and P6e decisions.
 //! P6f adds prepared-delegate orchestration (`delegate_admission`) aligned with
 //! `prepareDelegate` / `prepareCreationAdmission` without registering `task.delegate`.
-//! The queue drain and the reservation live in `pacer-runner` (S1.9a); the `_run` spawn plan
+//! The queue drain and the reservation live in `pacer-drain` (S1.9a); the `_run` spawn plan
 //! goes with the attempt runner (S1.9b). P6c adds store-only `record_review_verdict` for accept/reject fields; P6d adds
 //! `record_task_stop` and `task_wait_settled` without registering `task.stop` /
 //! `task.wait`.

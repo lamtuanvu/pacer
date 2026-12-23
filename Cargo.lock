@@ -2329,6 +2329,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-drain"
+version = "0.0.0"
+dependencies = [
+ "nix 0.31.4",
+ "pacer-admission",
+ "pacer-config",
+ "pacer-engine",
+ "pacer-exec",
+ "pacer-foundation",
+ "pacer-hooks",
+ "pacer-lifecycle",
+ "pacer-routing",
+ "pacer-runner",
+ "pacer-store",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pacer-endpoints"
 version = "0.0.0"
 dependencies = [
@@ -3118,6 +3139,7 @@ dependencies = [
  "pacer-discovery-ops",
  "pacer-dispatch-ops",
  "pacer-doctor",
+ "pacer-drain",
  "pacer-endpoints",
  "pacer-engine",
  "pacer-events",

@@ -433,7 +433,7 @@ pub(crate) fn settle(
 }
 
 /// A conversation whose task ended without its terminal says so too (`finish`, `runner.ts`).
-pub(crate) fn end_conversation(t: &mut Value, reason: &str) {
+pub fn end_conversation(t: &mut Value, reason: &str) {
     if t["interactionMode"] == "conversation" {
         t["conversation"]["activity"] = json!("ended");
         t["conversation"]["endReason"] = json!(reason);
