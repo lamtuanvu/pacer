@@ -899,6 +899,30 @@ fn i16_a_project_mcp_server_refused_at_the_source_checkouts_top_stays_refused() 
     wait_for(&sb, &id, "finished", |t| t["state"] != "running");
 }
 
+#[test]
+fn i17_a_folder_missing_from_the_base_is_the_tasks_fault_and_not_the_runners() {
+    let sb = sandbox();
+    let sub = sb.repo().join("not-committed");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("f"), "x").unwrap();
+    let service = sb.serve_ready();
+    for interactive in [true, false] {
+        let extra = json!({"repo": sub, "interactive": interactive, "worktree": "new",
+            "goal": format!("in a folder, {interactive}")});
+        let id = delegate(&sb, &service, extra);
+        let failed = wait_for(&sb, &id, "failed", |t| t["state"] == "failed");
+        let report = failed["result"]["report"].as_str().unwrap();
+        assert!(
+            report.contains("not-committed is not in the commit the task's worktree starts from"),
+            "{report}"
+        );
+    }
+    assert!(
+        !sb.pacer_home().join("broken.json").exists(),
+        "the runner was marked"
+    );
+}
+
 /// The planner's side is A6c2: it still asks for headless turns, so the record of one waiting
 /// turn is switched by hand. Everything after that is the launcher A6c2 will use.
 #[test]

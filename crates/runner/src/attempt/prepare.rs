@@ -345,6 +345,12 @@ fn place(inner: &Inner, ctx: &Ctx, task: &Value, strategy: &Value) -> Result<Pla
             }
         }
     }
+    if placement.mode == Mode::New && !workdir.is_dir() {
+        let sub = git.as_ref().map_or("", |g| g.sub.as_str());
+        return Err(format!(
+            "{sub} is not in the commit the task's worktree starts from; commit it, or run the task in the current checkout"
+        ));
+    }
     Ok(Placed {
         workdir,
         mode: placement.mode,
