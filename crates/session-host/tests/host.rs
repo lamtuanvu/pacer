@@ -1227,3 +1227,46 @@ async fn authenticated_stop_owns_child_group_despite_stale_child_files() {
         "descendant survived: {state}"
     );
 }
+
+/// The leader ends on TERM and its child does not: the host keeps the leader unreaped until the
+/// grace is over, so the group is still its own when what is left of it gets KILL.
+#[tokio::test]
+async fn a_stop_ends_what_the_agent_left_in_its_group() {
+    let root = tempdir().unwrap();
+    let home = root.path().join("home");
+    let pacer_home = root.path().join("pacer");
+    let dir = pacer_home.join("runs/t-20261213-010203-abce/1");
+    fs::create_dir_all(&home).unwrap();
+    write_launch(
+        &dir,
+        &json!({"interactive":true,"interactionMode":"conversation",
+        "argv":["/bin/sh","-c","/bin/sh -c 'trap \"\" TERM HUP; echo $$ > descendant.new; mv descendant.new descendant; while :; do /bin/sleep 0.1; done' & wait"],
+        "cwd":home,"pacerHome":pacer_home}),
+    );
+    let env = base_env(&home, &pacer_home);
+    let host_dir = dir.clone();
+    let host =
+        tokio::spawn(async move { session_host(host_dir.to_str().unwrap(), env, "0.2.3").await });
+    wait_for(|| {
+        (home.join("descendant").exists() && dir.join("host.stop.token").exists()).then_some(())
+    })
+    .await;
+    let descendant = fs::read_to_string(home.join("descendant")).unwrap();
+    let token = fs::read_to_string(dir.join("host.stop.token")).unwrap();
+    pacer_foundation::fsutil::write_private(
+        &dir.join("host.stop.request"),
+        &serde_json::to_vec(&(token, 300)).unwrap(),
+    )
+    .unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(10), host).await;
+    assert_eq!(ended.unwrap().unwrap(), 143);
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-p", descendant.trim(), "-o", "stat="])
+        .output()
+        .unwrap();
+    let state = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        state.trim().is_empty() || state.trim().starts_with('Z'),
+        "a child outlived the stop: {state}"
+    );
+}

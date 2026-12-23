@@ -123,9 +123,27 @@ fn host_gone_with(state: &RunState, ask: Ask<'_>) -> bool {
     }
 }
 
-/// Stops an agent that has no host: TERM to its group, then KILL after `grace`. Its birth is
-/// checked right before each signal. The check and the signal are two calls, so a process that
-/// ends in between and whose number is given out again at once is the accepted remainder.
+/// The living processes of a group, as pid and start time. `None`: `ps` could not run.
+type Members = Vec<(i32, String)>;
+
+fn members(group: i32) -> Option<Members> {
+    let rows = pacer_exec::procs::table()?;
+    let of_group = rows.into_iter().filter(|p| p.pgid == group && !p.is_dead());
+    Some(of_group.map(|p| (p.pid, p.lstart)).collect())
+}
+
+/// Whether a process seen in the group while its leader lived is in it still. While one is, the
+/// group's number cannot have been given to another.
+fn left_behind(group: i32, known: &Members) -> Option<bool> {
+    Some(members(group)?.iter().any(|m| known.contains(m)))
+}
+
+/// Stops an agent that has no host, and what it started in its process group: TERM, then KILL
+/// after `grace` for whatever is left. The agent's birth is checked right before each signal; once
+/// it is gone, its group is signalled only while a process seen beside it is still there. The
+/// check and the signal are two calls, so a process that ends in between and whose number is given
+/// out again at once is the accepted remainder. The group of an agent that was gone already is
+/// left alone: nothing ties it to the run any more.
 pub fn stop_agent(dir: &Path, grace: Duration) -> Life {
     stop_agent_with(dir, grace, &Evidence::read)
 }
@@ -136,31 +154,52 @@ fn stop_agent_with(dir: &Path, grace: Duration, ask: Ask<'_>) -> Life {
         Ok(None) => return Life::Gone,
         Err(()) => return Life::Unknown,
     };
-    for signal in [Signal::SIGTERM, Signal::SIGKILL] {
-        match life(&agent, ask) {
-            Life::Alive => {}
-            other => return other,
+    let pid = Pid::from_raw(agent.pid);
+    let own_group = agent
+        .identity
+        .as_ref()
+        .is_some_and(|i| i.group == agent.pid);
+    let mut known = Members::new();
+    // The agent is asked about after its group was read, so the group was its own then.
+    let look = |known: &mut Members| {
+        let seen = if own_group { members(agent.pid) } else { None };
+        let now = life(&agent, ask);
+        if let (Life::Alive, Some(seen)) = (now, seen) {
+            *known = seen;
         }
-        let pid = Pid::from_raw(agent.pid);
-        // What it started ends with it, when the group is provably its own.
-        let own_group = agent
-            .identity
-            .as_ref()
-            .is_some_and(|i| i.group == agent.pid);
-        let _ = if own_group {
-            killpg(pid, signal)
-        } else {
-            kill(pid, signal)
+        now
+    };
+    let first = look(&mut known);
+    if first != Life::Alive {
+        return first;
+    }
+    let mut now = first;
+    for signal in [Signal::SIGTERM, Signal::SIGKILL] {
+        let _ = match now {
+            Life::Alive if own_group => killpg(pid, signal),
+            Life::Alive => kill(pid, signal),
+            // Only what it left behind is still there.
+            Life::Gone => killpg(pid, signal),
+            Life::Unknown => return Life::Unknown,
         };
         let until = Instant::now() + grace;
-        while Instant::now() < until {
-            if life(&agent, ask) == Life::Gone {
+        loop {
+            now = look(&mut known);
+            let left = left_behind(agent.pid, &known);
+            if now == Life::Gone && left == Some(false) {
                 return Life::Gone;
+            }
+            if Instant::now() >= until {
+                if now == Life::Gone && left.is_none() {
+                    return Life::Unknown;
+                }
+                break;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    life(&agent, ask)
+    // Not confirmed: the agent, or a process it left behind, is still there.
+    if now == Life::Gone { Life::Alive } else { now }
 }
 
 #[cfg(test)]
