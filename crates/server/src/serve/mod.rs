@@ -961,7 +961,9 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             .to_owned();
         let at = ctx.at_now();
         let op = path["/v3/ops/".len()..].to_owned();
-        // Liveness and the `client.*` refusal only (the op-level table over HTTP is S1.14).
+        // Null params: an operation whose verdict needs its own is in `scoped::handles`, which
+        // answered it already with the core off. With the core on only liveness and the
+        // `client.*` refusal count; the core has the last word.
         let verdict = {
             let (op, bearer) = (op.clone(), bearer.clone());
             tokio::task::spawn_blocking(move || {
