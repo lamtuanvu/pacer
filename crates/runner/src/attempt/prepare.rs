@@ -175,18 +175,24 @@ fn account_env(ctx: &Ctx, strategy: &Value, runner: &Value) -> Result<Account, S
         {
             return Err(format!("Key missing for endpoint {name}"));
         }
-        pacer_plugin_ops::bundled::require(
+        let launch = match pacer_plugin_ops::bundled::require(
             ctx,
             "pacer-endpoints",
             pacer_plugin_ops::bundled::NO_ENDPOINTS,
-        )
-        .map_err(|e| e.message)?;
-        let launch = pacer_endpoints::launch_env(ctx, &keys, Some(&name)).map_err(|e| match e {
-            pacer_endpoints::EndpointError::KeyMissing(_) => {
-                format!("Key missing for endpoint {name}")
+        ) {
+            Ok(()) => {
+                pacer_endpoints::launch_env(ctx, &keys, Some(&name)).map_err(|e| match e {
+                    pacer_endpoints::EndpointError::KeyMissing(_) => {
+                        format!("Key missing for endpoint {name}")
+                    }
+                    other => other.to_string(),
+                })?
             }
-            other => other.to_string(),
-        })?;
+            // An installed endpoint plugin stands in while the bundled one is off.
+            Err(off) => pacer_endpoints::plugin::standing_in(ctx, off)
+                .and_then(|plugin| plugin.launch_env(ctx, &keys, &strategy["accounts"], &name))
+                .map_err(|e| e.message)?,
+        };
         secrets = launch.secrets_for_frame();
         env.extend(launch.env);
         return Ok(Account { name, env, secrets });

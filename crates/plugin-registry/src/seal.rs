@@ -86,6 +86,9 @@ impl Caller {
 /// How a lazily bound credential is read: its value, `None` when no key is set, or a failure.
 pub type LazyCredential = std::sync::Arc<dyn Fn() -> Result<Option<String>, String> + Send + Sync>;
 
+/// Asked before each command of a call runs, with its bare program name; the text says why it may not.
+pub type CommandGuard = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
 /// What one call is issued. The default issues nothing: a plugin then gets `config.get`,
 /// `log` and chunked results, and every other capability is denied.
 #[derive(Default)]
@@ -110,6 +113,10 @@ pub struct CallSeal {
     pub stores: Vec<StateStore>,
     /// A planner call's own answerer for the [`DELEGATED`] methods.
     pub delegate: Option<Arc<dyn CallDelegate>>,
+    /// Set only for the host's own endpoint test, whose fixed commands get `PACER_ROLE` and the
+    /// account's `PACER_KEY_<NAME>`, as TypeScript issues them. A program named without a path was
+    /// not found: running it answers 127.
+    pub endpoint_test: Option<CommandGuard>,
     /// The account folder `${ACCOUNT_HOME}` stands for in the plugin's declared scopes.
     pub account_home: Option<PathBuf>,
 }
@@ -135,6 +142,7 @@ impl fmt::Debug for CallSeal {
                 &self.stores.iter().map(|s| &s.id).collect::<Vec<_>>(),
             )
             .field("delegate", &self.delegate.is_some())
+            .field("endpoint_test", &self.endpoint_test.is_some())
             .field("account_home", &self.account_home)
             .finish()
     }
@@ -252,7 +260,8 @@ impl CallSeal {
                 .argv
                 .first()
                 .ok_or("an issued command has no argv")?;
-            if !Path::new(exe).is_absolute() || valid_path(exe).is_err() {
+            let absent = self.endpoint_test.is_some() && !exe.contains('/');
+            if !absent && (!Path::new(exe).is_absolute() || valid_path(exe).is_err()) {
                 return Err("an issued command needs an absolute executable path".into());
             }
             let name = Path::new(exe)
@@ -272,14 +281,14 @@ impl CallSeal {
             {
                 return Err("an issued command is malformed or uses a private mode".into());
             }
-            for key in command
-                .env
-                .iter()
-                .flatten()
-                .map(|(k, _)| k)
-                .chain(command.secret_env.iter().flatten().map(|(k, _)| k))
+            let test = self.endpoint_test.is_some();
+            let plain = command.env.iter().flatten().map(|(k, _)| k);
+            let secret = command.secret_env.iter().flatten().map(|(k, _)| k);
+            for (key, issued) in plain
+                .map(|k| (k, test && k == "PACER_ROLE"))
+                .chain(secret.map(|k| (k, test && k.starts_with("PACER_KEY_"))))
             {
-                if denied_env(key) {
+                if denied_env(key) && !issued {
                     return Err(format!("environment {key} cannot be issued"));
                 }
             }
@@ -419,6 +428,7 @@ impl Sealer for FileSealer {
                 })
                 .collect(),
             delegate: None,
+            endpoint_test: None,
             account_home: None,
         }
     }

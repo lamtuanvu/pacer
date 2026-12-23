@@ -18,7 +18,7 @@ use crate::{
     error::CallError,
     host::HostConfig,
     observe::{self, Observe},
-    seal::{CallDelegate, CallSeal, Caller, DELEGATED},
+    seal::{CallDelegate, CallSeal, Caller, CommandGuard, DELEGATED},
     signing,
     staging::{ResultStaging, StagingBudget},
     tree::TreeBroker,
@@ -137,6 +137,7 @@ pub struct Session {
     state: Option<UsageState>,
     observation: Option<Admission>,
     delegate: Option<Arc<dyn CallDelegate>>,
+    command_guard: Option<CommandGuard>,
 }
 
 /// What lets this call observe: the source and the checks made once, at opening.
@@ -280,7 +281,10 @@ impl Session {
                 .and_then(|n| n.to_str())
                 .ok_or("an issued command has no executable name")?
                 .to_owned();
-            selected.insert(name.clone(), exe);
+            // A bare name is a program that was not found (`CallSeal::endpoint_test`).
+            if exe != name {
+                selected.insert(name.clone(), exe);
+            }
             command.argv[0] = name;
         }
         // TS parity: only `usage.read` and a planner's prepared plan may come back chunked.
@@ -288,8 +292,13 @@ impl Session {
             || (seal.delegate.is_some()
                 && matches!(method, "planner.install" | "planner.uninstall")))
             && features.iter().any(|f| f == "chunkedResults");
+        // A folder plugin granted `net.http` may declare `*` (TS `explicitWildcardGrant`); the hosts
+        // issued to the call still bound every request.
+        let wildcard = granted.iter().any(|g| g == "net.http")
+            && !pacer_plugin_ops::bundled::is_bundled(plugin);
         let authority = CallAuthority::new(resources.clone(), granted, deadline);
         let mut broker = CapabilityBroker::new(manifest, authority, features);
+        broker.set_explicit_http_wildcard_grant(wildcard);
         broker.set_scope_roots(ScopeRoots {
             home: Some(cfg.home.display().to_string()),
             pacer_home: Some(cfg.pacer_home.display().to_string()),
@@ -321,7 +330,10 @@ impl Session {
         }
         // A credential bound for a command's environment must also answer `secrets.check`;
         // with no HTTP issued, `net.http` itself stays denied by the authority.
-        if resources.http.is_some() || !seal.credentials.is_empty() {
+        if resources.http.is_some()
+            || !seal.credentials.is_empty()
+            || !seal.lazy_credentials.is_empty()
+        {
             let http = NativeHttp::new(bindings(&seal).map_err(deny)?).map_err(deny)?;
             broker = broker.with_native_http(http);
         }
@@ -345,6 +357,7 @@ impl Session {
             trees,
             state,
             delegate: seal.delegate.clone(),
+            command_guard: seal.endpoint_test.clone(),
         })
     }
 
@@ -457,6 +470,13 @@ impl Session {
                 "capability_denied",
                 format!("capability is not granted: {}", printable(method)),
             ));
+        }
+        if method == "capability.process.spawn"
+            && let Some(guard) = &self.command_guard
+            && let Err(why) = guard(params["argv"][0].as_str().unwrap_or_default())
+        {
+            self.record(method, &why).await;
+            return Err(rpc("capability_denied", why));
         }
         match self.broker.handle(method, params, &mut self.effect).await {
             Ok(value) => Ok(value),

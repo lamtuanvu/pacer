@@ -6,9 +6,9 @@
 use crate::{params, strategy_loads};
 use pacer_config::strategy::load_strategy;
 use pacer_endpoints::{
-    Discovery, EndpointState, KeyStore, Secret, StateKind, config_path, discover_models, iso_ms,
-    key_env_name, redact_endpoint_error, redact_endpoint_message, sync_config,
-    write_endpoint_state,
+    EndpointState, KeyStore, Secret, StateKind, config_path, discover_models, iso_ms, key_env_name,
+    plugin::{EndpointPlugin, TestInput, standing_in},
+    redact_endpoint_error, redact_endpoint_message, sync_config, write_endpoint_state,
 };
 use pacer_foundation::{
     Ctx,
@@ -50,6 +50,38 @@ fn account_of(ctx: &Ctx, name: &str) -> Result<Value, CoreError> {
         .filter(|a| a["kind"] == "endpoint")
         .cloned()
         .ok_or_else(|| invalid(ENDPOINT_REQUIRED))
+}
+
+/// The plugin that answers for endpoint accounts: `None` is the compiled-in code while
+/// `pacer-endpoints` is on, otherwise the installed plugin standing in for it, or TypeScript's refusal
+/// when no enabled plugin serves endpoints.
+pub fn endpoint_plugin(ctx: &Ctx) -> Result<Option<EndpointPlugin>, CoreError> {
+    match pacer_plugin_ops::bundled::require(
+        ctx,
+        "pacer-endpoints",
+        pacer_plugin_ops::bundled::NO_ENDPOINTS,
+    ) {
+        Ok(()) => Ok(None),
+        Err(off) => standing_in(ctx, off).map(Some),
+    }
+}
+
+/// `discoverEndpointModels`: the discovery reply. Blocking: call from `spawn_blocking`.
+pub fn discover(
+    ctx: &Ctx,
+    base_url: &str,
+    key: Option<Secret>,
+    timeout: Option<Duration>,
+) -> Result<Value, CoreError> {
+    match endpoint_plugin(ctx)? {
+        Some(plugin) => plugin.discover(ctx, base_url, key, timeout),
+        None => Ok(discover_models(
+            base_url,
+            key.as_ref(),
+            timeout.unwrap_or(pacer_endpoints::DEFAULT_TIMEOUT),
+        )
+        .to_json()),
+    }
 }
 
 /// Read a key off the async workers (the Keychain tool and file reads block).
@@ -140,18 +172,10 @@ async fn list_models(ctx: &Ctx, input: ModelsInput) -> Result<Value, CoreError> 
             "Key missing: configure the endpoint key before discovery",
         ));
     }
-    // `discoverEndpointModels` throws while no endpoint plugin is on (the URL is checked after it in TypeScript).
-    pacer_plugin_ops::bundled::require(
-        ctx,
-        "pacer-endpoints",
-        pacer_plugin_ops::bundled::NO_ENDPOINTS,
-    )?;
-    let found = tokio::task::spawn_blocking(move || {
-        discover_models(&base_url, key.as_ref(), pacer_endpoints::DEFAULT_TIMEOUT)
-    })
-    .await
-    .map_err(|_| CoreError::new(Code::Internal, "model discovery failed"))?;
-    Ok(Discovery::to_json(&found))
+    let ctx = ctx.clone();
+    tokio::task::spawn_blocking(move || discover(&ctx, &base_url, key, None))
+        .await
+        .map_err(|_| CoreError::new(Code::Internal, "model discovery failed"))?
 }
 
 /// What a bounded child produced.
@@ -365,6 +389,71 @@ fn disposable_repo(ctx: &Ctx) -> std::io::Result<PathBuf> {
     Err(std::io::Error::other("no free test directory"))
 }
 
+/// The fixed test command.
+fn test_argv(model: &str) -> Vec<String> {
+    [
+        "opencode",
+        "run",
+        "--standalone",
+        "--agent",
+        "build",
+        "-m",
+        model,
+        "--auto",
+        "--title",
+        "pacer endpoint-test",
+        PROMPT,
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// `testManagedEndpoint` through the installed plugin. A caller that goes away does not stop it, as in
+/// TypeScript; the repository is removed when it ends.
+async fn plugin_test(
+    ctx: &Ctx,
+    plugin: EndpointPlugin,
+    accounts: Value,
+    name: &str,
+    runner_id: String,
+    model: String,
+) -> Result<EndpointState, CoreError> {
+    let failed = |text: &str| {
+        let detail = redact_endpoint_error(text, &env_secrets(ctx, &Map::new()));
+        state(StateKind::NotWorking, Some(detail), None)
+    };
+    let inline = match inline_config(ctx, &model) {
+        Ok(inline) => inline,
+        Err(text) => return Ok(failed(&text)),
+    };
+    let Ok(repo) = disposable_repo(ctx).map(Repo) else {
+        return Ok(failed("could not create test directory"));
+    };
+    let env = plain_env(ctx)
+        .into_iter()
+        .filter_map(|(k, v)| Some((k, v.as_str()?.to_owned())))
+        .collect();
+    let secrets = env_secrets(ctx, &Map::new());
+    let (ctx, name) = (ctx.clone(), name.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let input = TestInput {
+            accounts: &accounts,
+            name: &name,
+            runner_id: &runner_id,
+            model: &model,
+            repository: repo.0.clone(),
+            env,
+            argv: test_argv(&model),
+            inline,
+            checked_at: iso_ms(ctx.now),
+            secrets,
+        };
+        plugin.test(&ctx, &KeyStore::from_ctx(&ctx), input)
+    })
+    .await
+    .map_err(|_| CoreError::new(Code::Internal, "endpoint test failed"))
+}
+
 /// The task body. `Err` is the failure text (not yet redacted).
 async fn run_task(
     ctx: &Ctx,
@@ -385,22 +474,7 @@ async fn run_task(
         Ran::Exited { code: 0, .. } => {}
         _ => return Err("could not create test git repo".into()),
     }
-    let argv: Vec<String> = [
-        "opencode",
-        "run",
-        "--standalone",
-        "--agent",
-        "build",
-        "-m",
-        model,
-        "--auto",
-        "--title",
-        "pacer endpoint-test",
-        PROMPT,
-    ]
-    .map(String::from)
-    .to_vec();
-    match run(&argv, &env, &repo.0, timeout).await {
+    match run(&test_argv(model), &env, &repo.0, timeout).await {
         Ran::TimedOut => return Err("test task timed out".into()),
         Ran::Failed => return Err("could not start the test task".into()),
         Ran::Exited {
@@ -454,17 +528,28 @@ pub async fn test_endpoint_for(
     if !connection && account["source"] != "opencode" {
         return Err(invalid("a configured endpoint connection is required"));
     }
-    // `writeEndpointConfig` renders through the endpoint plugin, which throws while none is on.
-    pacer_plugin_ops::bundled::require(
-        ctx,
-        "pacer-endpoints",
-        pacer_plugin_ops::bundled::NO_ENDPOINTS,
-    )?;
-    let blocking_ctx = ctx.clone();
-    tokio::task::spawn_blocking(move || sync_config(&blocking_ctx))
-        .await
-        .map_err(|_| CoreError::new(Code::Internal, "endpoint config write failed"))?
-        .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+    // `writeEndpointConfig` renders through the endpoint plugin, which throws while none is on. A
+    // runner check launches the agent itself (`runnerEnv`), so it takes the plugin's launch settings.
+    let (blocking_ctx, accounts) = (ctx.clone(), strategy["accounts"].clone());
+    let launch = (connection && runner_id.is_some()).then(|| name.to_owned());
+    let (plugin, config) = tokio::task::spawn_blocking(move || {
+        let ctx = &blocking_ctx;
+        let plugin = endpoint_plugin(ctx)?;
+        let config = match (&plugin, launch) {
+            (None, _) => {
+                sync_config(ctx).map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
+                config_path(ctx)
+            }
+            (Some(plugin), Some(name)) => plugin.launch_config(ctx, &accounts, &name)?,
+            (Some(plugin), None) => {
+                plugin.sync(ctx, &accounts)?;
+                config_path(ctx)
+            }
+        };
+        Ok::<_, CoreError>((plugin, config))
+    })
+    .await
+    .map_err(|_| CoreError::new(Code::Internal, "endpoint config write failed"))??;
     let process = process_for(ctx);
     if !connection && let Some(provider) = account["provider"].as_str() {
         let signed = pacer_models::signed_in_providers(&process).await;
@@ -508,6 +593,12 @@ pub async fn test_endpoint_for(
         return save(ctx, name, &unsupported);
     }
     let model = runner["model"].as_str().unwrap_or("").to_owned();
+    if let (Some(plugin), true, None) = (plugin, connection, runner_id) {
+        let id = runner["id"].as_str().unwrap_or_default().to_owned();
+        let accounts = strategy["accounts"].clone();
+        let result = plugin_test(ctx, plugin, accounts, name, id, model).await?;
+        return save(ctx, name, &result);
+    }
     let mut secrets: Vec<Secret> = Vec::new();
     let outcome = async {
         let mut env: Map<String, Value> = if connection {
@@ -533,7 +624,7 @@ pub async fn test_endpoint_for(
         if connection {
             env.insert(
                 "OPENCODE_CONFIG".into(),
-                json!(config_path(ctx).display().to_string()),
+                json!(config.display().to_string()),
             );
             let source = account["connection"]["key"].as_str().unwrap_or("none");
             if source != "none" {

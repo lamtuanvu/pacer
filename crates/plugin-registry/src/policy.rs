@@ -25,6 +25,7 @@ use crate::{
     seal::{CallSeal, Caller},
 };
 use pacer_dispatch::engine_host::{EngineGuard, set_provider as engine_provider};
+use pacer_endpoints::plugin::EndpointGuard;
 use pacer_foundation::Ctx;
 use pacer_lifecycle::policy::{
     AdapterError, PolicyHook, PolicyMode, PolicyPoint, PolicyProvider, PolicyReceipt, PolicyRole,
@@ -63,9 +64,10 @@ pub struct PluginPolicy {
     runtime: tokio::runtime::Handle,
 }
 
-/// What a service registers for its home: policy answers and decision engines.
+/// What a service registers for its home: policy answers, decision engines, classifier adapters and
+/// endpoint plugins.
 #[allow(dead_code)] // held for their `Drop`
-pub struct Providers(ProviderGuard, EngineGuard, ClassifierGuard);
+pub struct Providers(ProviderGuard, EngineGuard, ClassifierGuard, EndpointGuard);
 
 /// Make the plugins of `host` answer policy decisions (and dispatch decision engines) until
 /// the guard drops. Call from the service's runtime.
@@ -83,7 +85,13 @@ pub fn register(host: &Arc<Host>) -> Providers {
             runtime: tokio::runtime::Handle::current(),
         }),
     );
-    Providers(set_provider(home, provider), engines, classifiers)
+    let endpoints = crate::endpoint::register(host, tokio::runtime::Handle::current());
+    Providers(
+        set_provider(home, provider),
+        engines,
+        classifiers,
+        endpoints,
+    )
 }
 
 impl PluginPolicy {

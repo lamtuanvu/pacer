@@ -20,6 +20,7 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls", "gzi
 tokio.workspace = true
 nix = { version = "0.31", features = ["user", "fs", "term"] }
 pacer-server = { path = "../server", default-features = false }
+pacer-planner-host = { path = "../planner-host" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-config = { path = "../config" }
 pacer-account-ops = { path = "../account-ops" }

@@ -70,10 +70,10 @@ fn model_json(model: &DiscoveredModel) -> Value {
 
 const INVALID_URL: &str = "Check the URL and try again.";
 
-/// The checked models URL, or the failure that refuses the base URL before any request.
-fn models_url(base: &str) -> Result<String, Discovery> {
+/// The checked base URL, or the failure that refuses it before any request.
+pub(crate) fn check_base(base: &str) -> Result<url::Url, Discovery> {
     let invalid = || Discovery::fail("invalid_url", INVALID_URL);
-    let mut url = url::Url::parse(base).map_err(|_| invalid())?;
+    let url = url::Url::parse(base).map_err(|_| invalid())?;
     if !matches!(url.scheme(), "http" | "https")
         || !url.username().is_empty()
         || url.password().is_some()
@@ -87,6 +87,11 @@ fn models_url(base: &str) -> Result<String, Discovery> {
             "Plain http is allowed only for this machine and private networks. Use https.",
         ));
     }
+    Ok(url)
+}
+
+fn models_url(base: &str) -> Result<String, Discovery> {
+    let mut url = check_base(base)?;
     let path = format!("{}/models", url.path().trim_end_matches('/'));
     url.set_path(&path);
     url.set_fragment(None);
@@ -98,7 +103,7 @@ fn positive(values: impl IntoIterator<Item = Option<u64>>) -> Option<u64> {
 }
 
 /// A JS safe positive integer: `Number.isSafeInteger(v) && v > 0`.
-fn safe_positive(value: &Value) -> Option<u64> {
+pub(crate) fn safe_positive(value: &Value) -> Option<u64> {
     let n = value.as_f64()?;
     (n.fract() == 0.0 && n > 0.0 && n <= 9_007_199_254_740_991.0).then_some(n as u64)
 }
