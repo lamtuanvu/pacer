@@ -2,7 +2,7 @@ use serde_json::{Number, Value};
 
 /// JSON.parse represents every number as binary64, including integer lexemes.
 /// Canonicalize integral values where serde_json can retain an integer exactly.
-pub(crate) fn js_numbers(value: &Value) -> Value {
+pub fn js_numbers(value: &Value) -> Value {
     match value {
         Value::Number(original) => {
             let Some(n) = original.as_f64().filter(|n| n.is_finite()) else {
@@ -30,7 +30,7 @@ pub(crate) fn js_numbers(value: &Value) -> Value {
 }
 
 /// ECMAScript WhiteSpace and LineTerminator, used by String.prototype.trim.
-pub(crate) fn js_trim(s: &str) -> &str {
+pub fn js_trim(s: &str) -> &str {
     s.trim_matches(|c| {
         matches!(
             c,
@@ -51,7 +51,7 @@ pub(crate) fn js_trim(s: &str) -> &str {
 
 /// JSON.stringify for snapshots: binary64 numbers, integer-index keys first,
 /// then other keys in insertion order (including nested objects).
-pub(crate) fn stringify(value: &Value) -> Result<String, serde_json::Error> {
+pub fn stringify(value: &Value) -> Result<String, serde_json::Error> {
     fn index(key: &str) -> Option<u32> {
         let n = key.parse::<u32>().ok()?;
         (n != u32::MAX && n.to_string() == key).then_some(n)

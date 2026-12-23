@@ -183,6 +183,8 @@ layer = 4
 layer = 5
 [crates.pacer-task-files]
 layer = 5
+[crates.pacer-delegate-brief]
+layer = 3
 [crates.pacer-lifecycle]
 layer = 6
 [crates.pacer-dispatch]
