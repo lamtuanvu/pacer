@@ -2430,6 +2430,7 @@ dependencies = [
 name = "pacer-interactive"
 version = "0.0.0"
 dependencies = [
+ "nix 0.31.4",
  "pacer-exec",
  "pacer-foundation",
  "pacer-screen",

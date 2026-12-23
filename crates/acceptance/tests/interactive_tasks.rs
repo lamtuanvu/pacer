@@ -782,6 +782,81 @@ exit 0
     assert_eq!(files.trim(), secrets.join("ep.key").display().to_string());
 }
 
+/// An agent that outlives its terminal: it ignores the hang-up. Killed on drop, by the test that
+/// started it.
+struct Survivor(i32);
+
+impl Drop for Survivor {
+    fn drop(&mut self) {
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(self.0),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+}
+
+impl Survivor {
+    fn lives(&self) -> bool {
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(self.0), None).is_ok()
+    }
+}
+
+fn survivor(sb: &Sandbox, service: &Service) -> (String, Seat, Survivor) {
+    sb.stub_script(
+        "claude",
+        "#!/bin/sh\ncase \"$1\" in\n --version) echo 'Claude Code 2.0.0'; exit 0 ;;\n --help) echo '--session-id --resume --add-dir --model --settings'; exit 0 ;;\nesac\ntrap '' HUP\n: > \"$PACER_RUN_DIR/stub.ready\"\nn=0; while [ $n -lt 1200 ]; do /bin/sleep 0.2; n=$((n+1)); done\n",
+    );
+    let id = delegate(sb, service, json!({}));
+    let seat = seat(sb, &id, 1);
+    let agent = Survivor(seat.text("child").trim().parse().unwrap());
+    let host = nix::unistd::Pid::from_raw(seat.host_pid().unwrap());
+    nix::sys::signal::kill(host, nix::sys::signal::Signal::SIGKILL).unwrap();
+    // It keeps its slot while its agent lives: nothing else may start beside it.
+    std::thread::sleep(Duration::from_secs(6));
+    assert!(agent.lives());
+    assert_eq!(task(sb, &id)["state"], "running");
+    (id, seat, agent)
+}
+
+#[test]
+fn i14_a_stop_reaches_an_agent_whose_terminal_host_died() {
+    let sb = sandbox();
+    let service = sb.serve_ready();
+    let (id, _seat, agent) = survivor(&sb, &service);
+    call(&sb, &service, "task.stop", json!({"id": id}));
+    let stopped = wait_for(&sb, &id, "stopped", |t| t["state"] == "stopped");
+    assert_eq!(stopped["conversation"]["endReason"], "user");
+    assert!(stopped["executorExitReceipt"]["unverified"].is_null());
+    assert!(!agent.lives());
+}
+
+#[test]
+fn i15_a_stop_of_an_agent_that_cannot_be_identified_ends_at_its_deadline_and_signals_nobody() {
+    let sb = sandbox();
+    let service = sb.serve_ready();
+    let (id, seat, agent) = survivor(&sb, &service);
+    fs::write(seat.0.join("child.identity"), "torn").unwrap();
+    call(&sb, &service, "task.stop", json!({"id": id}));
+    std::thread::sleep(Duration::from_secs(6));
+    assert_eq!(task(&sb, &id)["state"], "running");
+    assert!(
+        agent.lives(),
+        "a process known by its pid alone was signalled"
+    );
+    // Ten minutes later.
+    pacer_store::TaskStore::open(sb.pacer_home())
+        .unwrap()
+        .update_current(&id, 1.0, |t| {
+            let at = t["stopPending"]["requestedAt"].as_f64().unwrap();
+            t["stopPending"]["requestedAt"] = json!(at - 601.0);
+            Ok(())
+        })
+        .unwrap();
+    let stopped = wait_for(&sb, &id, "given up on", |t| t["state"] == "stopped");
+    assert_eq!(stopped["executorExitReceipt"]["unverified"], true);
+    assert!(agent.lives());
+}
+
 /// The planner's side is A6c2: it still asks for headless turns, so the record of one waiting
 /// turn is switched by hand. Everything after that is the launcher A6c2 will use.
 #[test]

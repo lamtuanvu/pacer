@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+nix = { version = "0.31", features = ["signal"] }
 regex = "1"
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }

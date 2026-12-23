@@ -25,7 +25,9 @@ use pacer_interactive::{
     args::{self, Program, Session},
     clock,
     end::{self, End, Look},
-    reporting, screen, trust,
+    reporting, screen,
+    survivor::{self, Life},
+    trust,
     watch::{Limits, Subject, Watcher},
 };
 use pacer_repos::Mode;
@@ -428,42 +430,49 @@ fn stop(dir: &Path) -> Option<i64> {
     }
 }
 
-/// The agent outlived its host: its process is still the one that was started.
-fn agent_alive(dir: &Path) -> bool {
-    use pacer_sessions::process_evidence::Evidence;
-    let pid = std::fs::read_to_string(dir.join("child"))
-        .ok()
-        .and_then(|p| p.trim().parse::<i32>().ok());
-    pid.zip(Evidence::load(&dir.join("child.identity")).ok())
-        .is_some_and(|(pid, saved)| Evidence::read(pid).is_ok_and(|now| now.birth == saved.birth))
-}
-
 /// The host and the agent are gone, or never confirmed gone. Another runner never starts beside a
-/// living agent, so only a person's stop gives up after its deadline (R46).
-fn confirm_ended(ctx: &Ctx, inner: &Inner, r: &Ready, end: End) -> Option<i64> {
-    let since = std::time::Instant::now();
+/// living agent, so a lost run waits for its agent; a person's stop ends that agent too, and is
+/// given up on after its deadline (R46). `None`: the run goes on, its host is back.
+fn confirm_ended(ctx: &Ctx, inner: &Inner, r: &Ready, mut end: End) -> Option<(End, Option<i64>)> {
+    let since = ctx.at_now().now;
     loop {
-        let exit = read_run(&r.dir).exit;
+        let now = ctx.at_now().now;
+        let stop_at = stop_requested(inner, r, now);
+        if stop_at.is_some() && !matches!(end, End::Exited(_) | End::Reported(_)) {
+            end = End::Stopped;
+        }
+        let state = read_run(&r.dir);
+        if end == End::Lost && (state.exit.is_some() || state.alive) {
+            return None;
+        }
+        // The host stops its agent; without a host the agent is stopped by its saved identity.
         let code = match end {
-            End::Exited(_) => exit,
-            End::Lost => (!agent_alive(&r.dir)).then_some(137),
-            _ => exit.or_else(|| stop(&r.dir)).or_else(|| {
-                // No host is left to stop, and no agent either.
-                (!read_run(&r.dir).alive && !agent_alive(&r.dir)).then_some(137)
+            End::Exited(_) => state.exit,
+            End::Lost => (survivor::agent(&r.dir) == Life::Gone).then_some(137),
+            _ => state.exit.or_else(|| stop(&r.dir)).or_else(|| {
+                (survivor::host_gone(&read_run(&r.dir))
+                    && survivor::stop_agent(&r.dir, Duration::from_secs(5)) == Life::Gone)
+                    .then_some(137)
             }),
         };
         if code.is_some() {
-            return code;
+            return Some((end, code));
         }
-        let waited = since.elapsed().as_secs_f64();
-        if end == End::Stopped && waited > STOP_DEADLINE_S {
-            return None;
+        if stop_at.is_some_and(|at| now - at > STOP_DEADLINE_S) {
+            return Some((end, None));
         }
-        if waited > 60.0 {
+        if now - since > 60.0 {
             track::stuck(inner, ctx, r);
         }
         std::thread::sleep(Duration::from_secs(2));
     }
+}
+
+/// When the person asked to stop this run.
+fn stop_requested(inner: &Inner, r: &Ready, now: f64) -> Option<f64> {
+    let task = store::read(&inner.home, &r.id)?;
+    (!task["stopPending"].is_null() || task["state"] == "stopped")
+        .then(|| task["stopPending"]["requestedAt"].as_f64().unwrap_or(now))
 }
 
 /// Follows the run to its end and settles it.
@@ -475,20 +484,17 @@ pub(crate) fn run(inner: &Inner, ctx: &Ctx, task: &Value, r: &Ready, kind: Kind)
     );
     let mut missing = false;
     let deadline = task["attemptStartedAt"].as_f64().unwrap_or(r.started_at) + r.timeout_s;
-    let (end, detail) = loop {
+    let (end, confirmed, detail) = loop {
         let at = ctx.at_now();
-        let state = read_run(&r.dir);
-        let record = store::read(&inner.home, &r.id);
-        let stop_requested = record
-            .as_ref()
-            .is_some_and(|t| !t["stopPending"].is_null() || t["state"] == "stopped");
+        let mut state = read_run(&r.dir);
+        state.alive = state.exit.is_none() && !survivor::host_gone(&state);
         let live = state.alive && state.exit.is_none();
         let watched = live
             .then(|| observe(inner, &at, r, kind, &state, &mut watcher))
             .flatten();
         let look = Look {
             held: held_open_for_human(&inner.home, &r.id),
-            stop_requested,
+            stop_requested: stop_requested(inner, r, at.now).is_some(),
             deadline_expired: kind == Kind::Reporting
                 && live
                 && clock::deadline_expired(&r.dir, deadline, &state, at.now),
@@ -496,12 +502,14 @@ pub(crate) fn run(inner: &Inner, ctx: &Ctx, task: &Value, r: &Ready, kind: Kind)
             watched: watched.as_ref().map(|(end, _)| *end),
         };
         missing = !state.alive;
-        if let Some(end) = end::decide(kind, &state, look, at.now) {
-            break (end, watched.map(|(_, text)| text).unwrap_or_default());
+        if let Some(end) = end::decide(kind, &state, look, at.now)
+            && let Some((end, confirmed)) = confirm_ended(ctx, inner, r, end)
+        {
+            let text = watched.map(|(_, text)| text).unwrap_or_default();
+            break (end, confirmed, text);
         }
         std::thread::sleep(POLL);
     };
-    let confirmed = confirm_ended(ctx, inner, r, end);
     let code = match end {
         End::Reported(done) => i64::from(!done),
         End::Exited(code) => code,
