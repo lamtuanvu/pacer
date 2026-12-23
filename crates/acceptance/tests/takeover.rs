@@ -730,6 +730,34 @@ fn user_stop_after_claim_or_before_hand_back_settlement_wins() {
     }
 }
 
+/// Whether the service answers eight reads, a moment apart, while `op` is held up; then `release`
+/// lets `op` go. Returns its reply and what the reads showed.
+fn answers_while_held(
+    (sb, s, id): (&Sandbox, &Service, &str),
+    (op, params): (&str, Value),
+    held: &dyn Fn() -> bool,
+    release: impl FnOnce(),
+) -> (pacer_acceptance::HttpReply, bool) {
+    std::thread::scope(|scope| {
+        let request = scope.spawn(|| sb.http(s, op, params));
+        assert!(sb.wait_until(WAIT, held));
+        let reads: Vec<_> = (0..8)
+            .map(|_| {
+                std::thread::sleep(Duration::from_millis(250));
+                scope.spawn(|| sb.http(s, "task.get", json!({"id":id})).status)
+            })
+            .collect();
+        let done = sb.wait_until(Duration::from_secs(10), || {
+            reads.iter().all(std::thread::ScopedJoinHandle::is_finished)
+        });
+        assert!(!request.is_finished(), "{op} was not held up");
+        // Let it go before any join, or a frozen service keeps this test too.
+        release();
+        let all = reads.into_iter().all(|r| r.join().is_ok_and(|s| s == 200));
+        (request.join().unwrap(), done && all)
+    })
+}
+
 /// A takeover waits for the attempt it ends; the service goes on meanwhile. It once waited on an
 /// async worker, which could leave nobody polling the runtime: every request and every loop stood
 /// still, supervision among them, and an attempt left to supervision never ended.
@@ -741,31 +769,67 @@ fn the_service_goes_on_while_a_takeover_waits() {
     let _hosts = Hosts(sb.pacer_home().join("runs"));
     let pause = sb.pacer_home().join(".test-takeover-pause");
     fs::write(&pause, "after-claim").unwrap();
-    let reply = std::thread::scope(|scope| {
-        let request = scope.spawn(|| sb.http(&s, "task.takeover", json!({"id":id})));
-        assert!(sb.wait_until(WAIT, || {
-            sb.pacer_home().join(".test-takeover-paused").exists()
-        }));
-        let asked = std::time::Instant::now();
-        let answered = std::thread::scope(|inner| {
-            let reads: Vec<_> = (0..8)
-                .map(|_| {
-                    std::thread::sleep(Duration::from_millis(250));
-                    inner.spawn(|| sb.http(&s, "task.get", json!({"id":id})).status)
-                })
-                .collect();
-            let done = sb.wait_until(Duration::from_secs(10), || {
-                reads.iter().all(std::thread::ScopedJoinHandle::is_finished)
-            });
-            // Let the takeover go before any join, or a frozen service keeps this test too.
-            fs::remove_file(&pause).unwrap();
-            let all = reads.into_iter().all(|r| r.join().is_ok_and(|s| s == 200));
-            done && all
-        });
-        assert!(answered, "no answer for {:?}", asked.elapsed());
-        request.join().unwrap()
-    });
+    let (reply, went_on) = answers_while_held(
+        (&sb, &s, &id),
+        ("task.takeover", json!({"id":id})),
+        &|| sb.pacer_home().join(".test-takeover-paused").exists(),
+        || fs::remove_file(&pause).unwrap(),
+    );
+    assert!(went_on, "the service stood still");
     assert_eq!(reply.status, 200, "{reply:?}");
+    result(&sb, &s, "task.stop", json!({"id":id}));
+}
+
+/// The same for what waits for a file lock another process holds.
+#[test]
+fn the_service_goes_on_while_a_stop_or_a_retry_waits_for_a_lock() {
+    use pacer_foundation::lock::{LockOptions, with_lock};
+    let sb = setup();
+    let s = sb.serve();
+    let id = delegate(&sb, &s);
+    let retry = json!({"id":id, "expect_rev":1, "requestId":"r-1"});
+    for (op, params, lock) in [
+        ("dispatch.retry", retry, format!("work-retry-{id}")),
+        ("task.stop", json!({"id":id}), format!("task-{id}")),
+    ] {
+        let ctx = pacer_foundation::Ctx::with(
+            sb.home(),
+            sb.pacer_home(),
+            Default::default(),
+            pacer_foundation::ctx::unix_now(),
+        );
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            with_lock(&ctx, &lock, LockOptions::default(), || {
+                locked.send(()).unwrap();
+                let _ = gone.recv_timeout(Duration::from_secs(18));
+            })
+            .unwrap();
+        });
+        is_locked.recv().unwrap();
+        let (_, went_on) = answers_while_held((&sb, &s, &id), (op, params), &|| true, || {
+            go.send(()).unwrap()
+        });
+        holder.join().unwrap();
+        assert!(went_on, "{op}: the service stood still");
+    }
+    assert!(sb.wait_until(WAIT, || task(&sb, &id)["state"] == "stopped"));
+}
+
+/// A tracker that cannot confirm the end leaves the attempt to supervision, which has to settle it
+/// while the takeover waits.
+#[test]
+fn a_takeover_of_an_attempt_that_supervision_ends_goes_through() {
+    let mut sb = setup();
+    sb.set_env("PACER_TEST_TRACK_FAULT", "unconfirmed");
+    let s = sb.serve();
+    let id = delegate(&sb, &s);
+    let _hosts = Hosts(sb.pacer_home().join("runs"));
+    let asked = std::time::Instant::now();
+    let taken = result(&sb, &s, "task.takeover", json!({"id":id}));
+    assert_eq!(taken["state"], "driving");
+    assert!(asked.elapsed() < Duration::from_secs(15));
     result(&sb, &s, "task.stop", json!({"id":id}));
 }
 

@@ -150,7 +150,8 @@ fn discovery_wanted(ctx: &Ctx) -> bool {
 async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
     let path = req.uri().path().to_owned();
     let core_off = state.core_off;
-    let mut response = route_request(State(state), req).await;
+    // Operations take file locks and read stores on this thread.
+    let mut response = pacer_runtime::may_block(route_request(State(state), req)).await;
     if core_off {
         response = core_off_answer(&path, response).await;
     }
