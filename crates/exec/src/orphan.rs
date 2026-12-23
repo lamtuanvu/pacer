@@ -121,8 +121,8 @@ fn wrapper_running(rows: &[Proc], wrapper: i32, dir: &Path, limit: Option<i64>) 
     })
 }
 
-/// How long a wrapper seen on its way out may take to be gone.
-const EXIT_WAIT: Duration = Duration::from_secs(2);
+/// How long a wrapper on its way out may take to be gone, and `ps` to answer.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 /// A process that is ending gives up its arguments before `ps` calls it dead (`is_dead`): until
 /// then it is listed as alive with only its name, `(pacer)` on macOS and `[pacer]` on Linux. A process that
@@ -133,9 +133,10 @@ fn without_arguments(p: &Proc) -> bool {
         || (command.starts_with('[') && command.ends_with(']'))
 }
 
-/// The process table once the wrapper is gone; `None` while it runs or when there is no table. A
+/// The process table once the wrapper is gone; `None` while it runs, or when `ps` says nothing. A
 /// wrapper on its way out is waited for: its caller has just seen it end (`wrapper_alive` goes by
-/// the command line), and a refusal here would say the attempt could not be stopped.
+/// the command line), and a refusal here would say the attempt could not be stopped. It is known
+/// by its pid and its birth, so another process at the pid is not waited for.
 fn table_without_wrapper(
     table: &mut dyn FnMut() -> Option<Vec<Proc>>,
     wrapper: i32,
@@ -143,16 +144,26 @@ fn table_without_wrapper(
     limit: Option<i64>,
 ) -> Option<Vec<Proc>> {
     let end = Instant::now() + EXIT_WAIT;
+    let mut leaving: Option<String> = None;
     loop {
-        let rows = table()?;
-        if !wrapper_running(&rows, wrapper, dir, limit) {
-            return Some(rows);
+        if let Some(rows) = table() {
+            let Some(at_pid) = live(&rows).find(|p| p.pid == wrapper) else {
+                return Some(rows);
+            };
+            if leaving.as_ref().is_some_and(|born| *born != at_pid.lstart)
+                || !wrapper_running(&rows, wrapper, dir, limit)
+            {
+                return Some(rows);
+            }
+            if !without_arguments(at_pid) {
+                return None;
+            }
+            leaving.get_or_insert_with(|| at_pid.lstart.clone());
         }
-        let leaving = live(&rows).any(|p| p.pid == wrapper && without_arguments(p));
-        if !leaving || Instant::now() >= end {
+        if Instant::now() >= end {
             return None;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -349,16 +360,18 @@ mod tests {
         birth_epoch(lstart).unwrap()
     }
 
-    /// What `ps` said, one answer after the other; the last one stays.
-    fn seen(rows: &[(&str, &str)]) -> (Option<Vec<Proc>>, usize) {
+    /// What `ps` said about the wrapper (state, birth, command; `None`: nothing at all), one answer
+    /// after the other; the last one stays. Returns the table that was accepted and the asks.
+    fn seen(answers: &[Option<(&str, &str, &str)>]) -> (Option<Vec<Proc>>, usize) {
         let mut asked = 0;
         let mut table = || {
-            let (state, command) = rows[asked.min(rows.len() - 1)];
+            let answer = answers[asked.min(answers.len() - 1)];
             asked += 1;
+            let (state, lstart, command) = answer?;
             let wrapper = Proc {
                 state: state.into(),
                 command: command.into(),
-                ..row(400, 400, T0)
+                ..row(400, 400, lstart)
             };
             Some(vec![wrapper, row(900, 900, T0)])
         };
@@ -368,22 +381,37 @@ mod tests {
 
     #[test]
     fn a_wrapper_on_its_way_out_is_waited_for() {
-        let running = ("S", "/bin/pacer _attempt /r/1");
+        let running = Some(("S", T0, "/bin/pacer _attempt /r/1"));
+        let leaving = Some(("S", T0, "(pacer)"));
+        let gone = Some(("Z", T0, "<defunct>"));
         for name in ["(pacer)", "[pacer]"] {
-            let (found, asked) = seen(&[("S", name), ("S", name), ("Z", "<defunct>")]);
+            let (found, asked) = seen(&[Some(("S", T0, name)), Some(("S", T0, name)), gone]);
             assert_eq!(asked, 3);
             // The table is the one after it ended.
             assert!(found.unwrap()[0].is_dead());
         }
         // One that runs is refused at once, also when it only looked as if it was ending.
         assert_eq!(seen(&[running]), (None, 1));
-        assert_eq!(seen(&[("S", "(pacer)"), running]), (None, 2));
+        assert_eq!(seen(&[leaving, running]), (None, 2));
         // The run directory spelled another way: still the wrapper, by its birth.
-        assert_eq!(seen(&[("S", "/bin/pacer _attempt /x/1")]), (None, 1));
-        // One that never ends is refused, after the wait.
-        let started = Instant::now();
-        assert_eq!(seen(&[("S", "(pacer)")]).0, None);
-        assert!(started.elapsed() >= EXIT_WAIT);
+        assert_eq!(
+            seen(&[Some(("S", T0, "/bin/pacer _attempt /x/1"))]),
+            (None, 1)
+        );
+        // Another process got the pid a second later: the wrapper is gone.
+        let other = Some(("S", "Thu Dec 10 12:00:11 2026", "(sleep)"));
+        assert!(seen(&[leaving, other]).0.is_some());
+        // `ps` said nothing: asked again.
+        assert!(seen(&[None, leaving, None, gone]).0.is_some());
+    }
+
+    #[test]
+    fn what_never_ends_or_cannot_be_read_is_refused_after_the_wait() {
+        for answer in [Some(("S", T0, "(pacer)")), None] {
+            let started = Instant::now();
+            assert_eq!(seen(&[answer]).0, None);
+            assert!(started.elapsed() >= EXIT_WAIT);
+        }
     }
 
     #[test]

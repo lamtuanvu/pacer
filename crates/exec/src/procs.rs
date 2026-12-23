@@ -102,9 +102,10 @@ fn ps(args: &[&str]) -> Option<Vec<Proc>> {
 
 const COLUMNS: &str = "pid=,ppid=,pgid=,stat=,lstart=,command=";
 
-/// The whole process table, or `None` when `ps` could not run.
+/// The whole process table, or `None` when `ps` could not run or listed nothing (this process and
+/// `ps` itself are always there): that is no proof that anything is gone.
 pub fn table() -> Option<Vec<Proc>> {
-    ps(&["-axww", "-o", COLUMNS])
+    ps(&["-axww", "-o", COLUMNS]).filter(|rows| !rows.is_empty())
 }
 
 pub fn lookup(pid: i32) -> Option<Proc> {
