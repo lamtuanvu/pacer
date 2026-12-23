@@ -502,7 +502,9 @@ fn every_messaging_golden_is_refused_or_accepted_as_typescript_does() {
 }
 
 type Hook = Box<dyn FnOnce()>;
+type Repeated = Box<dyn FnMut()>;
 thread_local! {
+    static BEFORE_SAVE: std::cell::RefCell<Option<Repeated>> = const { std::cell::RefCell::new(None) };
     static BEFORE_CLEAN_LOCKS: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -844,4 +846,138 @@ fn an_answer_gives_a_git_that_hangs_ten_seconds_and_frees_the_clean_lock() {
     assert!(pacer_cleanup::with_clean_locks(&task.ctx, &locks, || ()).is_ok());
     assert!(store_task(&task.ctx, MISSING)["retriedBy"].is_null());
     assert_eq!(tasks(&task.ctx), 1);
+}
+
+/// Runs what a test puts between a person's write being decided and saved, at every try.
+pub(super) fn before_save() {
+    BEFORE_SAVE.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().as_mut() {
+            hook();
+        }
+    });
+}
+
+/// Changes the task before each of the next `times` saves, as a tracker or a clean-up does.
+fn changes_before_save(ctx: &Ctx, times: usize, change: fn(&mut Value)) {
+    let (ctx, mut left) = (ctx.clone(), times);
+    let hook = move || {
+        if left > 0 {
+            left -= 1;
+            let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+            let n = left as f64;
+            let write = |t: &mut Value| {
+                t["resolutionCheckedAt"] = json!(20.0 - n);
+                change(t);
+                Ok(())
+            };
+            store.update_current(MISSING, 9.0, write).unwrap();
+        }
+    };
+    BEFORE_SAVE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
+/// A task that waits for an answer, with a session to continue unless `session` is false.
+fn asking(session: bool) -> Stopped {
+    let mut patch = json!({"state": "needs_input", "question": {"text": "which?", "at": 4.0},
+        "attempts": [{"executor": "codex", "startedAt": 2.0, "endedAt": 4.0}]});
+    if session {
+        patch["harnessSession"] = json!("s-1");
+    }
+    Stopped::new(patch)
+}
+
+fn left() -> Value {
+    json!({"id": MISSING, "text": "left"})
+}
+
+#[test]
+fn an_answer_that_names_no_revision_outlives_another_write() {
+    // Continued on its session.
+    let task = asking(true);
+    changes_before_save(&task.ctx, 2, |_| {});
+    native(&task.ctx, "task.answer", left());
+    let queued = store_task(&task.ctx, MISSING);
+    assert_eq!(queued["state"], "queued", "{queued}");
+    assert_eq!(queued["brief"]["qa"], json!([{"q": "which?", "a": "left"}]));
+    // Without a session it goes into the brief of one retry.
+    let task = asking(false);
+    changes_before_save(&task.ctx, 1, |_| {});
+    native(&task.ctx, "task.answer", left());
+    let of = store_task(&task.ctx, MISSING);
+    assert_eq!(of["question"]["answer"], "left");
+    let next = store_task(&task.ctx, of["retriedBy"].as_str().unwrap());
+    assert_eq!(next["brief"]["qa"], json!([{"q": "which?", "a": "left"}]));
+    assert_eq!(tasks(&task.ctx), 2);
+}
+
+#[test]
+fn an_answer_is_refused_for_a_named_revision_another_question_and_a_task_that_never_rests() {
+    type Case = (usize, fn(&mut Value), bool);
+    let cases: [Case; 5] = [
+        (1, |_| {}, true),
+        (
+            1,
+            |t| t["question"] = json!({"text": "and now?", "at": 8.0}),
+            false,
+        ),
+        // The same words, asked again.
+        (1, |t| t["question"]["at"] = json!(8.0), false),
+        (1, |t| t["question"]["answer"] = json!("right"), false),
+        (100, |_| {}, false),
+    ];
+    for session in [true, false] {
+        for (n, (times, change, named)) in cases.into_iter().enumerate() {
+            let task = asking(session);
+            let mut params = left();
+            if named {
+                params["expect_rev"] = store_task(&task.ctx, MISSING)["rev"].clone();
+            }
+            changes_before_save(&task.ctx, times, change);
+            let error = admit(&task.ctx, "task.answer", &params).unwrap_err();
+            assert_eq!(error.code, Code::Conflict, "{session} {n}");
+            let kept = store_task(&task.ctx, MISSING);
+            assert_eq!(kept["state"], "needs_input", "{session} {n}");
+            assert_ne!(kept["question"]["answer"], "left", "{session} {n}");
+            assert!(kept["brief"].get("qa").is_none(), "{session} {n}");
+            assert_eq!(tasks(&task.ctx), 1, "{session} {n}");
+        }
+    }
+}
+
+#[test]
+fn a_retry_that_names_no_revision_outlives_another_write() {
+    let task = Stopped::new(json!({}));
+    changes_before_save(&task.ctx, 1, |_| {});
+    let reply = native(&task.ctx, "task.retry", json!({"id": MISSING}));
+    task.continues_the_work(&task.linked(&reply["retry"]));
+    assert_eq!(tasks(&task.ctx), 2);
+
+    let task = Stopped::new(json!({}));
+    changes_before_save(&task.ctx, 1, |_| {});
+    let rev = store_task(&task.ctx, MISSING)["rev"].clone();
+    let named = json!({"id": MISSING, "expect_rev": rev});
+    let error = admit(&task.ctx, "task.retry", &named).unwrap_err();
+    assert_eq!(error.code, Code::Conflict);
+    assert_eq!(tasks(&task.ctx), 1);
+
+    // Managed work restarts in place, once.
+    for named in [false, true] {
+        let (_dir, ctx) = ctx_with(&[]);
+        managed(
+            &ctx,
+            MISSING,
+            None,
+            json!({"origin": "human", "state": "failed"}),
+        );
+        let mut params = json!({"id": MISSING});
+        if named {
+            params["expect_rev"] = store_task(&ctx, MISSING)["rev"].clone();
+        }
+        changes_before_save(&ctx, 1, |_| {});
+        let retried = admit(&ctx, "task.retry", &params);
+        assert_eq!(retried.is_ok(), !named, "{retried:?}");
+        let state = if named { "failed" } else { "queued" };
+        assert_eq!(store_task(&ctx, MISSING)["state"], state);
+        assert_eq!(tasks(&ctx), 1);
+    }
 }

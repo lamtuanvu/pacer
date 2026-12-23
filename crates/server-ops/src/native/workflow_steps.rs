@@ -56,6 +56,7 @@ impl StepTasks for NativeStepTasks {
     fn stop(&self, ctx: &Ctx, task_id: &str) -> Result<(), CoreError> {
         workflow_step_ops::stop_workflow_step(ctx, task_id)
     }
+    #[allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
     fn answer_question(
         &self,
         ctx: &Ctx,
@@ -65,6 +66,7 @@ impl StepTasks for NativeStepTasks {
         request: &str,
     ) -> Result<(), CoreError> {
         use pacer_foundation::api::Code;
+        use pacer_lifecycle::unnamed::{moved, same_question, write_unnamed};
         use pacer_store::{TaskStore, messages};
         let err = |e: &dyn std::fmt::Display| CoreError::new(Code::Internal, e.to_string());
         let mut store = TaskStore::open(&ctx.pacer_home).map_err(|e| err(&e))?;
@@ -102,17 +104,23 @@ impl StepTasks for NativeStepTasks {
                 "asker is not waiting for an answer yet; retry when the task needs input",
             ));
         }
-        pacer_cleanup::with_clean_locks(ctx, &[id.to_owned()], || {
-            pacer_lifecycle::resume_turn(
-                &mut store,
-                id,
-                task["rev"].as_i64().unwrap_or(1),
-                &pacer_lifecycle::Turn::Answer(body.into()),
-                ctx.now,
-            )
-        })
-        .map_err(|e| err(&e))?
-        .map_err(|e| CoreError::new(Code::Conflict, e.to_string()))?;
+        let (asked, turn) = (task.clone(), pacer_lifecycle::Turn::Answer(body.into()));
+        let stands = |now: &Value| same_question(&asked, now);
+        write_unnamed(&mut store, task, false, stands, |store, task| {
+            #[cfg(feature = "test-seams")]
+            if std::fs::remove_file(ctx.pacer_home.join(".test-question-other-write")).is_ok() {
+                let _ = store.update_current(id, ctx.now, |t| {
+                    t["resolutionCheckedAt"] = serde_json::json!(ctx.now);
+                    Ok(())
+                });
+            }
+            let rev = task["rev"].as_i64().unwrap_or(1);
+            pacer_cleanup::with_clean_locks(ctx, &[id.to_owned()], || {
+                pacer_lifecycle::resume_turn(store, id, rev, &turn, ctx.now)
+            })
+            .map_err(|e| err(&e))?
+            .map_err(|e| moved(CoreError::new(Code::Conflict, e.to_string())))
+        })?;
         #[cfg(feature = "test-seams")]
         if std::fs::remove_file(ctx.pacer_home.join(".test-question-resume-crash")).is_ok() {
             return Err(CoreError::new(

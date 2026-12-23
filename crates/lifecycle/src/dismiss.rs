@@ -56,21 +56,24 @@ pub fn dismiss_task(
     if !is_task_id(id) {
         return Ok(None);
     }
-    let Some(task) = store.read(id).map_err(DismissError::from)? else {
+    if store.read(id).map_err(DismissError::from)?.is_none() {
         return Ok(None);
-    };
-    if !expect_matches(&task, expect_rev) {
-        return Err(DismissError::Conflict {
-            message: "task changed".into(),
-            task,
-        });
     }
-    let rev = revision(&task).map_err(DismissError::from)?;
-    let updated = store
-        .update(id, rev, now, |current| {
-            current["dismissed"] = json!(true);
-        })
-        .map_err(DismissError::from)?;
+    // Read and saved under one lock: only a revision the caller named can be stale.
+    let updated = store.with_task_lock(id, |locked| {
+        let task = locked.read()?;
+        if !expect_matches(&task, expect_rev) {
+            return Err(DismissError::Conflict {
+                message: "task changed".into(),
+                task,
+            });
+        }
+        locked
+            .update(revision(&task)?, now, |current| {
+                current["dismissed"] = json!(true);
+            })
+            .map_err(DismissError::from)
+    })?;
     Ok(Some(updated))
 }
 
