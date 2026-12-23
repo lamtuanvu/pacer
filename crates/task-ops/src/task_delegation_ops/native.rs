@@ -555,6 +555,9 @@ fn retry_locked(
             "retrying managed work as a new task is not available",
         ));
     }
+    if let Some(why) = pacer_interactive::survivor::unconfirmed(ctx, &task) {
+        return Err(CoreError::new(Code::Conflict, why));
+    }
     let mut request = retry_request(ctx, &task, ask, locks)?;
     let rev = task["rev"].clone();
     let owned = id.to_owned();

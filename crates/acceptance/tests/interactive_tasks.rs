@@ -855,6 +855,22 @@ fn i15_a_stop_of_an_agent_that_cannot_be_identified_ends_at_its_deadline_and_sig
     let stopped = wait_for(&sb, &id, "given up on", |t| t["state"] == "stopped");
     assert_eq!(stopped["executorExitReceipt"]["unverified"], true);
     assert!(agent.lives());
+    // It may still work in the checkout: nothing continues there before it is gone.
+    for (op, params) in [
+        ("task.retry", json!({"id": id})),
+        (
+            "session.resume",
+            json!({"id": id, "expect_rev": stopped["rev"]}),
+        ),
+    ] {
+        let refused = error(&sb, &service, op, params);
+        assert_eq!(refused["code"], "conflict", "{op}: {refused}");
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.contains("not confirmed gone"), "{op}: {message}");
+    }
+    drop(agent);
+    let next = call(&sb, &service, "task.retry", json!({"id": id}));
+    assert!(next["retry"]["task_id"].is_string(), "{next}");
 }
 
 /// A task in a subfolder of a linked worktree: the person refused a project MCP server at that

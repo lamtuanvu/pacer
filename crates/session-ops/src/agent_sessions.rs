@@ -65,9 +65,10 @@ async fn task_workspace(ctx: &Ctx, task: &Value) -> Result<PathBuf, CoreError> {
         ));
     }
     // The native runner names the backend only in the result; while it runs, the attempt it spawned
-    // confirms it.
+    // confirms it. A terminal attempt names no provider: it is never taken over.
     let spawned = task["state"] == "running"
-        && task["executorProvider"] == "pacer-exec-direct"
+        && (task["executorProvider"] == "pacer-exec-direct"
+            || task["run"]["session"] == "interactive")
         && task["run"]["state"] == "spawned";
     if !spawned && backend("/backend").or_else(|| backend("/result/backend")) != Some("direct") {
         return Err(conflict(

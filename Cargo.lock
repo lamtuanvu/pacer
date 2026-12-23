@@ -3265,6 +3265,7 @@ dependencies = [
  "pacer-engine",
  "pacer-exec",
  "pacer-foundation",
+ "pacer-interactive",
  "pacer-js-json",
  "pacer-lifecycle",
  "pacer-plugin-ops",

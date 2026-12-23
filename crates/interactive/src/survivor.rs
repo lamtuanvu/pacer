@@ -7,7 +7,13 @@ use nix::{
     sys::signal::{Signal, kill, killpg},
     unistd::Pid,
 };
-use pacer_sessions::{process_evidence::Evidence, run::RunState};
+use pacer_foundation::Ctx;
+use pacer_sessions::{
+    dirs::session_directory,
+    process_evidence::Evidence,
+    run::{RunState, read_run},
+};
+use serde_json::Value;
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -74,6 +80,23 @@ fn life(agent: &Saved, ask: Ask<'_>) -> Life {
 /// Whether the run's agent is still the process that was started.
 pub fn agent(dir: &Path) -> Life {
     agent_with(dir, &Evidence::read)
+}
+
+/// Why nothing may start in the checkout of an interactive task that ended: its last agent was
+/// never confirmed gone (a stop given up on, R46), and it works there still.
+pub fn unconfirmed(ctx: &Ctx, task: &Value) -> Option<&'static str> {
+    if task["interactive"] != true {
+        return None;
+    }
+    let dir = session_directory(ctx, task["id"].as_str().unwrap_or_default());
+    let gone = match dir {
+        Ok(None) => true,
+        Ok(Some(dir)) => read_run(&dir).exit.is_some() || agent(&dir) == Life::Gone,
+        Err(_) => false,
+    };
+    (!gone).then_some(
+        "The task's last agent is not confirmed gone; end it before continuing in its checkout",
+    )
 }
 
 fn agent_with(dir: &Path, ask: Ask<'_>) -> Life {

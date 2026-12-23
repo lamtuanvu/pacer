@@ -593,6 +593,9 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             "Session is active or changed; refresh and try again",
         ));
     }
+    if let Some(why) = pacer_interactive::survivor::unconfirmed(ctx, &record) {
+        return Err(CoreError::new(Code::Conflict, why));
+    }
     if let Some(dir) = session_directory(ctx, id)? {
         use pacer_agent_sessions::liveness::{Liveness, observe};
         let saved_pid = read_run(&dir).pid.or_else(|| record["runnerPid"].as_i64());

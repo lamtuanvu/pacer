@@ -12,7 +12,10 @@ use pacer_exec::{
     login_env::{Env, TerminalEnv},
     start::start_attempt,
 };
-use pacer_foundation::Ctx;
+use pacer_foundation::{
+    Ctx,
+    lock::{LockOptions, with_lock},
+};
 use pacer_repos::{
     BaseBrief, Mode, PlacementTask, RepoInfo, Requested, WorktreeBase, WorktreeMode,
     create_task_worktree, placement_refusal, resolve_placement, resolve_worktree_base,
@@ -108,7 +111,12 @@ fn real(path: &str) -> String {
 }
 
 /// Another running task works in the same checkout in place.
-fn workspace_busy(inner: &Inner, id: &str, path: &str) -> bool {
+fn workspace_busy(inner: &Inner, ctx: &Ctx, id: &str, path: &str) -> bool {
+    // An agent added to another task works there, or its checks do. What cannot be read is busy.
+    if pacer_sessions::agents::agent_workspace_busy(ctx, Path::new(path), Some(id)).unwrap_or(true)
+    {
+        return true;
+    }
     let base = real(path);
     let Ok(mut state) = pacer_lifecycle::AdmissionState::open(&inner.home) else {
         return false;
@@ -235,7 +243,7 @@ fn place(inner: &Inner, ctx: &Ctx, task: &Value, strategy: &Value) -> Result<Pla
     let git = git_info(repo);
     let reused = task["worktree"].as_str().filter(|w| !w.is_empty());
     let top = git.as_ref().map_or_else(|_| real(repo), |g| real(&g.top));
-    let busy = workspace_busy(inner, id, reused.unwrap_or(&top));
+    let busy = workspace_busy(inner, ctx, id, reused.unwrap_or(&top));
     let dirty = git
         .as_ref()
         .ok()
@@ -420,7 +428,6 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
         })?
     };
     let account = account_env(ctx, &strategy, &runner).map_err(|e| refuse(e, 1, model.clone()))?;
-    let placed = place(inner, ctx, task, &strategy).map_err(|e| refuse(e, 1, model.clone()))?;
     // Every local attempt is owned by the bundled `pacer-exec-direct` plugin: with its row off the
     // call is refused as `PluginRegistry.call` refuses it, before anything is recorded.
     if let Some(why) = pacer_plugin_ops::bundled::unavailable(ctx, "pacer-exec-direct") {
@@ -428,41 +435,46 @@ pub(super) fn prepare(inner: &Inner, ctx: &Ctx, task: &Value) -> Result<Ready, R
     }
     let dir = PathBuf::from(task["run"]["dir"].as_str().unwrap_or(""));
     let id_ref = id.as_str();
-    // Placement is on the record before the wrapper exists.
-    store::try_update(&inner.home, id_ref, ctx.now, |t| {
-        let requested = t["placement"]["requested"].clone();
-        let requested = if requested.is_null() {
-            json!("auto")
-        } else {
-            requested
-        };
-        t["placement"]["requested"] = requested;
-        t["placement"]["mode"] = json!(placed.mode.as_str());
-        t["placement"]["why"] = json!(placed.why);
-        t["worktree"] = json!(text(&placed.workdir));
-        // As in TypeScript, a conversation belongs to no provider: it is never taken over.
-        if terminal.is_none() {
-            t["executorProvider"] = json!("pacer-exec-direct");
-        } else if let Some(m) = t.as_object_mut() {
-            m.remove("executorProvider");
-        }
-        t["attemptStartedAt"] = json!(ctx.now);
-        t["pendingAttempt"] = json!({"model": model,
+    // Placement is on the record before the wrapper exists, and before another session is let into
+    // the checkout: every start in one takes this lock (`withLock(ctx,'session-create')`).
+    let options = LockOptions {
+        timeout: Duration::from_secs(120),
+        stale: Duration::from_secs(600),
+    };
+    let placed = with_lock(ctx, "session-create", options, || {
+        let placed = place(inner, ctx, task, &strategy)?;
+        store::try_update(&inner.home, id_ref, ctx.now, |t| {
+            let requested = t["placement"]["requested"].clone();
+            let requested = if requested.is_null() {
+                json!("auto")
+            } else {
+                requested
+            };
+            t["placement"]["requested"] = requested;
+            t["placement"]["mode"] = json!(placed.mode.as_str());
+            t["placement"]["why"] = json!(placed.why);
+            t["worktree"] = json!(text(&placed.workdir));
+            // As in TypeScript, a conversation belongs to no provider: it is never taken over.
+            if terminal.is_none() {
+                t["executorProvider"] = json!("pacer-exec-direct");
+            } else if let Some(m) = t.as_object_mut() {
+                m.remove("executorProvider");
+            }
+            t["attemptStartedAt"] = json!(ctx.now);
+            t["pendingAttempt"] = json!({"model": model,
             "usageAtStart": {"account": account.name, "usedPct": null, "window": null,
                 "at": ctx.now, "stale": true}});
-        if let Some(tier) = &tier {
-            t["pendingAttempt"]["tier"] = tier.clone();
-        }
-        t["startIntent"] =
-            json!({"attempt": attempt, "providerId": "pacer-exec-direct", "dir": text(&dir)});
+            if let Some(tier) = &tier {
+                t["pendingAttempt"]["tier"] = tier.clone();
+            }
+            t["startIntent"] =
+                json!({"attempt": attempt, "providerId": "pacer-exec-direct", "dir": text(&dir)});
+        })
+        .map_err(|e| format!("recording the attempt failed: {e}"))?;
+        Ok(placed)
     })
-    .map_err(|e| {
-        refuse(
-            format!("recording the attempt failed: {e}"),
-            1,
-            model.clone(),
-        )
-    })?;
+    .unwrap_or_else(|e| Err(format!("the checkout could not be reserved: {e}")))
+    .map_err(|e| refuse(e, 1, model.clone()))?;
     let repo = task["brief"]["repo"].as_str().unwrap_or("");
     let shown = if placed.mode == Mode::New {
         if task["worktree"].is_string() {

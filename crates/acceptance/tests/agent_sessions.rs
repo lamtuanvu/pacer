@@ -845,13 +845,15 @@ fn an_added_agent_is_refused_where_it_would_collide() {
     settled_task(&sb, TASK, "true");
     let create = "session.agent.create";
     let before = task(&sb, TASK);
-    // Another task works in this checkout; one in another folder does not count.
+    // Another task works in this checkout; one in another folder does not count. It has waited
+    // before: a new task that nobody can run would end instead.
     let other = "t-20261223-120001-abcd";
     let mut store = TaskStore::open(sb.pacer_home()).unwrap();
     store
         .insert(
             &json!({"id": other, "rev": 1, "state": "queued", "kind": "debug", "createdAt": 1,
                 "brief": {"repo": sb.home(), "goal": "Elsewhere"}, "attempts": [],
+                "queue": {"reason": "no_slot", "since": 1, "position": 1},
                 "placement": {"requested": "current"}}),
             1.0,
         )
@@ -1347,4 +1349,220 @@ fn an_endpoint_account_starts_a_session_and_an_orca_account_is_refused() {
         message.starts_with("Orca accounts are retired"),
         "{message}"
     );
+}
+
+/// An interactive task at its prompt: its id, its run directory and its agent's pid.
+fn seated(sb: &Sandbox, s: &Service, brief: Value) -> (String, PathBuf, i32) {
+    let mut brief = brief;
+    brief["interactive"] = json!(true);
+    let id = delegate(sb, s, brief);
+    let dir = sb.pacer_home().join("runs").join(&id).join("1");
+    started(sb, &dir);
+    let child = pid(&dir);
+    assert!(sb.wait_until(WAIT, || task(sb, &id)["run"]["state"] == "spawned"));
+    (id, dir, child)
+}
+
+fn pid(dir: &Path) -> i32 {
+    let text = fs::read_to_string(dir.join("child")).unwrap();
+    text.trim().parse().unwrap()
+}
+
+fn lives(pid: i32) -> bool {
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+}
+
+/// Adds an agent on `executor` to `id`. A start decided about a task that changed since is refused,
+/// so it is asked again, as a person would.
+fn beside(sb: &Sandbox, s: &Service, id: &str, executor: &str) -> Value {
+    let mut params = agent(&format!("beside-{}", executor.replace('#', "-")));
+    params["task_id"] = json!(id);
+    params["executor"] = json!(executor);
+    let mut added = Value::Null;
+    assert!(
+        sb.wait_until(WAIT, || {
+            let reply = sb.http(s, "session.agent.create", params.clone());
+            added = reply.json();
+            reply.status == 200
+        }),
+        "{added}"
+    );
+    added["result"].clone()
+}
+
+/// A sandbox whose service holds other accounts' keys and its own token, and `ep`'s key on file.
+fn keyed() -> Sandbox {
+    let mut sb = sandbox("");
+    sb.set_env("PACER_LOGIN_ENV", "off");
+    sb.set_env("PACER_KEY_OTHER", "sk-other");
+    sb.set_env("PACER_KEY_EP", "sk-an-old-key");
+    sb.set_env("PACER_AUTH_TOKEN", "service-bearer-secret");
+    let secrets = sb.pacer_home().join("secrets");
+    fs::create_dir_all(&secrets).unwrap();
+    fs::set_permissions(&secrets, fs::Permissions::from_mode(0o700)).unwrap();
+    write_mode(&secrets.join("ep.key"), KEY, 0o600);
+    attempts(&sb, vec![Act::ok("done")]);
+    sb
+}
+
+fn keys(env: &str) -> Vec<&str> {
+    let secret = |l: &&str| l.starts_with("PACER_KEY_") || l.starts_with("PACER_AUTH_TOKEN");
+    env.lines().filter(secret).collect()
+}
+
+/// An interactive task with an agent beside it, stopped and retried at once: the stop ends both,
+/// and the retry sits in the same checkout only after both are gone.
+#[test]
+fn an_interactive_task_and_the_agent_beside_it_end_before_its_retry_starts() {
+    let sb = keyed();
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    let (id, _, own) = seated(&sb, &service, json!({}));
+    let tree = task(&sb, &id)["worktree"].clone();
+    fs::write(Path::new(tree.as_str().unwrap()).join("wip"), "wip").unwrap();
+    let session = beside(&sb, &service, &id, "opencode#ep");
+    let dir = agent_dir(&sb, &session);
+    let (env, _) = started(&sb, &dir);
+    assert_eq!(keys(&env), [format!("PACER_KEY_EP={KEY}")]);
+    let added = pid(&dir);
+    assert!(lives(own) && lives(added));
+
+    ok(&sb, &service, "task.stop", json!({"id": id}));
+    assert!(
+        !lives(added),
+        "the stop answered before the added agent ended"
+    );
+    let mut reply = Value::Null;
+    let mut refusals = Vec::new();
+    assert!(
+        sb.wait_until(WAIT, || {
+            let answer = sb.http(&service, "task.retry", json!({"id": id}));
+            reply = answer.json();
+            if answer.status != 200 {
+                refusals.push(reply["error"]["code"].clone());
+            }
+            answer.status == 200
+        }),
+        "{reply}"
+    );
+    assert!(!lives(own), "retried beside the living agent");
+    assert!(refusals.iter().all(|c| c == "conflict"), "{refusals:?}");
+    let next = reply["result"]["retry"]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let run = sb.pacer_home().join("runs").join(&next).join("1");
+    let (env, _) = started(&sb, &run);
+    assert!(keys(&env).is_empty(), "{:?}", keys(&env));
+    let retried = task(&sb, &next);
+    assert_eq!(retried["worktree"], tree);
+    assert_eq!(retried["interactive"], true);
+    assert_eq!(task(&sb, &id)["state"], "stopped");
+}
+
+/// The end of an interactive run follows the rules of every run: beside a live added agent it is
+/// not tested, reviewed, retried or waited out; afterwards it is tested once, without any key.
+#[test]
+fn an_interactive_result_waits_for_the_agent_beside_it() {
+    let sb = keyed();
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    let seen = sb.scratch("acceptance").join("env");
+    let accept = json!({"acceptance": format!("env >> '{}'", seen.display())});
+    let (id, dir, _) = seated(&sb, &service, accept);
+    let session = beside(&sb, &service, &id, "claude-code");
+    started(&sb, &agent_dir(&sb, &session));
+    fs::write(dir.join("go"), "").unwrap();
+    assert!(sb.wait_until(WAIT, || task(&sb, &id)["state"] == "done"));
+    assert!(!seen.exists(), "tested beside a live agent");
+    let (code, _) = refused(&sb, &service, "task.retry", json!({"id": id}));
+    assert_eq!(code, "conflict");
+    let review = json!({"id": id, "verdict": "accept"});
+    let (code, message) = refused(&sb, &service, "task.review", review);
+    assert_eq!(code, "conflict", "{message}");
+    ok(&sb, &service, "session.agent.end", change(&session));
+    assert!(sb.wait_until(WAIT, || {
+        task(&sb, &id)["result"]["acceptance"]["passed"] == true
+    }));
+    let env = fs::read_to_string(&seen).unwrap();
+    assert_eq!(env.lines().filter(|l| l.starts_with("PATH=")).count(), 1);
+    assert!(keys(&env).is_empty(), "{:?}", keys(&env));
+}
+
+/// Nobody is added while an interactive result is tested.
+#[test]
+fn no_agent_is_added_while_an_interactive_result_is_tested() {
+    let sb = keyed();
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    let go = sb.scratch("acceptance").join("go");
+    let wait = format!("while [ ! -f '{}' ]; do sleep 0.1; done", go.display());
+    let brief = json!({"acceptance": wait});
+    let (id, dir, _) = seated(&sb, &service, brief);
+    fs::write(dir.join("go"), "").unwrap();
+    assert!(
+        sb.wait_until(WAIT, || task(&sb, &id)["progress"]["phase"] == "testing"),
+        "{}",
+        task(&sb, &id)
+    );
+    let mut params = agent("late");
+    params["task_id"] = json!(id);
+    let (code, message) = refused(&sb, &service, "session.agent.create", params);
+    assert_eq!(code, "conflict", "{message}");
+    assert!(message.starts_with("Task checks are running"), "{message}");
+    fs::write(&go, "").unwrap();
+    assert!(sb.wait_until(WAIT, || task(&sb, &id)["state"] == "done"));
+    assert_eq!(task(&sb, &id)["result"]["acceptance"]["passed"], true);
+}
+
+/// `session.end` of a delegated conversation ends the agents beside it too.
+#[test]
+fn ending_a_delegated_conversation_ends_its_added_agents() {
+    let sb = keyed();
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    let (id, _, own) = seated(&sb, &service, json!({}));
+    let session = beside(&sb, &service, &id, "claude-code");
+    let dir = agent_dir(&sb, &session);
+    started(&sb, &dir);
+    let added = pid(&dir);
+    assert!(
+        sb.wait_until(WAIT, || {
+            let end = json!({"id": id, "expect_rev": task(&sb, &id)["rev"]});
+            sb.http(&service, "session.end", end).status == 200
+        }),
+        "never ended"
+    );
+    assert!(
+        !lives(added),
+        "the end answered before the added agent ended"
+    );
+    assert!(sb.wait_until(WAIT, || task(&sb, &id)["state"] == "stopped"));
+    assert!(!lives(own));
+}
+
+/// A task starts no agent in a checkout where another task's added agent works: told to run there
+/// it is refused, left to itself it takes a worktree of its own.
+#[test]
+fn no_attempt_starts_beside_another_tasks_added_agent() {
+    let sb = keyed();
+    settled_task(&sb, TASK, "");
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    let session = beside(&sb, &service, TASK, "opencode#ep");
+    started(&sb, &agent_dir(&sb, &session));
+    for interactive in [true, false] {
+        let brief = json!({"worktree": "current", "interactive": interactive,
+            "goal": format!("work here, {interactive}")});
+        let id = delegate(&sb, &service, brief);
+        assert!(
+            sb.wait_until(WAIT, || task(&sb, &id)["state"] == "failed"),
+            "{}",
+            task(&sb, &id)
+        );
+        let report = task(&sb, &id)["result"]["report"].to_string();
+        assert!(report.contains("in-place execution refused"), "{report}");
+    }
+    let (id, _, _) = seated(&sb, &service, json!({"goal": "work anywhere"}));
+    assert_eq!(task(&sb, &id)["placement"]["mode"], "new");
 }
