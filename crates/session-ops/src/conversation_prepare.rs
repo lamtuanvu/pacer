@@ -93,8 +93,8 @@ pub(crate) enum Need {
     Launch,
 }
 
-/// `runnerEnv` of an endpoint account: its rendered `opencode.json` and its key, which only the
-/// agent's process gets (SEC-2). The key is read first, so a missing one is what a launch reports.
+/// `runnerEnv` of an endpoint account: its rendered `opencode.json` and its key, which the
+/// terminal host hands to the agent's process alone (SEC-2). The key is read first, so a missing one is what a launch reports.
 fn endpoint_env(ctx: &Ctx, name: &str, key: &Value) -> Result<BTreeMap<String, String>, CoreError> {
     let keys = pacer_endpoints::KeyStore::from_ctx(ctx);
     let missing = || refused(format!("Key missing for endpoint {name}"));
