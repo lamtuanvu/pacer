@@ -2,6 +2,7 @@
 //! What happens between two reads is done by the test itself, inside the read it is given.
 use super::*;
 use crate::checks::invalidate;
+use pacer_foundation::lock::{LockOptions, with_lock};
 
 const ID: &str = "t-20261223-120000-abcd";
 
@@ -133,4 +134,28 @@ async fn an_agent_added_before_the_stop_was_recorded_ends_with_the_task() {
     let (_dir, ctx, mut store) = home(false);
     assert!(after_stop(&ctx, ID, false).await.unwrap().is_none());
     assert_eq!(store.read(ID).unwrap().unwrap()["state"], "done");
+}
+
+/// A stop and a resume meet: the stop has to wait for the task's lock, and the resume wins it.
+#[test]
+fn a_task_resumed_while_it_is_stopped_keeps_running() {
+    for (state, stays) in [("queued", true), ("running", true), ("partial", false)] {
+        let (_dir, ctx, mut store) = home(true);
+        let lock = format!("task-{ID}");
+        let stopping = with_lock(&ctx, &lock, LockOptions::default(), || {
+            let ctx = ctx.clone();
+            let stopping = std::thread::spawn(move || settle_as_stopped(&ctx, ID));
+            // Long enough for a look taken before the lock.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let db = store.connection().unwrap();
+            let sql = "UPDATE tasks SET state=?1, rev=rev+1, record=json_set(record, '$.state', ?1, '$.rev', rev+1)";
+            db.execute(sql, [state]).unwrap();
+            stopping
+        })
+        .unwrap();
+        let answer = stopping.join().unwrap().unwrap();
+        assert_eq!(answer.is_none(), stays, "{state}");
+        let now = store.read(ID).unwrap().unwrap();
+        assert_eq!(now["state"], if stays { state } else { "stopped" });
+    }
 }

@@ -169,26 +169,29 @@ pub fn after_stop_blocking(ctx: &Ctx, task: &str, had_added: bool) -> Result<(),
     Ok(())
 }
 
+/// Marks a task that had settled as stopped. The state is judged inside the write: a task resumed
+/// meanwhile is queued or runs, nobody has asked that run to end, and it keeps its state.
 fn settle_as_stopped(ctx: &Ctx, task: &str) -> Result<Option<Value>, CoreError> {
     let mut store = open(ctx)?;
-    if matches!(
-        owner(&mut store, task)?["state"]
-            .as_str()
-            .unwrap_or_default(),
-        "queued" | "running" | "stopped"
-    ) {
+    owner(&mut store, task)?;
+    let settled = std::cell::Cell::new(true);
+    let written = store.update_current(task, ctx.now, |t| {
+        let state = t["state"].as_str().unwrap_or_default();
+        settled.set(!matches!(state, "queued" | "running" | "stopped"));
+        if !settled.get() {
+            // Nothing is written.
+            return Err(pacer_store::StoreError::Conflict);
+        }
+        t["state"] = json!("stopped");
+        if t["result"].is_object() {
+            t["result"]["status"] = json!("stopped");
+        }
+        Ok(())
+    });
+    if !settled.get() {
         return Ok(None);
     }
-    store
-        .update_current(task, ctx.now, |t| {
-            t["state"] = json!("stopped");
-            if t["result"].is_object() {
-                t["result"]["status"] = json!("stopped");
-            }
-            Ok(())
-        })
-        .map(Some)
-        .map_err(store_error)
+    written.map(Some).map_err(store_error)
 }
 
 #[cfg(test)]
