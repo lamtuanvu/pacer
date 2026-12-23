@@ -486,7 +486,7 @@ async fn forward_input<
                         }
                         // A stdio caller is never the human, so a wait needs no Core publication.
                         let reply = id.clone();
-                        let task = waits.spawn(async move {
+                        let task = waits.spawn(pacer_foundation::blocking::may_block(async move {
                             let result = msg_writes::call(
                                 &request_ctx,
                                 "msg.wait",
@@ -495,7 +495,7 @@ async fn forward_input<
                             )
                             .await;
                             id.and_then(|id| rpc_line(&id, result).ok())
-                        });
+                        }));
                         if let Some(id) = reply {
                             wait_ids.insert(task.id(), id);
                         }
@@ -571,10 +571,10 @@ async fn forward_input<
                     if op.name == "assistant.summarise" {
                         // A summary can take minutes: it runs beside the loop, so a cancel still gets through.
                         let reply = id.clone();
-                        let task = waits.spawn(async move {
+                        let task = waits.spawn(pacer_foundation::blocking::may_block(async move {
                             let result = turn::assistant_summarise(&request_ctx, params).await;
                             id.and_then(|id| rpc_line(&id, result).ok())
-                        });
+                        }));
                         if let Some(id) = reply {
                             wait_ids.insert(task.id(), id);
                         }
@@ -783,16 +783,19 @@ async fn forward_input<
                                 let id = request.get("id").cloned();
                                 let reply = id.clone();
                                 let name = op.name.to_owned();
-                                let task = waits.spawn(async move {
-                                    let result = pacer_server_ops::native::agent_apply_sync::call(
-                                        &request_ctx,
-                                        &name,
-                                        params,
-                                        &mut effects,
-                                    )
-                                    .await;
-                                    id.and_then(|id| rpc_line(&id, result).ok())
-                                });
+                                let task = waits.spawn(pacer_foundation::blocking::may_block(
+                                    async move {
+                                        let result =
+                                            pacer_server_ops::native::agent_apply_sync::call(
+                                                &request_ctx,
+                                                &name,
+                                                params,
+                                                &mut effects,
+                                            )
+                                            .await;
+                                        id.and_then(|id| rpc_line(&id, result).ok())
+                                    },
+                                ));
                                 if let Some(id) = reply {
                                     wait_ids.insert(task.id(), id);
                                 }

@@ -1,5 +1,7 @@
 //! Shared context, atomic file writes, and cross-runtime file locks.
 pub mod api;
+#[cfg(feature = "async")]
+pub mod blocking;
 pub mod core_off;
 pub mod ctx;
 pub mod fsutil;

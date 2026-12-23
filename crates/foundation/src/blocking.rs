@@ -20,6 +20,15 @@ pub fn may_block<F: Future>(future: F) -> impl Future<Output = F::Output> {
     })
 }
 
+/// `tokio::spawn` for such work.
+pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(may_block(future))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

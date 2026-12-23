@@ -156,7 +156,7 @@ impl StatusCache {
             {
                 let task = refresh_task(self.rt.clone(), self.state.clone(), source());
                 // Driven on its own so a reader that gives up waiting does not stall it.
-                tokio::spawn(task.clone());
+                pacer_foundation::blocking::spawn(task.clone());
                 state.pending = Some(task);
             }
             state.pending.clone()

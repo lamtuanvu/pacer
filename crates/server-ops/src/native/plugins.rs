@@ -162,10 +162,10 @@ impl Service {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 while tasks.try_join_next().is_some() {}
-                tasks.spawn(async move {
+                tasks.spawn(pacer_foundation::blocking::may_block(async move {
                     pacer_workflow::plugins::after_plugin_operation(&ctx, &host, &op, &plugin)
                         .await;
-                });
+                }));
             }
             "plugin.disable" | "plugin.remove" => {
                 pacer_workflow::plugins::after_plugin_operation(ctx, host, op, &plugin).await;

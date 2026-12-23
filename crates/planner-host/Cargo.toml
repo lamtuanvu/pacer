@@ -13,7 +13,7 @@ test-seams = ["pacer-planners/test-seams", "pacer-plugin-registry/test-seams"]
 pacer-agent-connect = { path = "../agent-connect" }
 pacer-doctor = { path = "../doctor" }
 pacer-endpoints = { path = "../endpoints" }
-pacer-foundation = { path = "../foundation" }
+pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-planners = { path = "../planners" }
 pacer-plugin-host = { path = "../plugin-host" }
 pacer-plugin-registry = { path = "../plugin-registry" }

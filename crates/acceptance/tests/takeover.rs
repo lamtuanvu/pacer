@@ -790,6 +790,11 @@ fn the_service_goes_on_while_a_stop_or_a_retry_waits_for_a_lock() {
     let retry = json!({"id":id, "expect_rev":1, "requestId":"r-1"});
     for (op, params, lock) in [
         ("dispatch.retry", retry, format!("work-retry-{id}")),
+        (
+            "plugin.disable",
+            json!({"id":"pacer-usage"}),
+            "plugins".into(),
+        ),
         ("task.stop", json!({"id":id}), format!("task-{id}")),
     ] {
         let ctx = pacer_foundation::Ctx::with(
@@ -815,6 +820,129 @@ fn the_service_goes_on_while_a_stop_or_a_retry_waits_for_a_lock() {
         assert!(went_on, "{op}: the service stood still");
     }
     assert!(sb.wait_until(WAIT, || task(&sb, &id)["state"] == "stopped"));
+}
+
+/// Many slow operations at once, more than the runtime has workers and spare threads: held up by locks, by a takeover
+/// and by a task that runs on. `/health`, events, reads and supervision go on.
+#[test]
+fn many_slow_operations_at_once_do_not_freeze_the_service() {
+    use pacer_foundation::lock::{LockOptions, with_lock};
+    let mut sb = setup();
+    // Supervision has to settle what is stopped here.
+    sb.set_env("PACER_TEST_TRACK_FAULT", "unconfirmed");
+    let two = STRATEGY.replace("claude-code: {}", "claude-code: {max_tasks: 2}");
+    fs::write(sb.pacer_home().join("strategy.yaml"), two).unwrap();
+    let s = sb.serve();
+    let _hosts = Hosts(sb.pacer_home().join("runs"));
+    let taken = delegate(&sb, &s);
+    let stopped = delegate(&sb, &s);
+    let pause = sb.pacer_home().join(".test-takeover-pause");
+    fs::write(&pause, "after-claim").unwrap();
+    let mut events = sb.events(&s, None);
+
+    let ctx = pacer_foundation::Ctx::with(
+        sb.home(),
+        sb.pacer_home(),
+        Default::default(),
+        pacer_foundation::ctx::unix_now(),
+    );
+    let locks = [
+        format!("work-retry-{taken}"),
+        "executor-settings".to_owned(),
+        "plugins".to_owned(),
+    ];
+    let (locked, is_locked) = std::sync::mpsc::channel();
+    let holders: Vec<_> = locks
+        .into_iter()
+        .map(|lock| {
+            let (ctx, locked) = (ctx.clone(), locked.clone());
+            let (go, gone) = std::sync::mpsc::channel::<()>();
+            let holder = std::thread::spawn(move || {
+                with_lock(&ctx, &lock, LockOptions::default(), || {
+                    locked.send(()).unwrap();
+                    let _ = gone.recv_timeout(Duration::from_secs(18));
+                })
+                .unwrap();
+            });
+            is_locked.recv().unwrap();
+            (go, holder)
+        })
+        .collect();
+
+    let tiers = result(&sb, &s, "dispatch.tierTargets.get", json!({}));
+    let tiers = json!({"expectedRevision":tiers["revision"], "targets":tiers["targets"]});
+    let mut slow = vec![
+        ("task.takeover", json!({"id":taken})),
+        ("dispatch.tierTargets.set", tiers),
+        ("plugin.disable", json!({"id":"pacer-usage"})),
+    ];
+    for n in 0..60 {
+        let request = json!({"id":taken, "expect_rev":1, "requestId":format!("r-{n}")});
+        slow.push(("dispatch.retry", request));
+    }
+    std::thread::scope(|scope| {
+        let (sb, s) = (&sb, &s);
+        let wait = json!({"id":stopped, "timeout_s":17});
+        let waited = scope.spawn(move || sb.http(s, "task.wait", wait));
+        let held: Vec<_> = slow
+            .into_iter()
+            .map(|(op, params)| (op, scope.spawn(move || sb.http(s, op, params))))
+            .collect();
+        std::thread::sleep(Duration::from_secs(2));
+        // Everything below is asked while they wait, each within its own few seconds.
+        let within = |what: &str, ask: &dyn Fn() -> bool| {
+            let asked = std::time::Instant::now();
+            let ok = ask();
+            (
+                what.to_owned(),
+                ok && asked.elapsed() < Duration::from_secs(4),
+            )
+        };
+        let mut seen = vec![
+            within("health", &|| {
+                let health = sb.http_raw(s, "GET", "/health").json();
+                health["ok"] == true && health["backendLagS"].as_f64().unwrap() < 4.0
+            }),
+            within("read", &|| {
+                sb.http(s, "task.get", json!({"id":stopped})).status == 200
+            }),
+            within("stop", &|| {
+                sb.http(s, "task.stop", json!({"id":stopped})).status == 200
+            }),
+        ];
+        let settled = sb.wait_until(Duration::from_secs(8), || {
+            task(sb, &stopped)["state"] == "stopped"
+        });
+        seen.push(("supervision".into(), settled));
+        let told = sb.wait_until(Duration::from_secs(4), || waited.is_finished());
+        seen.push(("task.wait".into(), told));
+        let told = std::iter::from_fn(|| events.next_event(Duration::from_secs(3)))
+            .take(50)
+            .any(|e| e.data.contains(&stopped) && e.data.contains("\"stopped\""));
+        seen.push(("events".into(), told));
+        let done: Vec<_> = held
+            .iter()
+            .filter(|(_, request)| request.is_finished())
+            .map(|(op, _)| *op)
+            .collect();
+        // Let them all go before any assertion.
+        fs::remove_file(&pause).unwrap();
+        for (go, holder) in holders {
+            let _ = go.send(());
+            holder.join().unwrap();
+        }
+        let replies: Vec<_> = held
+            .into_iter()
+            .map(|(op, request)| (op, request.join().unwrap()))
+            .collect();
+        assert!(seen.iter().all(|(_, ok)| *ok), "{seen:?}");
+        assert!(done.is_empty(), "not held up: {done:?}");
+        // The retries queue for one lock, so some may run out of time; the others go through.
+        for (op, reply) in replies.iter().filter(|(op, _)| *op != "dispatch.retry") {
+            assert_eq!(reply.status, 200, "{op}: {reply:?}");
+        }
+    });
+    let _ = sb.http(&s, "task.stop", json!({"id":taken}));
 }
 
 /// A tracker that cannot confirm the end leaves the attempt to supervision, which has to settle it

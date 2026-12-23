@@ -339,7 +339,9 @@ impl Bridge for NativeBridge {
                 let _ = pacer_store::append_activity(&ctx, entry);
                 Ok(updated)
             };
-            tokio::spawn(delivery).await.map_err(internal)?
+            pacer_foundation::blocking::spawn(delivery)
+                .await
+                .map_err(internal)?
         })
     }
 }

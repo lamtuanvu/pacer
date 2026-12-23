@@ -159,11 +159,11 @@ impl JobEngine {
         let (run_ctx, target) = (ctx.clone(), target.to_owned());
         let task = tokio::spawn(async move {
             let (inner, panic_ctx, panic_id) = (Arc::clone(&me), run_ctx.clone(), id.clone());
-            let work = tokio::spawn(async move {
+            let work = tokio::spawn(pacer_foundation::blocking::may_block(async move {
                 inner
                     .execute(run_ctx, id.clone(), target, params, handler, cancel)
                     .await
-            });
+            }));
             let last = match work.await {
                 Ok(job) => job,
                 Err(error) => me.fail_panicked(&panic_ctx, &panic_id, &error.to_string()),

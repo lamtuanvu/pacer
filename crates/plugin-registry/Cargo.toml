@@ -8,7 +8,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-pacer-foundation = { path = "../foundation" }
+pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-endpoints = { path = "../endpoints" }
 pacer-dispatch = { path = "../dispatch" }
 pacer-routing = { path = "../routing" }

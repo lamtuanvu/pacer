@@ -112,9 +112,9 @@ fn wait<T: Send + 'static>(
 ) -> Result<T, CoreError> {
     let handle = runtime(own)?;
     let (tx, rx) = mpsc::channel();
-    handle.spawn(async move {
+    handle.spawn(pacer_foundation::blocking::may_block(async move {
         let _ = tx.send(future.await);
-    });
+    }));
     blocking(|| rx.recv()).map_err(|_| unavailable("the planner call ended without an answer"))
 }
 
@@ -230,12 +230,12 @@ impl ProviderLane for HostLane {
             call.deadline,
         );
         let handle = runtime(self.handle.as_ref())?;
-        handle.spawn(async move {
+        handle.spawn(pacer_foundation::blocking::may_block(async move {
             let result = host
                 .call_sealed(&ctx, &id, &method, params, deadline, seal)
                 .await;
             let _ = tx.send(Message::Done(result));
-        });
+        }));
         blocking(|| {
             loop {
                 match rx.recv() {

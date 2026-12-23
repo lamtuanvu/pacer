@@ -44,7 +44,7 @@ fn refresh_now(
     account: String,
 ) {
     let ctx = ctx.clone();
-    tokio::spawn(async move {
+    tokio::spawn(pacer_foundation::blocking::may_block(async move {
         // A usage or configuration failure is the next refresh's to retry.
         let outcome = status
             .usage
@@ -55,7 +55,7 @@ fn refresh_now(
                 |r| r["outcome"].as_str().unwrap_or("unchanged").to_owned(),
             );
         eprintln!("pacer: account.signin: usage refresh of {account}: {outcome}");
-    });
+    }));
 }
 
 fn schedule_refresh(ctx: &Ctx, account: String) {
@@ -106,7 +106,7 @@ fn refresh_at_terminal_exit(ctx: &Ctx, account: String, terminal: String) {
         return;
     };
     let ctx = ctx.clone();
-    tokio::spawn(async move {
+    tokio::spawn(pacer_foundation::blocking::may_block(async move {
         let started = std::time::Instant::now();
         loop {
             // A terminal that is gone or no longer live has exited.
@@ -121,7 +121,7 @@ fn refresh_at_terminal_exit(ctx: &Ctx, account: String, terminal: String) {
             tokio::time::sleep(EXIT_POLL).await;
         }
         refresh_now(&ctx, status, account);
-    });
+    }));
 }
 
 /// `account.signin`: with the core running the TypeScript service opens the terminal and polls;

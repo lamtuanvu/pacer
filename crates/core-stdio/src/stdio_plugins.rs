@@ -399,7 +399,7 @@ pub(crate) fn spawn(
     let service = Arc::clone(service);
     let ipc: Arc<dyn CoreIpc> = link.clone();
     let reply_id = id.clone();
-    let task = tasks.spawn(async move {
+    let task = tasks.spawn(pacer_foundation::blocking::may_block(async move {
         let core = async { Some((ipc, String::from("stdio"))) };
         let result = service.call(&ctx, core, op, params).await;
         if is_read(op)
@@ -413,7 +413,7 @@ pub(crate) fn spawn(
             Some(id) => Done::Reply(reply(&id, result)),
             None => Done::Nothing,
         }
-    });
+    }));
     if let Some(id) = id {
         ids.insert(task.id(), id);
     }

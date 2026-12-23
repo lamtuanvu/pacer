@@ -24,7 +24,7 @@ tokio.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 pacer-core-bridge = { path = "../core-bridge" }
-pacer-foundation = { path = "../foundation" }
+pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-planner-host = { path = "../planner-host" }
 pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-plugin-host = { path = "../plugin-host" }

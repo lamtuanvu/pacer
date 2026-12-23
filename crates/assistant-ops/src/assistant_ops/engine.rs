@@ -482,7 +482,7 @@ async fn start_ask(ctx: &Ctx, ask: &Value) -> Result<Value, CoreError> {
         let (home, id) = (ctx.pacer_home.clone(), turn.turn_id.clone());
         let task = {
             let (ctx, live) = (ctx.clone(), Arc::clone(&live));
-            tokio::spawn(async move {
+            tokio::spawn(pacer_foundation::blocking::may_block(async move {
                 let asked = Asked {
                     question: &text,
                     scope: &scope,
@@ -490,7 +490,7 @@ async fn start_ask(ctx: &Ctx, ask: &Value) -> Result<Value, CoreError> {
                     settings: &settings,
                 };
                 run_turn(&ctx, &live, &turn, asked, redactor).await;
-            })
+            }))
         };
         if task.await.is_err() {
             // A turn that panicked still ends: stored as an error, its slot freed, its stream closed.

@@ -36,8 +36,9 @@ pub async fn task_review_then_recheck(
     .await?;
     if accept && reply["merge"] != "conflict" {
         let ctx = ctx.clone();
-        let handle =
-            tokio::spawn(async move { recheck_after_accept(&ctx, &id, &NativeSteps).await });
+        let handle = tokio::spawn(pacer_foundation::blocking::may_block(async move {
+            recheck_after_accept(&ctx, &id, &NativeSteps).await
+        }));
         if let Ok(mut pending) = PENDING.lock() {
             pending.retain(|h| !h.is_finished());
             pending.push(handle);

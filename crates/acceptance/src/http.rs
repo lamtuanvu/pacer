@@ -101,6 +101,10 @@ pub(crate) fn send(
     send_with((method, path, port, token), extra, body.map(str::as_bytes))
 }
 
+/// How long a reply may take. Longer than any wait of the product (a takeover waits 30 s for its
+/// attempt to stop), so a slow answer is seen as the answer it is.
+const REPLY_WITHIN: Duration = Duration::from_secs(60);
+
 /// One request with extra headers and a binary body.
 pub(crate) fn send_with(
     target: (&str, &str, u16, &str),
@@ -108,7 +112,7 @@ pub(crate) fn send_with(
     body: Option<&[u8]>,
 ) -> HttpReply {
     let what = format!("{} {}", target.0, target.1);
-    let mut stream = connect(target.2, Duration::from_secs(30), &what);
+    let mut stream = connect(target.2, REPLY_WITHIN, &what);
     stream
         .write_all(&request_bytes(target, extra, body))
         .unwrap_or_else(|error| panic!("{what}: cannot send the request: {error}"));

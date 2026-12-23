@@ -151,7 +151,8 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
     let path = req.uri().path().to_owned();
     let core_off = state.core_off;
     // Operations take file locks and read stores on this thread.
-    let mut response = pacer_runtime::may_block(route_request(State(state), req)).await;
+    let mut response =
+        pacer_foundation::blocking::may_block(route_request(State(state), req)).await;
     if core_off {
         response = core_off_answer(&path, response).await;
     }
@@ -705,7 +706,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
             // Flag-on ProcessOwner (when present) starts children; Core supplies specs.
             let state = Arc::clone(&state);
             let name = op.name;
-            match tokio::spawn(async move {
+            match pacer_foundation::blocking::spawn(async move {
                 let core = pacer_core_stdio::http_link(&state.core);
                 state.plugins.call(&ctx, core, name, params).await
             })
@@ -1460,7 +1461,9 @@ pub async fn run_serve(
     // start-up path. Every failure is a line in the plugin's log; none reaches the service.
     let workflow_sync = plugin_registry.clone().map(|host| {
         let ctx = state.ctx.clone();
-        tokio::spawn(async move { pacer_workflow::plugins::sync_all(&ctx, &host).await })
+        pacer_foundation::blocking::spawn(async move {
+            pacer_workflow::plugins::sync_all(&ctx, &host).await
+        })
     });
     shutdown_signal().await;
     // Waiting `msg.wait` calls answer `unavailable` now, and get a moment to be written.
@@ -1504,11 +1507,12 @@ pub fn run_serve_blocking(
     version: &str,
     argv: Vec<String>,
 ) -> i32 {
-    // Loop ticks run on the blocking pool, capped so a stuck loop cannot grow it without bound.
+    // Loop ticks run on the blocking pool, capped so a stuck loop cannot grow it without bound. A
+    // worker that hands its duties on (`blocking::may_block`) needs a thread of it as well.
     // A tick abandoned at shutdown must not hold the process: the pool gets a short grace.
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .max_blocking_threads(32)
+        .max_blocking_threads(128)
         .build()
         .and_then(|runtime| {
             let result = runtime.block_on(run_serve(core, env, port, version, argv));

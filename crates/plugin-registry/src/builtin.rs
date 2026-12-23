@@ -227,7 +227,7 @@ impl Host {
         })?;
         let (ctx_own, name, who) = (ctx.clone(), method.to_owned(), id.to_owned());
         // Its own task, so a dropped caller stops it and a panic is an answer, not a crash.
-        let task = tokio::spawn(async move {
+        let task = tokio::spawn(pacer_foundation::blocking::may_block(async move {
             let _turn = turn;
             let mut caps = SessionCaps(session);
             let answer = timeout_at(until, builtin.call(&ctx_own, &name, params, &mut caps)).await;
@@ -246,7 +246,7 @@ impl Host {
             };
             session.revoke();
             answer
-        });
+        }));
         let _abort = AbortOnDrop(task.abort_handle());
         match task.await {
             Ok(answer) => answer,
