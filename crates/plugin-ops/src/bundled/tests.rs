@@ -175,6 +175,95 @@ fn an_outdated_or_current_sibling_next_to_pacer_core_is_judged_by_its_version() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A folder with a `pacer-assistant-pacer` script beside a named `pacer-core`, and its context.
+fn with_sibling(script: &str) -> (tempfile::TempDir, std::path::PathBuf, Ctx) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let bin = dir.path().join("pacer-assistant-pacer");
+    std::fs::write(&bin, format!("#!/bin/sh\n{script}\n")).expect("file");
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let mut ctx = Ctx::with(
+        dir.path().into(),
+        dir.path().into(),
+        Default::default(),
+        0.0,
+    );
+    ctx.env.insert(
+        "PACER_CORE_ARGV".into(),
+        json!([dir.path().join("pacer-core").display().to_string()]).to_string(),
+    );
+    (dir, bin, ctx)
+}
+
+#[test]
+fn a_hung_sibling_is_killed_after_five_seconds_and_asked_once() {
+    let (dir, _, ctx) = with_sibling("echo $$ >> \"$0.pids\"\nexec sleep 600");
+    let row = row("assistant-pacer").expect("row");
+    let config = config(&[], json!({}));
+    let started = std::time::Instant::now();
+    // Two callers at once share one check.
+    let states: Vec<State> = std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..2)
+            .map(|_| scope.spawn(|| state_in(&ctx, row, &config)))
+            .collect();
+        calls.into_iter().map(|c| c.join().expect("join")).collect()
+    });
+    assert!(
+        started.elapsed() >= SIBLING_TIMEOUT,
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        started.elapsed() < SIBLING_TIMEOUT * 2,
+        "{:?}",
+        started.elapsed()
+    );
+    for state in states {
+        assert_eq!(state.state, "refused");
+        assert_eq!(
+            state.error,
+            Some(format!(
+                "native executable pacer-assistant-pacer is outdated (reports unknown, pacer is {})",
+                current_version()
+            ))
+        );
+    }
+    // The answer is remembered, and the hung process is gone.
+    let again = std::time::Instant::now();
+    assert_eq!(state_in(&ctx, row, &config).state, "refused");
+    assert!(
+        again.elapsed() < SIBLING_TIMEOUT / 2,
+        "{:?}",
+        again.elapsed()
+    );
+    let pids =
+        std::fs::read_to_string(dir.path().join("pacer-assistant-pacer.pids")).expect("pids");
+    let pids: Vec<i32> = pids.lines().filter_map(|p| p.parse().ok()).collect();
+    assert_eq!(pids.len(), 1, "{pids:?}");
+    let alive = || {
+        let mut probe = std::process::Command::new("/bin/kill");
+        probe.args(["-0", &pids[0].to_string()]);
+        probe.output().is_ok_and(|o| o.status.success())
+    };
+    let deadline = std::time::Instant::now() + SIBLING_TIMEOUT;
+    while alive() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(), "the hung sibling is still running");
+}
+
+#[test]
+fn a_sibling_that_leaves_its_output_open_does_not_hold_the_caller() {
+    let (_dir, bin, _) = with_sibling("sleep 5 &\necho pacer 1.2.3");
+    let started = std::time::Instant::now();
+    assert_eq!(version_output(&bin, Duration::from_secs(2)), None);
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
 #[test]
 fn is_on_reads_the_strategy_file() {
     let dir = std::env::temp_dir().join(format!("pacer-bundled-on-{}", std::process::id()));

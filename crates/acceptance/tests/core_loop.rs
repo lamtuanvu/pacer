@@ -8,6 +8,110 @@ fn off() -> Sandbox {
     Sandbox::new(Opts::core_off())
 }
 
+/// The one child a core-off service may have: listing the bundled plugins asks the assistant
+/// binary beside it for its version, as TypeScript does.
+fn version_check(pacer: &std::path::Path) -> String {
+    let assistant = pacer.with_file_name("pacer-assistant-pacer");
+    format!("{} --version", assistant.display())
+}
+
+/// How macOS `ps` shows that check while it starts or exits: its name alone, cut to 16 bytes.
+const CHECK_WITHOUT_ARGUMENTS: &str = "(pacer-assistant-)";
+
+/// The processes of a service's group that are neither the service nor its one version check.
+fn unexpected(group: &[String], service: &str, check: &str) -> Vec<String> {
+    let mut group = group.to_vec();
+    for allowed in [&[service][..], &[check, CHECK_WITHOUT_ARGUMENTS]] {
+        if let Some(at) = group.iter().position(|c| allowed.contains(&c.as_str())) {
+            group.remove(at);
+        }
+    }
+    group
+}
+
+/// The service ends up alone in its group: no core child, no node, no bun. Until then nothing but
+/// the version check may appear beside it, and that check ends within its own 5 s limit.
+fn only_the_service(sb: &Sandbox, service: &pacer_acceptance::Service) {
+    let serve = format!("{} serve --port 0", sb.pacer_bin().display());
+    let check = version_check(sb.pacer_bin());
+    let mut group = Vec::new();
+    let alone = sb.wait_until(Duration::from_secs(10), || {
+        group = sb.group_processes(service.pid);
+        let others = unexpected(&group, &serve, &check);
+        assert!(others.is_empty(), "unexpected processes: {others:?}");
+        group == [serve.as_str()]
+    });
+    assert!(alone, "the service is not alone in its group: {group:?}");
+}
+
+#[test]
+fn only_the_assistant_version_check_is_excused() {
+    let (serve, check) = (
+        "/x/pacer serve --port 0",
+        "/x/pacer-assistant-pacer --version",
+    );
+    let extra = |command: &str| {
+        let group = [serve, check, command].map(str::to_owned);
+        unexpected(&group, serve, check)
+    };
+    let group = [serve, check].map(str::to_owned);
+    assert!(unexpected(&group, serve, check).is_empty());
+    let ending = [serve, CHECK_WITHOUT_ARGUMENTS].map(str::to_owned);
+    assert!(unexpected(&ending, serve, check).is_empty());
+    for command in [
+        "/usr/local/bin/bun /x/src/cli.ts serve",
+        "bun --version",
+        "/x/pacer-core serve",
+        "/x/pacer-core --version",
+        "node core.js",
+        "(bun)",
+        "(pacer-core)",
+        "/x/pacer-assistant-pacer",
+        "/x/pacer-assistant-pacer reply",
+        "/y/pacer-assistant-pacer --version",
+        // A second service, or a second check at the same time.
+        serve,
+        check,
+        CHECK_WITHOUT_ARGUMENTS,
+    ] {
+        assert_eq!(extra(command), [command], "{command} was excused");
+    }
+}
+
+/// A service with an assistant binary beside it runs the check, and nothing else.
+#[test]
+fn core_off_serve_with_an_assistant_beside_it_only_checks_its_version() {
+    let mut sb = off();
+    let install = sb.use_install_copy();
+    let assistant = install.with_file_name("pacer-assistant-pacer");
+    // `pacer --version` prints what the assistant prints.
+    std::fs::copy(&install, &assistant).unwrap_or_else(|e| panic!("{e}"));
+    let service = sb.serve();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let reply = std::thread::scope(|scope| {
+        let list = scope.spawn(|| {
+            let reply = sb.http(&service, "plugin.list", json!({}));
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            reply
+        });
+        while !done.load(std::sync::atomic::Ordering::SeqCst) {
+            only_the_service(&sb, &service);
+        }
+        list.join()
+            .unwrap_or_else(|_| panic!("plugin.list panicked"))
+    });
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let reply = reply.json();
+    let row = reply["result"]["plugins"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["id"] == "assistant-pacer").cloned());
+    assert!(
+        row.as_ref().is_some_and(|r| r["state"] == "idle"),
+        "{row:?}"
+    );
+    assert!(!sb.marker_present(), "the tripwire ran");
+}
+
 #[test]
 fn core_off_serve_answers_hello_and_starts_no_core() {
     let sb = off();
@@ -17,9 +121,7 @@ fn core_off_serve_answers_hello_and_starts_no_core() {
     assert_eq!(reply.header("x-pacer"), Some("1"));
     assert_eq!(reply.json()["protocol"], "3.0.0");
     assert!(!sb.marker_present(), "the tripwire ran");
-    // The service is the only process in its group: no core child, no node, no bun.
-    let group = sb.group_processes(service.pid);
-    assert_eq!(group.len(), 1, "unexpected processes: {group:?}");
+    only_the_service(&sb, &service);
     // Health stays up with no core to probe.
     let health = sb.http_raw(&service, "GET", "/health");
     assert_eq!(health.status, 200, "{}", health.body);
