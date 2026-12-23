@@ -51,6 +51,7 @@ HOME_DIR='{home}'
 audit() {{
   p=$$
   leaks=""
+  [ -z "$PACER_KEY_OTHER" ] || leaks="$leaks other-account"
   while [ "$p" -gt 1 ]; do
     tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -qF "$KEY" && leaks="$leaks argv:$p"
     if [ "$p" != "$$" ]; then grep -aqF "$KEY" /proc/$p/environ 2>/dev/null && leaks="$leaks env:$p"; fi
@@ -76,7 +77,7 @@ case "$1" in
   run)
     cfg=no; [ -f "$OPENCODE_CONFIG" ] && cfg=ok
     key=no; [ "$PACER_KEY_EP" = "$KEY" ] && key=ok
-    echo "run cfg=$cfg key=$key argv=[$(tr '\0' ' ' < /proc/$$/cmdline | grep -cF "$KEY")]" >> "$PROOF"
+    echo "run cfg=$cfg key=$key other=[$PACER_KEY_OTHER] argv=[$(tr '\0' ' ' < /proc/$$/cmdline | grep -cF "$KEY")]" >> "$PROOF"
     printf ok > hello.txt ;;
   *) exec '{acp}' "$@" ;;
 esac
@@ -98,6 +99,9 @@ esac
 fn setup(fail_first: bool) -> (Sandbox, std::path::PathBuf) {
     let mut sb = Sandbox::new(Opts::core_off());
     sb.set_env("PACER_LOGIN_ENV", "off");
+    // Keys the service holds for other accounts, and an old one of this account.
+    sb.set_env("PACER_KEY_OTHER", "sk-another-accounts-key-000");
+    sb.set_env("PACER_KEY_EP", "sk-an-old-key-of-this-account");
     let home = sb.pacer_home();
     fs::create_dir_all(&home).unwrap();
     // Select the attempt runner; the default under test-seams only records launches.
@@ -268,6 +272,74 @@ fn a_retry_delivers_the_key_again_on_a_fresh_fd_3() {
     home_holds_the_key_once(&sb);
 }
 
+/// The acceptance command runs what the agent wrote, so it gets no account's key, nor pacer's.
+#[test]
+fn an_acceptance_command_gets_no_endpoint_key() {
+    let (mut sb, proof) = setup(false);
+    sb.set_env("PACER_AUTH_TOKEN", "service-bearer-secret");
+    let service = sb.serve();
+    let seen = sb.scratch("proof").join("acceptance");
+    let id = call(
+        &sb,
+        &service,
+        "task.delegate",
+        json!({"goal": "write a note", "repo": sb.repo().display().to_string(), "difficulty": "simple",
+            "force": true, "acceptance": format!("env > '{}'", seen.display())}),
+    )["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    every_launch_is_clean(&launches(&proof));
+    let env = fs::read_to_string(&seen).unwrap();
+    assert!(env.contains("PATH="), "{env}");
+    for name in ["PACER_KEY_", "PACER_AUTH_TOKEN"] {
+        assert!(!env.contains(name), "the acceptance command got {name}");
+    }
+}
+
+/// A task that moves from one endpoint account to another carries only the second one's key.
+#[test]
+fn a_fallback_to_another_endpoint_gets_that_accounts_key_only() {
+    let (sb, _) = setup(false);
+    let home = sb.pacer_home();
+    fs::write(
+        home.join("strategy.yaml"),
+        STRATEGY
+            .replace("runners:\n", "  two:\n    kind: endpoint\n    usage: unmetered\n    connection:\n      api: openai-compatible\n      base_url: https://example.test/v1\n      key: file\n      models: [{id: m1, context: 1000, output: 100, tools: true}]\nrunners:\n  \"opencode#two\": {model: pacer-two/m1}\n")
+            .replace("[\"opencode#ep\"]", "[\"opencode#ep\", \"opencode#two\"]"),
+    )
+    .unwrap();
+    let key = home.join("secrets/two.key");
+    fs::write(&key, "sk-the-second-key").unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    let seen = sb.scratch("proof").join("keys");
+    let acp = sb.scratch("acp-bin").join("opencode");
+    let scenario = sb.scratch("acp-scenario").join("s.json");
+    sb.stub_script(
+        "opencode",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = acp ] && [ \"$PACER_ROLE\" = executor ]; then\n  env | grep '^PACER_KEY_' | sort | tr '\\n' ' ' >> '{}'\n  echo >> '{}'\n  [ $(wc -l < '{}') -gt 1 ] || exit 1\n  export PACER_STUB_ACP_SCENARIO='{}'\nfi\nexec '{}' \"$@\"\n",
+            seen.display(), seen.display(), seen.display(), scenario.display(), acp.display(),
+        ),
+    );
+    let service = sb.serve();
+    let id = delegate(&sb, &service, "task.delegate");
+    let t = settled(&sb, &service, &id);
+    assert_eq!(t["state"], "done", "{t}");
+    let keys = fs::read_to_string(&seen).unwrap();
+    let mut keys: Vec<&str> = keys.lines().map(str::trim).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            &format!("PACER_KEY_EP={KEY}"),
+            "PACER_KEY_TWO=sk-the-second-key"
+        ]
+    );
+}
+
 #[test]
 fn a_missing_key_never_starts_an_agent() {
     // Routing already holds a runner whose key is gone, so the task stays queued with no
@@ -320,7 +392,7 @@ fn account_test_runs_the_test_task_with_the_config_and_the_key() {
     let lines = launches(&proof);
     assert_eq!(
         lines,
-        vec!["run cfg=ok key=ok argv=[0]".to_owned()],
+        vec!["run cfg=ok key=ok other=[] argv=[0]".to_owned()],
         "{lines:?}"
     );
     home_holds_the_key_once(&sb);

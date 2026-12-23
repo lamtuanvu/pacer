@@ -9,7 +9,7 @@
 use crate::login_env::{Env, TerminalEnv};
 use regex::Regex;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 /// Names that are removed outright.
@@ -28,8 +28,15 @@ const DENY: [&str; 13] = [
     "PACER_NATIVE_CONFIG_SYNC_KEY",
     "PACER_CORE_SECRETS",
 ];
-/// Name prefixes that are removed. `PACER_TEST_` stays in `test-seams` builds.
-const DENY_PREFIX: [&str; 3] = ["PACER_ADMISSION_", "PACER_INTERNAL_", "PACER_TEST_"];
+/// Name prefixes that are removed. `PACER_TEST_` stays in `test-seams` builds. `PACER_KEY_` names
+/// an endpoint account's key: the service may hold any account's, and an agent gets its own only,
+/// from its launch (SEC-2; TypeScript passed them all on).
+const DENY_PREFIX: [&str; 4] = [
+    "PACER_ADMISSION_",
+    "PACER_INTERNAL_",
+    "PACER_KEY_",
+    "PACER_TEST_",
+];
 
 /// The planner session's own variables. An executor that inherits them is
 /// treated as part of the planner's session. Configuration such as
@@ -54,6 +61,15 @@ fn denied(name: &str) -> bool {
 #[must_use]
 pub fn withheld(name: &str) -> bool {
     denied(name) || planner_session().is_match(name)
+}
+
+/// `env` without pacer's credentials and the endpoint accounts' keys.
+#[must_use]
+pub fn without_credentials(env: &HashMap<String, String>) -> HashMap<String, String> {
+    env.iter()
+        .filter(|(name, _)| !denied(name))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
 }
 
 /// The service environment with everything an agent must never see removed,
@@ -205,6 +221,7 @@ mod tests {
             ("PACER_INTERNAL_TOKEN", "i"),
             ("PACER_TEST_FOO", "t"),
             ("PACER_HOST_SOCKET_KEY", "k"),
+            ("PACER_KEY_OTHER", "sk-other"),
             ("PACER_ROLE", "orchestrator"),
             ("CLAUDECODE", "1"),
             ("CLAUDE_CODE_SESSION_ID", "s"),
@@ -231,6 +248,7 @@ mod tests {
             "PACER_ADMISSION_SESSION",
             "PACER_INTERNAL_TOKEN",
             "PACER_HOST_SOCKET_KEY",
+            "PACER_KEY_OTHER",
             "CLAUDECODE",
             "CLAUDE_CODE_SESSION_ID",
             "CODEX_THREAD_ID",
@@ -251,6 +269,23 @@ mod tests {
         // The record has names, never values.
         let json = serde_json::to_string(&built.record).unwrap();
         assert!(!json.contains("/planner") && !json.contains("\"t\""));
+    }
+
+    #[test]
+    fn the_accounts_own_key_arrives_and_a_profiles_other_keys_do_not() {
+        let base = TerminalEnv::Login {
+            env: env(&[("PACER_KEY_OTHER", "sk-other"), ("PACER_KEY_EP", "sk-old")]),
+            shell: "/bin/sh".into(),
+            umask: Err("x".into()),
+            profile_keys: vec![],
+        };
+        let own = env(&[("PACER_KEY_EP", "sk-own")]);
+        let built = executor_env(&base, &Env::new(), &own, "t1", Path::new("/w"));
+        assert_eq!(built.env["PACER_KEY_EP"], "sk-own");
+        assert!(!built.env.contains_key("PACER_KEY_OTHER"));
+        assert!(!built.record.names.contains("PACER_KEY_OTHER"));
+        assert!(built.record.removed.contains("PACER_KEY_OTHER"));
+        assert!(withheld("PACER_KEY_OTHER"));
     }
 
     #[test]

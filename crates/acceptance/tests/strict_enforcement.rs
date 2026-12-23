@@ -21,7 +21,9 @@ const UNVERIFIED: &str = "Native subagent control has not been verified";
 /// A sandbox with the stub Claude on `PATH` (its launches are logged) and a service that
 /// really launches. Nothing is certified yet.
 fn prepare(strategy: &str) -> Sandbox {
-    let sb = Sandbox::new(Opts::core_off());
+    let mut sb = Sandbox::new(Opts::core_off());
+    // An endpoint account's key: the stub ends at once if the canary or an attempt gets it.
+    sb.set_env("PACER_KEY_OTHER", "sk-another-accounts-key-000");
     fs::create_dir_all(sb.pacer_home()).unwrap();
     fs::write(sb.pacer_home().join("strategy.yaml"), strategy).unwrap();
     fs::write(sb.pacer_home().join(".test-launch-real"), "").unwrap();
@@ -46,7 +48,7 @@ fn prepare(strategy: &str) -> Sandbox {
     sb.stub_script(
         "claude",
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*|*--version*) PACER_STUB_LOG='{}' PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
+            "#!/bin/sh\ncase \"$*\" in *--version*) ;; *) [ -z \"$PACER_KEY_OTHER\" ] || exit 97 ;; esac\ncase \"$*\" in\n  *stream-json*|*--version*) PACER_STUB_LOG='{}' PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec \"$(dirname \"$0\")/claude-probe\" \"$@\" ;;\nesac\n",
             sb.scratch("claude-log").join("log.jsonl").display(),
             file.display(),
             env!("CARGO_BIN_EXE_pacer-stub-claude")
