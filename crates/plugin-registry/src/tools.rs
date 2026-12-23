@@ -5,9 +5,10 @@
 //! planner reaches only the plugins the person opted in (`plugin-tools.json`, its own file
 //! because planner sessions can save strategies). An executor's call carries a seal with the
 //! one folder it works in, for a plugin that declares `fs.tree`. Calls wait for each other
-//! here (four at a time, sixteen waiting) so a few that hang cannot fill the pool.
+//! here ([`pool`]) so a few that hang cannot fill the pool.
 
 use crate::{
+    CallError,
     caller::{PluginCaller, resolve},
     host::Host,
     seal::{CallSeal, Caller},
@@ -20,18 +21,19 @@ use pacer_foundation::{
 use pacer_plugin_ops::tool_consent;
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
+use tokio::time::Instant;
+
+mod pool;
+mod text;
+use pool::{PER_PLUGIN, Place, Pool, SHARED};
 
 /// The wall-clock deadline of one tool or command call.
 pub const TOOL_DEADLINE: Duration = Duration::from_secs(60);
-const RUNNING: usize = 4;
-const WAITING: usize = 16;
 const ERROR_TEXT_MAX: usize = 2000;
 const INPUT_MAX_BYTES: usize = 256 * 1024;
 const FIELD_MAX_BYTES: usize = 128 * 1024;
@@ -40,22 +42,8 @@ const BLOCKS_MAX: usize = 32;
 
 pub struct Tools {
     host: Arc<Host>,
-    admission: Admission,
-}
-
-/// Four calls run and sixteen wait; the rest are refused.
-struct Admission {
-    slots: Arc<tokio::sync::Semaphore>,
-    waiting: Arc<AtomicUsize>,
-}
-
-/// Counts a caller as waiting until it is let in, or dropped while it queues.
-struct Waiting(Arc<AtomicUsize>);
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
+    shared: Arc<Pool>,
+    own: Mutex<HashMap<String, Arc<Pool>>>,
 }
 
 fn bad(message: impl Into<String>) -> CoreError {
@@ -100,41 +88,12 @@ fn error_text(message: &str) -> String {
     message.chars().take(ERROR_TEXT_MAX).collect()
 }
 
-impl Admission {
-    fn new(running: usize) -> Self {
-        Self {
-            slots: Arc::new(tokio::sync::Semaphore::new(running)),
-            waiting: Arc::new(AtomicUsize::new(0)),
-        }
-    }
-
-    async fn admit(&self) -> Result<tokio::sync::OwnedSemaphorePermit, CoreError> {
-        let full = || {
-            CoreError::new(
-                Code::PluginUnavailable,
-                "plugin tool call capacity exhausted",
-            )
-        };
-        if let Ok(permit) = self.slots.clone().try_acquire_owned() {
-            return Ok(permit);
-        }
-        // The check and the increment are one step, so the bound is exact.
-        self.waiting
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < WAITING).then_some(n + 1)
-            })
-            .map_err(|_| full())?;
-        // Dropped with the future, so a caller that gives up while queued gives its place back.
-        let _waiting = Waiting(Arc::clone(&self.waiting));
-        self.slots.clone().acquire_owned().await.map_err(|_| full())
-    }
-}
-
 impl Tools {
     pub fn new(host: Arc<Host>) -> Self {
         Self {
             host,
-            admission: Admission::new(RUNNING),
+            shared: Pool::new(SHARED, 1, "plugin tool call"),
+            own: Mutex::default(),
         }
     }
 
@@ -159,7 +118,7 @@ impl Tools {
             .filter(|e| matches!(e.state.as_str(), "idle" | "starting" | "ready"))
             .filter_map(|e| e.manifest.map(|m| (e.id, m)))
             .collect();
-        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out.sort_by(|a, b| pacer_js_json::js_semantics::locale_compare(&a.0, &b.0));
         Ok(out)
     }
 
@@ -182,8 +141,8 @@ impl Tools {
                 let name = tool["name"].as_str().unwrap_or("");
                 tools.push(json!({
                     "name": format!("plugin__{id}__{name}"), "plugin": id, "tool": name,
-                    "description": format!("[plugin {id}] {}", tool["description"].as_str().unwrap_or("")),
-                    "inputSchema": tool["inputSchema"],
+                    "description": format!("[plugin {id}] {}", text::agent_line(tool["description"].as_str().unwrap_or(""))),
+                    "inputSchema": text::clean_schema(tool["inputSchema"].clone()),
                 }));
             }
         }
@@ -243,12 +202,18 @@ impl Tools {
             if !has("mcpTools") && !has("commands") {
                 return Err(bad(format!("plugin {id} has no tools or commands")));
             }
-            if entry.grant.is_null() {
+            if (!entry.bundled && entry.grant.is_null()) || entry.never_enabled() {
+                let hint = if entry.off_by_default {
+                    "Run pacer canvas kinds, then pacer canvas enable <kind> in your own terminal."
+                        .to_owned()
+                } else {
+                    format!("Enable it first: pacer plugin enable {id}")
+                };
                 return Err(CoreError::new(
                     Code::PluginUnavailable,
                     format!("plugin {id} is not enabled"),
                 )
-                .hint(format!("Enable it first: pacer plugin enable {id}")));
+                .hint(hint));
             }
         }
         tool_consent::set_planner(ctx, id, allow)?;
@@ -371,31 +336,47 @@ impl Tools {
         Ok(seal)
     }
 
-    async fn admit(&self) -> Result<tokio::sync::OwnedSemaphorePermit, CoreError> {
-        self.admission.admit().await
+    /// The plugin's own place first, then a shared one.
+    async fn admit(&self, id: &str, until: Instant) -> Result<(Place, Place), CoreError> {
+        let own = self
+            .own
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(id.to_owned())
+            .or_insert_with(|| Pool::new(PER_PLUGIN, 0, format!("plugin {id} tool call")))
+            .clone();
+        let own = own.enter(id, until).await?;
+        Ok((own, self.shared.enter(id, until).await?))
     }
 
+    /// One call within the deadline, its wait included. `valid` checks the result.
     async fn run(
         &self,
         ctx: &Ctx,
-        id: &str,
-        method: &str,
+        (id, method): (&str, &str),
         params: Value,
         seal: CallSeal,
-    ) -> Result<Value, CoreError> {
-        let started = std::time::Instant::now();
-        let _slot = self.admit().await?;
-        let left = TOOL_DEADLINE.saturating_sub(started.elapsed());
-        if left.is_zero() {
-            return Err(CoreError::new(
-                Code::PluginTimeout,
-                "plugin call expired before admission",
-            ));
-        }
-        Ok(self
+        valid: fn(&Value) -> bool,
+    ) -> Result<Value, Failure> {
+        let until = Instant::now() + TOOL_DEADLINE;
+        let _places = self.admit(id, until).await.map_err(Failure::Pacer)?;
+        let left = until.saturating_duration_since(Instant::now());
+        let result = self
             .host
             .call_sealed(ctx, id, method, params, left, seal)
-            .await?)
+            .await
+            .map_err(|error| {
+                own_reply(id, &error).map_or_else(|| Failure::Pacer(error.into()), Failure::Plugin)
+            })?;
+        if valid(&result) {
+            return Ok(result);
+        }
+        let line = format!("invalid {method} result");
+        self.host.log_tagged(id, "stderr", &line);
+        Err(Failure::Pacer(CoreError::new(
+            Code::PluginRefused,
+            format!("plugin {id} returned an invalid {method} result"),
+        )))
     }
 
     /// `plugin.tool.call`. Once the plugin is asked, whatever goes wrong (a timeout, an error
@@ -425,16 +406,9 @@ impl Tools {
         let seal = self.seal(ctx, &manifest, &caller)?;
         let params = json!({"name": tool, "input": input, "caller": caller.wire()});
         let outcome = self
-            .run(ctx, id, "mcpTool.call", params, seal)
+            .run(ctx, (id, "mcpTool.call"), params, seal, valid_tool_result)
             .await
-            .and_then(|v| {
-                valid_tool_result(&v).then_some(v).ok_or_else(|| {
-                    CoreError::new(
-                        Code::Internal,
-                        "plugin returned an invalid mcpTool.call result",
-                    )
-                })
-            });
+            .map_err(Failure::into_inner);
         let result = match outcome {
             Ok(result) => result,
             Err(e) => {
@@ -496,15 +470,64 @@ impl Tools {
         if let Some(stdin) = stdin {
             params["stdin"] = json!(stdin);
         }
-        let result = self.run(ctx, id, "command.run", params, seal).await?;
-        if !valid_command_result(&result) {
-            return Err(CoreError::new(
-                Code::InvalidInput,
-                format!("plugin {id} returned an invalid command.run result"),
-            ));
-        }
-        Ok(result)
+        // The plugin's own error says whose it is; pacer's already says what failed.
+        self.run(ctx, (id, "command.run"), params, seal, valid_command_result)
+            .await
+            .map_err(|failure| match failure {
+                Failure::Plugin(error) => CoreError {
+                    message: format!("plugin {id}: {}", error.message),
+                    ..error
+                },
+                Failure::Pacer(error) => error,
+            })
     }
+}
+
+/// Why a call has no result: pacer refused or gave up on it, or the plugin's own error reply.
+enum Failure {
+    Pacer(CoreError),
+    Plugin(CoreError),
+}
+
+impl Failure {
+    fn into_inner(self) -> CoreError {
+        match self {
+            Self::Pacer(error) | Self::Plugin(error) => error,
+        }
+    }
+}
+
+/// `pluginReplyError`: the plugin's `{message, data: {code, hint}}`, which the host reports inside its own
+/// text. A code pacer does not know is `plugin_unavailable`.
+fn own_reply(id: &str, error: &CallError) -> Option<CoreError> {
+    let CallError::Unavailable(text) = error else {
+        return None;
+    };
+    let reply = text
+        .strip_prefix(&format!("plugin {id}: plugin process is unavailable: "))
+        .and_then(|json| serde_json::from_str::<Value>(json).ok())
+        .filter(Value::is_object)?;
+    let code = match reply["data"]["code"].as_str().unwrap_or_default() {
+        "unknown_op" => Code::UnknownOp,
+        "unknown_task" => Code::UnknownTask,
+        "invalid_input" => Code::InvalidInput,
+        "unknown_executor" => Code::UnknownExecutor,
+        "conflict" => Code::Conflict,
+        "not_allowed" => Code::NotAllowed,
+        "plugin_timeout" => Code::PluginTimeout,
+        "plugin_refused" => Code::PluginRefused,
+        "capability_denied" => Code::CapabilityDenied,
+        "unknown_plugin" => Code::UnknownPlugin,
+        "not_found" => Code::NotFound,
+        "too_large" => Code::TooLarge,
+        _ => Code::PluginUnavailable,
+    };
+    let message = reply["message"].as_str().unwrap_or("plugin error");
+    let error = CoreError::new(code, message);
+    Some(match reply["data"]["hint"].as_str() {
+        Some(hint) => error.hint(hint),
+        None => error,
+    })
 }
 
 fn names_of(manifest: &Value, point: &str) -> Vec<String> {
@@ -550,38 +573,21 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    #[tokio::test]
-    async fn a_caller_that_drops_while_queued_gives_its_place_back() {
-        let gate = Arc::new(Admission::new(1));
-        let _held = gate.admit().await.unwrap();
-        // Seventeen queue; sixteen fit, so the last is refused at once.
-        let mut queued = Vec::new();
-        for _ in 0..WAITING {
-            let gate = Arc::clone(&gate);
-            queued.push(tokio::spawn(async move { gate.admit().await.map(|_| ()) }));
-        }
-        tokio::task::yield_now().await;
-        while gate.waiting.load(Ordering::Acquire) < WAITING {
-            tokio::task::yield_now().await;
-        }
-        assert!(gate.admit().await.is_err(), "the 17th is refused");
-        for task in &queued {
-            task.abort();
-        }
-        for task in queued {
-            let _ = task.await;
-        }
-        assert_eq!(gate.waiting.load(Ordering::Acquire), 0);
-        // A later caller queues again (and is let in once the slot frees).
-        let later = {
-            let gate = Arc::clone(&gate);
-            tokio::spawn(async move { gate.admit().await.map(|_| ()) })
+    #[test]
+    fn a_plugins_own_error_keeps_its_code_and_text() {
+        let error = |data: &str| {
+            let text = format!("plugin fx: plugin process is unavailable: {data}");
+            own_reply("fx", &CallError::Unavailable(text)).map(|e| (e.code, e.message, e.hint))
         };
-        while gate.waiting.load(Ordering::Acquire) < 1 {
-            tokio::task::yield_now().await;
-        }
-        drop(_held);
-        assert!(later.await.unwrap().is_ok());
+        let own = r#"{"message":"no board","data":{"code":"not_found","hint":"List them."}}"#;
+        let expected = (Code::NotFound, "no board".into(), Some("List them.".into()));
+        assert_eq!(error(own), Some(expected));
+        let odd = r#"{"message":"m","data":{"code":"made_up"}}"#;
+        assert_eq!(
+            error(odd),
+            Some((Code::PluginUnavailable, "m".into(), None))
+        );
+        assert_eq!(error("stdout closed"), None);
     }
 
     #[test]

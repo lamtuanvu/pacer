@@ -166,6 +166,10 @@ impl NativeBackend {
         if name.starts_with("canvas_") {
             return self.canvas(&ctx, name, params, cancelled).await;
         }
+        if name == "guard_feedback" {
+            record_guard_feedback(&ctx, &params)?;
+            return Ok(json!({"recorded": true}));
+        }
         let run_grant = ctx.env.get("PACER_RUN_GRANT").filter(|v| !v.is_empty());
         let work_grant = ctx.env.get("PACER_WORK_GRANT").filter(|v| !v.is_empty());
         let op = if run_grant.is_some() {
@@ -317,11 +321,111 @@ impl NativeBackend {
         if name == "strategy_list" {
             return Ok(json!({"strategies":value}));
         }
+        if name == "report_limit" {
+            let until = &value["exhaustedUntil"];
+            return Ok(json!({"provider":value["provider"],"exhausted_until":until}));
+        }
         Ok(value)
     }
 }
 
+/// `appendLabel`: one ground-truth label for the classifier benchmark. As in TypeScript it names a guard
+/// event, no task, and nothing checks that the event exists.
+fn record_guard_feedback(ctx: &Ctx, p: &Value) -> Result<(), CoreError> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let line = json!({"ts":ctx.now,"type":"guard_feedback","event_id":p["event_id"],"correct":p["correct"],"note":p["note"]});
+    std::fs::create_dir_all(&ctx.pacer_home).map_err(internal)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(nix::libc::O_NOFOLLOW)
+        .open(ctx.pacer_home.join("labels.jsonl"))
+        .and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()))
+        .map_err(internal)
+}
+
+/// The whole wait of one `tools/list` for the service, its probe included.
+const PLUGIN_LIST: std::time::Duration = std::time::Duration::from_secs(3);
+/// Longer than the 60 s the service gives the plugin.
+const PLUGIN_RUN: std::time::Duration = std::time::Duration::from_secs(75);
+
+impl NativeBackend {
+    async fn plugin_op(
+        &self,
+        op: &str,
+        params: Value,
+        limit: std::time::Duration,
+    ) -> Result<Value, CoreError> {
+        let ctx = self.ctx.at_now();
+        let ports = caller_role::StoreCaller {
+            ctx: &ctx,
+            cwd: std::env::current_dir().unwrap_or_default(),
+        };
+        // The service sees a call on the owner token as the planner's, so an executor session with no
+        // grant, an orchestrator and an assistant are refused here.
+        if ctx.env.get("PACER_WORK_GRANT").is_none_or(String::is_empty)
+            || ctx
+                .env
+                .get("PACER_ASSISTANT_GRANT")
+                .is_some_and(|v| !v.is_empty())
+        {
+            caller_role::Caller {
+                env: &ctx.env,
+                ports: &ports,
+                grants: &pacer_hooks::NoopGrant,
+            }
+            .check(op, &params)?;
+        }
+        native::service_route::plugin_call(&ctx, op, params, limit).await
+    }
+}
+
 impl Backend for NativeBackend {
+    fn plugin_tools(&self) -> pacer_mcp::PluginToolsFuture<'_> {
+        Box::pin(async move {
+            // No service, or a caller it refuses: the session has pacer's own tools only.
+            let listed = self
+                .plugin_op("plugin.tool.list", json!({}), PLUGIN_LIST)
+                .await
+                .unwrap_or_default();
+            listed["tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|t| {
+                    from_value(json!({"name":t["name"],"description":t["description"],"inputSchema":t["inputSchema"]}))
+                })
+                .collect()
+        })
+    }
+
+    fn call_plugin_tool(
+        &self,
+        plugin: &str,
+        tool: &str,
+        input: Value,
+    ) -> pacer_mcp::PluginCallFuture<'_> {
+        let input = serde_json::from_str::<Value>(&pacer_mcp::stringify_backend_json(&input)).ok();
+        let params = json!({"plugin":plugin,"tool":tool,"input":input});
+        Box::pin(async move {
+            let answer = if input.is_some() {
+                self.plugin_op("plugin.tool.call", params, PLUGIN_RUN).await
+            } else {
+                Err(CoreError::new(
+                    Code::InvalidInput,
+                    "native operations cannot represent lone UTF-16 surrogates or nonfinite numbers",
+                ))
+            };
+            answer
+                .map(from_value)
+                .map_err(|error| pacer_mcp::PluginRefusal {
+                    message: error.message,
+                    hint: error.hint,
+                })
+        })
+    }
+
     fn sanitize_output(&self, value: &mut Value) {
         redact_grants(value, &self.ctx.env);
     }
@@ -346,7 +450,12 @@ impl Backend for NativeBackend {
                 .await
                 .map(from_value)
                 .map_err(|error| {
-                    if self.assistant || name.starts_with("canvas_") { return error.message; }
+                    if self.assistant
+                        || name.starts_with("canvas_")
+                        || matches!(name.as_str(), "report_limit" | "guard_feedback")
+                    {
+                        return error.message;
+                    }
                     // Keep the operation code visible in MCP's text error envelope.
                     let error = if error.code == Code::NotAllowed
                         && error.message.to_ascii_lowercase().contains("expired or revoked")
@@ -444,6 +553,7 @@ fn operation(name: &str, grant: bool) -> Option<&'static str> {
     Some(match name {
         "budget_status" => "routing.status",
         "route" => "routing.route",
+        "report_limit" => "limits.report",
         "dispatch_preview" => "dispatch.preview",
         "delegate" if grant => "dispatch.child",
         "delegate" => "task.delegate",
@@ -542,6 +652,7 @@ pub fn run_mode_blocking(env: HashMap<String, String>, version: &str, assistant:
                 || name == "run_grant_required"
                 || (!deferred
                     && (mode == Mode::RunGrant
+                        || name == "guard_feedback"
                         || (operation(name, mode == Mode::Grant).is_some()
                             || pacer_mcp::canvas::operation(name, &json!({})).is_some())))
         });

@@ -2873,6 +2873,7 @@ dependencies = [
  "pacer-endpoints",
  "pacer-exec",
  "pacer-foundation",
+ "pacer-js-json",
  "pacer-lifecycle",
  "pacer-machine-ops",
  "pacer-messaging-ops",

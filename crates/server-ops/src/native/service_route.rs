@@ -88,6 +88,61 @@ pub async fn service_call(
     pacer_core_bridge::service_sync::call(port(ctx)?, token, op, params, extra).await
 }
 
+/// `callPluginOp` (`src/api/plugin-tools-client.ts`): one plugin tool operation for the session this
+/// process serves, over the running service, which starts the plugins and derives the caller. A work
+/// grant speaks for its task; anyone else is the owner token's planner. The caller's role was checked
+/// first, because the service cannot see it. `limit` bounds the probe and the call together.
+pub async fn plugin_call(
+    ctx: &Ctx,
+    op: &str,
+    params: Value,
+    limit: Duration,
+) -> Result<Value, CoreError> {
+    let refuse =
+        |message: &str, hint: &str| CoreError::new(Code::NotAllowed, message).hint(hint.to_owned());
+    let needs_service = || {
+        refuse(
+            "This operation requires a running service",
+            "Start pacer serve, or open the pacer app.",
+        )
+    };
+    let work = async {
+        let grant = ctx.env.get("PACER_WORK_GRANT").filter(|v| !v.is_empty());
+        let token = match grant {
+            Some(grant) => grant.clone(),
+            None => {
+                let inprocess = ctx.env.get("PACER_API").is_some_and(|v| v == "inprocess");
+                let token = if inprocess { None } else { service_token(ctx)? };
+                match token.filter(|token| !token.is_empty()) {
+                    Some(token) if pacer_core_bridge::service_sync::up(port(ctx)?, PROBE).await => {
+                        token
+                    }
+                    _ => {
+                        return Err(refuse(
+                            "The selected service is unavailable",
+                            "Start pacer serve on the selected PACER_PORT; local fallback is disabled.",
+                        ));
+                    }
+                }
+            }
+        };
+        service_call(ctx, &token, op, params, &[])
+            .await
+            .map_err(|error| {
+                // The client's own text for a connection that failed.
+                let gone = error.code == Code::Unavailable
+                    && error.message == unavailable("scoped service").message;
+                if gone { needs_service() } else { error }
+            })
+    };
+    tokio::time::timeout(limit, work).await.unwrap_or_else(|_| {
+        Err(CoreError::new(
+            Code::PluginTimeout,
+            "pacer serve did not answer in time",
+        ))
+    })
+}
+
 fn message_to_task(op: &str, params: &Value) -> bool {
     op == "msg.send"
         && params["to"]
