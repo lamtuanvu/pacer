@@ -849,7 +849,7 @@ fn an_answer_gives_a_git_that_hangs_ten_seconds_and_frees_the_clean_lock() {
 }
 
 /// Runs what a test puts between a person's write being decided and saved, at every try.
-pub(super) fn before_save() {
+pub(crate) fn before_save() {
     BEFORE_SAVE.with(|slot| {
         if let Some(hook) = slot.borrow_mut().as_mut() {
             hook();
@@ -913,7 +913,10 @@ fn an_answer_that_names_no_revision_outlives_another_write() {
 #[test]
 fn an_answer_is_refused_for_a_named_revision_another_question_and_a_task_that_never_rests() {
     type Case = (usize, fn(&mut Value), bool);
-    let cases: [Case; 5] = [
+    let accepted = |t: &mut Value| t["review"] = json!({"accepted": true});
+    let cases: [Case; 6] = [
+        // Another person gave a verdict meanwhile.
+        (1, accepted, false),
         (1, |_| {}, true),
         (
             1,
@@ -959,6 +962,23 @@ fn a_retry_that_names_no_revision_outlives_another_write() {
     let error = admit(&task.ctx, "task.retry", &named).unwrap_err();
     assert_eq!(error.code, Code::Conflict);
     assert_eq!(tasks(&task.ctx), 1);
+
+    // A verdict given in between is not retried away.
+    for managed_work in [false, true] {
+        let task = Stopped::new(json!({}));
+        let (_dir, other) = ctx_with(&[]);
+        let ctx = if managed_work { &other } else { &task.ctx };
+        if managed_work {
+            let failed = json!({"origin": "human", "state": "failed"});
+            managed(ctx, MISSING, None, failed);
+        }
+        changes_before_save(ctx, 1, |t| t["review"] = json!({"accepted": true}));
+        let error = admit(ctx, "task.retry", &json!({"id": MISSING})).unwrap_err();
+        assert_eq!(error.code, Code::Conflict);
+        assert_eq!(store_task(ctx, MISSING)["review"]["accepted"], true);
+        assert!(store_task(ctx, MISSING)["retriedBy"].is_null());
+        assert_eq!(tasks(ctx), 1);
+    }
 
     // Managed work restarts in place, once.
     for named in [false, true] {

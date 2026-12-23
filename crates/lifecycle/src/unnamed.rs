@@ -31,7 +31,8 @@ pub fn moved(error: CoreError) -> Refused<CoreError> {
 }
 
 /// Runs `write` on `task`, and again on the task as it is now while it answers [`Refused::Moved`], unless
-/// the caller named a revision or what they asked for no longer `stands`.
+/// the caller named a revision or what they asked for no longer `stands`. A verdict given or taken back
+/// meanwhile always ends it: this write was not decided about a reviewed task.
 pub fn write_unnamed<T, E>(
     store: &mut TaskStore,
     mut task: Value,
@@ -40,6 +41,8 @@ pub fn write_unnamed<T, E>(
     mut write: impl FnMut(&mut TaskStore, &Value) -> Result<T, Refused<E>>,
 ) -> Result<T, E> {
     let id = task["id"].as_str().unwrap_or_default().to_owned();
+    let verdict = task["review"].clone();
+    let stands = |now: &Value| now["review"] == verdict && stands(now);
     let mut left = if named { 0 } else { TRIES - 1 };
     loop {
         let error = match write(store, &task) {
