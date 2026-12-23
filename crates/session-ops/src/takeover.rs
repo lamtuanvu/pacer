@@ -8,6 +8,7 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
+use pacer_lifecycle::unnamed::{Refused, write_unnamed};
 use pacer_session_host::run_dir::stop_run;
 use pacer_sessions::{
     env::native_terminal_env,
@@ -881,14 +882,20 @@ async fn native_hand_back(ctx: &Ctx, id: &str, by: &str) -> Result<Value, CoreEr
     if partial["state"] == "stopped" {
         return Ok(json!({"id":id,"state":"ended"}));
     }
-    pacer_lifecycle::resume_turn(
-        &mut store,
-        id,
-        partial["rev"].as_i64().unwrap_or(0),
-        &pacer_lifecycle::Turn::Feedback(crate::liveness::VERIFICATION.into()),
-        ctx.now,
-    )
-    .map_err(|error| conflict(error.to_string()))?;
+    // Another write that leaves the hand-back as it is does not refuse it.
+    let token = partial["takeover"]["token"].clone();
+    let stands = |now: &Value| {
+        now["state"] == "partial"
+            && now["takeover"]["state"] == "handing_back"
+            && now["takeover"]["token"] == token
+            && !crate::liveness::user_stop(now)
+    };
+    let turn = pacer_lifecycle::Turn::Feedback(crate::liveness::VERIFICATION.into());
+    write_unnamed(&mut store, partial, false, stands, |store, task| {
+        let rev = task["rev"].as_i64().unwrap_or(0);
+        pacer_lifecycle::resume_turn(store, id, rev, &turn, ctx.now)
+            .map_err(|error| Refused::Moved(conflict(error.to_string())))
+    })?;
     crash_window(ctx, "after-resume");
     crate::liveness::finish_hand_back(ctx, &mut store, id)?;
     Ok(json!({"id":id,"state":"handed_back"}))
