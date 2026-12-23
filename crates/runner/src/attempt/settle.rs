@@ -70,6 +70,18 @@ fn journal_failure(failure: Option<&str>, dir: &std::path::Path) -> Option<(Stri
     })
 }
 
+/// The task's checks wait for an agent added to it (`agentChecksPending`). A store that cannot be
+/// read counts as waiting: a missing result is checked again, a wrong one is believed.
+fn checks_pending(inner: &Inner, id: &str) -> bool {
+    pacer_lifecycle::AdmissionState::open(&inner.home)
+        .ok()
+        .and_then(|mut state| {
+            let db = state.tasks.connection().ok()?;
+            Some(pacer_store::owner::agent_checks_pending(db, id))
+        })
+        .unwrap_or(true)
+}
+
 /// Settles the attempt. Returns true once the outcome is committed; false leaves the task as
 /// it is (the lease stays held) so nothing is freed while the record still says `running`.
 pub(crate) fn settle(
@@ -103,6 +115,13 @@ pub(crate) fn settle(
     let accept = task["brief"]["acceptance"]
         .as_str()
         .filter(|_| ok && broken.is_none());
+    // The phase goes on the record first: from then on no agent is added to the task (it would work
+    // in the checkout under test). One added before it has the acceptance run once it ends
+    // (`pacer-agent-sessions`), so it is not run here.
+    if accept.is_some() {
+        super::track::write_phase(inner, r, "testing", None);
+    }
+    let accept = accept.filter(|_| !checks_pending(inner, &r.id));
     let verification = verify_repo(
         &r.workdir.to_string_lossy(),
         accept,

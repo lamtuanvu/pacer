@@ -2,7 +2,10 @@
 //! SW5: further agents in a task's checkout (`session.agent.*`), and what a session start asks of
 //! policy plugins and accounts, with the TypeScript core off. A real service and PTY host; the
 //! agents are `/bin/sh` stubs and the policy plugin a script in the sandbox's own home.
-use pacer_acceptance::{Opts, Sandbox, Service};
+use pacer_acceptance::{
+    Opts, Sandbox, Service,
+    stubs::claude::{Act, Scenario},
+};
 use pacer_store::TaskStore;
 use serde_json::{Value, json};
 use std::{
@@ -554,6 +557,102 @@ fn a_task_with_a_live_added_agent_is_not_finished() {
         "task.review",
         json!({"id": TASK, "verdict": "accept"}),
     );
+}
+
+/// A `claude` whose delegated attempts follow `turn` and whose interactive sessions are [`AGENT`].
+fn attempts(sb: &Sandbox, turn: Vec<Act>) {
+    let scenario = Scenario {
+        turns: vec![turn],
+        ..Scenario::default()
+    };
+    let dir = sb.scratch("claude-attempt");
+    let (file, idle) = (dir.join("scenario.json"), dir.join("idle"));
+    fs::write(&file, scenario.to_json().to_string()).unwrap();
+    write_mode(&idle, AGENT, 0o755);
+    sb.stub_script(
+        "claude",
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *stream-json*) PACER_STUB_CLAUDE_SCENARIO='{}' exec '{}' \"$@\" ;;\n  *) exec '{}' \"$@\" ;;\nesac\n",
+            file.display(),
+            env!("CARGO_BIN_EXE_pacer-stub-claude"),
+            idle.display()
+        ),
+    );
+    fs::write(sb.pacer_home().join(".test-launch-real"), "").unwrap();
+    fs::write(sb.home().join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
+}
+
+fn delegate(sb: &Sandbox, s: &Service, brief: Value) -> String {
+    let mut params = json!({"goal": "write a note", "repo": sb.repo(), "difficulty": "simple",
+        "executor": "claude-code"});
+    for (key, value) in brief.as_object().unwrap() {
+        params[key] = value.clone();
+    }
+    let task = ok(sb, s, "task.delegate", params);
+    task["task_id"].as_str().unwrap().to_owned()
+}
+
+/// While the runner tests a task's result nobody is added to its checkout.
+#[test]
+fn no_agent_is_added_while_the_runner_tests_the_result() {
+    let sb = sandbox("");
+    attempts(&sb, vec![Act::Text("done".into()), Act::ok("done")]);
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    let go = sb.scratch("acceptance").join("go");
+    let wait = format!("while [ ! -f '{}' ]; do sleep 0.1; done", go.display());
+    let id = delegate(&sb, &service, json!({"acceptance": wait}));
+    assert!(
+        sb.wait_until(WAIT, || task(&sb, &id)["progress"]["phase"] == "testing"),
+        "{}",
+        task(&sb, &id)
+    );
+    let mut params = agent("beside");
+    params["task_id"] = json!(id);
+    let (code, message) = refused(&sb, &service, "session.agent.create", params);
+    assert_eq!(code, "conflict", "{message}");
+    assert!(message.starts_with("Task checks are running"), "{message}");
+    fs::write(&go, "").unwrap();
+    assert!(sb.wait_until(WAIT, || task(&sb, &id)["state"] == "done"));
+    assert_eq!(task(&sb, &id)["result"]["acceptance"]["passed"], true);
+}
+
+/// A task that ends while an added agent still works is tested once, when the agent has ended.
+#[test]
+fn a_result_is_tested_once_the_agent_beside_the_attempt_has_ended() {
+    let sb = sandbox("");
+    attempts(
+        &sb,
+        vec![Act::Sleep(6000), Act::Text("done".into()), Act::ok("done")],
+    );
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    let runs = sb.scratch("acceptance").join("runs");
+    let id = delegate(
+        &sb,
+        &service,
+        json!({"acceptance": format!("echo run >> '{}'", runs.display())}),
+    );
+    let mut params = agent("beside");
+    params["task_id"] = json!(id);
+    let mut added = Value::Null;
+    assert!(
+        sb.wait_until(WAIT, || {
+            let reply = sb.http(&service, "session.agent.create", params.clone());
+            added = reply.json();
+            reply.status == 200
+        }),
+        "{added}"
+    );
+    let session = added["result"].clone();
+    started(&sb, &agent_dir(&sb, &session));
+    assert!(sb.wait_until(WAIT, || task(&sb, &id)["state"] == "done"));
+    assert!(!runs.exists(), "tested beside a live agent");
+    ok(&sb, &service, "session.agent.end", change(&session));
+    assert!(sb.wait_until(WAIT, || {
+        task(&sb, &id)["result"]["acceptance"]["passed"] == true
+    }));
+    assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 1);
 }
 
 /// While an update is reserved no agent starts and no task is checked, and what the task had stays.
