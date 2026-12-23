@@ -309,6 +309,173 @@ fn stopping_a_task_ends_its_added_agents() {
     assert_eq!(task(&sb, TASK)["state"], "stopped");
 }
 
+/// A task in the work graph, running its first attempt by the record alone.
+fn running_node(sb: &Sandbox, id: &str, parent: Option<&str>) {
+    let mut store = TaskStore::open(sb.pacer_home()).unwrap();
+    pacer_lifecycle::AdmissionState::open(sb.pacer_home()).unwrap();
+    store
+        .insert(
+            &json!({"id": id, "rev": 1, "state": "needs_input", "kind": "debug", "createdAt": 1,
+                "brief": {"repo": sb.repo(), "goal": "Node", "acceptance": "true"}, "attempts": [],
+                "worktree": sb.repo(), "executor": "claude-code", "backend": "direct", "live": {"worker": "none"},
+                "result": {"status": "needs_input", "report": "?", "files": "", "backend": "direct"}}),
+            1.0,
+        )
+        .unwrap();
+    rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO work_nodes(task_id,parent_id,root_id,depth,options,dependencies) VALUES(?1,?2,?3,0,'{\"allowDelegation\":true}','[]')",
+            rusqlite::params![id, parent, parent.unwrap_or(id)],
+        )
+        .unwrap();
+}
+
+/// Every door that stops a task ends its added agents before it answers: a stdio, MCP or CLI process
+/// is gone right after, and nothing would finish the work for it.
+#[test]
+fn every_way_of_stopping_a_task_ends_its_added_agents_before_the_answer() {
+    type Stop = fn(&Sandbox, &Service);
+    let doors: [(&str, Stop); 5] = [
+        ("http", |sb, s| {
+            ok(sb, s, "task.stop", json!({"id": TASK}));
+        }),
+        ("stdio", |sb, _| {
+            over_stdio(sb, "task.stop", json!({"id": TASK}))
+        }),
+        ("dispatch.stop over stdio", |sb, _| {
+            over_stdio(sb, "dispatch.stop", json!({"id": TASK}));
+        }),
+        ("mcp", |sb, _| {
+            let mut rpc = sb.mcp();
+            rpc.call("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}}));
+            let reply = rpc.call(
+                "tools/call",
+                json!({"name": "task_stop", "arguments": {"task_id": TASK}}),
+            );
+            assert!(
+                reply["error"].is_null() && reply["result"]["isError"] != true,
+                "{reply}"
+            );
+            rpc.finish();
+        }),
+        ("cli", |sb, s| {
+            let port = s.port.to_string();
+            let out = sb.cli_with_env(&[("PACER_PORT", &port)], &["stop", TASK]);
+            assert_eq!(out.code, 0, "{out:?}");
+        }),
+    ];
+    for (door, stop) in doors {
+        let sb = sandbox("");
+        let service = sb.serve_ready();
+        let _release = Release(sb.pacer_home());
+        running_node(&sb, TASK, None);
+        let session = ok(&sb, &service, "session.agent.create", agent("one"));
+        let dir = agent_dir(&sb, &session);
+        started(&sb, &dir);
+        stop(&sb, &service);
+        // Right after the answer, not after some later pass of the service.
+        assert!(dir.join("exit").exists(), "{door}: the agent still runs");
+        let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+        let state: String = db
+            .query_row(
+                "SELECT json_extract(record, '$.state') FROM agent_sessions",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "ended", "{door}");
+        assert_eq!(task(&sb, TASK)["state"], "stopped", "{door}");
+    }
+}
+
+fn over_stdio(sb: &Sandbox, op: &str, params: Value) {
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let reply = rpc.call(op, params);
+    assert!(reply["error"].is_null(), "{op}: {reply}");
+    rpc.finish();
+}
+
+/// Ending a conversation ends the agents added to its checkout, and a run that stops ends those of
+/// its steps.
+#[test]
+fn a_conversation_and_a_workflow_run_end_their_added_agents() {
+    let sb = sandbox("");
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    let params = conversation(&sb, &service, "talk", "claude-code");
+    let talk = ok(&sb, &service, "session.create", params);
+    let id = talk["task_id"].as_str().unwrap();
+    started(
+        &sb,
+        Path::new(task(&sb, id)["run"]["dir"].as_str().unwrap()),
+    );
+    // The service's own notes on the conversation change its revision now and then.
+    let retried = |op: &str, params: &dyn Fn() -> Value| {
+        let mut last = Value::Null;
+        for _ in 0..20 {
+            let reply = sb.http(&service, op, params());
+            if reply.status == 200 {
+                return reply.json()["result"].clone();
+            }
+            last = reply.json();
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        panic!("{op}: {last}");
+    };
+    let added = retried(
+        "session.agent.create",
+        &|| json!({"task_id": id, "request_id": "added", "executor": "claude-code", "request": "Help"}),
+    );
+    let dir = agent_dir(&sb, &added);
+    started(&sb, &dir);
+    retried(
+        "session.end",
+        &|| json!({"id": id, "expect_rev": task(&sb, id)["rev"]}),
+    );
+    assert!(
+        dir.join("exit").exists(),
+        "the added agent outlives its conversation"
+    );
+
+    let definition = json!({"id": "base", "version": 1, "entry": "q",
+        "steps": {"q": {"type": "human", "decision": "must", "question": {"text": "Continue?", "kind": "yes_no"}}, "done": {"type": "end"}},
+        "edges": [["q", "done"]]});
+    ok(
+        &sb,
+        &service,
+        "workflow.add",
+        json!({"source": definition.to_string()}),
+    );
+    let run = ok(
+        &sb,
+        &service,
+        "run.start",
+        json!({"workflow": "base", "repo": sb.repo(), "brief": "wait"}),
+    );
+    running_node(&sb, TASK, None);
+    rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO workflow_steps(run_id,step_id,attempt,branch,task_id,status,started_at) VALUES (?,'worker',1,'',?,'running',1)",
+            rusqlite::params![run["id"].as_str().unwrap(), TASK],
+        )
+        .unwrap();
+    let step = ok(&sb, &service, "session.agent.create", agent("step"));
+    let dir = agent_dir(&sb, &step);
+    started(&sb, &dir);
+    retried("run.stop", &|| {
+        let shown = ok(&sb, &service, "run.get", json!({"id": run["id"]}));
+        let rev = shown.get("rev").unwrap_or(&shown["run"]["rev"]);
+        json!({"id": run["id"], "expect_rev": rev})
+    });
+    assert!(
+        sb.wait_until(WAIT, || dir.join("exit").exists()),
+        "the added agent outlives its run"
+    );
+}
+
 /// A session row that cannot be read may be an agent at work: nothing starts, nothing is checked and
 /// no checkout is given back until it can be.
 #[test]
@@ -332,6 +499,11 @@ fn an_unreadable_session_row_holds_everything() {
         task(&sb, TASK)["result"].get("acceptance").is_none(),
         "checked beside a live agent"
     );
+    // A stop that could not end what it cannot read is not half done.
+    let before = task(&sb, TASK);
+    let (code, message) = refused(&sb, &service, "task.stop", json!({"id": TASK}));
+    assert_eq!(code, "conflict", "{message}");
+    assert_eq!(task(&sb, TASK), before);
     let (code, message) = refused(&sb, &service, "session.agent.create", agent("two"));
     assert_eq!(
         (code.as_str(), message.as_str()),

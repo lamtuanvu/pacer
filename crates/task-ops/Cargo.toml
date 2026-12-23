@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 tokio.workspace = true
 serde_json.workspace = true
+pacer-agent-sessions = { path = "../agent-sessions" }
 pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-js-json = { path = "../js-json" }
 pacer-admission = { path = "../admission" }

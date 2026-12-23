@@ -17,7 +17,7 @@ use pacer_foundation::{
 };
 use std::time::Duration;
 
-pub use stop::{finish, held, task_stopped};
+pub use stop::{after_stop, after_stop_blocking, end_added, finish, held};
 
 pub(crate) fn internal(error: impl std::fmt::Display) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())

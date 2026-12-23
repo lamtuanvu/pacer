@@ -902,11 +902,13 @@ pub fn dispatch_stop(ctx: &Ctx, p: Value) -> OpFuture<'_> {
             {
                 continue;
             }
+            let added = pacer_agent_sessions::held(ctx, &node)?;
             match record_task_stop_native(&mut st.tasks, &node, None, ctx.now) {
                 Ok(_) => {}
                 Err(RecordStopError::Conflict { .. }) => {}
                 Err(e) => return Err(stop_error(e)),
             }
+            pacer_agent_sessions::after_stop(ctx, &node, added).await?;
         }
         let task = st.tasks.read(&id).map_err(internal)?.unwrap_or(Value::Null);
         task_summary(ctx, &mut st, &task)

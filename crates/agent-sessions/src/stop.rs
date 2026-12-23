@@ -15,6 +15,7 @@ use pacer_sessions::{
 use pacer_store::TaskStore;
 use serde_json::{Value, json};
 use std::path::Path;
+use tokio::sync::oneshot;
 
 /// Stops the session's process and confirms that it is gone.
 async fn stop_process(ctx: &Ctx, dir: &Path) -> Result<(), CoreError> {
@@ -57,10 +58,10 @@ pub async fn finish(
 /// Whether stopping `task` has to end added sessions or their checks.
 /// Reservations that cannot be read are an error: "none" would free a checkout somebody works in.
 pub fn held(ctx: &Ctx, task: &str) -> Result<bool, CoreError> {
-    Ok(pending_agent_checks(ctx)?.iter().any(|c| c.task == task)
-        || reserved_agent_sessions(ctx)?
-            .iter()
-            .any(|s| s.task_id == task))
+    // Both are read even when one answers: a stop that starts must be able to finish.
+    let added = reserved_agent_sessions(ctx)?;
+    let checks = pending_agent_checks(ctx)?;
+    Ok(added.iter().any(|s| s.task_id == task) || checks.iter().any(|c| c.task == task))
 }
 
 async fn release(ctx: &Ctx, task: &str) -> Result<(), CoreError> {
@@ -77,32 +78,10 @@ async fn release(ctx: &Ctx, task: &str) -> Result<(), CoreError> {
     checks::stop(ctx, task).await
 }
 
-/// The part of `taskStop` that ends a task's added sessions and their checks. Call it once the
-/// stop of the task itself is recorded. A task that had settled becomes stopped and is returned;
-/// the processes are ended beside the caller.
-pub fn task_stopped(ctx: &Ctx, task: &str) -> Result<Option<Value>, CoreError> {
-    if !held(ctx, task)? {
-        return Ok(None);
-    }
-    let mut store = open(ctx)?;
-    let settled = !matches!(
-        owner(&mut store, task)?["state"]
-            .as_str()
-            .unwrap_or_default(),
-        "queued" | "running" | "stopped"
-    );
-    let stopped = if settled {
-        let written = store.update_current(task, ctx.now, |t| {
-            t["state"] = json!("stopped");
-            if t["result"].is_object() {
-                t["result"]["status"] = json!("stopped");
-            }
-            Ok(())
-        });
-        Some(written.map_err(store_error)?)
-    } else {
-        None
-    };
+/// Ends every added agent of `task` and its checks on a thread of its own: a caller that goes away
+/// (a closed connection) does not leave the work half done. The receiver tells when it is over.
+fn start_release(ctx: &Ctx, task: &str) -> Result<oneshot::Receiver<()>, CoreError> {
+    let (done, over) = oneshot::channel();
     let (ctx, task) = (ctx.clone(), task.to_owned());
     std::thread::Builder::new()
         .name("agent-stop".into())
@@ -114,11 +93,70 @@ pub fn task_stopped(ctx: &Ctx, task: &str) -> Result<Option<Value>, CoreError> {
                 .and_then(|runtime| runtime.block_on(release(&ctx, &task)));
             if let Err(error) = ended {
                 eprintln!(
-                    "pacer: could not stop task agent sessions: {}",
+                    "pacer: could not stop the agent sessions of {task}: {}",
                     error.message
                 );
             }
+            let _ = done.send(());
         })
         .map_err(internal)?;
+    Ok(over)
+}
+
+/// Ends the added agents of `task` and its checks, and returns once they are gone. A process that
+/// exits after its answer (stdio, MCP, the CLI) must not leave them running.
+pub async fn end_added(ctx: &Ctx, task: &str) -> Result<(), CoreError> {
+    if held(ctx, task)? {
+        let _ = start_release(ctx, task)?.await;
+    }
+    Ok(())
+}
+
+/// The part of `taskStop` about added agents, for a caller that has recorded the stop of `task`.
+/// `had_added` is [`held`] from before the stop, so reservations that cannot be read refuse the
+/// stop instead of following it. A task that had settled becomes stopped and is returned.
+pub async fn after_stop(
+    ctx: &Ctx,
+    task: &str,
+    had_added: bool,
+) -> Result<Option<Value>, CoreError> {
+    if !had_added {
+        return Ok(None);
+    }
+    let stopped = settle_as_stopped(ctx, task)?;
+    let _ = start_release(ctx, task)?.await;
     Ok(stopped)
+}
+
+/// [`after_stop`] for a caller outside the async runtime.
+pub fn after_stop_blocking(ctx: &Ctx, task: &str, had_added: bool) -> Result<(), CoreError> {
+    if had_added {
+        settle_as_stopped(ctx, task)?;
+        let over = start_release(ctx, task)?;
+        // `blocking_recv` refuses to run on a runtime's own thread; this waits anywhere.
+        let _ = std::thread::spawn(move || over.blocking_recv()).join();
+    }
+    Ok(())
+}
+
+fn settle_as_stopped(ctx: &Ctx, task: &str) -> Result<Option<Value>, CoreError> {
+    let mut store = open(ctx)?;
+    if matches!(
+        owner(&mut store, task)?["state"]
+            .as_str()
+            .unwrap_or_default(),
+        "queued" | "running" | "stopped"
+    ) {
+        return Ok(None);
+    }
+    store
+        .update_current(task, ctx.now, |t| {
+            t["state"] = json!("stopped");
+            if t["result"].is_object() {
+                t["result"]["status"] = json!("stopped");
+            }
+            Ok(())
+        })
+        .map(Some)
+        .map_err(store_error)
 }

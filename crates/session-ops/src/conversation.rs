@@ -501,6 +501,7 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         return Err(changed());
     }
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    let added = pacer_agent_sessions::held(ctx, id)?;
     // Commit the revision check and stop intent before signalling any process.
     // A stale caller cannot stop a session whose revision changed after read.
     let stopping = store
@@ -513,6 +514,10 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             t["conversation"]["stopPending"] = json!(true);
         })
         .map_err(store_error)?;
+    // Agents added to the conversation's checkout end with it, whatever becomes of its own process.
+    if added {
+        pacer_agent_sessions::end_added(ctx, id).await?;
+    }
     let outcome = async {
         if let Some(dir) = session_directory(ctx, id)? {
             use pacer_agent_sessions::liveness::{Liveness, observe};
