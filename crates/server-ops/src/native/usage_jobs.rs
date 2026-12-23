@@ -367,6 +367,12 @@ pub(crate) fn dispatch_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         let at = refresh_ctx(ctx);
         let current =
             pacer_status::compute::compute_status(&at, &strategy, &Default::default(), &rt).await?;
-        refresh_observations(ctx, &current, runner.as_deref(), force)
+        // Observation plugins are asked here; the wait never holds a request thread.
+        let ctx = ctx.clone();
+        tokio::task::spawn_blocking(move || {
+            refresh_observations(&ctx, &current, runner.as_deref(), force)
+        })
+        .await
+        .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?
     })
 }

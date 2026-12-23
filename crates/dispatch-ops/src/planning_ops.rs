@@ -4,14 +4,15 @@
 //! inventory and the observation schema live in `pacer-dispatch`.
 //!
 //! `dispatch.refresh` owns its refusals, params, the unknown-runner error and the
-//! backoff reply. A refresh that would run reads `computeStatus` and calls the
-//! observation plugins, so it stays forwarded. `dispatch.enforcement.consent`
+//! backoff reply. A refresh that would run needs `computeStatus`: the caller computes it
+//! (core on it stays forwarded), and [`refresh_observations`] asks the observation plugins. `dispatch.enforcement.consent`
 //! forwards a schedule file Rust cannot rewrite with `JSON.stringify` bytes.
 //! Callers holding a work grant never reach these handlers.
 #![allow(clippy::result_large_err)]
 use pacer_config::strategy::load_strategy;
 use pacer_dispatch::{
-    decision_hash, is_exact, model_inventory, status_observations, stored_observations,
+    METHODS, decision_hash, is_exact, model_inventory, observation_rows, status_observations,
+    stored_observations,
 };
 use pacer_foundation::{
     Ctx,
@@ -20,6 +21,7 @@ use pacer_foundation::{
     lock::{LockOptions, with_lock},
 };
 use pacer_lifecycle::AdmissionState;
+use pacer_plugin_ops::consumers::{observers, provider};
 use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
@@ -149,9 +151,63 @@ fn refresh_plan(ctx: &Ctx, params: &Value) -> Refresh {
     }
 }
 
+/// `collectObservations(ctx, [status, ...plugins], scopes)`: for each scope the status cache's rows,
+/// then each observation plugin's, method by method. The plugins are asked for everything at once, and
+/// each answer has `dispatch.timeoutMs`. Blocks for at most that long.
+fn collect_observations(
+    ctx: &Ctx,
+    strategy: &Value,
+    status: &Value,
+    scopes: &[Value],
+    now: f64,
+) -> Result<Vec<Object>, CoreError> {
+    let plugins = provider(&ctx.pacer_home);
+    let ids = match &plugins {
+        Some(plugins) => observers(&plugins.entries(ctx)?),
+        None => Vec::new(),
+    };
+    let mut asks = Vec::new();
+    for scope in scopes {
+        for id in &ids {
+            for method in METHODS {
+                asks.push((id.clone(), json!({"scope": scope, "method": method})));
+            }
+        }
+    }
+    let wait = strategy["dispatch"]["timeoutMs"].as_u64().unwrap_or(1000);
+    let mut answers = match &plugins {
+        Some(plugins) if !ids.is_empty() => plugins.observe(ctx, asks, Duration::from_millis(wait)),
+        _ => Vec::new(),
+    }
+    .into_iter();
+    let mut out = Vec::new();
+    for scope in scopes {
+        out.extend(status_observations(
+            status,
+            std::slice::from_ref(scope),
+            now,
+        ));
+        for id in &ids {
+            let source = format!("plugin:{id}");
+            for method in METHODS {
+                // Whatever source a row names, it is this plugin's.
+                let mut answer = answers.next().flatten();
+                for row in answer.iter_mut().filter_map(Value::as_array_mut).flatten() {
+                    if let Some(row) = row.as_object_mut() {
+                        row.insert("source".into(), json!(source));
+                    }
+                }
+                let rows = observation_rows(&source, scope, method, answer.as_ref(), now);
+                out.extend(rows);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// `refreshObservations` (`src/dispatch/refresh.ts:19-45`) over a status the caller computed:
 /// the observations loop passes the service's cached status. Writes the known observations and
-/// the backoff row in one immediate transaction.
+/// the backoff row in one immediate transaction. Blocks while the observation plugins answer.
 pub fn refresh_observations(
     ctx: &Ctx,
     status: &Value,
@@ -195,7 +251,11 @@ pub fn refresh_observations(
     {
         return Ok(json!({"state": "backoff", "retryAt": num(retry), "observations": 0}));
     }
-    let observations = status_observations(status, &scopes, now);
+    // Installed plugins may take a second: nothing is held open while they are asked.
+    drop(state);
+    let observations = collect_observations(ctx, &strategy, status, &scopes, now)?;
+    let mut state = open(ctx)?;
+    let db = state.tasks.connection().map_err(internal)?;
     let errors = observations
         .iter()
         .filter(|o| o["state"] == "error")
