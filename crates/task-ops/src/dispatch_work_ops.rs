@@ -889,6 +889,12 @@ pub fn dispatch_stop(ctx: &Ctx, p: Value) -> OpFuture<'_> {
                 current["state"].as_str(),
                 Some("done" | "partial" | "failed" | "limit" | "stopped")
             );
+            // An earlier stop of it may have failed before its added agents were ended.
+            if current["state"] == "stopped" {
+                let added = pacer_agent_sessions::held(ctx, &node)?;
+                pacer_agent_sessions::after_stop(ctx, &node, added).await?;
+                continue;
+            }
             // A lane waiting on its question stays answerable unless it owns a live worker
             // (TypeScript `stopWork`: `needs_input` is stopped only when `live`).
             if settled

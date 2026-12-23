@@ -392,6 +392,28 @@ fn every_way_of_stopping_a_task_ends_its_added_agents_before_the_answer() {
     }
 }
 
+/// A stop that was recorded but could not read the reservations leaves a stopped node with a living
+/// agent. Stopping the work again ends it.
+#[test]
+fn stopping_work_again_finishes_a_node_that_is_already_stopped() {
+    let sb = sandbox("");
+    let service = sb.serve_ready();
+    let _release = Release(sb.pacer_home());
+    running_node(&sb, TASK, None);
+    let session = ok(&sb, &service, "session.agent.create", agent("one"));
+    let dir = agent_dir(&sb, &session);
+    started(&sb, &dir);
+    let db = rusqlite::Connection::open(sb.pacer_home().join("state/tasks.db")).unwrap();
+    db.execute(
+        "UPDATE tasks SET state='stopped', rev=rev+1, record=json_set(record, '$.state', 'stopped', '$.rev', rev+1) WHERE id=?",
+        [TASK],
+    )
+    .unwrap();
+    ok(&sb, &service, "dispatch.stop", json!({"id": TASK}));
+    assert!(dir.join("exit").exists(), "the agent still runs");
+    assert_eq!(task(&sb, TASK)["state"], "stopped");
+}
+
 fn over_stdio(sb: &Sandbox, op: &str, params: Value) {
     let mut rpc = sb.stdio();
     rpc.call("hello", json!({"protocol": 3}));
