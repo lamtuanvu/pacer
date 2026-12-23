@@ -557,13 +557,28 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         Ok::<(), CoreError>(())
     }
     .await;
+    // Another write lands here; with `ended` in the file it is the liveness pass that saw the session
+    // gone, after its host did not answer the stop.
     #[cfg(feature = "test-seams")]
-    if std::fs::remove_file(ctx.pacer_home.join(".test-session-end-other-write")).is_ok() {
-        let _ = store.update_current(id, ctx.now, |t| {
-            t["resolutionCheckedAt"] = json!(ctx.now);
-            Ok(())
-        });
-    }
+    let outcome = {
+        let seam = ctx.pacer_home.join(".test-session-end-other-write");
+        let ended = std::fs::read_to_string(&seam).is_ok_and(|s| s == "ended");
+        if std::fs::remove_file(seam).is_ok() {
+            let _ = store.update_current(id, ctx.now, |t| {
+                t["resolutionCheckedAt"] = json!(ctx.now);
+                if ended {
+                    t["conversation"]["activity"] = json!("ended");
+                    t["conversation"]["stopPending"] = json!(false);
+                }
+                Ok(())
+            });
+        }
+        if ended {
+            Err(internal("the host did not answer the stop"))
+        } else {
+            outcome
+        }
+    };
     // The person's revision was checked above. A liveness pass may have written since, even this very
     // end: the outcome goes on the record as it is, unless it is there already.
     let updated = store.update_current(id, ctx.now, |t| {
@@ -586,7 +601,10 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         Ok(())
     });
     let updated = match updated {
-        Err(StoreError::Unchanged) => store.read(id).map_err(internal)?.unwrap_or(stopping),
+        // The session is gone, however its stop went.
+        Err(StoreError::Unchanged) => {
+            return Ok(store.read(id).map_err(internal)?.unwrap_or(stopping));
+        }
         other => other.map_err(store_error)?,
     };
     outcome?;
