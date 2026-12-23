@@ -311,6 +311,40 @@ fn native(ctx: &Ctx, op: &str, params: Value) -> Value {
 }
 
 #[test]
+fn a_retry_names_the_new_task_as_typescript_does_with_or_without_a_title() {
+    let long = "Rewrite the parser so that every nested bracket is closed before the end";
+    for (title, want) in [
+        (Value::Null, "Fix the login page"),
+        (json!("  "), "Fix the login page"),
+        (json!("Mine"), "Mine"),
+        (
+            json!(long),
+            "Rewrite the parser so that every nested bracket is closed…",
+        ),
+    ] {
+        let (dir, ctx) = ctx_with(&[]);
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&repo)
+            .status();
+        assert!(init.unwrap().success());
+        let strategy = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  codex: {}\n";
+        std::fs::write(ctx.pacer_home.join("strategy.yaml"), strategy).unwrap();
+        let brief = json!({"goal": "Fix the login page. It is broken.", "repo": repo});
+        let mut task = json!({"state": "failed", "brief": brief});
+        if !title.is_null() {
+            task["title"] = title;
+        }
+        insert(&ctx, MISSING, task);
+        let reply = native(&ctx, "task.retry", json!({"id": MISSING}));
+        let next = reply["retry"]["task_id"].as_str().unwrap();
+        assert_eq!(store_task(&ctx, next)["title"], want);
+    }
+}
+
+#[test]
 fn a_persons_managed_root_retries_in_place_and_stays_strict() {
     for op in ["task.retry", "task.retry_all"] {
         let (_dir, ctx) = ctx_with(&[]);

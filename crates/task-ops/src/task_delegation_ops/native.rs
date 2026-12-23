@@ -406,12 +406,7 @@ fn retry_request(
         brief["base"] = json!(base);
     }
     input["brief"] = brief;
-    input["title"] = json!(
-        task["title"]
-            .as_str()
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-    );
+    input["title"] = json!(pacer_read_model::tasks::task_title(task));
     for (key, value) in [
         ("difficulty", &task["difficulty"]),
         ("difficultySource", &task["difficultySource"]),
