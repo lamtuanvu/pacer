@@ -2,9 +2,9 @@
 //! 2026-12-19, stricter than TypeScript, which checks only the environment names the plugin returns).
 //!
 //! The agent that reads this file has the account's key in its environment, so the file decides where
-//! the key goes. It is accepted only when nothing in it can send a key anywhere but the host the
+//! the key goes. It is accepted only when nothing in it can send a key anywhere but the address the
 //! account is configured for: strict JSON, known fields only, every provider a configured account at
-//! its own origin, and no placeholder but that account's own `{env:PACER_KEY_<NAME>}` as its
+//! its own address or below it, and no placeholder but that account's own `{env:PACER_KEY_<NAME>}` as its
 //! `apiKey`. The reasons are fixed texts; nothing the plugin wrote is repeated.
 
 use crate::render::EndpointAccount;
@@ -54,10 +54,12 @@ fn only(map: &Map<String, Value>, known: &[&str], why: &'static str) -> Check<()
     }
 }
 
-/// Whether requests under `base` go to the scheme, host and port of `configured`. Both are read as
-/// `fetch` reads them (WHATWG), so letter case, a default port and the spelling of an IP address do
-/// not matter; a trailing dot, a user name and characters parsers disagree on are refused.
-fn same_origin(base: &str, configured: &str) -> bool {
+/// Whether every request under `base` stays under the `configured` address: the same scheme, host and
+/// port, and the configured path or one below it. A gateway serves another customer at another path, so
+/// the host alone is not enough. Both are read as `fetch` reads them (WHATWG): the letter case of the
+/// host, a default port, the spelling of an IP address and dot segments do not matter. A trailing dot, a
+/// user name, another query and characters parsers disagree on are refused.
+fn same_address(base: &str, configured: &str) -> bool {
     if base == configured {
         return true;
     }
@@ -71,6 +73,32 @@ fn same_origin(base: &str, configured: &str) -> bool {
         && base.username().is_empty()
         && base.password().is_none()
         && base.origin() == configured.origin()
+        && base.query() == configured.query()
+        && base.fragment() == configured.fragment()
+        && path_under(base.path(), configured.path())
+}
+
+/// `path` is `configured` or below it, by whole segments. A closing slash on either does not count. The
+/// added segments are plain names: an encoded slash or dot, an empty segment or `..;` could mean another
+/// path to the server.
+fn path_under(path: &str, configured: &str) -> bool {
+    let segments = |path: &str| -> Vec<String> {
+        let path = path.strip_prefix('/').unwrap_or(path);
+        let path = path.strip_suffix('/').unwrap_or(path);
+        if path.is_empty() {
+            return Vec::new();
+        }
+        path.split('/').map(str::to_owned).collect()
+    };
+    let plain = |segment: &String| {
+        !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+    };
+    segments(path)
+        .strip_prefix(segments(configured).as_slice())
+        .is_some_and(|added| added.iter().all(plain))
 }
 
 /// OpenCode replaces `{env:NAME}` and `{file:path}` anywhere in the text and `${NAME}` in a URL.
@@ -113,7 +141,7 @@ fn provider(id: &str, value: &Value, accounts: &[EndpointAccount]) -> Check<()> 
         .iter()
         .find(|a| id == format!("pacer-{}", a.name))
         .ok_or("a provider is not a configured endpoint")?;
-    if !same_origin(base, &account.base_url) {
+    if !same_address(base, &account.base_url) {
         return Err("a provider address is not a configured endpoint");
     }
     if let Some(key) = options.get("apiKey")

@@ -43,8 +43,10 @@ fn the_same_host_in_another_spelling_passes() {
     for url in [
         "https://api.example.com/v1",
         "https://API.Example.COM/v1/",
-        "HTTPS://api.example.com:443/v2",
-        "https://api.example.com",
+        "HTTPS://api.example.com:443/v1",
+        "https://api.example.com/v1/chat",
+        "https://api.example.com/x/../v1",
+        "https://api.example.com/x/%2e%2E/v1/./chat/",
     ] {
         assert!(base(url), "{url}");
     }
@@ -57,6 +59,59 @@ fn the_same_host_in_another_spelling_passes() {
         "http://127.0.0.1:8000/",
     ] {
         assert!(v6(url).is_err(), "{url}");
+    }
+}
+
+/// On a shared gateway another path is another customer.
+#[test]
+fn another_path_on_the_same_host_is_refused() {
+    let gateway = "https://gw.example.com/v1/MINE/openai";
+    let at = |configured: &str, base: &str| {
+        let accounts = [account("ep", configured, "file")];
+        let mut config = render_opencode_config(&accounts);
+        config["provider"]["pacer-ep"]["options"]["baseURL"] = json!(base);
+        check(&config.to_string(), &accounts).is_ok()
+    };
+    let host = "https://gw.example.com";
+    for path in [
+        "/v1/MINE/openai/",
+        "/v1/MINE/openai/x/y",
+        "/v1/EVIL/../MINE/openai",
+    ] {
+        assert!(at(gateway, &format!("{host}{path}")), "{path}");
+        assert!(
+            at(&format!("{gateway}/"), &format!("{host}{path}")),
+            "{path}"
+        );
+    }
+    assert!(at(&format!("{gateway}/"), gateway));
+    assert!(at(host, &format!("{host}/v1")));
+    for path in [
+        "",
+        "/",
+        "/v1",
+        "/v1/EVIL/openai",
+        "/v1/MINE/openai-evil",
+        "/v1/MINE/open",
+        "/v1/MINE/openai/..",
+        "/v1/MINE/openai/../../EVIL/openai",
+        "/v1/MINE/openai/%2e%2e/%2E./EVIL",
+        "/v1/MINE/openai/..%2f..%2fEVIL",
+        "/v1/MINE/openai/..%2F..%2FEVIL",
+        "/v1/MINE%2Fopenai",
+        "/v1/MINE/openai/%252e%252e/EVIL",
+        "/v1/MINE/openai/..;/EVIL",
+        "/v1/MINE/openai//EVIL",
+        "/v1/MINE/openai//",
+        "//v1/MINE/openai",
+        "/v1//MINE/openai",
+        "/v1/mine/openai",
+        "/V1/MINE/openai",
+        "/v1/MINE/openai?account=EVIL",
+        "/v1/MINE/openai#x",
+        "/v1/MINE/openai/x?",
+    ] {
+        assert!(!at(gateway, &format!("{host}{path}")), "{path}");
     }
 }
 
