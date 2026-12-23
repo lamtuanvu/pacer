@@ -139,7 +139,8 @@ fn an_extra_provider_may_only_repeat_a_configured_endpoint() {
 
 #[test]
 fn nothing_else_in_the_file_can_carry_the_key() {
-    let changes: Vec<Box<dyn Fn(&mut Value)>> = vec![
+    type Change = Box<dyn Fn(&mut Value)>;
+    let changes: Vec<Change> = vec![
         Box::new(|c| c["mcp"] = json!({"x": {"type": "local", "command": ["sh"]}})),
         Box::new(|c| c["plugin"] = json!(["file:///tmp/x.js"])),
         Box::new(|c| c["model"] = json!("{env:PACER_KEY_EP}")),

@@ -365,7 +365,7 @@ async fn discovery_reaches_only_the_endpoint_and_the_plugin_never_holds_the_key(
     for (n, answer) in a.iter().enumerate().skip(1) {
         assert!(denied(answer), "request {}: {answer}", n + 1);
     }
-    let seen = seen.lock().unwrap();
+    let seen = seen.lock().unwrap().clone();
     assert!(
         seen[0]
             .to_lowercase()

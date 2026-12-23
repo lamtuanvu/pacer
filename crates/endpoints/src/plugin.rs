@@ -7,6 +7,7 @@
 //! ([`crate::config_check`]). The plugin is told references (`endpoint:<name>`), never a key.
 //!
 //! Every method blocks. Call from a thread that may.
+#![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 
 use crate::config_check::check;
 use crate::discover::{check_base, safe_positive};

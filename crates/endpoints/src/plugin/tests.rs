@@ -6,12 +6,15 @@ const KEY: &str = "sk-endpoint-0123456789SECRET";
 
 type Reply = Box<dyn Fn(&Ctx, &str, &Value) -> Result<Value, CoreError> + Send + Sync>;
 
+/// Host, origin, key and deadline of a discovery call.
+type Issued = (String, String, Option<String>, Duration);
+
 /// A plugin host whose plugin is a closure: `(ctx, method, params)`.
 struct Fake {
     id: Option<&'static str>,
     reply: Reply,
     calls: Mutex<Vec<(String, Value)>>,
-    seen: Mutex<Vec<(String, String, Option<String>, Duration)>>,
+    seen: Mutex<Vec<Issued>>,
 }
 
 impl EndpointPlugins for Fake {
