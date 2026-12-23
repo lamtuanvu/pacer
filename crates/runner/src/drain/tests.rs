@@ -2248,3 +2248,36 @@ fn a_requested_runner_without_the_pinned_model_is_swapped_and_says_why() {
         "pinned model glm/glm-5 is not declared by codex"
     );
 }
+
+/// The launcher's own last guard: were strict work in a terminal ever admitted (here the strict
+/// check certifies it), it is refused before anything of the launch is made.
+#[test]
+fn the_launcher_itself_refuses_strict_work_in_a_terminal() {
+    let f = Fixture::new();
+    let conversation = |t: &mut Value| {
+        t["interactive"] = json!(true);
+        t["interactionMode"] = json!("conversation");
+    };
+    f.create_with(A, 1.0, strict(), conversation);
+    assert_eq!(f.tick(10.0).launched, [A]);
+    let lease = f.recorder.launched.lock().unwrap()[0].1.clone();
+    let runner = crate::attempt::AttemptRunner::new(
+        f.dir.path().to_path_buf(),
+        crate::attempt::AttemptConfig {
+            exe: "/nonexistent/pacer".into(),
+            version: "0.0.0-test".into(),
+            hooks: pacer_hooks::Hooks::default(),
+        },
+        f.host.clone(),
+        pacer_exec::login_env::LoginEnv::new(),
+    );
+    runner.launch(&f.ctx(11.0), &f.task(A), &lease).unwrap();
+    let task = f.task(A);
+    assert_eq!(task["state"], "failed");
+    let report = task["result"]["report"].as_str().unwrap();
+    assert!(
+        report.contains("Native subagent control is certified only for headless launches"),
+        "{report}"
+    );
+    assert!(!f.dir.path().join("runs").join(A).exists());
+}

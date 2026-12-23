@@ -5,7 +5,7 @@ use crate::{conversation_launch, conversation_prepare as preparation};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
-    lock::{LockOptions, with_lock_async},
+    lock::{LockError, LockOptions, with_lock, with_lock_async},
 };
 use pacer_sessions::{dirs::session_directory, run::read_run};
 use pacer_store::{StoreError, TaskStore, attachments, conversations};
@@ -709,9 +709,57 @@ fn attachment_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
     )
 }
 
+/// A chat is `queued` only while `session.create` or `session.resume` opens it, under a lock it
+/// holds to the end, and nothing else starts one. A queued chat whose locks are free was left by
+/// a service that died in between: it ends with that reason, and can be resumed or retried.
+fn fail_unopened(ctx: &Ctx, store: &mut TaskStore) -> Result<(), CoreError> {
+    let queued = store
+        .list(&pacer_store::TaskFilter {
+            states: Some(&["queued"]),
+            ..Default::default()
+        })
+        .map_err(internal)?;
+    let chat = |t: &Value| t["interactionMode"] == "conversation" && t["interactive"] != true;
+    for record in queued.iter().filter(|t| chat(t)) {
+        let id = text(record, "id");
+        // Long enough to take a free lock, or one whose holder is gone.
+        let options = || LockOptions {
+            timeout: std::time::Duration::from_millis(200),
+            ..Default::default()
+        };
+        let fail = || {
+            store.update_current(id, ctx.now, |t| {
+                if t["state"] != "queued" || !chat(t) {
+                    return Err(StoreError::Unchanged);
+                }
+                t["state"] = json!("failed");
+                t["conversation"]["activity"] = json!("ended");
+                t["conversation"]["endReason"] = json!("failure");
+                t["result"] = json!({"status":"failed","report":"pacer stopped before this session opened. Start it again.","executor":t["requestedExecutor"],"model":null,"files":"","backend":"direct"});
+                if let Some(t) = t.as_object_mut() {
+                    t.remove("queue");
+                }
+                Ok(())
+            })
+        };
+        let outcome = with_lock(ctx, "session-create", options(), || {
+            with_lock(ctx, &format!("conversation-{id}"), options(), fail)
+        });
+        match outcome {
+            Ok(Ok(Ok(_) | Err(StoreError::Unchanged))) => {}
+            // Being opened right now.
+            Ok(Err(LockError::Timeout(_))) | Err(LockError::Timeout(_)) => {}
+            Ok(Ok(Err(error))) => return Err(internal(error)),
+            Ok(Err(error)) | Err(error) => return Err(internal(error)),
+        }
+    }
+    Ok(())
+}
+
 /// Reconcile durable host evidence on the existing two-second liveness pass.
 pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    fail_unopened(ctx, &mut store)?;
     for record in store
         .list(&pacer_store::TaskFilter {
             states: Some(&["running", "stopped", "failed"]),
