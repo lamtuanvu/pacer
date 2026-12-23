@@ -452,6 +452,20 @@ async fn end_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         return Err(changed());
     }
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
+    // A delegated conversation is the runner's: it is stopped as a task (`taskStop`), and its
+    // tracker confirms the end and settles it.
+    if record["interactive"] == true && record["state"] == "running" {
+        return pacer_lifecycle::record_task_stop_native(
+            &mut store,
+            id,
+            params["expect_rev"].as_f64(),
+            ctx.now,
+        )
+        .map_err(|error| match error {
+            pacer_lifecycle::RecordStopError::Conflict { .. } => changed(),
+            other => internal(other),
+        });
+    }
     // Commit the revision check and stop intent before signalling any process.
     // A stale caller cannot stop a session whose revision changed after read.
     let stopping = store
@@ -655,6 +669,8 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
                         if let Some(t) = t.as_object_mut() {
                             t.remove("result");
                             t.remove("runnerPid");
+                            // The stop that ended the last run is over.
+                            t.remove("stopPending");
                         }
                     },
                 );
@@ -665,6 +681,10 @@ async fn resume_inner(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
             },
         )
         .map_err(admission_error)?;
+    if record["interactive"] == true {
+        // The runner continues the session under the task's own rules.
+        return Ok(json!({"task_id": id, "state": "queued"}));
+    }
     launch_record(ctx, &mut store, queued, executor, Some(identity)).await
 }
 
@@ -699,7 +719,11 @@ pub fn reconcile(ctx: &Ctx) -> Result<(), CoreError> {
         })
         .map_err(internal)?
     {
-        if record["interactionMode"] != "conversation" {
+        // The runner follows and settles a delegated conversation; only the cleanup of a host that
+        // failed to start is shared.
+        if record["interactionMode"] != "conversation"
+            || (record["interactive"] == true && record["state"] != "failed")
+        {
             continue;
         }
         let Some(dir) = record.pointer("/run/dir").and_then(Value::as_str) else {

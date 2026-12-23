@@ -398,10 +398,13 @@ fn admit_unkeyed(
         }
         prepared_input["requestId"] = json!(id);
     }
-    if prepared_input["interactive"] == json!(true) {
-        return Err(AdmitError::Unavailable(
-            "interactive delegation is not available in this build yet".into(),
-        ));
+    // Only a delegate or its retry opens a terminal: a child of managed work and a workflow step
+    // run headless, whatever their request says.
+    if prepared_input["interactive"] == json!(true) && request.work_parent.is_some() {
+        return Err(AdmitError::NotAllowed {
+            message: "Managed child work cannot run interactively".into(),
+            hint: None,
+        });
     }
     let repo = prepared_input["brief"]["repo"]
         .as_str()
@@ -609,6 +612,11 @@ fn build_record(
     });
     if input["interactive"] == json!(false) {
         task["interactive"] = json!(false);
+    }
+    if input["interactive"] == json!(true) {
+        task["interactive"] = json!(true);
+        task["interactionMode"] = json!("conversation");
+        task["conversation"] = json!({"activity": "starting"});
     }
     if let Some(machine) = host.machine_id() {
         task["machineId"] = json!(machine);
