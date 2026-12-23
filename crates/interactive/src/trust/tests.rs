@@ -98,3 +98,96 @@ fn the_config_file_follows_the_account_folder() {
         home.join(".claude/.config.json")
     );
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.email=t@example.test", "-c", "user.name=t"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// Refuses `server` in `folder` the way Claude's dialog stores it.
+fn refuse(folder: &Path, server: &str) {
+    fs::create_dir_all(folder.join(".claude")).unwrap();
+    fs::write(
+        folder.join(".claude/settings.local.json"),
+        json!({"disabledMcpjsonServers": [server]}).to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_server_refused_in_any_folder_of_the_source_checkout_stays_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    let file = home.join(".claude.json");
+    fs::write(&file, "{}").unwrap();
+    let task = home.join("task");
+    fs::create_dir(&task).unwrap();
+    let main = home.join("main");
+    fs::create_dir(&main).unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["commit", "-q", "--allow-empty", "-m", "i"]);
+    let (one, two) = (home.join("one"), home.join("two"));
+    git(
+        &main,
+        &["worktree", "add", "-q", "-b", "one", one.to_str().unwrap()],
+    );
+    // A linked worktree made from a linked worktree.
+    git(
+        &one,
+        &["worktree", "add", "-q", "-b", "two", two.to_str().unwrap()],
+    );
+    refuse(&main, "by-main");
+    refuse(&two, "by-top");
+    for checkout in [&main, &two] {
+        fs::create_dir_all(checkout.join("sub/deep")).unwrap();
+        refuse(&checkout.join("sub/deep"), "by-sub");
+    }
+    let asked = |repo: &Path| {
+        let source = Checkout::of(repo);
+        assert_eq!(source.root.as_deref(), Some(main.as_path()));
+        let mut notes = String::new();
+        let choices = answer_prompts(&file, &task, true, repo, &source, &mut notes);
+        assert!(notes.is_empty(), "{notes}");
+        choices.unwrap().disabled
+    };
+    // A subfolder of an ordinary checkout, and of a worktree of a worktree.
+    assert_eq!(asked(&main.join("sub/deep")), ["by-main", "by-sub"]);
+    assert_eq!(
+        asked(&two.join("sub/deep")),
+        ["by-main", "by-sub", "by-top"]
+    );
+    assert_eq!(asked(&two), ["by-main", "by-top"]);
+    // An answer that cannot be read may be a refusal: nothing is approved for the person.
+    fs::write(two.join(".claude/settings.local.json"), "{").unwrap();
+    let mut notes = String::new();
+    let source = Checkout::of(&two.join("sub/deep"));
+    let repo = two.join("sub/deep");
+    assert!(answer_prompts(&file, &task, true, &repo, &source, &mut notes).is_none());
+    assert!(notes.contains("not pre-approved"), "{notes}");
+}
+
+#[test]
+fn a_bare_repository_has_no_root_to_answer_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    let (seed, bare, tree) = (home.join("seed"), home.join("r.git"), home.join("tree"));
+    fs::create_dir(&seed).unwrap();
+    git(&seed, &["init", "-q"]);
+    git(&seed, &["commit", "-q", "--allow-empty", "-m", "i"]);
+    git(&home, &["clone", "-q", "--bare", "seed", "r.git"]);
+    git(
+        &bare,
+        &["worktree", "add", "-q", "-b", "t", tree.to_str().unwrap()],
+    );
+    let source = Checkout::of(&tree);
+    assert_eq!(source.top, Some(tree));
+    assert_eq!(source.main, Some(home.clone()));
+    assert_eq!(source.root, None);
+    assert_eq!(Checkout::of(&home), Checkout::default());
+}

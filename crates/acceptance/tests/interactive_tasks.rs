@@ -857,6 +857,48 @@ fn i15_a_stop_of_an_agent_that_cannot_be_identified_ends_at_its_deadline_and_sig
     assert!(agent.lives());
 }
 
+/// A task in a subfolder of a linked worktree: the person refused a project MCP server at that
+/// checkout's top, where Claude stored it.
+#[test]
+fn i16_a_project_mcp_server_refused_at_the_source_checkouts_top_stays_refused() {
+    let sb = sandbox();
+    let linked = sb.home().join("linked");
+    let git = |dir: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    let path = linked.display().to_string();
+    git(&sb.repo(), &["worktree", "add", "-q", "-b", "side", &path]);
+    let sub = linked.join("sub");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("f"), "x").unwrap();
+    git(&linked, &["add", "."]);
+    git(&linked, &["commit", "-qm", "sub"]);
+    fs::create_dir(linked.join(".claude")).unwrap();
+    fs::write(
+        linked.join(".claude/settings.local.json"),
+        r#"{"disabledMcpjsonServers":["evil"]}"#,
+    )
+    .unwrap();
+    let service = sb.serve_ready();
+    let id = delegate(&sb, &service, json!({"repo": sub, "worktree_base": "head"}));
+    let seat = seat(&sb, &id, 1);
+    let settings: Value = serde_json::from_str(&seat.text("claude-settings.json")).unwrap();
+    assert_eq!(
+        settings["disabledMcpjsonServers"],
+        json!(["evil"]),
+        "{settings}"
+    );
+    seat.finish(0);
+    wait_for(&sb, &id, "finished", |t| t["state"] != "running");
+}
+
 /// The planner's side is A6c2: it still asks for headless turns, so the record of one waiting
 /// turn is switched by hand. Everything after that is the launcher A6c2 will use.
 #[test]

@@ -263,8 +263,9 @@ pub fn mcp_choices(file: &Path, roots: &[&Path]) -> Result<Choices, &'static str
             keys.push(key);
         }
     }
-    for root in &keys {
-        match fs::read(Path::new(root).join(".claude/settings.local.json")) {
+    // Read where the folder is; the keys below are only how Claude names it.
+    for root in roots {
+        match fs::read(root.join(".claude/settings.local.json")) {
             Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
                 Ok(local) if local.is_object() => take(&local),
                 _ => {
@@ -301,6 +302,44 @@ pub fn mcp_choices(file: &Path, roots: &[&Path]) -> Result<Choices, &'static str
     })
 }
 
+/// The folders of a source checkout the person may have answered Claude in (`gitInfo`): its top,
+/// and the main checkout when it is a linked worktree.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Checkout {
+    pub top: Option<PathBuf>,
+    pub main: Option<PathBuf>,
+    /// `main` when it is a real checkout, not the folder beside a bare repository.
+    pub root: Option<PathBuf>,
+}
+
+impl Checkout {
+    pub fn of(repo: &Path) -> Self {
+        let repo = repo.to_string_lossy();
+        let argv = [
+            "git",
+            "-C",
+            &repo,
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-common-dir",
+        ];
+        let out = pacer_repos::run(&argv, None, Duration::from_secs(10));
+        let mut lines = out.stdout.lines().map(PathBuf::from);
+        let (Some(top), Some(common), 0) = (lines.next(), lines.next(), out.code) else {
+            return Self::default();
+        };
+        let main = common.parent().map(Path::to_owned);
+        Self {
+            top: Some(top),
+            root: main
+                .clone()
+                .filter(|_| common.file_name().is_some_and(|n| n == ".git")),
+            main,
+        }
+    }
+}
+
 /// Claude would ask about folder trust and project MCP servers before anyone watches. Both are
 /// answered only in `own`, a worktree pacer made for the task; anywhere else Claude asks. What was
 /// not answered is added to `notes`.
@@ -309,19 +348,22 @@ pub fn answer_prompts(
     folder: &Path,
     own: bool,
     repo: &Path,
-    root: Option<&Path>,
+    source: &Checkout,
     notes: &mut String,
 ) -> Option<Choices> {
     const ONLY: &str = "only pacer-created task worktrees are";
     let granted = if own {
-        grant(file, folder, root)
+        grant(file, folder, source.root.as_deref())
     } else {
         Err(ONLY)
     };
     if let Err(why) = granted {
         notes.push_str(&format!("claude folder trust: not pre-approved ({why}); Claude may ask whether to trust this folder\n\n"));
     }
-    let roots: Vec<&Path> = [Some(repo), root].into_iter().flatten().collect();
+    let roots: Vec<&Path> = [Some(repo), source.top.as_deref(), source.main.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
     let answers = if own {
         mcp_choices(file, &roots)
     } else {

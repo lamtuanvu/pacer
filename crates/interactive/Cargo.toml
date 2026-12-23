@@ -16,6 +16,7 @@ pacer-screen = { path = "../screen" }
 pacer-sessions = { path = "../sessions" }
 pacer-store = { path = "../store" }
 pacer-exec = { path = "../exec" }
+pacer-repos = { path = "../repos" }
 pacer-session-host = { path = "../session-host" }
 
 [dev-dependencies]

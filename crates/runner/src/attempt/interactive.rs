@@ -42,10 +42,7 @@ use pacer_sessions::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 
 /// The driver name of an interactive attempt: no protocol, so no events and no token counts.
 pub(super) const DRIVER: &str = "interactive";
@@ -121,26 +118,6 @@ fn saved_session<'a>(s: &Start<'a>, key: &str) -> Option<&'a str> {
         .filter(|_| conversation["executor"] == s.executor && conversation["accountKey"] == key)
 }
 
-/// The main checkout of the repository `workdir` belongs to.
-fn main_root(workdir: &Path) -> Option<PathBuf> {
-    let out = pacer_repos::run(
-        &[
-            "git",
-            "-C",
-            &workdir.to_string_lossy(),
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-common-dir",
-        ],
-        None,
-        Duration::from_secs(10),
-    );
-    let common = PathBuf::from(out.stdout.trim());
-    (out.code == 0 && common.file_name().is_some_and(|n| n == ".git"))
-        .then(|| common.parent().map(Path::to_owned))
-        .flatten()
-}
-
 /// `pacerTaskWorktree`: only a worktree pacer made for the task, under its own root.
 fn is_task_worktree(s: &Start<'_>) -> bool {
     let real = |p: &Path| std::fs::canonicalize(p).ok();
@@ -172,7 +149,8 @@ pub(super) fn start(mut s: Start<'_>) -> Result<(), NotStarted> {
     }
     private_dir(s.dir).map_err(|e| fail(format!("the run directory could not be made: {e}")))?;
     let key = account_key(&s);
-    let root = main_root(s.workdir);
+    let repo = Path::new(s.task["brief"]["repo"].as_str().unwrap_or_default());
+    let source = trust::Checkout::of(repo);
     let mut session = Session::New(None);
     let mut argv = match s.kind {
         Kind::Conversation => {
@@ -189,7 +167,7 @@ pub(super) fn start(mut s: Start<'_>) -> Result<(), NotStarted> {
             }
             let id = s.task["id"].as_str().unwrap_or_default();
             let prompt = format!("{}{}", s.prompt, args::report_instructions(id));
-            let trusted = root.as_deref().unwrap_or(s.workdir);
+            let trusted = source.root.as_deref().unwrap_or(s.workdir);
             args::reporting(&p, &prompt, s.workdir, trusted, s.dir)
         }
     }
@@ -201,8 +179,8 @@ pub(super) fn start(mut s: Start<'_>) -> Result<(), NotStarted> {
                 &trust::config_file(&env, &s.ctx.home),
                 s.workdir,
                 is_task_worktree(&s),
-                Path::new(s.task["brief"]["repo"].as_str().unwrap_or_default()),
-                root.as_deref(),
+                repo,
+                &source,
                 &mut notes,
             )
         })

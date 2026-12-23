@@ -2433,6 +2433,7 @@ dependencies = [
  "nix 0.31.4",
  "pacer-exec",
  "pacer-foundation",
+ "pacer-repos",
  "pacer-screen",
  "pacer-session-host",
  "pacer-sessions",
