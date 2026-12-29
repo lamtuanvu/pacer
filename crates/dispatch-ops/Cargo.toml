@@ -17,7 +17,7 @@ pacer-repos = { path = "../repos" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-store = { path = "../store" }
 rusqlite = { version = "0.41", features = ["bundled"] }
-icu_collator = { version = "=2.4.0", features = ["unstable"] }
+icu_collator = { version = "=2.4.1", features = ["unstable"] }
 ryu-js = "1"
 sha2 = "0.10"
 
